@@ -23,9 +23,7 @@ interface "AccountRepository" <<i>>
 interface "AccountService" <<i>>
 interface "AppendDatasetMetadataBatchUseCase" <<i>>
 interface "ApplyAccountDatasetRelationsUseCase" <<i>>
-interface "ApplyResourceUseCase<SecretSetResource>" <<i>>
-interface "ApplyResourceUseCase<StorageResource>" <<i>>
-interface "ApplyResourceUseCase<VariableSetResource>" <<i>>
+interface "ApplyResourceUseCase" <<i>>
 interface "AuthenticationProvider" <<i>>
 interface "AuthenticationService" <<i>>
 interface "BackgroundAgent" <<i>>
@@ -33,9 +31,7 @@ interface "CommitDatasetEventUseCase" <<i>>
 interface "CompactionExecutor" <<i>>
 interface "CompactionJob" <<i>>
 interface "CompactionPlanner" <<i>>
-interface "CompleteResourceDeletionUseCase<SecretSetResource>" <<i>>
-interface "CompleteResourceDeletionUseCase<StorageResource>" <<i>>
-interface "CompleteResourceDeletionUseCase<VariableSetResource>" <<i>>
+interface "CompleteResourceDeletionUseCase" <<i>>
 interface "CreateAccountUseCase" <<i>>
 interface "CreateDatasetFromSnapshotUseCase" <<i>>
 interface "CreateDatasetUseCase" <<i>>
@@ -102,15 +98,7 @@ interface "InitOnStartup" <<i>>
 interface "IpfsService" <<i>>
 interface "JwtTokenIssuer" <<i>>
 interface "MessageConsumer" <<i>>
-interface "MessageConsumerT<AccountLifecycleMessage>" <<i>>
-interface "MessageConsumerT<DatasetDependenciesMessage>" <<i>>
-interface "MessageConsumerT<DatasetKeyBlocksMessage>" <<i>>
-interface "MessageConsumerT<DatasetLifecycleMessage>" <<i>>
-interface "MessageConsumerT<DatasetReferenceMessage>" <<i>>
-interface "MessageConsumerT<RebacDatasetPropertiesMessage>" <<i>>
-interface "MessageConsumerT<RebacDatasetRelationsMessage>" <<i>>
-interface "MessageConsumerT<ResourceLifecycleMessage>" <<i>>
-interface "MessageDispatcher" <<i>>
+interface "MessageConsumerT" <<i>>
 interface "MetadataQueryService" <<i>>
 interface "MetricsProvider" <<i>>
 interface "ModifyAccountPasswordUseCase" <<i>>
@@ -139,9 +127,7 @@ interface "QueryService" <<i>>
 interface "RebacDatasetRegistryFacade" <<i>>
 interface "RebacRepository" <<i>>
 interface "RebacService" <<i>>
-interface "ReconcileResourceUseCase<SecretSetResource>" <<i>>
-interface "ReconcileResourceUseCase<StorageResource>" <<i>>
-interface "ReconcileResourceUseCase<VariableSetResource>" <<i>>
+interface "ReconcileResourceUseCase" <<i>>
 interface "RemoteAliasResolver" <<i>>
 interface "RemoteAliasesRegistry" <<i>>
 interface "RemoteDatasetUrlResolver" <<i>>
@@ -149,39 +135,32 @@ interface "RemoteRepositoryRegistry" <<i>>
 interface "RemoteStatusService" <<i>>
 interface "RenameDatasetUseCase" <<i>>
 interface "RequestAccountResourcesDeletionUseCase" <<i>>
-interface "RequestResourcesDeletionUseCase<SecretSetResource>" <<i>>
-interface "RequestResourcesDeletionUseCase<StorageResource>" <<i>>
-interface "RequestResourcesDeletionUseCase<VariableSetResource>" <<i>>
+interface "RequestResourcesDeletionUseCase" <<i>>
 interface "ResetExecutor" <<i>>
 interface "ResetJob" <<i>>
 interface "ResetPlanner" <<i>>
 interface "ResourceAccountResolver" <<i>>
-interface "ResourceAggregateLoader<SecretSetResource>" <<i>>
-interface "ResourceAggregateLoader<StorageResource>" <<i>>
-interface "ResourceAggregateLoader<VariableSetResource>" <<i>>
+interface "ResourceAggregateLoader" <<i>>
 interface "ResourceContextStore" <<i>>
-interface "ResourceController<SecretSetResource>" <<i>>
-interface "ResourceController<StorageResource>" <<i>>
-interface "ResourceController<VariableSetResource>" <<i>>
+interface "ResourceController" <<i>>
 interface "ResourceCrudDispatcher" <<i>>
 interface "ResourceExtensionSchemaDispatcher" <<i>>
 interface "ResourceFacade" <<i>>
 interface "ResourceFacadeFactory" <<i>>
 interface "ResourceLabelProjectionRepository" <<i>>
 interface "ResourceLifecycleEventDispatcher" <<i>>
+interface "ResourceLifecyclePrimitives" <<i>>
 interface "ResourceLoader" <<i>>
 interface "ResourceManifestDiscoveryService" <<i>>
 interface "ResourceManifestExecutionService" <<i>>
-interface "ResourcePersistenceService<SecretSetResource>" <<i>>
-interface "ResourcePersistenceService<StorageResource>" <<i>>
-interface "ResourcePersistenceService<VariableSetResource>" <<i>>
+interface "ResourcePersistenceService" <<i>>
 interface "ResourcePresentationDispatcher" <<i>>
 interface "ResourceRawEventStore" <<i>>
 interface "ResourceRepository" <<i>>
 interface "ResourceSelectionResolutionService" <<i>>
 interface "ResourceSelectionSyntaxService" <<i>>
 interface "ResourceSelectorResolutionService" <<i>>
-interface "ResourceSpecSanitizer<SecretSetResource>" <<i>>
+interface "ResourceSpecSanitizer" <<i>>
 interface "ResourceSpecViewDispatcher" <<i>>
 interface "ResourceSummaryService" <<i>>
 interface "ResourceTypeLookupService" <<i>>
@@ -209,9 +188,7 @@ interface "TaskQueueWakeupSource" <<i>>
 interface "TransformExecutor" <<i>>
 interface "TransformJob" <<i>>
 interface "TransformPlanner" <<i>>
-interface "TypedResourceQueryService<SecretSetResource>" <<i>>
-interface "TypedResourceQueryService<StorageResource>" <<i>>
-interface "TypedResourceQueryService<VariableSetResource>" <<i>>
+interface "TypedResourceQueryService" <<i>>
 interface "UnsetDatasetAccountsRelationsUseCase" <<i>>
 interface "UpdateAccountUseCase" <<i>>
 interface "UpdateCollectionEntriesUseCase" <<i>>
@@ -347,15 +324,15 @@ class "LocalResourceFacadeImpl"
 class "LoginFlowService"
 class "LoginPasswordAuthProvider"
 class "LoginService"
-class "MessageDispatcherT<AccountLifecycleMessage>" <<singleton>>
-class "MessageDispatcherT<DatasetDependenciesMessage>" <<singleton>>
-class "MessageDispatcherT<DatasetExternallyChangedMessage>" <<singleton>>
-class "MessageDispatcherT<DatasetKeyBlocksMessage>" <<singleton>>
-class "MessageDispatcherT<DatasetLifecycleMessage>" <<singleton>>
-class "MessageDispatcherT<DatasetReferenceMessage>" <<singleton>>
-class "MessageDispatcherT<RebacDatasetPropertiesMessage>" <<singleton>>
-class "MessageDispatcherT<RebacDatasetRelationsMessage>" <<singleton>>
-class "MessageDispatcherT<ResourceLifecycleMessage>" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
+class "MessageDispatcherT" <<singleton>>
 class "MetadataChainDbBackedConfig" <<singleton>>
 class "MetadataQueryServiceImpl"
 class "ModifyAccountPasswordUseCaseImpl"
@@ -380,7 +357,7 @@ class "PasswordPolicyConfig" <<singleton>>
 class "PollingIngestJobImpl"
 class "PollingIngestPlannerImpl"
 class "PollingIngestServiceImpl"
-class "Pool<Sqlite>" <<singleton>>
+class "Pool" <<singleton>>
 class "PredefinedAccountsConfig" <<singleton>>
 class "PredefinedAccountsRegistrator"
 class "Principal" <<singleton>>
@@ -443,6 +420,7 @@ class "SecretSetRequestResourcesDeletionUseCaseImpl"
 class "SecretSetResourceAggregateLoaderImpl"
 class "SecretSetResourceCrudDispatcher"
 class "SecretSetResourceLifecycleDispatcher"
+class "SecretSetResourceLifecyclePrimitivesImpl"
 class "SecretSetResourcePersistenceServiceImpl"
 class "SecretSetResourcePresentationDispatcher"
 class "SecretSetSpecSanitizer"
@@ -512,6 +490,7 @@ class "StorageRequestResourcesDeletionUseCaseImpl"
 class "StorageResourceAggregateLoaderImpl"
 class "StorageResourceCrudDispatcher"
 class "StorageResourceLifecycleDispatcher"
+class "StorageResourceLifecyclePrimitivesImpl"
 class "StorageResourcePersistenceServiceImpl"
 class "StorageResourcePresentationDispatcher"
 class "StorageTypedResourceQueryServiceImpl"
@@ -522,7 +501,7 @@ class "SyncToJobImpl"
 class "SystemTimeSourceDefault" <<agnostic>>
 class "TenancyConfig" <<singleton>>
 class "TransactionRef" <<singleton>>
-class "TransactionRefT<Sqlite>" <<singleton>>
+class "TransactionRefT" <<singleton>>
 class "TransformExecutorImpl"
 class "TransformJobImpl"
 class "TransformPlannerImpl"
@@ -539,6 +518,7 @@ class "VariableSetRequestResourcesDeletionUseCaseImpl"
 class "VariableSetResourceAggregateLoaderImpl"
 class "VariableSetResourceCrudDispatcher"
 class "VariableSetResourceLifecycleDispatcher"
+class "VariableSetResourceLifecyclePrimitivesImpl"
 class "VariableSetResourcePersistenceServiceImpl"
 class "VariableSetResourcePresentationDispatcher"
 class "VariableSetTypedResourceQueryServiceImpl"
@@ -558,7 +538,7 @@ class "WsSmartTransferProtocolClient"
 "DatabasePasswordProvider" <|-- "DatabaseNoPasswordProvider"
 "DatabaseTransactionRunner"  --> "Catalog"
 "DatabaseTransactionManager" <|-- "SqliteTransactionManager"
-"SqliteTransactionManager"  --> "Pool<Sqlite>"
+"SqliteTransactionManager"  --> "Pool"
 "CompactionJob" <|-- "CompactionJobImpl"
 "CompactionJobImpl"  --> "Catalog"
 "CompactionJobImpl"  --> "CompactionExecutor"
@@ -743,7 +723,7 @@ class "WsSmartTransferProtocolClient"
 "SearchEntitySchemaProvider" <|-- "AccountSearchSchemaProvider"
 "AccountSearchSchemaProvider"  --> "Catalog"
 "MessageConsumer" <|-- "AccountSearchUpdater"
-"MessageConsumerT<AccountLifecycleMessage>" <|-- "AccountSearchUpdater"
+"MessageConsumerT" <|-- "AccountSearchUpdater"
 "AccountSearchUpdater"  --> "SearchService"
 "AccessTokenService" <|-- "AccessTokenServiceImpl"
 "AccessTokenServiceImpl"  --> "AccessTokenRepository"
@@ -811,17 +791,17 @@ class "WsSmartTransferProtocolClient"
 "AccountAuthorizationHelper" <|-- "AccountAuthorizationHelperImpl"
 "AccountAuthorizationHelperImpl"  --> "RebacService"
 "AccessTokenRepository" <|-- "SqliteAccessTokenRepository"
-"SqliteAccessTokenRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteAccessTokenRepository"  --> "TransactionRefT"
 "AccountQuotaEventStore" <|-- "SqliteAccountQuotaEventStore"
-"SqliteAccountQuotaEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteAccountQuotaEventStore"  --> "TransactionRefT"
 "AccountRepository" <|-- "SqliteAccountRepository"
 "ExpensiveAccountRepository" <|-- "SqliteAccountRepository"
 "PasswordHashRepository" <|-- "SqliteAccountRepository"
-"SqliteAccountRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteAccountRepository"  --> "TransactionRefT"
 "DidSecretKeyRepository" <|-- "SqliteDidSecretKeyRepository"
-"SqliteDidSecretKeyRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDidSecretKeyRepository"  --> "TransactionRefT"
 "OAuthDeviceCodeRepository" <|-- "SqliteOAuthDeviceCodeRepository"
-"SqliteOAuthDeviceCodeRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteOAuthDeviceCodeRepository"  --> "TransactionRefT"
 "DatasetPermissionChecker" <|-- "OsoDatasetPermissionChecker"
 "OsoDatasetPermissionChecker"  --> "KamuAuthOso"
 "OsoDatasetPermissionChecker"  --> "OsoResourceServiceImpl"
@@ -845,7 +825,7 @@ class "WsSmartTransferProtocolClient"
 "AuthenticationProvider" <|-- "OAuthGithub"
 "OAuthGithub"  --> "GithubAuthenticationConfig"
 "MessageConsumer" <|-- "RebacDatasetLifecycleMessageConsumer"
-"MessageConsumerT<DatasetLifecycleMessage>" <|-- "RebacDatasetLifecycleMessageConsumer"
+"MessageConsumerT" <|-- "RebacDatasetLifecycleMessageConsumer"
 "RebacDatasetLifecycleMessageConsumer"  --> "DeleteDatasetRebacPropertiesUseCase"
 "RebacDatasetLifecycleMessageConsumer"  --> "SetDatasetRebacPropertiesUseCase"
 "RebacDatasetLifecycleMessageConsumer"  --> "DatasetProperties"
@@ -878,13 +858,13 @@ class "WsSmartTransferProtocolClient"
 "UnsetDatasetAccountsRelationsUseCaseImpl"  --> "RebacService"
 "UnsetDatasetAccountsRelationsUseCaseImpl"  --> "Outbox"
 "RebacRepository" <|-- "SqliteRebacRepository"
-"SqliteRebacRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteRebacRepository"  --> "TransactionRefT"
 "InitOnStartup" <|-- "Web3AuthEip4361NonceServiceImpl"
 "Web3AuthEip4361NonceService" <|-- "Web3AuthEip4361NonceServiceImpl"
 "Web3AuthEip4361NonceServiceImpl"  --> "Web3AuthEip4361NonceRepository"
 "Web3AuthEip4361NonceServiceImpl"  --> "SystemTimeSource"
 "Web3AuthEip4361NonceRepository" <|-- "SqliteWeb3AuthEip4361NonceRepository"
-"SqliteWeb3AuthEip4361NonceRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteWeb3AuthEip4361NonceRepository"  --> "TransactionRefT"
 "FlightSqlServiceFactory"  --> "Catalog"
 "NotebookServerFactory"  --> "ContainerRuntime"
 "NotebookServerFactory"  --> "JupyterConfig"
@@ -941,11 +921,11 @@ class "WsSmartTransferProtocolClient"
 "ResourceTypeLookupServiceImpl"  --> "ResourceFacadeFactory"
 "WorkspaceService"  --> "bool"
 "WorkspaceService"  --> "WorkspaceLayout"
-"ResourceController<SecretSetResource>" <|-- "SecretSetControllerImpl"
+"ResourceController" <|-- "SecretSetControllerImpl"
 "SecretSetControllerImpl"  --> "SecretSetProjectionRepository"
 "SecretSetControllerImpl"  --> "SystemTimeSource"
 "SecretSetControllerImpl"  --> "SecretsEncryptionConfig"
-"ResourceController<VariableSetResource>" <|-- "VariableSetControllerImpl"
+"ResourceController" <|-- "VariableSetControllerImpl"
 "VariableSetControllerImpl"  --> "VariableSetProjectionRepository"
 "VariableSetControllerImpl"  --> "SystemTimeSource"
 "DatasetEnvVarMutationAdapter" <|-- "DatasetEnvVarMutationAdapterImpl"
@@ -966,96 +946,96 @@ class "WsSmartTransferProtocolClient"
 "DatasetEnvVarSpecResolverImpl"  --> "GenericResourceQueryService"
 "DatasetEnvVarSpecResolverImpl"  --> "SecretsEncryptionConfig"
 "MessageConsumer" <|-- "ConfigurationDatasetLifecycleMessageConsumer"
-"MessageConsumerT<DatasetLifecycleMessage>" <|-- "ConfigurationDatasetLifecycleMessageConsumer"
+"MessageConsumerT" <|-- "ConfigurationDatasetLifecycleMessageConsumer"
 "MessageConsumer" <|-- "ConfigurationResourceLifecycleMessageConsumer"
-"MessageConsumerT<ResourceLifecycleMessage>" <|-- "ConfigurationResourceLifecycleMessageConsumer"
+"MessageConsumerT" <|-- "ConfigurationResourceLifecycleMessageConsumer"
 "ResourceCrudDispatcher" <|-- "SecretSetResourceCrudDispatcher"
 "SecretSetResourceCrudDispatcher"  --> "GenericResourceQueryService"
-"SecretSetResourceCrudDispatcher"  --> "ApplyResourceUseCase<SecretSetResource>"
-"SecretSetResourceCrudDispatcher"  --> "RequestResourcesDeletionUseCase<SecretSetResource>"
+"SecretSetResourceCrudDispatcher"  --> "ApplyResourceUseCase"
+"SecretSetResourceCrudDispatcher"  --> "RequestResourcesDeletionUseCase"
 "ResourcePresentationDispatcher" <|-- "SecretSetResourcePresentationDispatcher"
 "ResourceSpecViewDispatcher" <|-- "SecretSetSpecViewDispatcher"
 "SecretSetSpecViewDispatcher"  --> "SecretsEncryptionConfig"
 "ResourceCrudDispatcher" <|-- "VariableSetResourceCrudDispatcher"
 "VariableSetResourceCrudDispatcher"  --> "GenericResourceQueryService"
-"VariableSetResourceCrudDispatcher"  --> "ApplyResourceUseCase<VariableSetResource>"
-"VariableSetResourceCrudDispatcher"  --> "RequestResourcesDeletionUseCase<VariableSetResource>"
+"VariableSetResourceCrudDispatcher"  --> "ApplyResourceUseCase"
+"VariableSetResourceCrudDispatcher"  --> "RequestResourcesDeletionUseCase"
 "ResourcePresentationDispatcher" <|-- "VariableSetResourcePresentationDispatcher"
 "ResourceExtensionSchemaDispatcher" <|-- "LabelLegacyConfigTargetDatasetDispatcher"
-"ApplyResourceUseCase<SecretSetResource>" <|-- "SecretSetApplyResourceUseCaseImpl"
+"ApplyResourceUseCase" <|-- "SecretSetApplyResourceUseCaseImpl"
 "SecretSetApplyResourceUseCaseImpl"  --> "GenericResourceQueryService"
-"SecretSetApplyResourceUseCaseImpl"  --> "ResourceAggregateLoader<SecretSetResource>"
-"SecretSetApplyResourceUseCaseImpl"  --> "ResourcePersistenceService<SecretSetResource>"
-"SecretSetApplyResourceUseCaseImpl"  --> "TypedResourceQueryService<SecretSetResource>"
-"SecretSetApplyResourceUseCaseImpl" "?" --> "ResourceSpecSanitizer<SecretSetResource>"
+"SecretSetApplyResourceUseCaseImpl"  --> "ResourceAggregateLoader"
+"SecretSetApplyResourceUseCaseImpl"  --> "ResourcePersistenceService"
+"SecretSetApplyResourceUseCaseImpl"  --> "TypedResourceQueryService"
+"SecretSetApplyResourceUseCaseImpl" "?" --> "ResourceSpecSanitizer"
 "SecretSetApplyResourceUseCaseImpl"  --> "Outbox"
 "SecretSetApplyResourceUseCaseImpl"  --> "SystemTimeSource"
-"CompleteResourceDeletionUseCase<SecretSetResource>" <|-- "SecretSetCompleteResourceDeletionUseCaseImpl"
+"CompleteResourceDeletionUseCase" <|-- "SecretSetCompleteResourceDeletionUseCaseImpl"
 "SecretSetCompleteResourceDeletionUseCaseImpl"  --> "Catalog"
-"SecretSetCompleteResourceDeletionUseCaseImpl"  --> "SystemTimeSource"
 "SecretSetEventStore" <|-- "SecretSetEventStoreBridge"
 "SecretSetEventStoreBridge"  --> "ResourceRawEventStore"
-"ReconcileResourceUseCase<SecretSetResource>" <|-- "SecretSetReconcileResourceUseCaseImpl"
+"ReconcileResourceUseCase" <|-- "SecretSetReconcileResourceUseCaseImpl"
 "SecretSetReconcileResourceUseCaseImpl"  --> "Catalog"
-"SecretSetReconcileResourceUseCaseImpl"  --> "SystemTimeSource"
-"RequestResourcesDeletionUseCase<SecretSetResource>" <|-- "SecretSetRequestResourcesDeletionUseCaseImpl"
+"RequestResourcesDeletionUseCase" <|-- "SecretSetRequestResourcesDeletionUseCaseImpl"
 "SecretSetRequestResourcesDeletionUseCaseImpl"  --> "GenericResourceQueryService"
-"SecretSetRequestResourcesDeletionUseCaseImpl"  --> "ResourceAggregateLoader<SecretSetResource>"
-"SecretSetRequestResourcesDeletionUseCaseImpl"  --> "ResourcePersistenceService<SecretSetResource>"
-"SecretSetRequestResourcesDeletionUseCaseImpl"  --> "Outbox"
-"SecretSetRequestResourcesDeletionUseCaseImpl"  --> "SystemTimeSource"
-"ResourceAggregateLoader<SecretSetResource>" <|-- "SecretSetResourceAggregateLoaderImpl"
+"SecretSetRequestResourcesDeletionUseCaseImpl"  --> "ResourceLifecyclePrimitives"
+"ResourceAggregateLoader" <|-- "SecretSetResourceAggregateLoaderImpl"
 "SecretSetResourceAggregateLoaderImpl"  --> "SecretSetEventStore"
 "ResourceLifecycleEventDispatcher" <|-- "SecretSetResourceLifecycleDispatcher"
-"SecretSetResourceLifecycleDispatcher"  --> "CompleteResourceDeletionUseCase<SecretSetResource>"
-"SecretSetResourceLifecycleDispatcher"  --> "ReconcileResourceUseCase<SecretSetResource>"
-"ResourcePersistenceService<SecretSetResource>" <|-- "SecretSetResourcePersistenceServiceImpl"
+"SecretSetResourceLifecycleDispatcher"  --> "CompleteResourceDeletionUseCase"
+"SecretSetResourceLifecycleDispatcher"  --> "ReconcileResourceUseCase"
+"ResourceLifecyclePrimitives" <|-- "SecretSetResourceLifecyclePrimitivesImpl"
+"SecretSetResourceLifecyclePrimitivesImpl"  --> "ResourceAggregateLoader"
+"SecretSetResourceLifecyclePrimitivesImpl"  --> "ResourcePersistenceService"
+"SecretSetResourceLifecyclePrimitivesImpl"  --> "Outbox"
+"SecretSetResourceLifecyclePrimitivesImpl"  --> "SystemTimeSource"
+"ResourcePersistenceService" <|-- "SecretSetResourcePersistenceServiceImpl"
 "SecretSetResourcePersistenceServiceImpl"  --> "SecretSetEventStore"
 "SecretSetResourcePersistenceServiceImpl"  --> "ResourceLabelProjectionRepository"
 "SecretSetResourcePersistenceServiceImpl"  --> "ResourceRepository"
 "SecretSetResourcePersistenceServiceImpl"  --> "ResourceExtensionSchemaRegistry"
-"TypedResourceQueryService<SecretSetResource>" <|-- "SecretSetTypedResourceQueryServiceImpl"
+"TypedResourceQueryService" <|-- "SecretSetTypedResourceQueryServiceImpl"
 "SecretSetTypedResourceQueryServiceImpl"  --> "ResourceRepository"
-"ApplyResourceUseCase<VariableSetResource>" <|-- "VariableSetApplyResourceUseCaseImpl"
+"ApplyResourceUseCase" <|-- "VariableSetApplyResourceUseCaseImpl"
 "VariableSetApplyResourceUseCaseImpl"  --> "GenericResourceQueryService"
-"VariableSetApplyResourceUseCaseImpl"  --> "ResourceAggregateLoader<VariableSetResource>"
-"VariableSetApplyResourceUseCaseImpl"  --> "ResourcePersistenceService<VariableSetResource>"
-"VariableSetApplyResourceUseCaseImpl"  --> "TypedResourceQueryService<VariableSetResource>"
-"VariableSetApplyResourceUseCaseImpl" "?" --> "ResourceSpecSanitizer<VariableSetResource>"
+"VariableSetApplyResourceUseCaseImpl"  --> "ResourceAggregateLoader"
+"VariableSetApplyResourceUseCaseImpl"  --> "ResourcePersistenceService"
+"VariableSetApplyResourceUseCaseImpl"  --> "TypedResourceQueryService"
+"VariableSetApplyResourceUseCaseImpl" "?" --> "ResourceSpecSanitizer"
 "VariableSetApplyResourceUseCaseImpl"  --> "Outbox"
 "VariableSetApplyResourceUseCaseImpl"  --> "SystemTimeSource"
-"CompleteResourceDeletionUseCase<VariableSetResource>" <|-- "VariableSetCompleteResourceDeletionUseCaseImpl"
+"CompleteResourceDeletionUseCase" <|-- "VariableSetCompleteResourceDeletionUseCaseImpl"
 "VariableSetCompleteResourceDeletionUseCaseImpl"  --> "Catalog"
-"VariableSetCompleteResourceDeletionUseCaseImpl"  --> "SystemTimeSource"
 "VariableSetEventStore" <|-- "VariableSetEventStoreBridge"
 "VariableSetEventStoreBridge"  --> "ResourceRawEventStore"
-"ReconcileResourceUseCase<VariableSetResource>" <|-- "VariableSetReconcileResourceUseCaseImpl"
+"ReconcileResourceUseCase" <|-- "VariableSetReconcileResourceUseCaseImpl"
 "VariableSetReconcileResourceUseCaseImpl"  --> "Catalog"
-"VariableSetReconcileResourceUseCaseImpl"  --> "SystemTimeSource"
-"RequestResourcesDeletionUseCase<VariableSetResource>" <|-- "VariableSetRequestResourcesDeletionUseCaseImpl"
+"RequestResourcesDeletionUseCase" <|-- "VariableSetRequestResourcesDeletionUseCaseImpl"
 "VariableSetRequestResourcesDeletionUseCaseImpl"  --> "GenericResourceQueryService"
-"VariableSetRequestResourcesDeletionUseCaseImpl"  --> "ResourceAggregateLoader<VariableSetResource>"
-"VariableSetRequestResourcesDeletionUseCaseImpl"  --> "ResourcePersistenceService<VariableSetResource>"
-"VariableSetRequestResourcesDeletionUseCaseImpl"  --> "Outbox"
-"VariableSetRequestResourcesDeletionUseCaseImpl"  --> "SystemTimeSource"
-"ResourceAggregateLoader<VariableSetResource>" <|-- "VariableSetResourceAggregateLoaderImpl"
+"VariableSetRequestResourcesDeletionUseCaseImpl"  --> "ResourceLifecyclePrimitives"
+"ResourceAggregateLoader" <|-- "VariableSetResourceAggregateLoaderImpl"
 "VariableSetResourceAggregateLoaderImpl"  --> "VariableSetEventStore"
 "ResourceLifecycleEventDispatcher" <|-- "VariableSetResourceLifecycleDispatcher"
-"VariableSetResourceLifecycleDispatcher"  --> "CompleteResourceDeletionUseCase<VariableSetResource>"
-"VariableSetResourceLifecycleDispatcher"  --> "ReconcileResourceUseCase<VariableSetResource>"
-"ResourcePersistenceService<VariableSetResource>" <|-- "VariableSetResourcePersistenceServiceImpl"
+"VariableSetResourceLifecycleDispatcher"  --> "CompleteResourceDeletionUseCase"
+"VariableSetResourceLifecycleDispatcher"  --> "ReconcileResourceUseCase"
+"ResourceLifecyclePrimitives" <|-- "VariableSetResourceLifecyclePrimitivesImpl"
+"VariableSetResourceLifecyclePrimitivesImpl"  --> "ResourceAggregateLoader"
+"VariableSetResourceLifecyclePrimitivesImpl"  --> "ResourcePersistenceService"
+"VariableSetResourceLifecyclePrimitivesImpl"  --> "Outbox"
+"VariableSetResourceLifecyclePrimitivesImpl"  --> "SystemTimeSource"
+"ResourcePersistenceService" <|-- "VariableSetResourcePersistenceServiceImpl"
 "VariableSetResourcePersistenceServiceImpl"  --> "VariableSetEventStore"
 "VariableSetResourcePersistenceServiceImpl"  --> "ResourceLabelProjectionRepository"
 "VariableSetResourcePersistenceServiceImpl"  --> "ResourceRepository"
 "VariableSetResourcePersistenceServiceImpl"  --> "ResourceExtensionSchemaRegistry"
-"TypedResourceQueryService<VariableSetResource>" <|-- "VariableSetTypedResourceQueryServiceImpl"
+"TypedResourceQueryService" <|-- "VariableSetTypedResourceQueryServiceImpl"
 "VariableSetTypedResourceQueryServiceImpl"  --> "ResourceRepository"
-"ResourceSpecSanitizer<SecretSetResource>" <|-- "SecretSetSpecSanitizer"
+"ResourceSpecSanitizer" <|-- "SecretSetSpecSanitizer"
 "SecretSetSpecSanitizer"  --> "SecretsEncryptionConfig"
 "SecretSetProjectionRepository" <|-- "SqliteSecretSetProjectionRepository"
-"SqliteSecretSetProjectionRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteSecretSetProjectionRepository"  --> "TransactionRefT"
 "VariableSetProjectionRepository" <|-- "SqliteVariableSetProjectionRepository"
-"SqliteVariableSetProjectionRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteVariableSetProjectionRepository"  --> "TransactionRefT"
 "DidGenerator" <|-- "DidGeneratorDefault"
 "SearchEntitySchemaProvider" <|-- "DatasetSearchSchemaProvider"
 "DatasetSearchSchemaProvider"  --> "Catalog"
@@ -1064,11 +1044,11 @@ class "WsSmartTransferProtocolClient"
 "DatasetSearchServiceImpl"  --> "EmbeddingsProvider"
 "DatasetSearchServiceImpl"  --> "SearchService"
 "MessageConsumer" <|-- "DatasetSearchUpdater"
-"MessageConsumerT<AccountLifecycleMessage>" <|-- "DatasetSearchUpdater"
-"MessageConsumerT<RebacDatasetRelationsMessage>" <|-- "DatasetSearchUpdater"
-"MessageConsumerT<RebacDatasetPropertiesMessage>" <|-- "DatasetSearchUpdater"
-"MessageConsumerT<DatasetLifecycleMessage>" <|-- "DatasetSearchUpdater"
-"MessageConsumerT<DatasetReferenceMessage>" <|-- "DatasetSearchUpdater"
+"MessageConsumerT" <|-- "DatasetSearchUpdater"
+"MessageConsumerT" <|-- "DatasetSearchUpdater"
+"MessageConsumerT" <|-- "DatasetSearchUpdater"
+"MessageConsumerT" <|-- "DatasetSearchUpdater"
+"MessageConsumerT" <|-- "DatasetSearchUpdater"
 "DatasetSearchUpdater"  --> "RebacService"
 "DatasetSearchUpdater"  --> "DatasetEntryService"
 "DatasetSearchUpdater"  --> "DatasetRegistry"
@@ -1082,7 +1062,7 @@ class "WsSmartTransferProtocolClient"
 "InitOnStartup" <|-- "DatasetBlockIndexer"
 "DatasetBlockIndexer"  --> "Catalog"
 "MessageConsumer" <|-- "DatasetBlockUpdateHandler"
-"MessageConsumerT<DatasetReferenceMessage>" <|-- "DatasetBlockUpdateHandler"
+"MessageConsumerT" <|-- "DatasetBlockUpdateHandler"
 "DatasetBlockUpdateHandler"  --> "DatasetDataBlockRepository"
 "DatasetBlockUpdateHandler"  --> "DatasetKeyBlockRepository"
 "DatasetBlockUpdateHandler"  --> "DatasetRegistry"
@@ -1091,21 +1071,21 @@ class "WsSmartTransferProtocolClient"
 "DatasetBlocksQueryServiceImpl"  --> "DatasetBlockQueryRepository"
 "DatasetBlocksQueryServiceImpl"  --> "DatasetKeyBlockRepository"
 "MessageConsumer" <|-- "DatasetAccountLifecycleHandler"
-"MessageConsumerT<AccountLifecycleMessage>" <|-- "DatasetAccountLifecycleHandler"
+"MessageConsumerT" <|-- "DatasetAccountLifecycleHandler"
 "DatasetAccountLifecycleHandler"  --> "DatasetRegistry"
 "DatasetAccountLifecycleHandler"  --> "DeleteDatasetUseCase"
 "DatasetAccountLifecycleHandler"  --> "DatasetEntryWriter"
 "MessageConsumer" <|-- "DatasetAliasUpdateHandler"
-"MessageConsumerT<AccountLifecycleMessage>" <|-- "DatasetAliasUpdateHandler"
-"MessageConsumerT<DatasetLifecycleMessage>" <|-- "DatasetAliasUpdateHandler"
+"MessageConsumerT" <|-- "DatasetAliasUpdateHandler"
+"MessageConsumerT" <|-- "DatasetAliasUpdateHandler"
 "DatasetAliasUpdateHandler"  --> "DatasetRegistry"
 "DatasetIncrementQueryService" <|-- "DatasetIncrementQueryServiceImpl"
 "DatasetIncrementQueryServiceImpl"  --> "DatasetRegistry"
 "DatasetOperationGuard" <|-- "DatasetOperationGuardImpl"
 "DatasetOperationGuardImpl"  --> "DatasetPermissionChecker"
 "MessageConsumer" <|-- "DidSecretService"
-"MessageConsumerT<AccountLifecycleMessage>" <|-- "DidSecretService"
-"MessageConsumerT<DatasetLifecycleMessage>" <|-- "DidSecretService"
+"MessageConsumerT" <|-- "DidSecretService"
+"MessageConsumerT" <|-- "DidSecretService"
 "DidSecretService"  --> "DidSecretKeyRepository"
 "InitOnStartup" <|-- "DatasetEntryIndexer"
 "DatasetEntryIndexer"  --> "AccountService"
@@ -1124,7 +1104,7 @@ class "WsSmartTransferProtocolClient"
 "DatasetEnvVarService" <|-- "DatasetEnvVarServiceNull"
 "DatasetKeyValueService" <|-- "DatasetKeyValueServiceSysEnv"
 "MessageConsumer" <|-- "DependencyGraphImmediateListener"
-"MessageConsumerT<DatasetKeyBlocksMessage>" <|-- "DependencyGraphImmediateListener"
+"MessageConsumerT" <|-- "DependencyGraphImmediateListener"
 "DependencyGraphImmediateListener"  --> "DatasetDependencyRepository"
 "DependencyGraphImmediateListener"  --> "DatasetRegistry"
 "DependencyGraphImmediateListener"  --> "DependencyGraphService"
@@ -1135,8 +1115,8 @@ class "WsSmartTransferProtocolClient"
 "DependencyGraphIndexer"  --> "DependencyGraphServiceImpl"
 "DependencyGraphService" <|-- "DependencyGraphServiceImpl"
 "MessageConsumer" <|-- "DependencyGraphServiceImpl"
-"MessageConsumerT<DatasetDependenciesMessage>" <|-- "DependencyGraphServiceImpl"
-"MessageConsumerT<DatasetLifecycleMessage>" <|-- "DependencyGraphServiceImpl"
+"MessageConsumerT" <|-- "DependencyGraphServiceImpl"
+"MessageConsumerT" <|-- "DependencyGraphServiceImpl"
 "DatasetLfsBuilder" <|-- "DatasetLfsBuilderDatabaseBackedImpl"
 "DatasetLfsBuilderDatabaseBackedImpl"  --> "Catalog"
 "DatasetLfsBuilderDatabaseBackedImpl"  --> "MetadataChainDbBackedConfig"
@@ -1146,7 +1126,7 @@ class "WsSmartTransferProtocolClient"
 "DatasetReferenceIndexer"  --> "DatasetStorageUnit"
 "DatasetReferenceService" <|-- "DatasetReferenceServiceImpl"
 "MessageConsumer" <|-- "DatasetReferenceServiceImpl"
-"MessageConsumerT<DatasetReferenceMessage>" <|-- "DatasetReferenceServiceImpl"
+"MessageConsumerT" <|-- "DatasetReferenceServiceImpl"
 "DatasetReferenceServiceImpl"  --> "DatasetReferenceRepository"
 "DatasetReferenceServiceImpl"  --> "Outbox"
 "DatasetReferenceServiceImpl"  --> "DatasetStorageUnitWriter"
@@ -1156,7 +1136,7 @@ class "WsSmartTransferProtocolClient"
 "DatasetStatisticsService" <|-- "DatasetStatisticsServiceImpl"
 "DatasetStatisticsServiceImpl"  --> "DatasetStatisticsRepository"
 "MessageConsumer" <|-- "DatasetStatisticsUpdateHandler"
-"MessageConsumerT<DatasetReferenceMessage>" <|-- "DatasetStatisticsUpdateHandler"
+"MessageConsumerT" <|-- "DatasetStatisticsUpdateHandler"
 "DatasetStatisticsUpdateHandler"  --> "DatasetStatisticsRepository"
 "DatasetStatisticsUpdateHandler"  --> "DatasetRegistry"
 "FindCollectionEntriesUseCase" <|-- "FindCollectionEntriesUseCaseImpl"
@@ -1223,38 +1203,38 @@ class "WsSmartTransferProtocolClient"
 "CreateDatasetUseCaseHelper"  --> "SystemTimeSource"
 "CreateDatasetUseCaseHelper"  --> "TenancyConfig"
 "DatasetBlockQueryRepository" <|-- "SqliteDatasetBlockQueryRepository"
-"SqliteDatasetBlockQueryRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetBlockQueryRepository"  --> "TransactionRefT"
 "DatasetDataBlockRepository" <|-- "SqliteDatasetDataBlockRepository"
-"SqliteDatasetDataBlockRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetDataBlockRepository"  --> "TransactionRefT"
 "DatasetDependencyRepository" <|-- "SqliteDatasetDependencyRepository"
 "DatasetEntryRemovalListener" <|-- "SqliteDatasetDependencyRepository"
-"SqliteDatasetDependencyRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetDependencyRepository"  --> "TransactionRefT"
 "DatasetEntryRepository" <|-- "SqliteDatasetEntryRepository"
-"SqliteDatasetEntryRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetEntryRepository"  --> "TransactionRefT"
 "SqliteDatasetEntryRepository" "*" --> "DatasetEntryRemovalListener"
 "DatasetKeyBlockRepository" <|-- "SqliteDatasetKeyBlockRepository"
-"SqliteDatasetKeyBlockRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetKeyBlockRepository"  --> "TransactionRefT"
 "DatasetReferenceRepository" <|-- "SqliteDatasetReferenceRepository"
-"SqliteDatasetReferenceRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetReferenceRepository"  --> "TransactionRefT"
 "DatasetStatisticsRepository" <|-- "SqliteDatasetStatisticsRepository"
-"SqliteDatasetStatisticsRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteDatasetStatisticsRepository"  --> "TransactionRefT"
 "FlowProcessStateQuery" <|-- "SqliteFlowProcessStateQuery"
-"SqliteFlowProcessStateQuery"  --> "TransactionRefT<Sqlite>"
+"SqliteFlowProcessStateQuery"  --> "TransactionRefT"
 "FlowProcessStateRepository" <|-- "SqliteFlowProcessStateRepository"
-"SqliteFlowProcessStateRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteFlowProcessStateRepository"  --> "TransactionRefT"
 "SqliteFlowProcessStateRepository"  --> "SystemTimeSource"
 "FlowActivationLinkRepository" <|-- "SqliteFlowActivationLinkRepository"
-"SqliteFlowActivationLinkRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteFlowActivationLinkRepository"  --> "TransactionRefT"
 "FlowActivationWakeupSource" <|-- "SqliteFlowActivationWakeupSource"
 "SqliteFlowActivationWakeupSource"  --> "SqlitePollingHub"
 "FlowConfigurationEventStore" <|-- "SqliteFlowConfigurationEventStore"
-"SqliteFlowConfigurationEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteFlowConfigurationEventStore"  --> "TransactionRefT"
 "FlowEventStore" <|-- "SqliteFlowEventStore"
-"SqliteFlowEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteFlowEventStore"  --> "TransactionRefT"
 "FlowSystemEventBridge" <|-- "SqliteFlowSystemEventBridge"
 "SqliteFlowSystemEventBridge"  --> "SqlitePollingHub"
 "FlowTriggerEventStore" <|-- "SqliteFlowTriggerEventStore"
-"SqliteFlowTriggerEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteFlowTriggerEventStore"  --> "TransactionRefT"
 "OutboxMessageBridge" <|-- "SqliteOutboxMessageBridge"
 "SqliteOutboxMessageBridge"  --> "SqlitePollingHub"
 "ResourceFacade" <|-- "LocalResourceFacadeImpl"
@@ -1268,10 +1248,10 @@ class "WsSmartTransferProtocolClient"
 "ResourceAccountResolverImpl"  --> "RebacService"
 "ResourceDispatcherFactory"  --> "Catalog"
 "MessageConsumer" <|-- "AccountLifecycleMessageConsumer"
-"MessageConsumerT<AccountLifecycleMessage>" <|-- "AccountLifecycleMessageConsumer"
+"MessageConsumerT" <|-- "AccountLifecycleMessageConsumer"
 "AccountLifecycleMessageConsumer"  --> "RequestAccountResourcesDeletionUseCase"
 "MessageConsumer" <|-- "ResourceLifecycleMessageConsumer"
-"MessageConsumerT<ResourceLifecycleMessage>" <|-- "ResourceLifecycleMessageConsumer"
+"MessageConsumerT" <|-- "ResourceLifecycleMessageConsumer"
 "ResourceExtensionSchemaDispatcher" <|-- "DescriptionAnnotationDispatcher"
 "ResourceExtensionSchemaDispatcher" <|-- "ReconciliationErrorConditionDispatcher"
 "ResourceExtensionSchemaDispatcher" <|-- "LabelEnvironmentDispatcher"
@@ -1283,13 +1263,13 @@ class "WsSmartTransferProtocolClient"
 "RequestAccountResourcesDeletionUseCaseImpl"  --> "GenericResourceQueryService"
 "RequestAccountResourcesDeletionUseCaseImpl"  --> "ResourceDispatcherFactory"
 "ResourceLabelProjectionRepository" <|-- "SqliteResourceLabelProjectionRepository"
-"SqliteResourceLabelProjectionRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteResourceLabelProjectionRepository"  --> "TransactionRefT"
 "ResourceRawEventStore" <|-- "SqliteResourceRawEventStore"
-"SqliteResourceRawEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteResourceRawEventStore"  --> "TransactionRefT"
 "ResourceRepository" <|-- "SqliteResourceRepository"
-"SqliteResourceRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteResourceRepository"  --> "TransactionRefT"
 "EmbeddingsCacheRepository" <|-- "SqliteEmbeddingsCacheRepository"
-"SqliteEmbeddingsCacheRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteEmbeddingsCacheRepository"  --> "TransactionRefT"
 "EmbeddingsEncoder" <|-- "DummyEmbeddingsEncoder"
 "SearchService" <|-- "DummySearchService"
 "EmbeddingsChunker" <|-- "EmbeddingsChunkerSimple"
@@ -1307,59 +1287,59 @@ class "WsSmartTransferProtocolClient"
 "SignEip712UseCaseImpl"  --> "DidSecretEncryptionConfig"
 "SignEip712UseCaseImpl"  --> "Principal"
 "SignEip712UseCaseImpl"  --> "IdentityConfig"
-"ResourceController<StorageResource>" <|-- "StorageControllerImpl"
+"ResourceController" <|-- "StorageControllerImpl"
 "ResourceCrudDispatcher" <|-- "StorageResourceCrudDispatcher"
 "StorageResourceCrudDispatcher"  --> "GenericResourceQueryService"
-"StorageResourceCrudDispatcher"  --> "ApplyResourceUseCase<StorageResource>"
-"StorageResourceCrudDispatcher"  --> "RequestResourcesDeletionUseCase<StorageResource>"
+"StorageResourceCrudDispatcher"  --> "ApplyResourceUseCase"
+"StorageResourceCrudDispatcher"  --> "RequestResourcesDeletionUseCase"
 "ResourcePresentationDispatcher" <|-- "StorageResourcePresentationDispatcher"
-"ApplyResourceUseCase<StorageResource>" <|-- "StorageApplyResourceUseCaseImpl"
+"ApplyResourceUseCase" <|-- "StorageApplyResourceUseCaseImpl"
 "StorageApplyResourceUseCaseImpl"  --> "GenericResourceQueryService"
-"StorageApplyResourceUseCaseImpl"  --> "ResourceAggregateLoader<StorageResource>"
-"StorageApplyResourceUseCaseImpl"  --> "ResourcePersistenceService<StorageResource>"
-"StorageApplyResourceUseCaseImpl"  --> "TypedResourceQueryService<StorageResource>"
-"StorageApplyResourceUseCaseImpl" "?" --> "ResourceSpecSanitizer<StorageResource>"
+"StorageApplyResourceUseCaseImpl"  --> "ResourceAggregateLoader"
+"StorageApplyResourceUseCaseImpl"  --> "ResourcePersistenceService"
+"StorageApplyResourceUseCaseImpl"  --> "TypedResourceQueryService"
+"StorageApplyResourceUseCaseImpl" "?" --> "ResourceSpecSanitizer"
 "StorageApplyResourceUseCaseImpl"  --> "Outbox"
 "StorageApplyResourceUseCaseImpl"  --> "SystemTimeSource"
-"CompleteResourceDeletionUseCase<StorageResource>" <|-- "StorageCompleteResourceDeletionUseCaseImpl"
+"CompleteResourceDeletionUseCase" <|-- "StorageCompleteResourceDeletionUseCaseImpl"
 "StorageCompleteResourceDeletionUseCaseImpl"  --> "Catalog"
-"StorageCompleteResourceDeletionUseCaseImpl"  --> "SystemTimeSource"
 "StorageEventStore" <|-- "StorageEventStoreBridge"
 "StorageEventStoreBridge"  --> "ResourceRawEventStore"
-"ReconcileResourceUseCase<StorageResource>" <|-- "StorageReconcileResourceUseCaseImpl"
+"ReconcileResourceUseCase" <|-- "StorageReconcileResourceUseCaseImpl"
 "StorageReconcileResourceUseCaseImpl"  --> "Catalog"
-"StorageReconcileResourceUseCaseImpl"  --> "SystemTimeSource"
-"RequestResourcesDeletionUseCase<StorageResource>" <|-- "StorageRequestResourcesDeletionUseCaseImpl"
+"RequestResourcesDeletionUseCase" <|-- "StorageRequestResourcesDeletionUseCaseImpl"
 "StorageRequestResourcesDeletionUseCaseImpl"  --> "GenericResourceQueryService"
-"StorageRequestResourcesDeletionUseCaseImpl"  --> "ResourceAggregateLoader<StorageResource>"
-"StorageRequestResourcesDeletionUseCaseImpl"  --> "ResourcePersistenceService<StorageResource>"
-"StorageRequestResourcesDeletionUseCaseImpl"  --> "Outbox"
-"StorageRequestResourcesDeletionUseCaseImpl"  --> "SystemTimeSource"
-"ResourceAggregateLoader<StorageResource>" <|-- "StorageResourceAggregateLoaderImpl"
+"StorageRequestResourcesDeletionUseCaseImpl"  --> "ResourceLifecyclePrimitives"
+"ResourceAggregateLoader" <|-- "StorageResourceAggregateLoaderImpl"
 "StorageResourceAggregateLoaderImpl"  --> "StorageEventStore"
 "ResourceLifecycleEventDispatcher" <|-- "StorageResourceLifecycleDispatcher"
-"StorageResourceLifecycleDispatcher"  --> "CompleteResourceDeletionUseCase<StorageResource>"
-"StorageResourceLifecycleDispatcher"  --> "ReconcileResourceUseCase<StorageResource>"
-"ResourcePersistenceService<StorageResource>" <|-- "StorageResourcePersistenceServiceImpl"
+"StorageResourceLifecycleDispatcher"  --> "CompleteResourceDeletionUseCase"
+"StorageResourceLifecycleDispatcher"  --> "ReconcileResourceUseCase"
+"ResourceLifecyclePrimitives" <|-- "StorageResourceLifecyclePrimitivesImpl"
+"StorageResourceLifecyclePrimitivesImpl"  --> "ResourceAggregateLoader"
+"StorageResourceLifecyclePrimitivesImpl"  --> "ResourcePersistenceService"
+"StorageResourceLifecyclePrimitivesImpl"  --> "Outbox"
+"StorageResourceLifecyclePrimitivesImpl"  --> "SystemTimeSource"
+"ResourcePersistenceService" <|-- "StorageResourcePersistenceServiceImpl"
 "StorageResourcePersistenceServiceImpl"  --> "ResourceLabelProjectionRepository"
 "StorageResourcePersistenceServiceImpl"  --> "ResourceRepository"
 "StorageResourcePersistenceServiceImpl"  --> "StorageEventStore"
 "StorageResourcePersistenceServiceImpl"  --> "ResourceExtensionSchemaRegistry"
-"TypedResourceQueryService<StorageResource>" <|-- "StorageTypedResourceQueryServiceImpl"
+"TypedResourceQueryService" <|-- "StorageTypedResourceQueryServiceImpl"
 "StorageTypedResourceQueryServiceImpl"  --> "ResourceRepository"
 "TaskEventStore" <|-- "SqliteTaskEventStore"
-"SqliteTaskEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteTaskEventStore"  --> "TransactionRefT"
 "TaskQueueWakeupSource" <|-- "SqliteTaskQueueWakeupSource"
 "SqliteTaskQueueWakeupSource"  --> "SqlitePollingHub"
-"SqlitePollingHub"  --> "Pool<Sqlite>"
+"SqlitePollingHub"  --> "Pool"
 "SqlitePollingHub"  --> "WakeupListenerConfig"
 "SqlitePollingHub"  --> "WakeupListenerMetrics"
 "WebhookDeliveryRepository" <|-- "SqliteWebhookDeliveryRepository"
-"SqliteWebhookDeliveryRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteWebhookDeliveryRepository"  --> "TransactionRefT"
 "WebhookSubscriptionEventStore" <|-- "SqliteWebhookSubscriptionEventStore"
-"SqliteWebhookSubscriptionEventStore"  --> "TransactionRefT<Sqlite>"
+"SqliteWebhookSubscriptionEventStore"  --> "TransactionRefT"
 "WebhookWatermarkRepository" <|-- "SqliteWebhookWatermarkRepository"
-"SqliteWebhookWatermarkRepository"  --> "TransactionRefT<Sqlite>"
+"SqliteWebhookWatermarkRepository"  --> "TransactionRefT"
 "BackgroundAgent" <|-- "OutboxAgentImpl"
 "InitOnStartup" <|-- "OutboxAgentImpl"
 "OutboxAgent" <|-- "OutboxAgentImpl"
@@ -1370,15 +1350,6 @@ class "WsSmartTransferProtocolClient"
 "OutboxAgentImpl"  --> "OutboxAgentConfig"
 "OutboxAgentImpl"  --> "WakeupListenerConfig"
 "MetricsProvider" <|-- "OutboxAgentMetrics"
-"MessageDispatcher" <|-- "MessageDispatcherT<AccountLifecycleMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<RebacDatasetRelationsMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<RebacDatasetPropertiesMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<DatasetExternallyChangedMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<DatasetDependenciesMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<DatasetKeyBlocksMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<DatasetLifecycleMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<DatasetReferenceMessage>"
-"MessageDispatcher" <|-- "MessageDispatcherT<ResourceLifecycleMessage>"
 "OutboxDispatchingImpl"  --> "Catalog"
 "OutboxDispatchingImpl"  --> "OutboxImmediateImpl"
 "OutboxDispatchingImpl"  --> "OutboxTransactionalImpl"
