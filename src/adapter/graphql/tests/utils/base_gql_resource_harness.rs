@@ -12,9 +12,10 @@ use kamu_configuration_inmem::{
     InMemoryVariableSetProjectionRepository,
 };
 use kamu_core::TenancyConfig;
-use kamu_resources::ResourceLifecycleMessage;
+use kamu_resources::{ResourceControllerRuntimeConfig, ResourceLifecycleMessage};
+use kamu_resources_services::{BackgroundWorkFinalizer, ResourceControllerRuntimeImpl};
 use messaging_outbox::{MessageDispatcherT, OutboxProvider};
-use wakeup_listener::WakeupListenerMetrics;
+use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 
 use crate::utils::BaseGQLDatasetHarness;
 
@@ -45,6 +46,9 @@ impl BaseGQLResourceHarness {
         // For the controller hint hub
         b.add::<WakeupListenerMetrics>();
         kamu_configuration_services::register_dependencies(&mut b);
+        b.add::<ResourceControllerRuntimeImpl>()
+            .add_value(ResourceControllerRuntimeConfig::default())
+            .add_value(WakeupListenerConfig::local_default());
 
         b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
@@ -60,6 +64,14 @@ impl BaseGQLResourceHarness {
         let catalog_base = Self::make_base_gql_resource_catalog(base_gql_harness.catalog());
 
         Self::new(base_gql_harness, catalog_base)
+    }
+
+    /// See [`BackgroundWorkFinalizer`]
+    pub async fn settle(&self) {
+        BackgroundWorkFinalizer
+            .finalize(&self.catalog_base)
+            .await
+            .unwrap();
     }
 }
 
