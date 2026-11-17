@@ -33,7 +33,8 @@ pub const MAX_ACCOUNT_DID_STRING_WITHOUT_DID_PREFIX_REPR_LEN: usize = {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Unique identifier of the account
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, cheap_clone::CheapClone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cheap_clone(inherent)]
 pub enum AccountDid {
     Odf(DidOdf),
     Pkh(DidPkh),

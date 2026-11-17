@@ -46,6 +46,7 @@ impl CurrentAccountSubject {
         account_name: odf::AccountName,
     ) -> Self {
         Self::Logged(AccountHandle {
+            r#type: odf::meta::auth::User::type_uri().cheap_clone(),
             id: resource_id,
             did: account_id,
             name: account_name,

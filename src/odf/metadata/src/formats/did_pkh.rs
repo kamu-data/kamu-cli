@@ -67,6 +67,16 @@ impl DidPkh {
     pub fn chain_id(&self) -> &ChainId {
         &self.caip10_account_id.chain_id
     }
+
+    pub fn cheap_clone(&self) -> Self {
+        self.clone()
+    }
+}
+
+impl cheap_clone::CheapClone for DidPkh {
+    fn cheap_clone(&self) -> Self {
+        self.clone()
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

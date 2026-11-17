@@ -220,6 +220,12 @@ impl From<auth::ResourceOwnerRef> for resources::ResourceRef {
 // ResourceOwnerHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+impl cheap_clone::CheapClone for auth::ResourceOwnerHandle {
+    fn cheap_clone(&self) -> Self {
+        self.clone()
+    }
+}
+
 impl From<auth::ResourceOwnerHandle> for resources::ResourceRef {
     fn from(value: auth::ResourceOwnerHandle) -> Self {
         auth::ResourceOwnerRef::from(value).into()
@@ -237,6 +243,10 @@ impl auth::ResourceOwnerHandle {
             did: AccountID::new_seeded_ed25519(account_name_str.as_bytes()),
             name: AccountName::new_unchecked(account_name_str),
         }
+    }
+
+    pub fn cheap_clone(&self) -> Self {
+        self.clone()
     }
 }
 

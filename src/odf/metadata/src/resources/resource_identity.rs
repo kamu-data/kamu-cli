@@ -32,6 +32,16 @@ impl ResourceID {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, multiformats::DeserializeError<Self>> {
         Self::try_from(bytes)
     }
+
+    pub fn cheap_clone(&self) -> Self {
+        *self
+    }
+}
+
+impl cheap_clone::CheapClone for ResourceID {
+    fn cheap_clone(&self) -> Self {
+        *self
+    }
 }
 
 impl_parse_error!(ResourceID);

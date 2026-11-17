@@ -48,6 +48,7 @@ pub static TEST_ACCOUNT_ID: LazyLock<odf::AccountID> =
 
 #[cfg(any(feature = "testing", test))]
 pub static DEFAULT_ACCOUNT_HANDLE: LazyLock<AccountHandle> = LazyLock::new(|| AccountHandle {
+    r#type: odf::meta::auth::User::type_uri().cheap_clone(),
     id: *DEFAULT_ACCOUNT_RESOURCE_ID,
     did: TEST_ACCOUNT_ID.clone(),
     name: DEFAULT_ACCOUNT_NAME.clone(),
@@ -125,6 +126,52 @@ impl Account {
             &uuid::Uuid::NAMESPACE_URL,
             name.as_bytes(),
         ))
+    }
+}
+
+impl From<&Account> for odf::meta::auth::ResourceOwnerHandle {
+    fn from(val: &Account) -> Self {
+        let Account {
+            id,
+            resource_id,
+            account_name,
+            email: _,
+            display_name: _,
+            account_type: _,
+            avatar_url: _,
+            registered_at: _,
+            provider: _,
+            provider_identity_key: _,
+        } = val;
+        Self {
+            r#type: odf::meta::auth::User::type_uri().cheap_clone(),
+            id: resource_id.cheap_clone(),
+            did: id.cheap_clone(),
+            name: account_name.cheap_clone(),
+        }
+    }
+}
+
+impl From<Account> for odf::meta::auth::ResourceOwnerHandle {
+    fn from(val: Account) -> Self {
+        let Account {
+            id,
+            resource_id,
+            account_name,
+            email: _,
+            display_name: _,
+            account_type: _,
+            avatar_url: _,
+            registered_at: _,
+            provider: _,
+            provider_identity_key: _,
+        } = val;
+        Self {
+            r#type: odf::meta::auth::User::type_uri().cheap_clone(),
+            id: resource_id,
+            did: id,
+            name: account_name,
+        }
     }
 }
 

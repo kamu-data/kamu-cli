@@ -16,7 +16,8 @@ use crate::formats::*;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Unique identifier of the dataset
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, cheap_clone::CheapClone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cheap_clone(inherent)]
 pub struct DatasetDid {
     did: DidOdf,
 }

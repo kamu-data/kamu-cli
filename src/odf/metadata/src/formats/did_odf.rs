@@ -19,7 +19,8 @@ pub const DID_ODF_PREFIX: &str = "did:odf:";
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Represents DID in a custom `did:odf` method
-#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Copy, cheap_clone::CheapClone, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cheap_clone(inherent)]
 pub struct DidOdf {
     did: DidKey,
 }

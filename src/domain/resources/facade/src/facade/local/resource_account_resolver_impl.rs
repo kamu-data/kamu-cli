@@ -87,7 +87,7 @@ impl ResourceAccountResolverImpl {
             ));
         }
 
-        Ok(AccountHandle::from(&account).into())
+        Ok(account.into())
     }
 
     /// The account a manifest without a selector is placed in: the principal's

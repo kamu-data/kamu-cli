@@ -39,6 +39,9 @@ base64 = { version = "0.23", default-features = false, features = [
 ] }
 bs58 = { version = "0.5", default-features = false, features = [
 ] }
+cheap-clone = { version = "1", default-features = false, features = [
+    "derive",
+] }
 digest = { version = "0.11", default-features = false, features = [
 ] }
 ed25519-dalek = { version = "3", default-features = false, features = [
