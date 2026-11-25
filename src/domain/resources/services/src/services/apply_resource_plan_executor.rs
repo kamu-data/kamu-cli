@@ -26,6 +26,7 @@ use crate::domain::{
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ResourceHeadersExt,
+    ResourceHeadersInput,
     ResourceHeadersValidationError,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
@@ -36,8 +37,10 @@ use crate::domain::{
 };
 use crate::{
     ApplyResourcePlanner,
+    OmittedNameHandling,
     PlannedApplyResource,
     PlannedApplyResourceDecision,
+    ResourceNaming,
     ResourcePersistenceError,
     ResourcePersistenceService,
 };
@@ -48,7 +51,8 @@ pub struct ApplyResourcePlanExecutor<'a, R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
 {
-    /// Replans a create that lost a race to a create of the same name
+    /// Replans a create that lost a race to a create of the same name, and
+    /// renames a generated name that got taken meanwhile
     planner: ApplyResourcePlanner<'a, R>,
     resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
     outbox: &'a dyn Outbox,
@@ -95,25 +99,40 @@ where
         mut plan: PlannedApplyResource<R>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        match self
+        while let Err(err) = self
             .resource_persistence_service
             .create(&mut plan.resource)
             .await
         {
-            Ok(()) => {}
-            // Someone created the resource first; replanning as an update would
-            // overwrite what they wrote
-            Err(ResourcePersistenceError::Duplicate(_))
-                if precondition == ApplyResourcePrecondition::Absent =>
-            {
-                return Err(ApplyResourceUseCaseError::ConcurrentModification(
-                    ConcurrentModificationError {},
-                ));
+            if !matches!(err, ResourcePersistenceError::Duplicate(_)) {
+                return Err(ApplyResourceUseCaseError::from(err));
             }
-            Err(ResourcePersistenceError::Duplicate(_)) => {
-                return self.retry_apply_after_duplicate_create(plan).await;
+
+            match plan.naming {
+                // Nobody asked for this name, so whoever holds it is not the
+                // resource to update
+                ResourceNaming::Generated { attempts_left } => {
+                    match self.replan_under_another_name(plan, attempts_left).await? {
+                        PlannedApplyResourceDecision::Planned(replanned) => plan = replanned,
+                        PlannedApplyResourceDecision::Rejected(rejection) => {
+                            return Ok(ApplyResourceApplicationDecision::Rejected(rejection));
+                        }
+                    }
+                }
+                // Someone created the resource first; replanning as an update
+                // would overwrite what they wrote
+                ResourceNaming::Given if precondition == ApplyResourcePrecondition::Absent => {
+                    return Err(ApplyResourceUseCaseError::ConcurrentModification(
+                        ConcurrentModificationError {},
+                    ));
+                }
+                ResourceNaming::Given => {
+                    return self.retry_apply_after_duplicate_create(plan).await;
+                }
+                ResourceNaming::Pending => {
+                    unreachable!("a plan with a pending name is never executed")
+                }
             }
-            Err(err) => return Err(ApplyResourceUseCaseError::from(err)),
         }
 
         self.notify_resource_applied(
@@ -147,6 +166,32 @@ where
         Ok(ApplyResourceApplicationDecision::Applied(
             self.make_apply_result(plan),
         ))
+    }
+
+    async fn replan_under_another_name(
+        &self,
+        plan: PlannedApplyResource<R>,
+        attempts_left: usize,
+    ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
+        let headers = ResourceHeadersInput {
+            id: None,
+            name: None,
+            ..plan.resource.headers().to_input()
+        };
+
+        self.planner
+            .plan_create_resource(
+                ApplyResourceParams {
+                    id: None,
+                    headers,
+                    spec: plan.resource.spec().clone().into_input(),
+                },
+                plan.planned_at,
+                OmittedNameHandling::Generate {
+                    max_attempts: attempts_left,
+                },
+            )
+            .await
     }
 
     async fn retry_apply_after_duplicate_create(

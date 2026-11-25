@@ -21,10 +21,10 @@ use kamu_resources::{
     TypeRef,
     TypeUri,
 };
-use kamu_resources_services::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 use odf::metadata::resources::{ResourceConditionType, ResourceExtensionType};
 
-use crate::tests::utils::TestResource;
+use crate::testing::TestResource;
+use crate::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

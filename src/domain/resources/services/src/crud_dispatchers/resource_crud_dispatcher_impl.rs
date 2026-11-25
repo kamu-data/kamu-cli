@@ -152,6 +152,7 @@ impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImp
                     executable,
                     warnings,
                     previous_state,
+                    name_pending,
                     ..
                 } = plan;
 
@@ -166,6 +167,7 @@ impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImp
                     reconciliation_required,
                     executable,
                     warnings,
+                    name_pending,
                     // Deliberately not canonicalized here: the facade corrects
                     // `headers.account` after this dispatcher returns, and the
                     // account is part of the canonical manifest.

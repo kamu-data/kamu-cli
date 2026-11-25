@@ -24,9 +24,9 @@ use kamu_resources::{
     ResourceVersion,
     SimpleResourceReconciler,
 };
-use kamu_resources_services::testing::BaseResourceServiceHarness;
 
-use crate::tests::utils::{
+use crate::testing::{
+    BaseResourceServiceHarness,
     TestPayloadCondition,
     TestResource,
     TestResourceReconcileError,

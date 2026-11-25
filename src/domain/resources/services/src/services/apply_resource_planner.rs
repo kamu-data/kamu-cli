@@ -9,6 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use event_sourcing::ConcurrentModificationError;
+use internal_error::{ErrorIntoInternal, ResultIntoInternal};
 use kamu_resources::{
     ResourceVisibility,
     ResourceWarning,
@@ -17,6 +18,7 @@ use kamu_resources::{
 use serde::Serialize;
 use time_source::SystemTimeSource;
 
+use crate::GENERATED_NAME_SUFFIX_LENGTH;
 use crate::domain::{
     ApplyResourceAction,
     ApplyResourceLifecycleErrorHandling,
@@ -34,10 +36,13 @@ use crate::domain::{
     ManagedResource,
     ResourceEventStore,
     ResourceHeadersInput,
+    ResourceHeadersInputExt,
     ResourceHeadersValidationError,
     ResourceID,
     ResourceLinterSpec,
     ResourceLoadError,
+    ResourceName,
+    ResourceNameSuffixGenerator,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecSanitizer,
@@ -45,6 +50,14 @@ use crate::domain::{
     SanitizeSpecOutcome,
     TypedResourceQueryService,
 };
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How many names are tried for a resource applied without one
+pub(crate) const MAX_GENERATED_NAME_ATTEMPTS: usize = 5;
+
+/// Fills the place of the random suffix in a plan
+const PENDING_NAME_SUFFIX_CHAR: &str = "x";
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -56,6 +69,7 @@ where
     typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
     event_store: &'a ResourceEventStore<R::ResourceState>,
     resource_spec_sanitizer: Option<&'a dyn ResourceSpecSanitizer<R>>,
+    name_suffix_generator: &'a dyn ResourceNameSuffixGenerator,
     time_source: &'a dyn SystemTimeSource,
 }
 
@@ -74,6 +88,7 @@ where
         typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
         event_store: &'a ResourceEventStore<R::ResourceState>,
         resource_spec_sanitizer: Option<&'a dyn ResourceSpecSanitizer<R>>,
+        name_suffix_generator: &'a dyn ResourceNameSuffixGenerator,
         time_source: &'a dyn SystemTimeSource,
     ) -> Self {
         Self {
@@ -81,6 +96,7 @@ where
             typed_resource_query_service,
             event_store,
             resource_spec_sanitizer,
+            name_suffix_generator,
             time_source,
         }
     }
@@ -90,7 +106,11 @@ where
         params: ApplyResourceParams<R>,
     ) -> Result<ApplyResourcePlanningDecision<R>, ApplyResourceUseCaseError<R>> {
         let plan = self
-            .plan_internal(params, ApplyResourcePrecondition::None)
+            .plan_with_naming(
+                params,
+                ApplyResourcePrecondition::None,
+                OmittedNameHandling::LeavePending,
+            )
             .await?;
         Ok(match plan {
             PlannedApplyResourceDecision::Planned(plan) => {
@@ -107,6 +127,24 @@ where
         params: ApplyResourceParams<R>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
+        self.plan_with_naming(
+            params,
+            precondition,
+            OmittedNameHandling::Generate {
+                max_attempts: MAX_GENERATED_NAME_ATTEMPTS,
+            },
+        )
+        .await
+    }
+
+    async fn plan_with_naming(
+        &self,
+        params: ApplyResourceParams<R>,
+        precondition: ApplyResourcePrecondition,
+        omitted_name_handling: OmittedNameHandling,
+    ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
+        Self::ensure_name_given_or_generated(&params.headers)?;
+
         let now = self.time_source.now();
 
         let maybe_resource = self
@@ -126,7 +164,8 @@ where
         let Some(resource) = maybe_resource else {
             return match precondition {
                 ApplyResourcePrecondition::None | ApplyResourcePrecondition::Absent => {
-                    self.plan_create_resource(params, now).await
+                    self.plan_create_resource(params, now, omitted_name_handling)
+                        .await
                 }
                 ApplyResourcePrecondition::Generation(_) => {
                     Err(ApplyResourceUseCaseError::ConcurrentModification(
@@ -162,8 +201,7 @@ where
         let id = match id {
             Some(id) => id,
             None => {
-                // Without a name there is nothing to find; the create it
-                // plans then fails validation
+                // A resource without an ID and a name is always new
                 let Some(name) = &headers.name else {
                     return Ok(None);
                 };
@@ -220,6 +258,22 @@ where
         })
     }
 
+    /// Fails for an omitted name that the type does not generate
+    fn ensure_name_given_or_generated(
+        headers: &ResourceHeadersInput,
+    ) -> Result<(), ResourceHeadersValidationError> {
+        if headers.name.is_none() && R::GENERATED_NAME_PREFIX.is_none() {
+            return Err(Self::missing_name_error());
+        }
+        Ok(())
+    }
+
+    fn missing_name_error() -> ResourceHeadersValidationError {
+        ResourceHeadersValidationError::MissingName {
+            schema: R::type_uri().cheap_clone(),
+        }
+    }
+
     /// Account resolution (id + did + name lookup) already happened upstream,
     /// as part of the apply process (see `ResourceAccountResolver`), so
     /// `headers.account` is always fully resolved by this point.
@@ -231,10 +285,11 @@ where
             .expect("resource headers must carry a resolved account by apply time")
     }
 
-    async fn plan_create_resource(
+    pub(crate) async fn plan_create_resource(
         &self,
         params: ApplyResourceParams<R>,
         now: DateTime<Utc>,
+        omitted_name_handling: OmittedNameHandling,
     ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
         let id = self
             .generic_resource_query_service
@@ -243,23 +298,36 @@ where
             .map_err(ApplyResourceUseCaseError::Internal)?;
 
         let mut warnings = params.spec.lint_warnings();
-        warnings.extend(self.replaced_resources_warnings(&params.headers).await?);
 
-        let resource =
-            match <R as ManagedResource>::try_create(now, id, params.headers, params.spec) {
-                Ok(resource) => resource,
-                Err(err) => {
-                    return Ok(PlannedApplyResourceDecision::Rejected(
-                        Self::map_lifecycle_error(err)?,
-                    ));
-                }
-            };
+        let (headers, naming) = match params.headers.name.clone() {
+            Some(name) => {
+                warnings.extend(
+                    self.replaced_resources_warnings(&params.headers, &name)
+                        .await?,
+                );
+                (params.headers, ResourceNaming::Given)
+            }
+            None => {
+                self.name_resource(params.headers, &params.spec, omitted_name_handling)
+                    .await?
+            }
+        };
+
+        let resource = match <R as ManagedResource>::try_create(now, id, headers, params.spec) {
+            Ok(resource) => resource,
+            Err(err) => {
+                return Ok(PlannedApplyResourceDecision::Rejected(
+                    Self::map_lifecycle_error(err)?,
+                ));
+            }
+        };
 
         Ok(PlannedApplyResourceDecision::Planned(
             PlannedApplyResource {
                 reconciliation_required: resource.needs_reconciliation(),
                 resource,
                 action: ApplyResourceAction::Create,
+                naming,
                 executable: true,
                 planned_at: now,
                 warnings,
@@ -268,16 +336,82 @@ where
         ))
     }
 
+    /// Names a resource to create that was applied without a name
+    async fn name_resource(
+        &self,
+        headers: ResourceHeadersInput,
+        spec: &R::SpecInput,
+        omitted_name_handling: OmittedNameHandling,
+    ) -> Result<(ResourceHeadersInput, ResourceNaming), ApplyResourceUseCaseError<R>> {
+        let Some(make_prefix) = R::GENERATED_NAME_PREFIX else {
+            return Err(Self::missing_name_error().into());
+        };
+        let prefix = make_prefix(spec);
+
+        match omitted_name_handling {
+            OmittedNameHandling::LeavePending => {
+                let placeholder = PENDING_NAME_SUFFIX_CHAR.repeat(GENERATED_NAME_SUFFIX_LENGTH);
+                let name = Self::make_name(&prefix, &placeholder)?;
+                Ok((headers.with_name(name), ResourceNaming::Pending))
+            }
+            OmittedNameHandling::Generate { max_attempts } => {
+                for attempt in 1..=max_attempts {
+                    let name =
+                        Self::make_name(&prefix, &self.name_suffix_generator.generate_suffix())?;
+                    if self.is_name_unused(&headers, &name).await? {
+                        return Ok((
+                            headers.with_name(name),
+                            ResourceNaming::Generated {
+                                attempts_left: max_attempts - attempt,
+                            },
+                        ));
+                    }
+                }
+
+                Err(ApplyResourceUseCaseError::Internal(
+                    "Every generated resource name is taken"
+                        .int_err()
+                        .with_context(format!("schema='{}', prefix='{prefix}'", R::type_uri())),
+                ))
+            }
+        }
+    }
+
+    fn make_name(prefix: &str, suffix: &str) -> Result<ResourceName, ApplyResourceUseCaseError<R>> {
+        format!("{prefix}-{suffix}")
+            .parse::<ResourceName>()
+            .int_err()
+            .map_err(ApplyResourceUseCaseError::Internal)
+    }
+
+    /// Counts deleted resources as well, which keep their names, so that a
+    /// generated name finds one resource in the history too
+    async fn is_name_unused(
+        &self,
+        headers: &ResourceHeadersInput,
+        name: &ResourceName,
+    ) -> Result<bool, ApplyResourceUseCaseError<R>> {
+        let holders = self
+            .generic_resource_query_service
+            .resolve_resource_ids_by_names(
+                Self::resolved_account_id(headers),
+                R::type_uri(),
+                std::slice::from_ref(name),
+                ResourceVisibility::IncludeDeleted,
+            )
+            .await
+            .map_err(ApplyResourceUseCaseError::Internal)?;
+
+        Ok(holders.is_empty())
+    }
+
     /// Warns about each resource being deleted whose name the created resource
     /// takes.
     async fn replaced_resources_warnings(
         &self,
         headers: &ResourceHeadersInput,
+        name: &ResourceName,
     ) -> Result<Vec<ResourceWarning>, ApplyResourceUseCaseError<R>> {
-        let Some(name) = &headers.name else {
-            return Ok(Vec::new());
-        };
-
         let replaced = self
             .generic_resource_query_service
             .resolve_resource_ids_by_names(
@@ -306,13 +440,19 @@ where
         // already loaded, so nothing has to be re-read from storage.
         let previous_state = resource.as_ref().clone();
 
+        let name = params
+            .headers
+            .name
+            .clone()
+            .unwrap_or_else(|| resource.headers().name.clone());
+
         // Headers and spec changes of one apply bump the generation once
         let new_generation = resource.headers().generation + 1;
 
         if let Err(err) = <R as ManagedResource>::try_update_headers(
             &mut resource,
             now,
-            params.headers,
+            params.headers.with_name(name),
             new_generation,
         ) {
             return Ok(PlannedApplyResourceDecision::Rejected(
@@ -341,6 +481,7 @@ where
                 reconciliation_required: resource.needs_reconciliation(),
                 resource,
                 action,
+                naming: ResourceNaming::Given,
                 executable: true,
                 planned_at: now,
                 warnings,
@@ -371,6 +512,33 @@ enum SanitizeParamsOutcome<R: DeclarativeResource> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// What planning does about the name of a new resource applied without one
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OmittedNameHandling {
+    /// Puts a placeholder in its place
+    LeavePending,
+    Generate {
+        max_attempts: usize,
+    },
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Where the name of a planned resource comes from
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResourceNaming {
+    /// The manifest, or the existing resource
+    Given,
+    /// A placeholder, as the apply generates the name
+    Pending,
+    Generated {
+        /// How many more names may be tried if this one gets taken
+        attempts_left: usize,
+    },
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub enum PlannedApplyResourceDecision<R: EventSourcedResource> {
     Planned(PlannedApplyResource<R>),
     Rejected(ApplyResourceRejection),
@@ -382,6 +550,7 @@ pub enum PlannedApplyResourceDecision<R: EventSourcedResource> {
 pub struct PlannedApplyResource<R: EventSourcedResource> {
     pub(crate) resource: R,
     pub(crate) action: ApplyResourceAction,
+    pub(crate) naming: ResourceNaming,
     pub(crate) reconciliation_required: bool,
     pub(crate) executable: bool,
     pub(crate) planned_at: DateTime<Utc>,
@@ -410,6 +579,7 @@ where
             executable: self.executable,
             warnings: self.warnings,
             previous_state: self.previous_state,
+            name_pending: self.naming == ResourceNaming::Pending,
         }
     }
 }

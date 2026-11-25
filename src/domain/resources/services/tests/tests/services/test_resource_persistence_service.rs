@@ -20,6 +20,7 @@ use kamu_resources::{
     ResourceRawEventQuery,
     ResourceSchemaProvider,
     ResourceSnapshot,
+    TypeRef,
 };
 use kamu_resources_services::testing::{ResourcePersistenceError, ResourcePersistenceService};
 
@@ -63,9 +64,8 @@ async fn test_create_resource_persists_snapshot_and_events() {
 async fn test_create_resource_populates_label_projection() {
     let harness = ResourcePersistenceServiceHarness::new();
 
-    let headers = kamu_resources::ResourceHeadersInputExt::try_new(
-        Some(harness.account_handle.clone().into()),
-        "res-a",
+    let headers = harness.make_labeled_headers(
+        Some("res-a"),
         vec![
             ("env".parse().unwrap(), serde_json::json!("prod").into()),
             // Structured values are not indexed.
@@ -74,12 +74,10 @@ async fn test_create_resource_populates_label_projection() {
                 serde_json::json!({"lat": 1}).into(),
             ),
         ],
-        vec![],
-    )
-    .unwrap();
+    );
 
     let id = kamu_resources::ResourceID::new(uuid::Uuid::new_v4());
-    let mut agg = crate::tests::utils::TestResource::try_create(
+    let mut agg = TestResource::try_create(
         Utc::now(),
         id,
         headers,
@@ -110,7 +108,7 @@ async fn test_save_resource_resyncs_label_projection() {
     let mut loaded = harness.load(&id).await;
     let new_headers = kamu_resources::ResourceHeadersInputExt::try_new(
         Some(harness.account_handle.clone().into()),
-        "res-a",
+        Some("res-a"),
         vec![("env".parse().unwrap(), serde_json::json!("staging").into())],
         vec![],
     )
@@ -138,7 +136,7 @@ async fn test_deletion_keeps_label_projection() {
     let mut loaded = harness.load(&id).await;
     let new_headers = kamu_resources::ResourceHeadersInputExt::try_new(
         Some(harness.account_handle.clone().into()),
-        "res-a",
+        Some("res-a"),
         vec![("env".parse().unwrap(), serde_json::json!("staging").into())],
         vec![],
     )
@@ -375,6 +373,19 @@ impl ResourcePersistenceServiceHarness {
             base: ResourceServiceLayerTestHarness::new(),
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
+    }
+
+    fn make_labeled_headers(
+        &self,
+        name: &str,
+        labels: Vec<(TypeRef, serde_json::Value)>,
+    ) -> ResourceHeadersInput {
+        let mut headers =
+            BaseResourceServiceHarness::make_headers_input(self.account_handle.clone(), name);
+        headers.labels = Some(ResourceLabels {
+            entries: labels.into_iter().collect(),
+        });
+        headers
     }
 
     fn persistence_svc(&self) -> Arc<dyn ResourcePersistenceService<TestResource>> {

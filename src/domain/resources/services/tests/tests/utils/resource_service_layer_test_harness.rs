@@ -256,7 +256,8 @@ impl ResourceServiceLayerTestHarness {
     ) {
         let params = ApplyResourceParams {
             id: Some(id),
-            headers: BaseResourceServiceHarness::make_headers_input(account_handle.clone(), name),
+            headers: BaseResourceServiceHarness::make_headers_input(account_handle.clone(), name)
+                .into(),
             spec: TestResourceSpec {
                 value: value.to_string(),
             },

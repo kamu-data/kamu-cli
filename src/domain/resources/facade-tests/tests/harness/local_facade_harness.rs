@@ -55,6 +55,7 @@ use kamu_resources::{
 };
 use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
 use kamu_resources_services::BackgroundWorkFinalizer;
+use kamu_resources_services::testing::register_test_resource;
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
@@ -73,6 +74,9 @@ const ADMIN_ACCOUNT_NAME: &str = "admin";
 
 pub struct LocalFacadeHarnessOpts {
     pub outbox_provider: OutboxProvider,
+    /// Serves [`TestResource`](kamu_resources_services::testing::TestResource)
+    /// beside the real types
+    pub test_resource: bool,
 }
 
 impl Default for LocalFacadeHarnessOpts {
@@ -81,6 +85,7 @@ impl Default for LocalFacadeHarnessOpts {
             // Resource controllers are consumers that open their own
             // transactions, so they must not run inside the producer's
             outbox_provider: OutboxProvider::Dispatching,
+            test_resource: false,
         }
     }
 }
@@ -123,7 +128,7 @@ impl LocalFacadeHarness {
             .clone();
 
         let is_dispatching = matches!(opts.outbox_provider, OutboxProvider::Dispatching);
-        let base_catalog = Self::build_base_catalog(&subjects, opts.outbox_provider).await;
+        let base_catalog = Self::build_base_catalog(&subjects, opts).await;
 
         if is_dispatching {
             base_catalog
@@ -144,7 +149,7 @@ impl LocalFacadeHarness {
 
     async fn build_base_catalog(
         subjects: &[(TestAccount, CurrentAccountSubject)],
-        outbox_provider: OutboxProvider,
+        opts: LocalFacadeHarnessOpts,
     ) -> dill::Catalog {
         let mut predefined_accounts_config = PredefinedAccountsConfig::new();
         for (_, subject) in subjects {
@@ -172,8 +177,8 @@ impl LocalFacadeHarness {
         NoOpDatabasePlugin::init_database_components(&mut b);
 
         // Outbox
-        let needs_bridge = matches!(outbox_provider, OutboxProvider::Dispatching);
-        outbox_provider.embed_into_catalog(&mut b);
+        let needs_bridge = matches!(opts.outbox_provider, OutboxProvider::Dispatching);
+        opts.outbox_provider.embed_into_catalog(&mut b);
         if needs_bridge {
             b.add::<WakeupListenerMetrics>();
             b.add::<kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge>();
@@ -211,6 +216,9 @@ impl LocalFacadeHarness {
 
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
+        if opts.test_resource {
+            register_test_resource(&mut b);
+        }
 
         b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 

@@ -11,7 +11,14 @@ use std::collections::BTreeMap;
 
 use odf::metadata::auth;
 
-use crate::{ResourceValidateHeaders, TypeRef};
+use crate::{
+    ResourceAnnotations,
+    ResourceLabels,
+    ResourceName,
+    ResourceValidateHeaders,
+    TypeRef,
+    TypeUri,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -20,23 +27,53 @@ pub type ResourceHeadersInput = odf::metadata::resources::ResourceHeadersInput;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub trait ResourceHeadersInputExt {
+    /// Headers of an apply. `name` may be omitted: an existing resource keeps
+    /// its name and a new one gets a generated name, if its type has a
+    /// [`crate::DeclarativeResource::GENERATED_NAME_PREFIX`]
     fn try_new(
         account: Option<auth::ResourceOwnerRef>,
-        name: &str,
+        name: Option<&str>,
         labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
         annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     ) -> Result<Self, ResourceHeadersValidationError>
     where
         Self: Sized;
+
+    /// Parses a name as the headers of an apply take it
+    fn parse_name(name: &str) -> Result<ResourceName, ResourceHeadersValidationError>;
+
+    /// The headers with the name `name`, whatever their own name is
+    fn with_name(self, name: ResourceName) -> Self;
 }
 
 impl ResourceHeadersInputExt for ResourceHeadersInput {
     fn try_new(
         account: Option<auth::ResourceOwnerRef>,
-        name: &str,
+        name: Option<&str>,
         labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
         annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     ) -> Result<Self, ResourceHeadersValidationError> {
+        let name = name.map(Self::parse_name).transpose()?;
+
+        let labels = ResourceLabels {
+            entries: entries_to_map(labels, ResourceHeaderField::Labels)?,
+        };
+        let annotations = ResourceAnnotations {
+            entries: entries_to_map(annotations, ResourceHeaderField::Annotations)?,
+        };
+        validate_entry_counts(Some(&labels), Some(&annotations))?;
+
+        Ok(Self {
+            id: None,
+            account,
+            name,
+            labels: Some(labels),
+            annotations: Some(annotations),
+            owner_references: None,
+        })
+    }
+
+    fn parse_name(name: &str) -> Result<ResourceName, ResourceHeadersValidationError> {
         if name.is_empty() {
             return Err(ResourceHeadersValidationError::EmptyName);
         }
@@ -46,23 +83,16 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
             .map_err(|_| ResourceHeadersValidationError::InvalidName {
                 name: name.to_string(),
             })?;
+        validate_name(&name)?;
 
-        let headers = Self {
-            id: None,
-            account,
+        Ok(name)
+    }
+
+    fn with_name(self, name: ResourceName) -> Self {
+        Self {
             name: Some(name),
-            labels: Some(odf::metadata::resources::ResourceLabels {
-                entries: entries_to_map(labels, ResourceHeaderField::Labels)?,
-            }),
-            annotations: Some(odf::metadata::resources::ResourceAnnotations {
-                entries: entries_to_map(annotations, ResourceHeaderField::Annotations)?,
-            }),
-            owner_references: None,
-        };
-
-        headers.validate()?;
-
-        Ok(headers)
+            ..self
+        }
     }
 }
 
@@ -110,50 +140,68 @@ pub const MAX_ANNOTATIONS: usize = 128;
 impl ResourceValidateHeaders for ResourceHeadersInput {
     type ValidationError = ResourceHeadersValidationError;
 
-    /// The name is required: this node does not generate names, so an omitted
-    /// name is reported as an empty one
+    /// The name is required: an apply that leaves it to the type generates it
+    /// before the headers are recorded
     fn validate(&self) -> Result<(), Self::ValidationError> {
         let Some(name) = &self.name else {
             return Err(ResourceHeadersValidationError::EmptyName);
         };
-
-        if name.is_empty() {
-            return Err(ResourceHeadersValidationError::EmptyName);
-        }
-
-        if name.len() > MAX_NAME_LEN {
-            return Err(ResourceHeadersValidationError::NameTooLong {
-                actual: name.len(),
-                max: MAX_NAME_LEN,
-            });
-        }
-
-        if let Some(labels) = &self.labels
-            && labels.entries.len() > MAX_LABELS
-        {
-            return Err(ResourceHeadersValidationError::TooManyLabels {
-                actual: labels.entries.len(),
-                max: MAX_LABELS,
-            });
-        }
-
-        if let Some(annotations) = &self.annotations
-            && annotations.entries.len() > MAX_ANNOTATIONS
-        {
-            return Err(ResourceHeadersValidationError::TooManyAnnotations {
-                actual: annotations.entries.len(),
-                max: MAX_ANNOTATIONS,
-            });
-        }
-
-        Ok(())
+        validate_name(name)?;
+        validate_entry_counts(self.labels.as_ref(), self.annotations.as_ref())
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub(crate) fn validate_name(name: &ResourceName) -> Result<(), ResourceHeadersValidationError> {
+    if name.is_empty() {
+        return Err(ResourceHeadersValidationError::EmptyName);
+    }
+
+    if name.len() > MAX_NAME_LEN {
+        return Err(ResourceHeadersValidationError::NameTooLong {
+            actual: name.len(),
+            max: MAX_NAME_LEN,
+        });
+    }
+
+    Ok(())
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub(crate) fn validate_entry_counts(
+    labels: Option<&ResourceLabels>,
+    annotations: Option<&ResourceAnnotations>,
+) -> Result<(), ResourceHeadersValidationError> {
+    if let Some(labels) = labels
+        && labels.entries.len() > MAX_LABELS
+    {
+        return Err(ResourceHeadersValidationError::TooManyLabels {
+            actual: labels.entries.len(),
+            max: MAX_LABELS,
+        });
+    }
+
+    if let Some(annotations) = annotations
+        && annotations.entries.len() > MAX_ANNOTATIONS
+    {
+        return Err(ResourceHeadersValidationError::TooManyAnnotations {
+            actual: annotations.entries.len(),
+            max: MAX_ANNOTATIONS,
+        });
+    }
+
+    Ok(())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResourceHeadersValidationError {
+    #[error("resource name is required: resources of type '{schema}' do not get generated names")]
+    MissingName { schema: TypeUri },
+
     #[error("resource name must not be empty")]
     EmptyName,
 
@@ -204,7 +252,7 @@ mod tests {
     fn accepts_short_name_and_full_uri_keys_with_nested_values() {
         let headers = ResourceHeadersInput::try_new(
             Some(account()),
-            "n",
+            Some("n"),
             vec![
                 entry("env", serde_json::json!("prod")),
                 entry(
@@ -224,10 +272,21 @@ mod tests {
     }
 
     #[test]
+    fn accepts_omitted_name_but_not_an_empty_one() {
+        let headers = ResourceHeadersInput::try_new(Some(account()), None, vec![], vec![]).unwrap();
+        assert_eq!(headers.name, None);
+
+        assert_matches!(
+            ResourceHeadersInput::try_new(Some(account()), Some(""), vec![], vec![]),
+            Err(ResourceHeadersValidationError::EmptyName)
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_label_key() {
         let result = ResourceHeadersInput::try_new(
             Some(account()),
-            "n",
+            Some("n"),
             vec![
                 entry("env", serde_json::json!("prod")),
                 entry("env", serde_json::json!("staging")),
@@ -245,7 +304,7 @@ mod tests {
     fn rejects_duplicate_annotation_key() {
         let result = ResourceHeadersInput::try_new(
             Some(account()),
-            "n",
+            Some("n"),
             vec![],
             vec![
                 entry("owner", serde_json::json!("a")),
@@ -265,7 +324,7 @@ mod tests {
             .map(|i| entry(&format!("label{i}"), serde_json::json!(i)))
             .collect();
 
-        let result = ResourceHeadersInput::try_new(Some(account()), "n", labels, vec![]);
+        let result = ResourceHeadersInput::try_new(Some(account()), Some("n"), labels, vec![]);
 
         assert_matches!(
             result,
@@ -280,7 +339,7 @@ mod tests {
             .map(|i| entry(&format!("annotation{i}"), serde_json::json!(i)))
             .collect();
 
-        let result = ResourceHeadersInput::try_new(Some(account()), "n", vec![], annotations);
+        let result = ResourceHeadersInput::try_new(Some(account()), Some("n"), vec![], annotations);
 
         assert_matches!(
             result,
@@ -297,7 +356,7 @@ mod tests {
 
         let headers = ResourceHeadersInput::try_new(
             Some(account()),
-            "n",
+            Some("n"),
             vec![entry("big", large_value.clone())],
             vec![],
         )

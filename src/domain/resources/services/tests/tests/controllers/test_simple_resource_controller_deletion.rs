@@ -11,10 +11,12 @@ use std::assert_matches;
 
 use kamu_resources::{DeclarativeResource, ResourcePhase};
 use kamu_resources_services::testing::BaseResourceServiceHarness;
-use messaging_outbox::MockOutbox;
+use messaging_outbox::{MockOutbox, OutboxProvider};
 
 use crate::tests::utils::{
     ResourceServiceLayerTestHarness,
+    ServiceLayerTestHarness,
+    ServiceLayerTestHarnessOpts,
     TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
