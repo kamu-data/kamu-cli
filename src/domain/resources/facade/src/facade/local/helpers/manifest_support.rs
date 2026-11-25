@@ -13,6 +13,7 @@ use kamu_resources::{
     ResourceHeadersInput,
     ResourceHeadersInputExt,
     ResourceManifest,
+    ResourceRef,
     ResourceWarning,
     description_annotation_type_ref,
     resource_label_not_indexed_warning,
@@ -49,6 +50,7 @@ pub(crate) fn make_apply_headers(
     target_account: &odf::ResourceOwnerHandle,
     labels: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
     annotations: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
+    owner_references: Vec<ResourceRef>,
 ) -> Result<ResourceHeadersInput, ApplyManifestError> {
     ResourceHeadersInputExt::try_new(
         Some(target_account.clone().into()),
@@ -56,6 +58,7 @@ pub(crate) fn make_apply_headers(
         labels,
         annotations,
     )
+    .and_then(|headers| headers.try_with_owner_references(owner_references))
     .map_err(Into::into)
 }
 

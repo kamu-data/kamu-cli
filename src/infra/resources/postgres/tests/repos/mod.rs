@@ -9,5 +9,6 @@
 
 mod test_postgres_raw_resource_event_store;
 mod test_postgres_resource_label_projection_repository;
+mod test_postgres_resource_owner_projection_repository;
 mod test_postgres_resource_repository;
 mod test_postgres_resource_repository_concurrent_updates;
