@@ -21,7 +21,7 @@ use kamu_resources::{
     ResourceController,
     ResourceID,
     ResourcePhase,
-    ResourceSpecSanitizer,
+    ResourceSpecPreApply,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
@@ -32,11 +32,11 @@ use messaging_outbox::{MockOutbox, OutboxProvider};
 
 use crate::tests::utils::{
     TestResource,
+    TestResourceAppendingPreApply,
+    TestResourceClearingPreApply,
     TestResourceControllerSpec,
     TestResourceReconcilerProvider,
     TestResourceSpec,
-    TestResourceSpecClearingSanitizer,
-    TestResourceSpecSanitizer,
     make_resource_params,
     register_test_condition_schema_dispatchers,
 };
@@ -44,7 +44,7 @@ use crate::tests::utils::{
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Default)]
-pub enum SanitizerKind {
+pub enum SpecPreApplyKind {
     #[default]
     None,
     Appending,
@@ -56,7 +56,7 @@ pub enum SanitizerKind {
 pub struct ResourceServiceLayerTestHarnessOpts {
     pub base_opts: BaseResourceServiceHarnessOpts,
     pub reconciler_provider: TestResourceReconcilerProvider,
-    pub sanitizer: SanitizerKind,
+    pub spec_pre_apply: SpecPreApplyKind,
 }
 
 impl Default for ResourceServiceLayerTestHarnessOpts {
@@ -64,7 +64,7 @@ impl Default for ResourceServiceLayerTestHarnessOpts {
         Self {
             base_opts: BaseResourceServiceHarnessOpts::default(),
             reconciler_provider: TestResourceReconcilerProvider::default(),
-            sanitizer: SanitizerKind::None,
+            spec_pre_apply: SpecPreApplyKind::None,
         }
     }
 }
@@ -148,18 +148,18 @@ impl ResourceServiceLayerTestHarness {
                 register_test_condition_schema_dispatchers(b);
                 opts.reconciler_provider.embed_into_catalog(b);
 
-                match opts.sanitizer {
-                    SanitizerKind::None => {}
-                    SanitizerKind::Appending => {
-                        b.add_value(TestResourceSpecSanitizer {
-                            suffix: "-sanitized".to_string(),
+                match opts.spec_pre_apply {
+                    SpecPreApplyKind::None => {}
+                    SpecPreApplyKind::Appending => {
+                        b.add_value(TestResourceAppendingPreApply {
+                            suffix: "-prepared".to_string(),
                         })
-                        .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecSanitizer>(
+                        .bind::<dyn ResourceSpecPreApply<TestResource>, TestResourceAppendingPreApply>(
                         );
                     }
-                    SanitizerKind::Clearing => {
-                        b.add_value(TestResourceSpecClearingSanitizer)
-                            .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecClearingSanitizer>();
+                    SpecPreApplyKind::Clearing => {
+                        b.add_value(TestResourceClearingPreApply)
+                            .bind::<dyn ResourceSpecPreApply<TestResource>, TestResourceClearingPreApply>();
                     }
                 }
             },

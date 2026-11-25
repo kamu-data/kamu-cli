@@ -44,6 +44,11 @@ pub trait ResourceHeadersInputExt {
 
     /// The headers with the name `name`, whatever their own name is
     fn with_name(self, name: ResourceName) -> Self;
+
+    /// The DID of `account`. Panics if it has none, which the headers an
+    /// [`ApplyResourceUseCase`](crate::ApplyResourceUseCase) takes never lack:
+    /// their account is resolved
+    fn resolved_account_id(&self) -> &odf::AccountID;
 }
 
 impl ResourceHeadersInputExt for ResourceHeadersInput {
@@ -93,6 +98,13 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
             name: Some(name),
             ..self
         }
+    }
+
+    fn resolved_account_id(&self) -> &odf::AccountID {
+        self.account
+            .as_ref()
+            .and_then(|account| account.did.as_ref())
+            .expect("resource headers must carry a resolved account by apply time")
     }
 }
 

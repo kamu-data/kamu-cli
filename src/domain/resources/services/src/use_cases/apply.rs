@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use event_sourcing::EventStore;
-use internal_error::InternalError;
 use messaging_outbox::Outbox;
 use serde::Serialize;
 use time_source::SystemTimeSource;
@@ -31,16 +30,11 @@ use crate::domain::{
     ResourceNameSuffixGenerator,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
-    ResourceSpecSanitizer,
+    ResourceSpecPreApply,
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
-use crate::{
-    ApplyResourcePlanExecutor,
-    ApplyResourcePlanner,
-    PlannedApplyResourceDecision,
-    ResourcePersistenceService,
-};
+use crate::{ApplyResourceRunner, ResourcePersistenceService};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -51,7 +45,7 @@ pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProv
     typed_resource_query_service: Arc<dyn TypedResourceQueryService<R>>,
     event_store: Arc<dyn EventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
-    resource_spec_sanitizer: Option<Arc<dyn ResourceSpecSanitizer<R>>>,
+    maybe_resource_spec_pre_apply: Option<Arc<dyn ResourceSpecPreApply<R>>>,
     name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
@@ -67,39 +61,17 @@ where
         + From<ResourceHeadersValidationError>
         + From<<R::SpecInput as ResourceValidateSpec>::ValidationError>,
 {
-    /// `headers.account` must arrive fully resolved: resolving an id or name
-    /// selector is the caller's job (the facade's `ResourceAccountResolver`,
-    /// or a handle the caller already has). Checked rather than trusted,
-    /// since the projector downstream is synchronous and cannot resolve
-    /// accounts itself.
-    fn ensure_params_account_resolved(
-        params: &ApplyResourceParams<R>,
-    ) -> Result<(), ApplyResourceUseCaseError<R>> {
-        match &params.headers.account {
-            Some(odf::metadata::auth::ResourceOwnerRef {
-                r#type: Some(_),
-                id: Some(_),
-                did: Some(_),
-                name: Some(_),
-            }) => Ok(()),
-            other => Err(ApplyResourceUseCaseError::Internal(InternalError::new(
-                format!(
-                    "resource headers must carry a resolved account handle by the time it reaches \
-                     the apply use case, got: {other:?}"
-                ),
-            ))),
+    fn runner(&self) -> ApplyResourceRunner<'_, R> {
+        ApplyResourceRunner {
+            generic_resource_query_service: self.generic_resource_query_service.as_ref(),
+            typed_resource_query_service: self.typed_resource_query_service.as_ref(),
+            event_store: self.event_store.as_ref(),
+            resource_persistence_service: self.resource_persistence_service.as_ref(),
+            maybe_resource_spec_pre_apply: self.maybe_resource_spec_pre_apply.as_deref(),
+            name_suffix_generator: self.name_suffix_generator.as_ref(),
+            outbox: self.outbox.as_ref(),
+            time_source: self.time_source.as_ref(),
         }
-    }
-
-    fn planner(&self) -> ApplyResourcePlanner<'_, R> {
-        ApplyResourcePlanner::new(
-            self.generic_resource_query_service.as_ref(),
-            self.typed_resource_query_service.as_ref(),
-            self.event_store.as_ref(),
-            self.resource_spec_sanitizer.as_deref(),
-            self.name_suffix_generator.as_ref(),
-            self.time_source.as_ref(),
-        )
     }
 }
 
@@ -118,8 +90,7 @@ where
         &self,
         params: ApplyResourceParams<R>,
     ) -> Result<ApplyResourcePlanningDecision<R>, ApplyResourceUseCaseError<R>> {
-        Self::ensure_params_account_resolved(&params)?;
-        self.planner().plan(params).await
+        self.runner().plan(params).await
     }
 
     async fn apply(
@@ -135,24 +106,7 @@ where
         params: ApplyResourceParams<R>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        Self::ensure_params_account_resolved(&params)?;
-        let planner = self.planner();
-        let plan = planner.plan_internal(params, precondition).await?;
-
-        let plan = match plan {
-            PlannedApplyResourceDecision::Planned(plan) => plan,
-            PlannedApplyResourceDecision::Rejected(rejection) => {
-                return Ok(ApplyResourceApplicationDecision::Rejected(rejection));
-            }
-        };
-
-        let executor = ApplyResourcePlanExecutor::new(
-            planner,
-            self.resource_persistence_service.as_ref(),
-            self.outbox.as_ref(),
-        );
-
-        executor.execute(plan, precondition).await
+        self.runner().apply(params, precondition).await
     }
 }
 
