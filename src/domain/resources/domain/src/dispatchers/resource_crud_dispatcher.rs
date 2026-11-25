@@ -19,6 +19,7 @@ use crate::{
     ApplyResourceUseCaseError,
     RequestResourcesDeletionError,
     ResourceHeadersInput,
+    ResourceHeadersValidationError,
     ResourceID,
     ResourceIDNotFoundError,
     ResourceTypeMismatchError,
@@ -79,6 +80,9 @@ pub struct ResourceCrudDispatcherDeletionRequest {
 
 #[derive(Debug, Error)]
 pub enum ApplyResourceCrudDispatcherError {
+    #[error(transparent)]
+    InvalidHeaders(#[from] ResourceHeadersValidationError),
+
     #[error("Invalid spec for resource {schema}: {message}")]
     InvalidSpec { schema: TypeUri, message: String },
 
@@ -143,6 +147,7 @@ where
 {
     fn from(err: ApplyResourceUseCaseError<R>) -> Self {
         match err {
+            ApplyResourceUseCaseError::InvalidHeaders(err) => Self::InvalidHeaders(err),
             ApplyResourceUseCaseError::LoadFailed(err) => {
                 Self::Internal(format!("{err}").int_err())
             }

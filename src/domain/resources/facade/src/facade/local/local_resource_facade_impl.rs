@@ -1207,8 +1207,8 @@ impl LocalResourceFacadeImpl {
         header_warnings.extend(canonical_labels.warnings);
         header_warnings.extend(canonical_annotations.warnings);
 
-        let headers = make_headers_input(
-            manifest.headers.name.as_str(),
+        let headers = make_apply_headers(
+            manifest.headers.name.as_deref(),
             &target_account,
             canonical_labels.entries,
             canonical_annotations.entries,

@@ -24,7 +24,7 @@ use kamu_resources::{
     TypedResourceQueryService,
 };
 
-use crate::tests::utils::{ResourceServiceLayerTestHarness, TestResource};
+use crate::tests::utils::{ResourceServiceLayerTestHarness, TestResource, make_resource_params};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

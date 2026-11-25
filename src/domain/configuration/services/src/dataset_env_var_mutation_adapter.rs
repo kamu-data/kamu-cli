@@ -224,7 +224,8 @@ impl DatasetEnvVarMutationAdapterImpl {
                 return Err(EnvVarSetWriteError::ConcurrentModification);
             }
             Err(
-                err @ (ApplyResourceUseCaseError::LoadFailed(_)
+                err @ (ApplyResourceUseCaseError::InvalidHeaders(_)
+                | ApplyResourceUseCaseError::LoadFailed(_)
                 | ApplyResourceUseCaseError::ResourceIDNotFound(_)
                 | ApplyResourceUseCaseError::ResourceTypeMismatch(_)
                 | ApplyResourceUseCaseError::Internal(_)),

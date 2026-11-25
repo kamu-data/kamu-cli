@@ -44,8 +44,8 @@ pub(crate) fn parse_manifest(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub(crate) fn make_headers_input(
-    name: &str,
+pub(crate) fn make_apply_headers(
+    name: Option<&str>,
     target_account: &odf::ResourceOwnerHandle,
     labels: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
     annotations: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,

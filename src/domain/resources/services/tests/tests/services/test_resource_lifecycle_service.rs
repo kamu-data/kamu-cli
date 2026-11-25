@@ -60,6 +60,8 @@ use crate::tests::utils::{
     OtherTypeConditionUri,
     ResourceServiceLayerTestHarness,
     ResourceServiceLayerTestHarnessOpts,
+    ServiceLayerTestHarness,
+    ServiceLayerTestHarnessOpts,
     TEST_OTHER_TYPE_CONDITION_URI,
     TEST_PAYLOAD_CONDITION_URI,
     TEST_STAGE_CONDITION_URI,
@@ -976,7 +978,8 @@ impl LifecycleServiceHarness {
                         headers: BaseResourceServiceHarness::make_headers_input(
                             self.account.clone(),
                             snapshot.headers.name.as_str(),
-                        ),
+                        )
+                        .into(),
                         spec: TestResourceSpec {
                             value: "updated".to_string(),
                         },

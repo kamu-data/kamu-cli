@@ -28,6 +28,7 @@ use crate::domain::{
     InvariantViolationOf,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
+    ResourceNameSuffixGenerator,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecSanitizer,
@@ -51,6 +52,7 @@ pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProv
     event_store: Arc<dyn EventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
     resource_spec_sanitizer: Option<Arc<dyn ResourceSpecSanitizer<R>>>,
+    name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
 }
@@ -95,6 +97,7 @@ where
             self.typed_resource_query_service.as_ref(),
             self.event_store.as_ref(),
             self.resource_spec_sanitizer.as_deref(),
+            self.name_suffix_generator.as_ref(),
             self.time_source.as_ref(),
         )
     }

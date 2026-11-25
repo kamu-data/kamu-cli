@@ -271,6 +271,15 @@ impl BaseResourceServiceHarness {
         }
     }
 
+    /// Like [`Self::make_headers_input`], with the name left to the resource
+    /// type
+    pub fn make_nameless_headers(account: odf::ResourceOwnerHandle) -> ResourceHeadersInput {
+        ResourceHeadersInput {
+            name: None,
+            ..Self::make_headers_input(account, "unused")
+        }
+    }
+
     pub async fn get_snapshot_by_id(&self, id: &ResourceID) -> Option<ResourceSnapshot> {
         self.generic_query_svc.get_snapshot_by_id(id).await.unwrap()
     }

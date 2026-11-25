@@ -9,10 +9,14 @@
 
 use event_sourcing::*;
 use kamu_resources::*;
-use kamu_resources_services::SimpleResourceControllerSpec;
 use serde::{Deserialize, Serialize};
 
-use crate::tests::utils::TestStageCondition;
+use crate::testing::{
+    TestResourceReconciler,
+    TestStageCondition,
+    register_test_condition_schema_dispatchers,
+};
+use crate::{SimpleResourceControllerSpec, register_resource_service_layer};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceSpec
@@ -182,6 +186,15 @@ impl DeclarativeResource for TestResource {
     type Spec = TestResourceSpec;
     type SpecInput = TestResourceSpec;
     type ResourceState = TestResourceState;
+
+    const GENERATED_NAME_PREFIX: Option<fn(&TestResourceSpec) -> String> = Some(|spec| {
+        if spec.value.starts_with(Self::STAGED_VALUE_PREFIX) {
+            "staged"
+        } else {
+            "plain"
+        }
+        .to_string()
+    });
 }
 
 impl ResourceStatusRules for TestResource {
@@ -283,6 +296,14 @@ impl SimpleResourceControllerSpec for TestResourceControllerSpec {
     type Resource = TestResource;
 
     const NAME: &'static str = "test-resource-simple-controller";
+}
+
+/// Everything the type needs to be served beside the real ones, reconciled by
+/// a stub
+pub fn register_test_resource(catalog_builder: &mut dill::CatalogBuilder) {
+    register_resource_service_layer::<TestResourceControllerSpec>(catalog_builder);
+    register_test_condition_schema_dispatchers(catalog_builder);
+    catalog_builder.add::<TestResourceReconciler>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
