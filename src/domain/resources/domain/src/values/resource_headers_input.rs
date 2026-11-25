@@ -12,12 +12,16 @@ use std::collections::BTreeMap;
 use odf::metadata::auth;
 
 use crate::{
+    InvalidOwnerReferenceError,
+    MAX_OWNER_REFERENCES,
     ResourceAnnotations,
     ResourceLabels,
     ResourceName,
+    ResourceRef,
     ResourceValidateHeaders,
     TypeRef,
     TypeUri,
+    validate_owner_reference,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -49,6 +53,18 @@ pub trait ResourceHeadersInputExt {
     /// [`ApplyResourceUseCase`](crate::ApplyResourceUseCase) takes never lack:
     /// their account is resolved
     fn resolved_account_id(&self) -> &odf::AccountID;
+
+    /// `account`. Panics if it is absent, which it never is in the headers of
+    /// an apply (see [`Self::resolved_account_id`])
+    fn resolved_account(&self) -> &auth::ResourceOwnerRef;
+
+    /// The headers with owner references, which are validated
+    fn try_with_owner_references(
+        self,
+        owner_references: Vec<ResourceRef>,
+    ) -> Result<Self, ResourceHeadersValidationError>
+    where
+        Self: Sized;
 }
 
 impl ResourceHeadersInputExt for ResourceHeadersInput {
@@ -101,10 +117,28 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
     }
 
     fn resolved_account_id(&self) -> &odf::AccountID {
+        self.resolved_account()
+            .did
+            .as_ref()
+            .expect("resource headers must carry a resolved account by apply time")
+    }
+
+    fn resolved_account(&self) -> &auth::ResourceOwnerRef {
         self.account
             .as_ref()
-            .and_then(|account| account.did.as_ref())
             .expect("resource headers must carry a resolved account by apply time")
+    }
+
+    fn try_with_owner_references(
+        self,
+        owner_references: Vec<ResourceRef>,
+    ) -> Result<Self, ResourceHeadersValidationError> {
+        validate_owner_references(&owner_references)?;
+
+        Ok(Self {
+            owner_references: Some(owner_references),
+            ..self
+        })
     }
 }
 
@@ -159,7 +193,8 @@ impl ResourceValidateHeaders for ResourceHeadersInput {
             return Err(ResourceHeadersValidationError::EmptyName);
         };
         validate_name(name)?;
-        validate_entry_counts(self.labels.as_ref(), self.annotations.as_ref())
+        validate_entry_counts(self.labels.as_ref(), self.annotations.as_ref())?;
+        validate_owner_references(self.owner_references.as_deref().unwrap_or_default())
     }
 }
 
@@ -207,6 +242,23 @@ pub(crate) fn validate_entry_counts(
     Ok(())
 }
 
+pub(crate) fn validate_owner_references(
+    owner_references: &[ResourceRef],
+) -> Result<(), ResourceHeadersValidationError> {
+    if owner_references.len() > MAX_OWNER_REFERENCES {
+        return Err(ResourceHeadersValidationError::TooManyOwnerReferences {
+            actual: owner_references.len(),
+            max: MAX_OWNER_REFERENCES,
+        });
+    }
+
+    for owner_reference in owner_references {
+        validate_owner_reference(owner_reference)?;
+    }
+
+    Ok(())
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, thiserror::Error)]
@@ -234,6 +286,12 @@ pub enum ResourceHeadersValidationError {
 
     #[error("duplicate annotation key '{key}'")]
     DuplicateAnnotationKey { key: String },
+
+    #[error("too many owner references: got {actual}, max is {max}")]
+    TooManyOwnerReferences { actual: usize, max: usize },
+
+    #[error("invalid owner reference: {0}")]
+    InvalidOwnerReference(#[from] InvalidOwnerReferenceError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -243,6 +301,7 @@ mod tests {
     use pretty_assertions::assert_matches;
 
     use super::*;
+    use crate::ResourceID;
 
     fn account() -> auth::ResourceOwnerRef {
         auth::ResourceOwnerRef {
@@ -358,6 +417,26 @@ mod tests {
             Err(ResourceHeadersValidationError::TooManyAnnotations { actual, max })
                 if actual == MAX_ANNOTATIONS + 1
                     && max == MAX_ANNOTATIONS
+        );
+    }
+
+    #[test]
+    fn rejects_too_many_owner_references() {
+        let owner_references = vec![
+            ResourceRef {
+                id: Some(ResourceID::new(uuid::Uuid::new_v4())),
+                ..ResourceRef::default()
+            };
+            MAX_OWNER_REFERENCES + 1
+        ];
+
+        let result = ResourceHeadersInput::try_new(Some(account()), Some("n"), vec![], vec![])
+            .unwrap()
+            .try_with_owner_references(owner_references);
+        assert_matches!(
+            result,
+            Err(ResourceHeadersValidationError::TooManyOwnerReferences { actual, max })
+                if actual == MAX_OWNER_REFERENCES + 1 && max == MAX_OWNER_REFERENCES
         );
     }
 

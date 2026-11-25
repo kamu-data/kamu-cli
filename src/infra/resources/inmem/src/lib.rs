@@ -14,6 +14,7 @@ mod dependencies;
 mod inmem_raw_resource_event_state;
 mod inmem_raw_resource_event_store;
 mod inmem_resource_label_projection_repository;
+mod inmem_resource_owner_projection_repository;
 mod inmem_resource_repository;
 mod inmem_resource_state;
 
@@ -21,5 +22,6 @@ pub use dependencies::*;
 pub use inmem_raw_resource_event_state::*;
 pub use inmem_raw_resource_event_store::*;
 pub use inmem_resource_label_projection_repository::*;
+pub use inmem_resource_owner_projection_repository::*;
 pub use inmem_resource_repository::*;
 pub use inmem_resource_state::*;
