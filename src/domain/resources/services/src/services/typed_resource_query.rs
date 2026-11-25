@@ -69,6 +69,7 @@ where
             .resource_repository
             .find_resource_snapshot_by_id(id)
             .await?
+            .filter(|snapshot| snapshot.headers.deleted_at.is_none())
             .ok_or(ResourceIDNotFoundError(*id))?;
 
         if snapshot.schema != *R::type_uri() {

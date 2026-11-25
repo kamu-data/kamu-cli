@@ -103,12 +103,12 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
             return Ok(());
         }
 
-        // Skips anything concurrently deleted, so this may be shorter than
-        // `ids` -- in which case there is nothing left to clean up.
+        // Anything concurrently deleted has nothing left to clean up
         let states = resource_repo
             .find_resource_snapshots_by_schema_and_ids(schema, &ids)
             .await?
             .into_iter()
+            .filter(|snapshot| snapshot.headers.deleted_at.is_none())
             .map(R::ResourceState::try_from)
             .collect::<Result<Vec<_>, _>>()?;
 
