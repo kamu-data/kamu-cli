@@ -55,7 +55,7 @@ use kamu_resources::{
 };
 use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
 use kamu_resources_services::BackgroundWorkFinalizer;
-use kamu_resources_services::testing::register_test_resource;
+use kamu_resources_services::testing::{register_immutable_test_resource, register_test_resource};
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
@@ -75,8 +75,19 @@ const ADMIN_ACCOUNT_NAME: &str = "admin";
 pub struct LocalFacadeHarnessOpts {
     pub outbox_provider: OutboxProvider,
     /// Serves [`TestResource`](kamu_resources_services::testing::TestResource)
+    /// and
+    /// [`ImmutableTestResource`](kamu_resources_services::testing::ImmutableTestResource)
     /// beside the real types
-    pub test_resource: bool,
+    pub test_resources: bool,
+}
+
+impl LocalFacadeHarnessOpts {
+    pub fn with_test_resources() -> Self {
+        Self {
+            test_resources: true,
+            ..Default::default()
+        }
+    }
 }
 
 impl Default for LocalFacadeHarnessOpts {
@@ -85,7 +96,7 @@ impl Default for LocalFacadeHarnessOpts {
             // Resource controllers are consumers that open their own
             // transactions, so they must not run inside the producer's
             outbox_provider: OutboxProvider::Dispatching,
-            test_resource: false,
+            test_resources: false,
         }
     }
 }
@@ -216,8 +227,9 @@ impl LocalFacadeHarness {
 
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
-        if opts.test_resource {
+        if opts.test_resources {
             register_test_resource(&mut b);
+            register_immutable_test_resource(&mut b);
         }
 
         b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();

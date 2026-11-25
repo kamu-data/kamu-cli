@@ -9,6 +9,7 @@
 
 mod apply_resource_plan_executor;
 mod apply_resource_planner;
+mod apply_resource_runner;
 mod generic_resource_query;
 mod resource_durable_state_validator;
 mod resource_lifecycle_service;
@@ -19,6 +20,7 @@ mod typed_resource_query;
 
 pub use apply_resource_plan_executor::*;
 pub use apply_resource_planner::*;
+pub use apply_resource_runner::*;
 pub use generic_resource_query::*;
 pub use resource_durable_state_validator::*;
 pub use resource_lifecycle_service::*;
