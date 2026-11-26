@@ -213,7 +213,7 @@ impl ResourceServiceLayerTestHarness {
             .unwrap();
     }
 
-    /// See [`kamu_resources_services::BackgroundWorkFinalizer`]
+    /// See [`background_agent_host::BackgroundWorkFinalizer`]
     pub async fn settle(&self) {
         self.base.settle().await;
     }

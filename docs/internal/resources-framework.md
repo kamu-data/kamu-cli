@@ -71,6 +71,7 @@ make clippy
     - [5a. Resource anatomy — input vs auto-generated](#5a-resource-anatomy--input-vs-auto-generated)
   - [6. Persistence model](#6-persistence-model)
     - [Retention](#retention)
+    - [Purge](#purge)
   - [7. Account resolution \& authorization](#7-account-resolution--authorization)
   - [8. Rename \& conflict rules](#8-rename--conflict-rules)
     - [Generated names](#generated-names)
@@ -690,10 +691,56 @@ when the deletion completes, so a resource still being deleted has none.
   `RetainForever`, with `ResourceRepository::set_purge_deadlines` in its transaction. The deadline
   is a column of `resources` that no event records and the snapshot update leaves alone, so it is
   never recomputed: a policy change applies to later deletions only.
-- **Queries:** `find_resources_due_for_purge(now, limit)`, earliest deadline first, and
-  `find_nearest_purge_at(now)` span every account and type, on a partial index of `purge_at`.
+- **Queries:** `find_resources_due_for_purge(now, limit)`, earliest deadline first,
+  `count_resources_due_for_purge(now)` and `find_nearest_purge_at(now)` span every account and
+  type, on a partial index of `purge_at`.
 - **Earlier deletions:** the migration adding `purge_at` gave resources already deleted 7 days
   from their deletion. A migration cannot read the node's configuration.
+
+### Purge
+
+`ResourceRetentionJob`, a [housekeeping job](housekeeping.md), removes a deleted resource once its
+`purge_at` has passed: on the API server as an agent of its own, after a CLI command one batch at a
+time. It never runs controller logic. Each batch is one transaction:
+
+1. Find at most `batchSize` due resources (`find_resources_due_for_purge`).
+2. Claim them: `claim_resources_for_purge(ids, now)` clears `purge_at` where it is still set and
+   not after `now`, a compare-and-set in the `UPDATE`'s own `WHERE`. Of two purgers that
+   found the same resources, the second waits for the first's rows and claims none of them, so
+   each resource is purged once. The in-memory repository fails the second commit instead.
+3. Delete the claimed resources' events (`delete_events_of_resources`).
+4. Delete their rows (`purge_resources`). The repository first calls every registered
+   `ResourceRemovalListener` with the IDs, then deletes the rows, which take their labels, owners
+   and configuration projections with them by cascade.
+5. Post one `Purged` lifecycle message per type of the batch, and report the removed counts by
+   type and the backlog still due.
+
+A failed batch rolls back whole, so a crash loses nothing and the next batch purges the same
+resources. The purge never touches the outbox: messages already posted about a resource, such as a
+`StatusUpdated` carrying a task's outcome, are delivered after it is purged, so no consumer
+needs to read a resource to learn how it ended.
+
+**Purge contract.** Every table keyed by a resource ID (a column named `resource_id` or ending in
+`_resource_id`) has a foreign key to `resources` with `ON DELETE CASCADE`, or is declared in
+`RESOURCE_KEYED_TABLES_WITHOUT_CASCADE` with how its rows go:
+
+| How | Tables |
+| --- | --- |
+| By the purge itself | `resource_events` |
+| By a registered `ResourceRemovalListener` | none yet |
+| By a consumer of `Purged` | none yet |
+| They outlive the resource, with the reason | `accounts`, `dataset_entries`: the permanent resource IDs of accounts and datasets, which are not stored as resources |
+
+The contract test reads the migrated schema of each database (`test_*_resource_purge_contract.rs`)
+and fails for a resource-keyed table that is neither, and for a declaration that matches no such
+table.
+
+**Removal listeners** follow `DatasetEntryRemovalListener` of the datasets context: the repository
+takes every `dyn ResourceRemovalListener` registered in its catalog. A database-backed repository
+registers as one only for a table without a cascade, and declares it above. The in-memory
+repositories of what cascades in SQL (the labels and owners projections, the configuration
+projections) register as listeners in every in-memory catalog, so that tests on the in-memory
+stack see purged resources gone everywhere.
 
 ### Unsettled resources
 
@@ -1134,9 +1181,9 @@ commits during startup is either seen by the scan or delivered as a message. Its
 ([gotchas](#17-extension-points--gotchas)).
 
 **Which messages matter.** `Applied` and `DeletionRequested` name resources with work to do;
-`Deleted` names none. The simple controller ignores `StatusUpdated`: reacting to status updates,
-its own included, would retry a failed reconciliation on every record of its failure. A controller
-that acts on status must tell its own status writes from other writers'.
+`Deleted` and `Purged` name none. The simple controller ignores `StatusUpdated`: reacting to status
+updates, its own included, would retry a failed reconciliation on every record of its failure. A
+controller that acts on status must tell its own status writes from other writers'.
 
 **Interrupted steps are redone at once.** When another writer changes the resource during a step
 (a new generation, a deletion request, a status write, any concurrent modification), the step's
@@ -1167,7 +1214,9 @@ controllers included, keep going.
 request, and the test harnesses deliver the outbox until no message is left
 ([`BackgroundWorkFinalizer`](/src/domain/resources/services/src/background_work_finalizer.rs)).
 That runs the controllers on every message the command posted, and on the messages their own
-writes post. With an immediate outbox there is nothing left to deliver.
+writes post. With an immediate outbox there is nothing left to deliver. After a CLI command it also
+runs one batch of each [housekeeping job](#purge)
+([background-agents.md](background-agents.md#finalizing-background-work-without-agents)).
 
 **Limits.**
 
@@ -1235,8 +1284,8 @@ same `request_index`, the live resource first. A ref by id finds a resource in a
 `DeletedOnly` hides live ones from it.
 
 `delete` takes no visibility: a name finds the live resource only, a resource being deleted is
-deleted again by its id, and a deleted one is not found. Deleting again posts the message again, which retries a failed
-cleanup ([(c) Deletion](#c-deletion)).
+deleted again by its id, and a deleted one is not found. Deleting again posts the message again,
+which retries a failed cleanup ([(c) Deletion](#c-deletion)).
 
 **The spec of a deleted resource is not revealed.** With `SpecViewOpts::REVEALED` a deleted resource
 whose type has a spec-view dispatcher is a `ResourceLookupProblem::DeletedNotRevealed`; a live
@@ -1923,6 +1972,7 @@ flowchart LR
     DEL["request_deletion.rs"] -->|DeletionRequested| MSG
     COMP["resource controllers"] -->|Deleted| MSG
     LCS["lifecycle service:<br/>every status write"] -->|StatusUpdated| MSG
+    PURGE["ResourceRetentionJob"] -->|Purged| MSG
 
     MSG --> OB[("Outbox")]
 
@@ -1939,7 +1989,8 @@ flowchart LR
 - **Resource lifecycle** — `Applied` (from `use_cases/apply.rs`), `DeletionRequested`
   (`use_cases/request_deletion.rs`), `Deleted` (a controller completing a deletion), and
   `StatusUpdated` for every status write of the [lifecycle service](#lifecycle-service): a
-  reconciliation started, succeeded or failed, a cleanup failed, or a condition patch. Consumed by
+  reconciliation started, succeeded or failed, a cleanup failed, or a condition patch, and `Purged`
+  once deleted resources are [purged](#purge) (their IDs, one message per type). Consumed by
   each type's [resource controller](#resource-controllers), and by the configuration crate's
   projection-maintenance consumer. See
   [How reconciliation is scheduled](#how-reconciliation-is-scheduled) for the split of duties.
@@ -2384,6 +2435,15 @@ dispatching outbox: `settle` delivers the messages, and `run_startup_scan` runs 
 a restart would. `find_unsettled_resource_ids` has a storage-agnostic suite in
 `kamu-resources-repo-tests`, wired to all three storages.
 
+**Retention and purge** —
+[`services/tests/tests/services/test_resource_retention.rs`](/src/domain/resources/services/tests/tests/services/test_resource_retention.rs)
+checks the deadlines and runs `ResourceRetentionJob` batches on the in-memory stack: what is due
+goes, what is not stays, batches are bounded, a failed batch leaves everything for the next,
+concurrent batches purge each resource once, and the outbox keeps its messages. The purge queries
+have shared repository tests, a Postgres race test of the claim, and the
+[purge contract](#purge) tests read each migrated schema. The e2e scenario
+`test_resources_purged_after_retention` checks the purge after CLI commands.
+
 **Facade contract tests** —
 [`src/domain/resources/facade-tests`](/src/domain/resources/facade-tests). The key idea: a
 `contract_test!` macro runs **each** case against **both** a `LocalFacadeHarness` and a
@@ -2440,9 +2500,9 @@ Otherwise the behavior is already guaranteed for both implementations by the con
 
 | Layer | Crate | Directory | Key files |
 | --- | --- | --- | --- |
-| Domain model | `kamu-resources` | `src/domain/resources/domain/src` | `core/`, `state/`, `values/`, `manifests/`, `repo/`, `dispatchers/`, `messages/`, `use_cases/`, `views/` |
+| Domain model | `kamu-resources` | `src/domain/resources/domain/src` | `core/`, `state/`, `values/`, `manifests/`, `repo/`, `retention/`, `dispatchers/`, `messages/`, `use_cases/`, `views/` |
 | Domain schemas | `kamu-resources` | `src/domain/resources/schemas` | Informational JSON schemas for framework-owned resource extensions: built-in labels and annotations. ODF-defined extensions, such as the `ReconciliationError` condition, have none here. |
-| Services | `kamu-resources-services` | `src/domain/resources/services/src` | `use_cases/{apply,request_deletion}.rs`, `controllers/`, `background_work_finalizer.rs`, `crud_dispatchers/resource_dispatcher_factory.rs`, `resource_extension_schemas/`, `message_handlers/`, `event_stores/`, `dependencies.rs` |
+| Services | `kamu-resources-services` | `src/domain/resources/services/src` | `use_cases/{apply,request_deletion}.rs`, `controllers/`, `background_work_finalizer.rs`, `retention/resource_retention_job.rs`, `crud_dispatchers/resource_dispatcher_factory.rs`, `resource_extension_schemas/`, `message_handlers/`, `event_stores/`, `dependencies.rs` |
 | Facade | `kamu-resources-facade` | `src/domain/resources/facade/src/facade` | `resource_facade.rs`, `local/` |
 | Remote facade | `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql/src` | `remote_graphql_resource_facade_impl.rs`, `cynic_api/`, `outcome_mapper/` |
 | GraphQL | (adapter) | `src/adapter/graphql/src` | `queries/resources/`, `mutations/resources_mut/` |
