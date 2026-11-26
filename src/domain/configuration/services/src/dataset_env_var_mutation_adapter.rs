@@ -46,6 +46,8 @@ use kamu_datasets::{
     UpsertDatasetEnvVarStatus,
 };
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
@@ -239,6 +241,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                 | ApplyResourceUseCaseError::LoadFailed(_)
                 | ApplyResourceUseCaseError::ResourceIDNotFound(_)
                 | ApplyResourceUseCaseError::ResourceTypeMismatch(_)
+                | ApplyResourceUseCaseError::Access(_)
                 | ApplyResourceUseCaseError::Internal(_)),
             ) => return Err(err.int_err().into()),
         };
@@ -358,6 +361,8 @@ impl DatasetEnvVarMutationAdapterImpl {
         Self::apply_set(
             self.apply_variable_set_use_case.as_ref(),
             ApplyResourceParams {
+                account_source: ApplyResourceAccountSource::Manifest,
+                access_check: ApplyResourceAccessCheck::CheckedByCaller,
                 id: existing_id,
                 headers,
                 spec: new_spec,
@@ -457,6 +462,8 @@ impl DatasetEnvVarMutationAdapterImpl {
         Self::apply_set(
             self.apply_secret_set_use_case.as_ref(),
             ApplyResourceParams {
+                account_source: ApplyResourceAccountSource::Manifest,
+                access_check: ApplyResourceAccessCheck::CheckedByCaller,
                 id: existing_id,
                 headers,
                 spec: new_spec,
@@ -523,6 +530,8 @@ impl DatasetEnvVarMutationAdapterImpl {
             Self::apply_set(
                 self.apply_variable_set_use_case.as_ref(),
                 ApplyResourceParams {
+                    account_source: ApplyResourceAccountSource::Manifest,
+                    access_check: ApplyResourceAccessCheck::CheckedByCaller,
                     id: Some(resource_id),
                     headers: headers.into_input(),
                     spec: spec.into_input(),
@@ -578,6 +587,8 @@ impl DatasetEnvVarMutationAdapterImpl {
             Self::apply_set(
                 self.apply_secret_set_use_case.as_ref(),
                 ApplyResourceParams {
+                    account_source: ApplyResourceAccountSource::Manifest,
+                    access_check: ApplyResourceAccessCheck::CheckedByCaller,
                     id: Some(resource_id),
                     headers: headers.into_input(),
                     spec: new_spec,

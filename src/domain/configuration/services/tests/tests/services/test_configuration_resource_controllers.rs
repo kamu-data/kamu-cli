@@ -21,6 +21,8 @@ use kamu_configuration::{
 use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
 use kamu_configuration_services::{SecretSetControllerSpec, VariableSetControllerSpec};
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceParams,
     EventSourcedResource,
     ResourceID,
@@ -131,6 +133,8 @@ impl ControllersHarness {
 
         self.apply_variable_use_case()
             .apply(ApplyResourceParams {
+                account_source: ApplyResourceAccountSource::Manifest,
+                access_check: ApplyResourceAccessCheck::ByGuard,
                 id: None,
                 headers: BaseResourceServiceHarness::make_headers_input(self.owner.clone(), name)
                     .into(),
