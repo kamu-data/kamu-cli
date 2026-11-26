@@ -13,7 +13,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use crypto_utils::{AesGcmEncryptor, Encryptor};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::AccountService;
+use kamu_accounts::{AccountService, Principal};
 use kamu_configuration::{
     LegacyConfigTargetDataset,
     Secret,
@@ -24,6 +24,7 @@ use kamu_configuration::{
     VariableSetResource,
     VariableSetSpecInput,
 };
+use kamu_core::RequestOrigin;
 use kamu_datasets::{
     CreateDatasetEnvVarError,
     DatasetEntry,
@@ -50,6 +51,7 @@ use kamu_resources::{
     ApplyResourcePrecondition,
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
+    CreationProvenance,
     DeclarativeResourceState,
     EventSourcedResource,
     GenericResourceQueryService,
@@ -65,6 +67,7 @@ use kamu_resources::{
     TypeUri,
     TypedResourceQueryService,
 };
+use kamu_resources_services::request_creation_provenance;
 use secrecy::ExposeSecret;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -85,6 +88,8 @@ pub struct DatasetEnvVarMutationAdapterImpl {
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
     spec_resolver: Arc<dyn DatasetEnvVarSpecResolver>,
     secrets_encryption_config: Arc<SecretsEncryptionConfig>,
+    principal: Arc<Principal>,
+    request_origin: Arc<RequestOrigin>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -203,6 +208,11 @@ impl DatasetEnvVarMutationAdapterImpl {
             .int_err()?
             .into_parts();
         Ok((headers, spec))
+    }
+
+    /// Variable and secret sets are created on behalf of the caller
+    fn creation_provenance(&self) -> Result<CreationProvenance, InternalError> {
+        request_creation_provenance(&self.principal, &self.request_origin)
     }
 
     /// Writes a set read earlier, as long as it is still in the state
@@ -351,6 +361,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                 id: existing_id,
                 headers,
                 spec: new_spec,
+                provenance: self.creation_provenance()?,
             },
             precondition,
         )
@@ -449,6 +460,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                 id: existing_id,
                 headers,
                 spec: new_spec,
+                provenance: self.creation_provenance()?,
             },
             precondition,
         )
@@ -514,6 +526,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                     id: Some(resource_id),
                     headers: headers.into_input(),
                     spec: spec.into_input(),
+                    provenance: self.creation_provenance()?,
                 },
                 precondition,
             )
@@ -568,6 +581,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                     id: Some(resource_id),
                     headers: headers.into_input(),
                     spec: new_spec,
+                    provenance: self.creation_provenance()?,
                 },
                 precondition,
             )

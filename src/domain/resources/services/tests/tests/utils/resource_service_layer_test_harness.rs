@@ -261,6 +261,7 @@ impl ResourceServiceLayerTestHarness {
             spec: TestResourceSpec {
                 value: value.to_string(),
             },
+            provenance: BaseResourceServiceHarness::make_provenance(),
         };
 
         self.apply_test_uc()

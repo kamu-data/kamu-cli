@@ -11,6 +11,7 @@ use event_sourcing::ConcurrentModificationError;
 use internal_error::{ErrorIntoInternal, InternalError};
 
 use crate::{
+    CreationProvenance,
     DeclarativeResource,
     EventSourcedResource,
     ResourceHeadersValidationError,
@@ -74,6 +75,8 @@ pub struct ApplyResourceParams<R: DeclarativeResource> {
     /// a [`DeclarativeResource::GENERATED_NAME_PREFIX`].
     pub headers: crate::ResourceHeadersInput,
     pub spec: R::SpecInput,
+    /// Recorded when the apply creates the resource; ignored by an update
+    pub provenance: CreationProvenance,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

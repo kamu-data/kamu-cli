@@ -20,6 +20,7 @@ use internal_error::InternalError;
 use serde::Serialize;
 
 use crate::{
+    CreationProvenance,
     DeclarativeResource,
     InvariantViolationOf,
     ManagedResource,
@@ -80,16 +81,17 @@ pub trait EventSourcedResource:
         id: ResourceID,
         headers: ResourceHeadersInput,
         spec: Self::SpecInput,
+        provenance: &CreationProvenance,
     ) -> ResourceEvent<Self::SpecInput> {
-        let initial_conditions = Self::initial_conditions(&spec);
+        let mut initial_conditions = Self::initial_conditions(&spec);
+        initial_conditions.set(provenance.clone());
 
         ResourceEvent::Created(ResourceEventCreated {
             event_time: now,
             id,
             headers,
             spec,
-            initial_conditions: Some(initial_conditions)
-                .filter(|conditions| !conditions.entries.is_empty()),
+            initial_conditions: Some(initial_conditions),
         })
     }
 
@@ -167,6 +169,7 @@ pub trait EventSourcedResource:
         id: ResourceID,
         headers: ResourceHeadersInput,
         spec: Self::SpecInput,
+        provenance: &CreationProvenance,
     ) -> Result<Self, Self::LifecycleError>
     where
         Self: Sized,
@@ -175,7 +178,7 @@ pub trait EventSourcedResource:
             + From<crate::ResourceHeadersValidationError>
             + From<<Self::SpecInput as crate::ResourceValidateSpec>::ValidationError>,
     {
-        try_create_resource::<Self, _, _>(now, id, headers, spec, Aggregate::new)
+        try_create_resource::<Self, _, _>(now, id, headers, spec, provenance, Aggregate::new)
             .map(Self::from_aggregate)
     }
 
@@ -265,8 +268,11 @@ macro_rules! impl_event_sourced_resource {
                 id: $crate::ResourceID,
                 headers: $crate::ResourceHeadersInput,
                 spec: Self::SpecInput,
+                provenance: &$crate::CreationProvenance,
             ) -> Result<Self, Self::LifecycleError> {
-                <$resource as $crate::EventSourcedResource>::try_create(now, id, headers, spec)
+                <$resource as $crate::EventSourcedResource>::try_create(
+                    now, id, headers, spec, provenance,
+                )
             }
 
             fn try_update_headers(
