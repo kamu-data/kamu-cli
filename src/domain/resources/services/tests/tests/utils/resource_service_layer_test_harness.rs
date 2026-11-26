@@ -12,6 +12,8 @@ use std::sync::Arc;
 use init_on_startup::InitOnStartup;
 use internal_error::InternalError;
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourceUseCase,
@@ -255,6 +257,8 @@ impl ResourceServiceLayerTestHarness {
         value: &str,
     ) {
         let params = ApplyResourceParams {
+            account_source: ApplyResourceAccountSource::Manifest,
+            access_check: ApplyResourceAccessCheck::ByGuard,
             id: Some(id),
             headers: BaseResourceServiceHarness::make_headers_input(account_handle.clone(), name)
                 .into(),

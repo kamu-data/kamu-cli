@@ -9,7 +9,6 @@
 
 use std::sync::Arc;
 
-use event_sourcing::EventStore;
 use messaging_outbox::Outbox;
 use serde::Serialize;
 use time_source::SystemTimeSource;
@@ -25,16 +24,19 @@ use crate::domain::{
     GenericResourceQueryService,
     IntoApplyResourceRejection,
     InvariantViolationOf,
+    ResourceEventStore,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
     ResourceNameSuffixGenerator,
+    ResourceOperationGuard,
+    ResourcePlacement,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecPreApply,
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
-use crate::{ApplyResourceRunner, ResourcePersistenceService};
+use crate::{ApplyResourceRunner, DefaultResourceOperationGuard, ResourcePersistenceService};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -43,9 +45,12 @@ use crate::{ApplyResourceRunner, ResourcePersistenceService};
 pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
     typed_resource_query_service: Arc<dyn TypedResourceQueryService<R>>,
-    event_store: Arc<dyn EventStore<R::ResourceState>>,
+    event_store: Arc<ResourceEventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
     maybe_resource_spec_pre_apply: Option<Arc<dyn ResourceSpecPreApply<R>>>,
+    maybe_resource_placement: Option<Arc<dyn ResourcePlacement<R>>>,
+    maybe_resource_operation_guard: Option<Arc<dyn ResourceOperationGuard<R>>>,
+    default_resource_operation_guard: Arc<DefaultResourceOperationGuard>,
     name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
@@ -68,6 +73,9 @@ where
             event_store: self.event_store.as_ref(),
             resource_persistence_service: self.resource_persistence_service.as_ref(),
             maybe_resource_spec_pre_apply: self.maybe_resource_spec_pre_apply.as_deref(),
+            maybe_resource_placement: self.maybe_resource_placement.as_deref(),
+            maybe_resource_operation_guard: self.maybe_resource_operation_guard.as_deref(),
+            default_resource_operation_guard: self.default_resource_operation_guard.as_ref(),
             name_suffix_generator: self.name_suffix_generator.as_ref(),
             outbox: self.outbox.as_ref(),
             time_source: self.time_source.as_ref(),

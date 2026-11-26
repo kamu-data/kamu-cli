@@ -21,6 +21,7 @@ use crate::{
     ResourceValidateHeaders,
     TypeRef,
     TypeUri,
+    account_handle_from_input,
     validate_owner_reference,
 };
 
@@ -57,6 +58,11 @@ pub trait ResourceHeadersInputExt {
     /// `account`. Panics if it is absent, which it never is in the headers of
     /// an apply (see [`Self::resolved_account_id`])
     fn resolved_account(&self) -> &auth::ResourceOwnerRef;
+
+    /// `account` as a handle. Panics unless it is fully resolved: a type URI,
+    /// ID, DID and name, as in the headers of an apply (see
+    /// [`Self::resolved_account_id`])
+    fn resolved_account_handle(&self) -> auth::ResourceOwnerHandle;
 
     /// The headers with owner references, which are validated
     fn try_with_owner_references(
@@ -127,6 +133,10 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
         self.account
             .as_ref()
             .expect("resource headers must carry a resolved account by apply time")
+    }
+
+    fn resolved_account_handle(&self) -> auth::ResourceOwnerHandle {
+        account_handle_from_input(self.account.as_ref())
     }
 
     fn try_with_owner_references(

@@ -38,6 +38,7 @@ use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxAgent, Outb
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 
+use crate::testing::OwnAccountResourceAccess;
 use crate::{
     BackgroundWorkFinalizer,
     CanonicalResourceExtensionEntries,
@@ -124,6 +125,7 @@ impl BaseResourceServiceHarness {
 
         kamu_resources_inmem::register_dependencies(&mut b);
         b.add::<InMemoryAccountRepository>();
+        b.add::<OwnAccountResourceAccess>();
 
         if opts.transactional {
             assert!(

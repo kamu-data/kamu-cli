@@ -21,6 +21,8 @@ use kamu_configuration::{
 use kamu_core::RequestOrigin;
 use kamu_datasets::{DatasetLifecycleMessage, MESSAGE_PRODUCER_KAMU_DATASET_SERVICE};
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
@@ -232,6 +234,8 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
             let decision = apply_use_case
                 .apply_with_precondition(
                     ApplyResourceParams {
+                        account_source: ApplyResourceAccountSource::Manifest,
+                        access_check: ApplyResourceAccessCheck::ByGuard,
                         id: Some(id),
                         headers,
                         spec: spec.into_input(),

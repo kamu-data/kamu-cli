@@ -10,7 +10,8 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use internal_error::{InternalError, ResultIntoInternal};
+use event_sourcing::LoadError;
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -30,12 +31,23 @@ use crate::domain::{
     EventSourcedResource,
     RequestResourcesDeletionUseCase,
     Resource,
+    ResourceAccountAccess,
+    ResourceAccountOperation,
     ResourceDispatcherMeta,
+    ResourceEventStore,
+    ResourceID,
+    ResourceIDNotFoundError,
+    ResourceListScope,
+    ResourceOperation,
+    ResourceOperationError,
+    ResourceOperationGuard,
+    ResourceOperationRequest,
     ResourceSchemaProvider,
     TypeUri,
 };
 use crate::{
     ApplyResourceCrudDispatcherError,
+    DefaultResourceOperationGuard,
     RequestResourcesDeletionCrudDispatcherError,
     ResourceCrudDispatcher,
     ResourceCrudDispatcherApplyRequest,
@@ -52,6 +64,9 @@ use crate::{
 pub struct ResourceCrudDispatcherImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     apply_resource_use_case: Arc<dyn ApplyResourceUseCase<R>>,
     request_resources_deletion_use_case: Arc<dyn RequestResourcesDeletionUseCase<R>>,
+    event_store: Arc<ResourceEventStore<R::ResourceState>>,
+    maybe_resource_operation_guard: Option<Arc<dyn ResourceOperationGuard<R>>>,
+    default_resource_operation_guard: Arc<DefaultResourceOperationGuard>,
 }
 
 #[async_trait::async_trait]
@@ -80,6 +95,8 @@ where
                 headers: request.headers,
                 spec,
                 provenance: request.provenance,
+                account_source: request.account_source,
+                access_check: request.access_check,
             })
             .await
             .map_err(ApplyResourceCrudDispatcherError::from)?;
@@ -103,6 +120,8 @@ where
                     headers: request.headers,
                     spec,
                     provenance: request.provenance,
+                    account_source: request.account_source,
+                    access_check: request.access_check,
                 },
                 precondition,
             )
@@ -120,6 +139,84 @@ where
             .execute(request.account_id, request.ids)
             .await
             .map_err(RequestResourcesDeletionCrudDispatcherError::from)
+    }
+
+    async fn check_account_access(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        account: &odf::ResourceOwnerHandle,
+        operation: ResourceAccountOperation,
+    ) -> Result<ResourceAccountAccess, ResourceOperationError> {
+        self.operation_guard()
+            .check_account(principal, account, operation)
+            .await
+    }
+
+    async fn check_resource_operations(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        account: &odf::ResourceOwnerHandle,
+        operation: ResourceAccountOperation,
+        ids: &[ResourceID],
+    ) -> Result<Vec<Result<(), ResourceOperationError>>, InternalError> {
+        // A resource deleted since its ID was resolved is not found
+        let mut loaded = Vec::with_capacity(ids.len());
+        for (id, result) in ids.iter().zip(
+            R::load_many(ids, self.event_store.as_ref())
+                .await
+                .int_err()?,
+        ) {
+            match result {
+                Ok(resource) => loaded.push(Ok(resource)),
+                Err(LoadError::NotFound(_)) => loaded.push(Err(ResourceOperationError::NotFound(
+                    ResourceIDNotFoundError(*id),
+                ))),
+                Err(err) => return Err(err.int_err()),
+            }
+        }
+
+        let requests = loaded
+            .iter()
+            .filter_map(|result| result.as_ref().ok())
+            .map(|resource| ResourceOperationRequest {
+                account,
+                operation: match operation {
+                    ResourceAccountOperation::Read => ResourceOperation::Read { resource },
+                    ResourceAccountOperation::Delete => ResourceOperation::Delete { resource },
+                },
+            })
+            .collect::<Vec<_>>();
+
+        let mut checked = self
+            .operation_guard()
+            .check_operations(principal, &requests)
+            .await?
+            .into_iter();
+
+        Ok(loaded
+            .into_iter()
+            .map(|result| match result {
+                Ok(_) => checked.next().expect("one result per request"),
+                Err(err) => Err(err),
+            })
+            .collect())
+    }
+
+    async fn check_list(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        account: &odf::ResourceOwnerHandle,
+        scope: &ResourceListScope,
+    ) -> Result<(), ResourceOperationError> {
+        self.operation_guard()
+            .check_operation(
+                principal,
+                &ResourceOperationRequest {
+                    account,
+                    operation: ResourceOperation::List { scope },
+                },
+            )
+            .await
     }
 }
 
@@ -220,6 +317,13 @@ impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImp
                 ApplyManifestApplicationDecision::Rejected(rejection.into())
             }
         })
+    }
+
+    fn operation_guard(&self) -> &dyn ResourceOperationGuard<R> {
+        match &self.maybe_resource_operation_guard {
+            Some(guard) => guard.as_ref(),
+            None => self.default_resource_operation_guard.as_ref(),
+        }
     }
 
     fn typed_resource_state_to_resource(state: R::ResourceState) -> Result<Resource, InternalError>

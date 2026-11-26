@@ -13,6 +13,8 @@ use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
 
 use crate::domain::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceAction,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
@@ -178,6 +180,9 @@ where
                 ApplyResourceParams {
                     id: None,
                     headers,
+                    // Placed already
+                    account_source: ApplyResourceAccountSource::Manifest,
+                    access_check: ApplyResourceAccessCheck::ByGuard,
                     spec: plan.resource.spec().clone().into_input(),
                     provenance,
                 },
