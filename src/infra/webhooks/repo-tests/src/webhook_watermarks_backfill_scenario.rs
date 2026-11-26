@@ -183,6 +183,7 @@ impl<'a> ScenarioWriter<'a> {
                     odf::DatasetName::new_unchecked(name),
                     odf::DatasetKind::Root,
                 ),
+                DatasetEntry::generate_resource_id(),
                 self.start_time,
             ))
             .await

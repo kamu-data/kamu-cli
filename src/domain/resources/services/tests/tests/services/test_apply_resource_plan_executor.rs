@@ -17,7 +17,6 @@ use kamu_resources::{
     ApplyResourcePrecondition,
     ApplyResourceResult,
     ApplyResourceUseCaseError,
-    ResourceLifecycleMessageOutcome,
     DeclarativeResource,
     ManagedResource,
     ResourceAggregateLoader,

@@ -160,6 +160,7 @@ impl DatasetEntryIndexer {
                     storage_entry.alias.dataset_name,
                     storage_entry.kind,
                 ),
+                DatasetEntry::generate_resource_id(),
                 self.time_source.now(),
             );
 

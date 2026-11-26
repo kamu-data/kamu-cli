@@ -75,6 +75,7 @@ pub(crate) fn new_dataset_entry_with(
             odf::DatasetName::new_unchecked(dataset_name),
             dataset_kind,
         ),
+        DatasetEntry::generate_resource_id(),
         Utc::now().round_subsecs(6),
     )
 }
@@ -121,6 +122,7 @@ pub(crate) async fn init_dataset_entry(
                 dataset_name.clone(),
                 dataset_kind,
             ),
+            resource_id: DatasetEntry::generate_resource_id(),
             created_at: Utc::now(),
         })
         .await

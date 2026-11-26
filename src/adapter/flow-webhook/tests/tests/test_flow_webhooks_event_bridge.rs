@@ -522,6 +522,7 @@ impl TestWebhooksEventBridgeHarness {
                 name: odf::DatasetName::new_unchecked(dataset_name),
                 kind: odf::DatasetKind::Root,
             },
+            resource_id: DatasetEntry::generate_resource_id(),
             created_at: Utc::now(),
         });
     }

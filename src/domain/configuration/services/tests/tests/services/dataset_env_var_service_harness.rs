@@ -133,6 +133,7 @@ impl DatasetEnvVarServiceHarness {
                 odf::DatasetName::new_unchecked("test-dataset"),
                 odf::DatasetKind::Root,
             ),
+            DatasetEntry::generate_resource_id(),
             Utc::now(),
         ))
         .await

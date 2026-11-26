@@ -624,6 +624,7 @@ impl FlowControllerWebhookDeliverHarness {
                 name: odf::DatasetName::new_unchecked("foo"),
                 kind: odf::DatasetKind::Root,
             },
+            resource_id: DatasetEntry::generate_resource_id(),
             created_at: Utc::now(),
         });
     }

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE d.dataset_id = $1\n            ",
+  "query": "\n            SELECT dataset_id   as \"id: _\",\n                   resource_id  as \"resource_id: _\",\n                   owner_id     as \"owner_id: _\",\n                   owner_name,\n                   dataset_name as name,\n                   created_at   as \"created_at: _\",\n                   kind         as \"kind: _\"\n            FROM dataset_entries\n            WHERE owner_id = $1\n              AND lower(dataset_name) = lower($2)\n            ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "did: _",
+        "name": "id: _",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -16,13 +16,18 @@
       },
       {
         "ordinal": 1,
-        "name": "owner_id!: _",
+        "name": "resource_id: _",
         "type_info": "Uuid",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "resource_id"
+          }
+        }
       },
       {
         "ordinal": 2,
-        "name": "owner_did: _",
+        "name": "owner_id: _",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -33,13 +38,18 @@
       },
       {
         "ordinal": 3,
-        "name": "owner_name!: _",
+        "name": "owner_name",
         "type_info": "Varchar",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "owner_name"
+          }
+        }
       },
       {
         "ordinal": 4,
-        "name": "name: _",
+        "name": "name",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -83,18 +93,19 @@
     ],
     "parameters": {
       "Left": [
+        "Text",
         "Text"
       ]
     },
     "nullable": [
       false,
-      null,
       false,
-      null,
+      false,
+      false,
       false,
       false,
       false
     ]
   },
-  "hash": "dee5200846ec37a740493416bfc4ae6889a58efd81d2a69072aaa5e4adc2dfcb"
+  "hash": "9caf221863473753e7740e0c9b46d3ed99d02cb4f1f5abbc4feca34a4f633dc9"
 }

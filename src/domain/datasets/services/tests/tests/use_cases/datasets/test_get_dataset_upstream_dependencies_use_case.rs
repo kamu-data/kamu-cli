@@ -330,6 +330,7 @@ impl GetDatasetUpstreamDependenciesUseCaseHarness {
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
             handle: dataset_handle.clone(),
             created_at: self.system_time_source.now(),
+            resource_id: DatasetEntry::generate_resource_id(),
         });
 
         self.outbox
@@ -357,6 +358,7 @@ impl GetDatasetUpstreamDependenciesUseCaseHarness {
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
             handle: dataset_handle.clone(),
             created_at: self.system_time_source.now(),
+            resource_id: DatasetEntry::generate_resource_id(),
         });
 
         self.outbox

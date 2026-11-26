@@ -93,6 +93,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 r#"
                 SELECT
                     d.dataset_id   as "did: _",
+                    d.resource_id  as "resource_id!: _",
                     COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                     d.owner_id     as "owner_did: _",
                     COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
@@ -133,6 +134,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
             r#"
             SELECT
                 d.dataset_id   as "did: _",
+                d.resource_id  as "resource_id!: _",
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
@@ -156,6 +158,41 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
         }
     }
 
+    async fn find_dataset_entry_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<DatasetEntry>, InternalError> {
+        let mut tr = self.transaction.lock().await;
+
+        let connection_mut = tr.connection_mut().await?;
+
+        let resource_id = resource_id.as_ref();
+
+        let maybe_dataset_entry_row = sqlx::query_as!(
+            DatasetEntryRowModel,
+            r#"
+            SELECT
+                d.dataset_id   as "did: _",
+                d.resource_id  as "resource_id!: _",
+                COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
+                d.owner_id     as "owner_did: _",
+                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                d.dataset_name as "name: _",
+                d.created_at   as "created_at: _",
+                d.kind         as "kind: _"
+            FROM dataset_entries d
+            LEFT JOIN accounts a ON d.owner_id = a.id
+            WHERE d.resource_id = $1
+            "#,
+            resource_id,
+        )
+        .fetch_optional(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(maybe_dataset_entry_row.map(Into::into))
+    }
+
     async fn get_multiple_dataset_entries<'a>(
         &'a self,
         dataset_ids: &[Cow<'a, odf::DatasetID>],
@@ -168,6 +205,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
             r#"
             SELECT
                 d.dataset_id   as did,
+                d.resource_id,
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as owner_id,
                 d.owner_id     as owner_did,
                 COALESCE(a.account_name, 'deleted-account') as owner_name,
@@ -231,6 +269,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
             r#"
             SELECT
                 d.dataset_id   as "did: _",
+                d.resource_id  as "resource_id!: _",
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
@@ -285,6 +324,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
             )
             SELECT
                 d.dataset_id   as did,
+                d.resource_id,
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as owner_id,
                 d.owner_id     as owner_did,
                 COALESCE(a.account_name, 'deleted-account') as owner_name,
@@ -335,6 +375,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 r#"
                 SELECT
                     d.dataset_id   as "did: _",
+                    d.resource_id  as "resource_id!: _",
                     COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                     d.owner_id     as "owner_did: _",
                     COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
@@ -375,13 +416,15 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
         let stack_owner_id = dataset_entry.handle.account.did.as_stack_string();
         let owner_id_as_str = stack_owner_id.as_str();
         let dataset_name_as_str = dataset_entry.handle.name.as_str();
+        let resource_id = dataset_entry.resource_id.as_ref();
 
         sqlx::query!(
             r#"
-            INSERT INTO dataset_entries(dataset_id, owner_id, dataset_name, created_at, kind)
-                VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO dataset_entries(dataset_id, resource_id, owner_id, dataset_name, created_at, kind)
+                VALUES ($1, $2, $3, $4, $5, $6)
             "#,
             dataset_id_as_str,
+            resource_id,
             owner_id_as_str,
             dataset_name_as_str,
             dataset_entry.created_at,
