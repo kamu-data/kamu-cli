@@ -55,16 +55,17 @@ use kamu_resources::{
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ResourceLifecycleMessage,
     ResourceOwnerRef,
+    ResourceRetentionConfig,
     ResourceSelector,
     ResourceVisibility,
 };
 use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
+use kamu_resources_services::BackgroundWorkFinalizer;
 use kamu_resources_services::testing::{
     register_immutable_test_resource,
     register_test_resource,
     register_test_resource_access_rules,
 };
-use kamu_resources_services::BackgroundWorkFinalizer;
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
@@ -218,6 +219,8 @@ impl LocalFacadeHarness {
             b.add::<kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_inmem::InMemoryWakeupHub>();
         }
+
+        b.add_value(ResourceRetentionConfig::default());
 
         // Accounts
         b.add::<InMemoryAccountRepository>()
