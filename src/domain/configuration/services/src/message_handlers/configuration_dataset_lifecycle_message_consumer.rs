@@ -11,12 +11,14 @@ use std::collections::HashMap;
 
 use dill::{Catalog, component, interface, meta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use kamu_accounts::Principal;
 use kamu_configuration::{
     LegacyConfigTargetDataset,
     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
     SecretSetResource,
     VariableSetResource,
 };
+use kamu_core::RequestOrigin;
 use kamu_datasets::{DatasetLifecycleMessage, MESSAGE_PRODUCER_KAMU_DATASET_SERVICE};
 use kamu_resources::{
     ApplyResourceApplicationDecision,
@@ -34,6 +36,7 @@ use kamu_resources::{
     ResourceSchemaProvider,
     ResourceSpecFromInput,
 };
+use kamu_resources_services::request_creation_provenance;
 use messaging_outbox::{
     InitialConsumerBoundary,
     MessageConsumer,
@@ -197,6 +200,15 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
         R::Spec: ResourceSpecFromInput<R::SpecInput>,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
+        // Only edits resources that exist, so it is never recorded
+        let provenance = request_creation_provenance(
+            &Principal::Node,
+            &RequestOrigin::Internal {
+                producer: MESSAGE_CONSUMER_KAMU_CONFIGURATION_DATASET_LIFECYCLE_HANDLER.to_string(),
+                detail: Some(dataset_id.to_string()),
+            },
+        )?;
+
         for state in states {
             let (id, headers, spec, _) = state.into_parts();
 
@@ -223,6 +235,7 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
                         id: Some(id),
                         headers,
                         spec: spec.into_input(),
+                        provenance: provenance.clone(),
                     },
                     precondition,
                 )

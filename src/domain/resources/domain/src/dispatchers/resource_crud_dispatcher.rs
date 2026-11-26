@@ -17,6 +17,7 @@ use crate::{
     ApplyManifestRejection,
     ApplyResourcePrecondition,
     ApplyResourceUseCaseError,
+    CreationProvenance,
     RequestResourcesDeletionError,
     ResourceHeadersInput,
     ResourceHeadersValidationError,
@@ -66,6 +67,8 @@ pub struct ResourceCrudDispatcherApplyRequest {
     pub id: Option<ResourceID>,
     pub headers: ResourceHeadersInput,
     pub spec: serde_json::Value,
+    /// Recorded when the apply creates the resource; ignored by an update
+    pub provenance: CreationProvenance,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

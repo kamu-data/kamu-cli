@@ -79,6 +79,7 @@ where
                 id: request.id,
                 headers: request.headers,
                 spec,
+                provenance: request.provenance,
             })
             .await
             .map_err(ApplyResourceCrudDispatcherError::from)?;
@@ -101,6 +102,7 @@ where
                     id: request.id,
                     headers: request.headers,
                     spec,
+                    provenance: request.provenance,
                 },
                 precondition,
             )

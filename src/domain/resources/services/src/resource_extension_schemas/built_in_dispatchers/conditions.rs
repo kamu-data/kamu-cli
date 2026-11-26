@@ -9,6 +9,8 @@
 
 use dill::CatalogBuilder;
 use kamu_resources::{
+    CreationProvenance,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     ReconciliationError,
     ResourceConditionSchemaMeta,
@@ -45,9 +47,27 @@ impl ResourceExtensionSchemaSpec for ReconciliationErrorConditionSchema {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Written once, in the `Created` event, and never changed
+pub struct CreationProvenanceConditionSchema;
+
+impl ResourceExtensionSchemaSpec for CreationProvenanceConditionSchema {
+    type Value = CreationProvenance;
+
+    const SCHEMA_ID: &'static str = RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
+    const DOCUMENT: Option<&'static str> = None;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = CONDITION_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> =
+        Some(ResourceConditionSchemaMeta { carried: true });
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub fn register_built_in_condition_schema_dispatchers(catalog_builder: &mut CatalogBuilder) {
     catalog_builder
         .add::<ResourceExtensionSchemaDispatcherImpl<ReconciliationErrorConditionSchema>>();
+    catalog_builder
+        .add::<ResourceExtensionSchemaDispatcherImpl<CreationProvenanceConditionSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

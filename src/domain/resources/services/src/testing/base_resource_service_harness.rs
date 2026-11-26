@@ -14,9 +14,11 @@ use chrono::Utc;
 use database_common::{InMemoryTransactionManager, NoOpDatabasePlugin};
 use dill::CatalogBuilder;
 use event_sourcing::EventStore;
-use kamu_accounts::{Account, AccountRepository, AccountType};
+use kamu_accounts::{Account, AccountRepository, AccountType, Principal};
 use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_core::RequestOrigin;
 use kamu_resources::{
+    CreationProvenance,
     EventSourcedResource,
     GenericResourceQueryService,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
@@ -36,7 +38,11 @@ use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxAgent, Outb
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 
-use crate::{BackgroundWorkFinalizer, CanonicalResourceExtensionEntries};
+use crate::{
+    BackgroundWorkFinalizer,
+    CanonicalResourceExtensionEntries,
+    request_creation_provenance,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -269,6 +275,29 @@ impl BaseResourceServiceHarness {
             }),
             owner_references: None,
         }
+    }
+
+    /// Provenance of a resource created by the node in a test, for tests that
+    /// do not look at it
+    pub fn make_provenance() -> CreationProvenance {
+        request_creation_provenance(
+            &Principal::Node,
+            &RequestOrigin::Internal {
+                producer: "dev.kamu.test".to_string(),
+                detail: None,
+            },
+        )
+        .unwrap()
+    }
+
+    /// The condition entry [`Self::make_provenance`] is recorded as
+    pub fn make_provenance_entry() -> (TypeRef, ResourceExtensionValue) {
+        (
+            TypeRef::Uri(TypeUri::new_unchecked(
+                RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
+            )),
+            ResourceExtensionValue::condition(Self::make_provenance()),
+        )
     }
 
     /// Like [`Self::make_headers_input`], with the name left to the resource

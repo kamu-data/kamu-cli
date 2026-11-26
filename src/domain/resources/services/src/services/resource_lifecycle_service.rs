@@ -22,6 +22,7 @@ use crate::domain::{
     EventSourcedResource,
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     ResourceBatchTransition,
     ResourceCleanupFailure,
@@ -54,6 +55,15 @@ use crate::{
     ResourcePersistenceError,
     ResourcePersistenceService,
 };
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Conditions only the framework writes, which no condition patch may set or
+/// remove
+const FRAMEWORK_OWNED_CONDITIONS: &[&str] = &[
+    RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
+];
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -249,7 +259,7 @@ where
         resource_schema: &ResourceSchemaId,
     ) -> Result<(), ResourceConditionPatchError> {
         for (key, change) in patch.changes() {
-            if key.as_str() == RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI {
+            if FRAMEWORK_OWNED_CONDITIONS.contains(&key.as_str()) {
                 return Err(ResourceConditionPatchError::FrameworkOwned { key: key.clone() });
             }
 
