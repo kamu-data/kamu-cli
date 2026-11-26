@@ -55,6 +55,7 @@ use kamu_resources::{
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ResourceLifecycleMessage,
     ResourceOwnerRef,
+    ResourceRetentionConfig,
     ResourceSelector,
     ResourceVisibility,
 };
@@ -218,6 +219,8 @@ impl LocalFacadeHarness {
             b.add::<kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_inmem::InMemoryWakeupHub>();
         }
+
+        b.add_value(ResourceRetentionConfig::default());
 
         // Accounts
         b.add::<InMemoryAccountRepository>()

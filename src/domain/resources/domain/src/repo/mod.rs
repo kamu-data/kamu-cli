@@ -9,6 +9,7 @@
 
 mod resource_label_projection_repository;
 mod resource_owner_projection_repository;
+mod resource_purge_deadline;
 mod resource_raw_event;
 mod resource_raw_event_query;
 mod resource_raw_event_store;
@@ -16,6 +17,7 @@ mod resource_repository;
 
 pub use resource_label_projection_repository::*;
 pub use resource_owner_projection_repository::*;
+pub use resource_purge_deadline::*;
 pub use resource_raw_event::*;
 pub use resource_raw_event_query::*;
 pub use resource_raw_event_store::*;

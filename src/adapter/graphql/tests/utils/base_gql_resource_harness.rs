@@ -14,7 +14,7 @@ use kamu_configuration_inmem::{
 };
 use kamu_core::TenancyConfig;
 use kamu_datasets::SecretsEncryptionConfig;
-use kamu_resources::ResourceLifecycleMessage;
+use kamu_resources::{ResourceLifecycleMessage, ResourceRetentionConfig};
 use kamu_resources_services::BackgroundWorkFinalizer;
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use wakeup_listener::WakeupListenerMetrics;
@@ -77,6 +77,7 @@ impl BaseGQLResourceHarness {
 
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
+        b.add_value(ResourceRetentionConfig::default());
 
         b.add::<MessageDispatcherT<ResourceLifecycleMessage>>()
             .add::<MessageDispatcherT<AccountLifecycleMessage>>();
