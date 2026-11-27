@@ -13,7 +13,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use crypto_utils::{AesGcmEncryptor, Encryptor};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::{AccountService, Principal};
+use kamu_accounts::{AccountService, Principal, RequestOrigin};
 use kamu_configuration::{
     LegacyConfigTargetDataset,
     Secret,
@@ -24,7 +24,6 @@ use kamu_configuration::{
     VariableSetResource,
     VariableSetSpecInput,
 };
-use kamu_core::RequestOrigin;
 use kamu_datasets::{
     CreateDatasetEnvVarError,
     DatasetEntry,
