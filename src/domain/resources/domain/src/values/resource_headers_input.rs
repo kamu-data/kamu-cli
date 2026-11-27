@@ -250,6 +250,8 @@ pub(crate) fn validate_entry_counts(
     Ok(())
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub(crate) fn validate_owner_references(
     owner_references: &[ResourceRef],
 ) -> Result<(), ResourceHeadersValidationError> {

@@ -306,6 +306,8 @@ impl SimpleResourceControllerSpec for TestResourceControllerSpec {
     const NAME: &'static str = "test-resource-simple-controller";
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Everything the type needs to be served beside the real ones, reconciled by
 /// a stub
 pub fn register_test_resource(catalog_builder: &mut dill::CatalogBuilder) {
