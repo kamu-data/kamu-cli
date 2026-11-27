@@ -8,10 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use kamu_accounts::AccountLifecycleMessage;
-use kamu_configuration_inmem::{
-    InMemorySecretSetProjectionRepository,
-    InMemoryVariableSetProjectionRepository,
-};
 use kamu_core::TenancyConfig;
 use kamu_datasets::SecretsEncryptionConfig;
 use kamu_resources::{ResourceLifecycleMessage, ResourceRetentionConfig};
@@ -71,9 +67,8 @@ impl BaseGQLResourceHarness {
         let mut b = dill::CatalogBuilder::new();
 
         kamu_resources_inmem::register_dependencies(&mut b);
-        b.add::<InMemoryVariableSetProjectionRepository>()
-            .add::<InMemorySecretSetProjectionRepository>()
-            .add_value(SecretsEncryptionConfig::sample());
+        kamu_configuration_inmem::register_dependencies(&mut b);
+        b.add_value(SecretsEncryptionConfig::sample());
 
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
