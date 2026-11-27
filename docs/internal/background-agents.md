@@ -43,7 +43,7 @@ their current step, then aborts the ones still running.
 
 | Part | Contract |
 | --- | --- |
-| `agent_name()` | A stable name: the `agent` label of the host's metrics and of `wakeup_listener_last_heartbeat_timestamp_seconds` |
+| `agent_name()` | A stable name: the `agent` label of the host's metrics and of `wakeup_listener_last_heartbeat_timestamp_seconds`; a housekeeping agent, which has no wakeup listener, carries its job's name as the `job` label |
 | `run(&self, shutdown: CancellationToken)` | Runs until `shutdown` is cancelled, then returns `Ok`. The agent checks the token between steps and stops waiting for work when it is cancelled; it never cuts a step short itself |
 | Returning `Ok` before a shutdown | An unexpected completion: the host restarts the agent |
 | Returning `Err`, or panicking | A failure: the host restarts the agent, unless the failure is fatal |
@@ -87,7 +87,7 @@ contracts:
 | Phase | What it does | A failure |
 | --- | --- | --- |
 | **Delivery** | Delivers the Outbox messages until none is left (`OutboxAgent::run_while_has_tasks`). Resource controllers are consumers, so this also completes the reconciliations and deletions the messages bring ([resources-framework.md](resources-framework.md#resource-controllers)). Skipped for an immediate outbox, which delivered every message already | Is returned, as the caller's effects are incomplete; it fails a command that succeeded |
-| **Housekeeping** | One batch of each enabled housekeeping job, then a second delivery if any batch removed items, for the messages it posted ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) | Is logged as a warning; the next finalization retries it |
+| **Housekeeping** | One batch of each enabled housekeeping job ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) | A failed batch is logged as a warning ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) |
 
 | Caller | Delivery | Housekeeping |
 | --- | --- | --- |
