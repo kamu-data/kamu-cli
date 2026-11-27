@@ -201,7 +201,8 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
         R::Spec: ResourceSpecFromInput<R::SpecInput>,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
-        // Only edits resources that exist, so it is never recorded
+        // Only a create records its provenance, and this edits existing
+        // resources only
         let provenance = request_creation_provenance(
             &Principal::Node,
             &RequestOrigin::Internal {

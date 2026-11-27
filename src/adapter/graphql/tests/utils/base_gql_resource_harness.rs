@@ -86,7 +86,8 @@ impl BaseGQLResourceHarness {
         b.build()
     }
 
-    /// See [`BackgroundWorkFinalizer`]
+    /// Completes the background work the test's writes left behind, such as
+    /// Outbox deliveries
     pub async fn settle(&self) {
         self.finalizer.finalize(&self.catalog_base).await.unwrap();
     }
