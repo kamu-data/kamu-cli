@@ -9,8 +9,6 @@
 
 use std::collections::BTreeMap;
 
-use odf::metadata::auth;
-
 use crate::{
     InvalidOwnerReferenceError,
     MAX_OWNER_REFERENCES,
@@ -36,7 +34,7 @@ pub trait ResourceHeadersInputExt {
     /// its name and a new one gets a generated name, if its type has a
     /// [`crate::DeclarativeResource::GENERATED_NAME_PREFIX`]
     fn try_new(
-        account: Option<auth::ResourceOwnerRef>,
+        account: Option<odf::metadata::auth::ResourceOwnerRef>,
         name: Option<&str>,
         labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
         annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
@@ -57,12 +55,12 @@ pub trait ResourceHeadersInputExt {
 
     /// `account`. Panics if it is absent, which it never is in the headers of
     /// an apply (see [`Self::resolved_account_id`])
-    fn resolved_account(&self) -> &auth::ResourceOwnerRef;
+    fn resolved_account(&self) -> &odf::metadata::auth::ResourceOwnerRef;
 
     /// `account` as a handle. Panics unless it is fully resolved: a type URI,
     /// ID, DID and name, as in the headers of an apply (see
     /// [`Self::resolved_account_id`])
-    fn resolved_account_handle(&self) -> auth::ResourceOwnerHandle;
+    fn resolved_account_handle(&self) -> odf::ResourceOwnerHandle;
 
     /// The headers with owner references, which are validated
     fn try_with_owner_references(
@@ -75,7 +73,7 @@ pub trait ResourceHeadersInputExt {
 
 impl ResourceHeadersInputExt for ResourceHeadersInput {
     fn try_new(
-        account: Option<auth::ResourceOwnerRef>,
+        account: Option<odf::metadata::auth::ResourceOwnerRef>,
         name: Option<&str>,
         labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
         annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
@@ -129,13 +127,13 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
             .expect("resource headers must carry a resolved account by apply time")
     }
 
-    fn resolved_account(&self) -> &auth::ResourceOwnerRef {
+    fn resolved_account(&self) -> &odf::metadata::auth::ResourceOwnerRef {
         self.account
             .as_ref()
             .expect("resource headers must carry a resolved account by apply time")
     }
 
-    fn resolved_account_handle(&self) -> auth::ResourceOwnerHandle {
+    fn resolved_account_handle(&self) -> odf::ResourceOwnerHandle {
         account_handle_from_input(self.account.as_ref())
     }
 
@@ -313,8 +311,8 @@ mod tests {
     use super::*;
     use crate::ResourceID;
 
-    fn account() -> auth::ResourceOwnerRef {
-        auth::ResourceOwnerRef {
+    fn account() -> odf::metadata::auth::ResourceOwnerRef {
+        odf::metadata::auth::ResourceOwnerRef {
             r#type: None,
             id: None,
             did: Some(odf::AccountID::new_seeded_ed25519(b"test-account")),
