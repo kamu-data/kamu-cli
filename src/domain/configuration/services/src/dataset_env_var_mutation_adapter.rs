@@ -53,7 +53,6 @@ use kamu_resources::{
     ApplyResourcePrecondition,
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
-    CreationProvenance,
     DeclarativeResourceState,
     EventSourcedResource,
     GenericResourceQueryService,
@@ -212,22 +211,30 @@ impl DatasetEnvVarMutationAdapterImpl {
         Ok((headers, spec))
     }
 
-    /// Variable and secret sets are created on behalf of the caller
-    fn creation_provenance(&self) -> Result<CreationProvenance, InternalError> {
-        request_creation_provenance(&self.principal, &self.request_origin)
-    }
-
     /// Writes a set read earlier, as long as it is still in the state
-    /// `precondition` describes, so a concurrent write is never overwritten
+    /// `precondition` describes, so a concurrent write is never overwritten.
+    /// The caller has checked access; the set is created on its behalf
     async fn apply_set<R>(
+        &self,
         apply_use_case: &dyn ApplyResourceUseCase<R>,
-        params: ApplyResourceParams<R>,
+        id: Option<ResourceID>,
+        headers: ResourceHeadersInput,
+        spec: R::SpecInput,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ResourceID, EnvVarSetWriteError>
     where
         R: EventSourcedResource + ResourceSchemaProvider,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
+        let params = ApplyResourceParams {
+            account_source: ApplyResourceAccountSource::Manifest,
+            access_check: ApplyResourceAccessCheck::CheckedByCaller,
+            id,
+            headers,
+            spec,
+            provenance: request_creation_provenance(&self.principal, &self.request_origin)?,
+        };
+
         let decision = match apply_use_case
             .apply_with_precondition(params, precondition)
             .await
@@ -358,16 +365,11 @@ impl DatasetEnvVarMutationAdapterImpl {
             )
             .await?;
 
-        Self::apply_set(
+        self.apply_set(
             self.apply_variable_set_use_case.as_ref(),
-            ApplyResourceParams {
-                account_source: ApplyResourceAccountSource::Manifest,
-                access_check: ApplyResourceAccessCheck::CheckedByCaller,
-                id: existing_id,
-                headers,
-                spec: new_spec,
-                provenance: self.creation_provenance()?,
-            },
+            existing_id,
+            headers,
+            new_spec,
             precondition,
         )
         .await?;
@@ -459,16 +461,11 @@ impl DatasetEnvVarMutationAdapterImpl {
             )
             .await?;
 
-        Self::apply_set(
+        self.apply_set(
             self.apply_secret_set_use_case.as_ref(),
-            ApplyResourceParams {
-                account_source: ApplyResourceAccountSource::Manifest,
-                access_check: ApplyResourceAccessCheck::CheckedByCaller,
-                id: existing_id,
-                headers,
-                spec: new_spec,
-                provenance: self.creation_provenance()?,
-            },
+            existing_id,
+            headers,
+            new_spec,
             precondition,
         )
         .await?;
@@ -527,16 +524,11 @@ impl DatasetEnvVarMutationAdapterImpl {
                 .await
                 .int_err()?;
         } else {
-            Self::apply_set(
+            self.apply_set(
                 self.apply_variable_set_use_case.as_ref(),
-                ApplyResourceParams {
-                    account_source: ApplyResourceAccountSource::Manifest,
-                    access_check: ApplyResourceAccessCheck::CheckedByCaller,
-                    id: Some(resource_id),
-                    headers: headers.into_input(),
-                    spec: spec.into_input(),
-                    provenance: self.creation_provenance()?,
-                },
+                Some(resource_id),
+                headers.into_input(),
+                spec.into_input(),
                 precondition,
             )
             .await?;
@@ -584,16 +576,11 @@ impl DatasetEnvVarMutationAdapterImpl {
                         .collect(),
                 },
             });
-            Self::apply_set(
+            self.apply_set(
                 self.apply_secret_set_use_case.as_ref(),
-                ApplyResourceParams {
-                    account_source: ApplyResourceAccountSource::Manifest,
-                    access_check: ApplyResourceAccessCheck::CheckedByCaller,
-                    id: Some(resource_id),
-                    headers: headers.into_input(),
-                    spec: new_spec,
-                    provenance: self.creation_provenance()?,
-                },
+                Some(resource_id),
+                headers.into_input(),
+                new_spec,
                 precondition,
             )
             .await?;
