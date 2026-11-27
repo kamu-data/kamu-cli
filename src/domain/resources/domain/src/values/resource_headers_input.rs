@@ -311,7 +311,7 @@ mod tests {
     use pretty_assertions::assert_matches;
 
     use super::*;
-    use crate::{MAX_NAME_LEN, ResourceID};
+    use crate::ResourceID;
 
     fn account() -> odf::metadata::auth::ResourceOwnerRef {
         odf::metadata::auth::ResourceOwnerRef {
