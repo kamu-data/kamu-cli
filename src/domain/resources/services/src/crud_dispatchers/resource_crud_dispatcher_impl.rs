@@ -85,19 +85,11 @@ where
         &self,
         request: ResourceCrudDispatcherApplyRequest,
     ) -> Result<ApplyManifestPlanningDecision, ApplyResourceCrudDispatcherError> {
-        let schema = R::type_uri();
-        let spec = Self::decode_resource_spec(schema, request.spec)?;
+        let params = Self::decode_apply_resource_params(request)?;
 
         let plan = self
             .apply_resource_use_case
-            .plan(ApplyResourceParams {
-                id: request.id,
-                headers: request.headers,
-                spec,
-                provenance: request.provenance,
-                account_source: request.account_source,
-                access_check: request.access_check,
-            })
+            .plan(params)
             .await
             .map_err(ApplyResourceCrudDispatcherError::from)?;
 
@@ -109,22 +101,11 @@ where
         request: ResourceCrudDispatcherApplyRequest,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyManifestApplicationDecision, ApplyResourceCrudDispatcherError> {
-        let schema = R::type_uri();
-        let spec = Self::decode_resource_spec(schema, request.spec)?;
+        let params = Self::decode_apply_resource_params(request)?;
 
         let result = self
             .apply_resource_use_case
-            .apply_with_precondition(
-                ApplyResourceParams {
-                    id: request.id,
-                    headers: request.headers,
-                    spec,
-                    provenance: request.provenance,
-                    account_source: request.account_source,
-                    access_check: request.access_check,
-                },
-                precondition,
-            )
+            .apply_with_precondition(params, precondition)
             .await
             .map_err(ApplyResourceCrudDispatcherError::from)?;
 
@@ -221,17 +202,35 @@ where
 }
 
 impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImpl<R> {
-    fn decode_resource_spec(
-        schema: &TypeUri,
-        spec: serde_json::Value,
-    ) -> Result<R::SpecInput, ApplyResourceCrudDispatcherError>
+    fn decode_apply_resource_params(
+        request: ResourceCrudDispatcherApplyRequest,
+    ) -> Result<ApplyResourceParams<R>, ApplyResourceCrudDispatcherError>
     where
-        R: EventSourcedResource,
         R::SpecInput: DeserializeOwned,
     {
-        serde_json::from_value(spec).map_err(|e| ApplyResourceCrudDispatcherError::InvalidSpec {
-            schema: schema.clone(),
-            message: e.to_string(),
+        let ResourceCrudDispatcherApplyRequest {
+            id,
+            headers,
+            account_source,
+            access_check,
+            spec,
+            provenance,
+        } = request;
+
+        let spec = serde_json::from_value(spec).map_err(|e| {
+            ApplyResourceCrudDispatcherError::InvalidSpec {
+                schema: R::type_uri().clone(),
+                message: e.to_string(),
+            }
+        })?;
+
+        Ok(ApplyResourceParams {
+            id,
+            headers,
+            account_source,
+            access_check,
+            spec,
+            provenance,
         })
     }
 
@@ -320,10 +319,10 @@ impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImp
     }
 
     fn operation_guard(&self) -> &dyn ResourceOperationGuard<R> {
-        match &self.maybe_resource_operation_guard {
-            Some(guard) => guard.as_ref(),
-            None => self.default_resource_operation_guard.as_ref(),
-        }
+        DefaultResourceOperationGuard::or_default(
+            self.maybe_resource_operation_guard.as_deref(),
+            self.default_resource_operation_guard.as_ref(),
+        )
     }
 
     fn typed_resource_state_to_resource(state: R::ResourceState) -> Result<Resource, InternalError>
