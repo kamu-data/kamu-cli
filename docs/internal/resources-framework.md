@@ -721,8 +721,11 @@ resources. The purge never touches the outbox: messages already posted about a r
 needs to read a resource to learn how it ended.
 
 **Purge contract.** Every table keyed by a resource ID (a column named `resource_id` or ending in
-`_resource_id`) has a foreign key to `resources` with `ON DELETE CASCADE`, or is declared in
-`RESOURCE_KEYED_TABLES_WITHOUT_CASCADE` with how its rows go:
+`_resource_id`, or one listed in `RESOURCE_ID_COLUMNS_OF_OTHER_NAMES`) has a foreign key to
+`resources` with `ON DELETE CASCADE`, or is declared in `RESOURCE_KEYED_TABLES_WITHOUT_CASCADE`
+with how its rows go. A column of another name is listed with a cascade or with the reason its rows
+stay: `resource_owners_projection.owner_id` stays, since an owner may be purged before what it
+owns, and the row goes with the owned resource.
 
 | How | Tables |
 | --- | --- |
@@ -733,7 +736,7 @@ needs to read a resource to learn how it ended.
 
 The contract test reads the migrated schema of each database (`test_*_resource_purge_contract.rs`)
 and fails for a resource-keyed table that is neither, and for a declaration that matches no such
-table.
+table or column.
 
 **Removal listeners** follow `DatasetEntryRemovalListener` of the datasets context: the repository
 takes every `dyn ResourceRemovalListener` registered in its catalog. A database-backed repository

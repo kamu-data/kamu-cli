@@ -36,7 +36,12 @@ use crate::domain::{
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
-use crate::{ApplyResourceRunner, DefaultResourceOperationGuard, ResourcePersistenceService};
+use crate::{
+    ApplyResourceRunner,
+    DefaultResourceOperationGuard,
+    ResourceDispatcherFactory,
+    ResourcePersistenceService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -47,6 +52,7 @@ pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProv
     typed_resource_query_service: Arc<dyn TypedResourceQueryService<R>>,
     event_store: Arc<ResourceEventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
+    resource_dispatcher_factory: Arc<ResourceDispatcherFactory>,
     maybe_resource_spec_pre_apply: Option<Arc<dyn ResourceSpecPreApply<R>>>,
     maybe_resource_placement: Option<Arc<dyn ResourcePlacement<R>>>,
     maybe_resource_operation_guard: Option<Arc<dyn ResourceOperationGuard<R>>>,
@@ -72,6 +78,7 @@ where
             typed_resource_query_service: self.typed_resource_query_service.as_ref(),
             event_store: self.event_store.as_ref(),
             resource_persistence_service: self.resource_persistence_service.as_ref(),
+            resource_dispatcher_factory: self.resource_dispatcher_factory.as_ref(),
             maybe_resource_spec_pre_apply: self.maybe_resource_spec_pre_apply.as_deref(),
             maybe_resource_placement: self.maybe_resource_placement.as_deref(),
             maybe_resource_operation_guard: self.maybe_resource_operation_guard.as_deref(),
