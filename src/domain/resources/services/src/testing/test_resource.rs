@@ -7,7 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::LazyLock;
+
 use event_sourcing::*;
+use internal_error::InternalError;
 use kamu_resources::*;
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +121,7 @@ pub enum TestResourceReconcileError {
     ConcurrentModification(event_sourcing::ConcurrentModificationError),
 
     #[error(transparent)]
-    Internal(#[from] internal_error::InternalError),
+    Internal(#[from] InternalError),
 
     /// Fails every reconciliation of the spec, so retrying does not help
     #[error("Spec rejected: {0}")]
@@ -166,7 +169,7 @@ pub struct TestResource(
 impl TestResource {
     /// A spec value `staged:<stage>` starts the resource with that
     /// `TestStage` condition
-    pub const STAGED_VALUE_PREFIX: &'static str = "staged:";
+    const STAGED_VALUE_PREFIX: &'static str = "staged:";
 
     /// The `TestStage` a resource never leaves, as a task never leaves
     /// `Finished`
@@ -176,11 +179,9 @@ impl TestResource {
 impl ResourceSchemaProvider for TestResource {
     const SCHEMA_STR: &'static str = "https://test.kamu.dev/schemas/test/v1/TestResource";
 
-    fn type_uri() -> &'static kamu_resources::TypeUri {
-        static TEST_RESOURCE_SCHEMA: std::sync::LazyLock<kamu_resources::TypeUri> =
-            std::sync::LazyLock::new(|| {
-                kamu_resources::TypeUri::new_unchecked(TestResource::SCHEMA_STR)
-            });
+    fn type_uri() -> &'static TypeUri {
+        static TEST_RESOURCE_SCHEMA: LazyLock<TypeUri> =
+            LazyLock::new(|| TypeUri::new_unchecked(TestResource::SCHEMA_STR));
         &TEST_RESOURCE_SCHEMA
     }
 }
@@ -266,7 +267,7 @@ impl ResourceSpecPreApply<TestResource> for TestResourceAppendingPreApply {
         &self,
         mut new_spec: TestResourceSpec,
         _context: ResourceSpecPreApplyContext<'_, TestResource>,
-    ) -> Result<ResourceSpecPreApplyOutcome<TestResource>, internal_error::InternalError> {
+    ) -> Result<ResourceSpecPreApplyOutcome<TestResource>, InternalError> {
         if !new_spec.value.ends_with(&self.suffix) {
             new_spec.value.push_str(&self.suffix);
         }
@@ -286,7 +287,7 @@ impl ResourceSpecPreApply<TestResource> for TestResourceClearingPreApply {
         &self,
         mut new_spec: TestResourceSpec,
         _context: ResourceSpecPreApplyContext<'_, TestResource>,
-    ) -> Result<ResourceSpecPreApplyOutcome<TestResource>, internal_error::InternalError> {
+    ) -> Result<ResourceSpecPreApplyOutcome<TestResource>, InternalError> {
         new_spec.value.clear();
         Ok(ResourceSpecPreApplyOutcome::Prepared(new_spec))
     }

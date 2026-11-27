@@ -152,7 +152,9 @@ where
                 Err(LoadError::NotFound(_)) => loaded.push(Err(ResourceOperationError::NotFound(
                     ResourceIDNotFoundError(*id),
                 ))),
-                Err(err) => return Err(err.int_err()),
+                Err(err @ (LoadError::ProjectionError(_) | LoadError::Internal(_))) => {
+                    return Err(err.int_err());
+                }
             }
         }
 

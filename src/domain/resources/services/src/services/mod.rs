@@ -30,7 +30,7 @@ pub(crate) use owner_reference_resolver::*;
 pub use request_creation_provenance::*;
 pub use resource_durable_state_validator::*;
 pub use resource_lifecycle_service::*;
-pub use resource_name_suffix_generator_impl::*;
+pub(crate) use resource_name_suffix_generator_impl::*;
 pub(crate) use resource_persistence::*;
 pub(crate) use resource_persistence_error::*;
 pub use typed_resource_query::*;
