@@ -29,7 +29,7 @@ kamu-auth-rebac = { workspace = true, features = [
 ] }
 
 async-trait = "0.1"
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 serde_json = { version = "1", default-features = false }
 sqlx = { version = "0.9", default-features = false, features = [
     "chrono",

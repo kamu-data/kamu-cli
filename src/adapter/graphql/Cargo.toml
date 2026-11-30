@@ -73,7 +73,7 @@ chrono = "0.4"
 datafusion = { version = "55", default-features = false, features = [
     "serde",
 ] }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 fallible_map = { version = "0.1.1", default-features = false }
 futures = { version = "0.3", default-features = false, features = [
     "alloc",

@@ -60,7 +60,7 @@ derive_more = { version = "2", default-features = false, features = [
     "deref",
     "display",
 ] }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = { version = "0.3", default-features = false }
 nonempty = { version = "0.12", default-features = false }
 secrecy = "0.10"

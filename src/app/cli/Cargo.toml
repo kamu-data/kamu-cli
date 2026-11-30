@@ -202,7 +202,7 @@ datafusion = { version = "55", default-features = false, features = [
     "regex_expressions",
     "unicode_expressions",
 ] }
-dill = { version = "0.17", default-features = false, features = [
+dill = { version = "0.18", default-features = false, features = [
     "nightly",
 ] }
 dirs = "7"

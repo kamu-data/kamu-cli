@@ -37,7 +37,7 @@ odf = { workspace = true, default-features = false, features = [
 
 bytes = { version = "1", default-features = false }
 chrono = { version = "0.4", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = "0.3"
 itertools = "0.15"
 pretty_assertions = { version = "1", default-features = false, features = [

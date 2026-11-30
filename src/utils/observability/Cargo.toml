@@ -76,7 +76,7 @@ tracing-subscriber = { version = "0.3", features = [
 ] }
 
 chrono = { optional = true, version = "0.4", default-features = false }
-dill = { optional = true, version = "0.17", default-features = false }
+dill = { optional = true, version = "0.18", default-features = false }
 opentelemetry = { optional = true, version = "0.33", default-features = false, features = [
     "internal-logs",
     "trace",
