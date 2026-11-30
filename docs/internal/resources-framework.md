@@ -131,9 +131,9 @@ long-term goal. This page documents what exists now.
 | **Resource** | A single managed object instance of a given type, identified by a `ResourceID`. |
 | **Schema** | The canonical resource-type identity URL, e.g. `.../config/v1alpha1/VariableSet`. Carried as a `TypeUri` (opaque identity); `ResourceSchemaId` is a parsed lens over it. Its last path segment is a `TypeName` (e.g. `VariableSet`). |
 | **Type name** | Human-facing resource type label derived from the schema's last path segment (`TypeName`, e.g. `VariableSet`). `ResourceTypeCountSummary` and `ResourceNameNotFoundError` carry this value as `type_name`; `ResourceHandle` does not store it and instead derives it on demand via `ResourceSchemaId`/`resource_type_name()`. |
-| **Selector name / alias** | A resource *type's* CLI/API lookup name used only to resolve raw selector input before dispatch: canonical (the schema `TypeName`, e.g. `VariableSet`, `SecretSet`) or an alias (e.g. `variablesets`, `vs`, `secretsets`, `ss`). Both are `ResourceSelectorName` values and live in selector-resolution structures (`ResourceTypeDescriptor`, `ResourcePresentationDefinition`, `ResourceDispatcherMeta`, CLI selector services). Matching is case-insensitive and exact (no automatic singular/plural inflection) — every accepted spelling is explicitly registered. |
+| **Selector name / alias** | A resource *type's* CLI/API lookup name used only to resolve raw selector input before dispatch: canonical (the schema `TypeName`, e.g. `VariableSet`, `SecretSet`) or an alias (e.g. `variablesets`, `vs`, `secretsets`, `ss`). Both are `ResourceSelectorName` values and live in selector-resolution structures (`ResourceTypeDescriptor`, `ResourcePresentationDefinition`, CLI selector services). Matching is case-insensitive and exact (no automatic singular/plural inflection) — every accepted spelling is explicitly registered. |
 | **Resource type selector** | Raw user/API input identifying a *type* before resolution (`ResourceTypeSelectorRaw`; matches a selector name or alias). Distinct from **Selector**, which identifies an *instance*. |
-| **Descriptor** | Schema (`TypeUri`) + selector name/aliases identifying a type for routing/presentation; domain type `ResourceTypeDescriptor`, carried in `dill` as `ResourceDispatcherMeta`. |
+| **Descriptor** | Schema (`TypeUri`) + selector name/aliases identifying a type for routing/presentation; domain type `ResourceTypeDescriptor`. Dispatchers are found in `dill` by the schema alone (`ResourceDispatcherMeta`). |
 | **Manifest** | The user-authored wire document (`$schema`/`headers`/`spec`) in YAML or JSON. |
 | **Spec** | The desired-state portion authored by the user; stored as `serde_json::Value`. |
 | **Status** | Server-owned observed state (`ResourceStatus`), written only by the lifecycle primitives ([§9](#lifecycle-primitives)); see [Status fields](#status-fields). `generation` lives in **headers**, not status. |
@@ -263,7 +263,7 @@ behavior (verified by the same contract tests — see [§15](#15-tests)).
 | Crate | Path | Role |
 | --- | --- | --- |
 | `kamu-resources` | `src/domain/resources/domain` | Base domain model: traits, values, manifests, events, repo & dispatcher interfaces, use-case traits, messages. |
-| `kamu-resources-services` | `src/domain/resources/services` | Implementations: loaders, persistence, query services, use-case macros, dispatcher macros + registry, message handlers. |
+| `kamu-resources-services` | `src/domain/resources/services` | Implementations: the generic per-type components (event store bridge, loader, persistence, query services, use cases, dispatchers, the simple controller) and their registration, the dispatcher registry, message handlers. |
 | `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait + `Local` and `RemoteGraphql` implementations. |
 | `kamu-resources-facade-tests` | `src/domain/resources/facade-tests` | Cross-implementation contract tests enforcing local/remote symmetry for covered behavior. |
 | `kamu-configuration` / `kamu-configuration-services` | `src/domain/configuration/{domain,services}` | Concrete types: `VariableSet`, `SecretSet`. |
@@ -558,7 +558,7 @@ existing rows/events that should move to the new schema.
 - Postgres stores `last_error` with NUL characters replaced by U+FFFD, since a TEXT column
   rejects them and the failed write would fail every later drain.
 - **A change clears the rows.** Saving a new generation or a deletion request removes the
-  resource's rows in the same transaction (`ResourcePersistenceServiceHelper`), so a retry or a
+  resource's rows in the same transaction (`ResourcePersistenceServiceImpl<R>`), so a retry or a
   failure backoff recorded for the earlier state does not delay the change. The resource is
   processed at once and backs off from scratch if it fails again. An attempt that was still
   running when the change committed records its outcome afterwards; if it failed, its backoff
@@ -674,11 +674,11 @@ This crate turns the domain traits into running code. Module layout: `services/`
   cleanup each fit in one step (implemented in the type's crate): `reconcile` drives the resource
   toward its spec, and `cleanup` removes what it built before the deletion completes
   ([(c) Deletion](#c-deletion)).
-- **`SimpleResourceControllerAdapter`** — generated per type by
-  `declare_simple_resource_controller_adapter!`: the type's main lifecycle controller on the
-  [controller runtime](#controller-runtime), a component whose `process` runs
-  `SimpleResourceController<R>`. That runs the reconciler and records the outcome through the
-  lifecycle primitives; each of its transactions is a `transaction!` block in the method that runs
+- **`SimpleResourceController<S>`** — the type's main lifecycle controller on the
+  [controller runtime](#controller-runtime). `S` is a `SimpleResourceControllerSpec` marker type in
+  the type's services crate that names the resource type, the controller name and its revision,
+  which the component's `ResourceControllerMeta` needs as constants. It runs the reconciler and
+  records the outcome through the lifecycle primitives; each of its transactions is a `transaction!` block in the method that runs
   the phase ([(b) Reconciliation](#b-reconciliation), [(c) Deletion](#c-deletion)).
 
 **Two-phase apply.** `ApplyResourceUseCase<R>` separates *planning* (validate, diff, decide
@@ -706,13 +706,18 @@ The `--dry-run` path uses `plan`; a live apply uses `apply`. A read-modify-write
 retried as an update. The planner checks the generation of the aggregate it loads, and saving
 checks that no event was appended since, so the check and the write are atomic.
 
-Use-case implementations are generated by **`declare_*_use_case!`** macros so each type gets a
-fully-wired instance without boilerplate.
+**Generic components.** Every per-type service is one generic `dill` component instantiated per
+resource type: `ApplyResourceUseCaseImpl<R>`, `RequestResourcesDeletionUseCaseImpl<R>`,
+`ResourceLifecyclePrimitivesImpl<R>`, `ResourcePersistenceServiceImpl<R>`,
+`TypedResourceQueryServiceImpl<R>`, `ResourceAggregateLoaderImpl<R>` and
+`ResourceEventStoreBridge<R>`. `register_resource_service_layer::<S>` registers them with
+`SimpleResourceController<S>`; `register_resource_service_layer_without_controller::<R>` registers
+them alone.
 
-**Dispatchers + registry.** Each type registers a `ResourceCrudDispatcher` via
-`declare_resource_crud_dispatcher!` (and a presentation dispatcher). Lookup is by schema metadata
-through `dill` — the registry key is `ResourceDispatcherMeta` (schema `&'static str` + selector
-name/aliases). Services do **not** hold a `dill::Catalog` to do this: they inject
+**Dispatchers + registry.** Each type registers `ResourceCrudDispatcherImpl<R>` and
+`ResourcePresentationDispatcherImpl<R>`. Lookup is by schema metadata through `dill` — the registry
+key is `ResourceDispatcherMeta`, the schema as a `&'static str` read from
+`ResourceSchemaProvider::SCHEMA_STR`. Services do **not** hold a `dill::Catalog` to do this: they inject
 **`ResourceDispatcherFactory`**, which encapsulates all catalog/builder interaction
 ([`crud_dispatchers/resource_dispatcher_factory.rs`](/src/domain/resources/services/src/crud_dispatchers/resource_dispatcher_factory.rs)):
 
@@ -766,9 +771,10 @@ single place where this crate's `dill` catalog components (base query services, 
 cases, and the outbox message consumers) are registered. Per-type use cases and dispatchers are
 registered separately by the type's own crate (see [§14](#14-concrete-resource-types-kamu-configuration)).
 
-**Extension-schema registry.** Built-in label/annotation/condition schemas register
-`ResourceExtensionSchemaDispatcher` trait objects through the same dill metadata pattern as CRUD
-dispatchers. During catalog assembly,
+**Extension-schema registry.** Each label/annotation/condition schema is a marker type implementing
+`ResourceExtensionSchemaSpec` (its value type, schema ID, kind, document, applications and condition
+metadata), registered as `ResourceExtensionSchemaDispatcherImpl<S>`, a `ResourceExtensionSchemaDispatcher`
+found through the same dill metadata pattern as CRUD dispatchers. During catalog assembly,
 `kamu_resources_services::build_catalog_with_resource_extension_schema_registry` builds a preview
 catalog, constructs `ResourceExtensionSchemaRegistry` from every registered dispatcher, attaches the
 immutable registry value, and returns the final catalog. The registry parses const-friendly metadata
@@ -780,7 +786,7 @@ any resource). `ResourceExtensionSchemaResolver` sits on top of the registry: ex
 strict (unknown / wrong-kind / inapplicable URIs reject), while unresolved short names are preserved
 as free-form extension keys with warnings. For registered labels and annotations the resolver also
 validates the JSON value through the schema dispatcher and rewrites the key to the canonical schema
-URI before headers are converted into maps. `ResourcePersistenceServiceHelper` delegates to
+URI before headers are converted into maps. `ResourcePersistenceServiceImpl<R>` delegates to
 `ResourceDurableStateValidator` before create/save repository/event-store writes. It checks only
 the entries the write adds or changes, compared with the aggregate's stored state, so a schema
 change never blocks a write that leaves an entry alone, the deletion that removes it included.
@@ -838,8 +844,8 @@ persists its event and posts the matching lifecycle message:
   expected status generation. The simple controller (`SimpleResourceDeletionRecorder`) passes
   none, so a status written during the
   cleanup does not hold the completion back.
-- **Generated per type** by `declare_resource_lifecycle_primitives!`, part of
-  `declare_resource_service_layer!`.
+- **One generic component**, `ResourceLifecyclePrimitivesImpl<R>`, registered with the rest of the
+  type's service layer.
 
 ### Condition patches
 
@@ -891,10 +897,10 @@ wait:  a hint for the schema | the effective deadline | the fallback timeout
 ```
 
 Every resource type runs on it: `VariableSet`, `SecretSet` and `Storage` through the
-`SimpleResourceControllerAdapter` that their service layer registers
+`SimpleResourceController<S>` that their service layer registers
 ([How reconciliation is scheduled](#how-reconciliation-is-scheduled)). A type that brings its own
 controller registers its service layer with
-`register_<type>_resource_service_layer_without_controller` instead.
+`register_resource_service_layer_without_controller::<R>` instead.
 
 **Registration.** A controller is a component bound as `dyn ResourceController` with a
 `ResourceControllerMeta { schema, controller_name, controller_revision, reacts_to_status }`. Each
@@ -1778,8 +1784,8 @@ consumes it and hints the runtime for the resource's schema
 work in storage, through the eligibility predicates
 ([Controller bookkeeping](#controller-bookkeeping)), and calls the controller's `process` for each
 resource due. For `VariableSet`, `SecretSet` and `Storage` that controller is the type's
-`SimpleResourceControllerAdapter`, generated and registered with the rest of the service layer by
-`declare_resource_service_layer!`
+`SimpleResourceController<S>`, registered with the rest of the service layer by
+`register_resource_service_layer::<S>`
 ([(b) Reconciliation](#b-reconciliation), [(c) Deletion](#c-deletion)).
 
 The **second consumer**, `ConfigurationResourceLifecycleMessageConsumer` (configuration crate),
@@ -1861,8 +1867,8 @@ lowercase-plural form and the short code. (A lowercase spelling of the canonical
 deliberately **not** registered as its own alias — it would collide with the canonical name under
 case-insensitive matching and trip the CLI's duplicate-selector check; see
 [`declare_resource_selector_constants!`](/src/domain/resources/domain/src/values/resource_type_selector.rs),
-which generates the raw `&'static str` consts and the typed [`ResourceSelectorName`] consts from one
-list of literals per type, so the two representations cannot drift.)
+which generates the typed [`ResourceSelectorName`] consts and the canonical name as a
+`&'static str` from one list of literals per type, so the two representations cannot drift.)
 
 | Schema | Canonical selector | Aliases | Spec | Reconciliation |
 | --- | --- | --- | --- | --- |
@@ -2064,39 +2070,49 @@ Each resource declares its identity and implements the core traits, e.g.:
 
 ```rust
 // variable_set/resource.rs
+#[derive(Aggregate, Debug)]
+pub struct VariableSetResource(
+    pub(crate) Aggregate<VariableSetState, ResourceEventStore<VariableSetState>>,
+);
+
 impl VariableSetResource {
-    // Raw `*_STR`/`*_STRS` consts are the const dill-registry keys (`#[meta]` requires consts);
-    // the typed `CANONICAL_SELECTOR_NAME`/`SELECTOR_ALIASES` feed `ResourcePresentationDefinition`.
-    // `declare_resource_selector_constants!` generates both representations from one list of
-    // literals, so they cannot drift apart (no separate sync test needed). The canonical name is
-    // the schema `TypeName`; aliases cover the old lowercase-plural form and the short code (the
-    // singular "variableset" is not a separate alias — it already resolves case-insensitively
-    // against the canonical "VariableSet").
-    pub const SCHEMA_STR: &'static str = odf::metadata::config::VariableSet::type_uri_str();
+    // The typed `CANONICAL_SELECTOR_NAME`/`SELECTOR_ALIASES` feed `ResourcePresentationDefinition`.
+    // The canonical name is the schema `TypeName`; aliases cover the old lowercase-plural form and
+    // the short code (the singular "variableset" is not a separate alias — it already resolves
+    // case-insensitively against the canonical "VariableSet").
     kamu_resources::declare_resource_selector_constants!("VariableSet", ["variablesets", "vs"]);
 }
-// Typed schema identity is a TypeUri accessor (not a const); it and SCHEMA_STR share one
-// generated static, so they cannot drift.
+// `SCHEMA_STR` is the const dill-registry key of the type's generic components (`#[meta]`
+// requires a const); it and the typed `type_uri()` share one generated static, so they cannot
+// drift.
 impl ResourceSchemaProvider for VariableSetResource {
+    const SCHEMA_STR: &'static str = odf::metadata::config::VariableSet::type_uri_str();
     fn type_uri() -> &'static TypeUri { odf::metadata::config::VariableSet::type_uri() }
 }
 impl DeclarativeResource for VariableSetResource { /* … */ }
 impl ResourcePresentation for VariableSetResource { /* selector name/aliases + list columns */ }
 ```
 
-Registration is in `src/domain/configuration/services/src/resource_crud_dispatchers/<type>.rs`
-using the framework macros:
+The aggregate is saved to a `ResourceEventStore<State>`, an alias of `dyn EventStore<State>` that
+`ResourceEventStoreBridge<R>` implements over the shared raw event store; a type declares no event
+store trait of its own. The services crate names the type's controller with a marker type and
+registers the generic components in `dependencies.rs`:
 
 ```rust
-kamu_resources_services::declare_resource_crud_dispatcher!(
-    dispatcher = VariableSetResourceCrudDispatcher, resource = VariableSetResource);
-kamu_resources_services::declare_resource_presentation_dispatcher!(
-    dispatcher = VariableSetResourcePresentationDispatcher, resource = VariableSetResource);
+// resources/variable_set.rs
+pub struct VariableSetControllerSpec;
 
-pub fn register_variable_set_resource_crud_dispatcher(catalog_builder: &mut dill::CatalogBuilder) {
-    catalog_builder.add::<VariableSetResourceCrudDispatcher>();
-    catalog_builder.add::<VariableSetResourcePresentationDispatcher>();
+impl SimpleResourceControllerSpec for VariableSetControllerSpec {
+    type Resource = VariableSetResource;
+    const NAME: &'static str = "dev.kamu.domain.configuration.VariableSetController";
+    const REVISION: u32 = 1;
 }
+
+// dependencies.rs
+register_resource_service_layer::<VariableSetControllerSpec>(catalog_builder);
+catalog_builder.add::<ResourceCrudDispatcherImpl<VariableSetResource>>();
+catalog_builder.add::<ResourcePresentationDispatcherImpl<VariableSetResource>>();
+catalog_builder.add::<VariableSetReconcilerImpl>();
 ```
 
 ### Recipe: how to add a new resource type
@@ -2105,7 +2121,7 @@ pub fn register_variable_set_resource_crud_dispatcher(catalog_builder: &mut dill
    (`#[serde(deny_unknown_fields)]`, with validation + lint), `state.rs`, `event.rs`,
    and `resource.rs` implementing `ResourceSchemaProvider`, `DeclarativeResource`,
    `ManagedResource`/`EventSourcedResource`, and `ResourcePresentation`
-   (implement `type_uri() -> &'static TypeUri`, and set `SCHEMA_STR` plus the selector consts via
+   (implement `SCHEMA_STR` and `type_uri() -> &'static TypeUri`, and set the selector consts via
    `kamu_resources::declare_resource_selector_constants!("TypeName", ["alias1", "alias2", ...])` —
    canonical should be the schema `TypeName`; include at least the singular and plural lowercase
    forms and a short code as aliases). No `status.rs` is needed — status is inherited automatically
@@ -2114,17 +2130,14 @@ pub fn register_variable_set_resource_crud_dispatcher(catalog_builder: &mut dill
 2. **Implement a `SimpleResourceReconciler<R>`** in `configuration/services/src/reconcilers/`
    (no-op projection is fine if there's nothing to do; transform the spec here if needed — see
    `SecretSet`).
-3. **Declare dispatchers** with `declare_resource_crud_dispatcher!` /
-   `declare_resource_presentation_dispatcher!` (and a spec-view dispatcher if the type has sensitive
-   fields) and add a `register_<type>_resource_crud_dispatcher(builder)` function.
-4. **Wire it into DI** — generate the per-type service layer (event-store bridge, loader,
-   persistence, typed query, all use cases, and the simple controller adapter, the type's
-   controller on the [controller runtime](#controller-runtime)) with the
-   `declare_resource_service_layer!` umbrella macro, giving it a `controller_name` (persisted, see
-   [gotchas](#17-extension-points--gotchas)), then call its
-   `register_<type>_resource_service_layer(builder)` plus your CRUD/presentation/spec-view
-   `register_*` from the crate's `dependencies.rs`, and `add` the `SimpleResourceReconciler<R>`
-   impl.
+3. **Name the controller** with a `SimpleResourceControllerSpec` marker type: the resource type, a
+   controller name (persisted, see [gotchas](#17-extension-points--gotchas)) and a revision.
+4. **Wire it into DI** from the crate's `dependencies.rs`: `register_resource_service_layer::<S>`
+   registers the service layer (event store bridge, loader, persistence, typed query, all use
+   cases, and `SimpleResourceController<S>`, the type's controller on the
+   [controller runtime](#controller-runtime)); then `add` `ResourceCrudDispatcherImpl<R>`,
+   `ResourcePresentationDispatcherImpl<R>`, a spec-view dispatcher if the type has sensitive
+   fields, and the `SimpleResourceReconciler<R>` impl.
 5. **Test all three tiers** (see [§15](#15-tests)): a controller/service unit test, a facade contract
    case, and an E2E lifecycle test (apply → list → get → update → delete) plus a golden-view test.
 
@@ -2136,7 +2149,7 @@ client depends on type-specific shapes, and any type-specific spec-view/sanitize
 
 ### Recipe: driving a type with a resource controller
 
-Instead of step 2's simple reconciler, and the simple controller adapter of step 4:
+Instead of step 2's simple reconciler, and steps 3 and 4's simple controller:
 
 1. **Implement `ResourceController`**: `process(id)` does the next step through the
    [lifecycle primitives](#lifecycle-primitives) in transactions of its own and returns `Done`
@@ -2146,7 +2159,7 @@ Instead of step 2's simple reconciler, and the simple controller adapter of step
 2. **Register it** as `#[interface(dyn ResourceController)]` with
    `#[meta(ResourceControllerMeta { schema, controller_name, controller_revision, reacts_to_status })]`,
    and register the type's service layer with
-   `register_<type>_resource_service_layer_without_controller`, which leaves the adapter out. The
+   `register_resource_service_layer_without_controller::<R>`, which leaves the simple controller out. The
    runtime refuses two controllers for one schema.
 3. **Test it** on `ControllerRuntimeHarness` (see [§15](#15-tests)): drain until idle, or run the
    agent on the fake clock.
@@ -2162,7 +2175,7 @@ work: the harnesses' `settle` runs the `BackgroundWorkFinalizer`, as the CLI doe
 **Service-level (unit/integration)** —
 [`src/domain/resources/services/tests`](/src/domain/resources/services/tests) and
 [`src/domain/configuration/services/tests`](/src/domain/configuration/services/tests). Cover the
-apply planner/executor, the simple controller adapter's reconciliation, deletion and retries, CRUD
+apply planner/executor, the simple controller's reconciliation, deletion and retries, CRUD
 dispatch, persistence, the event-store bridge, and the message consumers. Configuration tests also
 leave real resources `Reconciling` or `Deleting` without the runtime, as a crash would, and check
 that the first drain completes them, and that a failing `SecretSet` holds back no `VariableSet`. A `TestResource` mock

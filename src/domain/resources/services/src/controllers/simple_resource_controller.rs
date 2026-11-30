@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::error::Error;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -15,13 +16,19 @@ use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use time_source::SystemTimeSource;
 
 use crate::domain::{
+    DeclarativeResource,
     EventSourcedResource,
+    ManagedResource,
     ResourceAggregateLoader,
+    ResourceController,
+    ResourceControllerMeta,
+    ResourceControllerName,
     ResourceID,
     ResourceLifecyclePrimitives,
     ResourceLifecycleTransitionError,
     ResourceProcessOutcome,
     ResourceReconcileError,
+    ResourceSchemaProvider,
     ResourceStaleExpectationError,
     ResourceVersion,
     SimpleResourceDeletionError,
@@ -33,6 +40,7 @@ use crate::{
     ResourceReconcileTransactionError,
     SimpleResourceCleanupHelper,
     SimpleResourceCleanupOutcome,
+    SimpleResourceControllerSpec,
     SimpleResourceDeletionRecorder,
     SimpleResourceReconciliationOutcome,
     SimpleResourceReconciliationRecorder,
@@ -58,31 +66,28 @@ use crate::{
 /// A resource that changes meanwhile is processed again in the next pass of
 /// the drain, which reads its current state.
 ///
-/// Public only for `declare_simple_resource_controller_adapter!`, which
-/// registers it for each type in the crate of that type.
-#[doc(hidden)]
-pub struct SimpleResourceController<'a, R> {
-    catalog: &'a dill::Catalog,
-    time_source: &'a dyn SystemTimeSource,
-    _resource: PhantomData<fn() -> R>,
+/// The main lifecycle controller of the type that `S` names: register one per
+/// type, `b.add::<SimpleResourceController<S>>()`.
+#[dill::component(pub)]
+#[dill::interface(dyn ResourceController)]
+#[dill::meta(ResourceControllerMeta {
+    schema: <S::Resource as ResourceSchemaProvider>::SCHEMA_STR,
+    controller_name: ResourceControllerName::new(S::NAME),
+    controller_revision: S::REVISION,
+    reacts_to_status: false,
+})]
+pub struct SimpleResourceController<S: SimpleResourceControllerSpec> {
+    catalog: dill::Catalog,
+    time_source: Arc<dyn SystemTimeSource>,
+    _phantom: PhantomData<fn() -> S>,
 }
 
-impl<'a, R> SimpleResourceController<'a, R>
-where
-    R: EventSourcedResource + 'static,
-    R::LifecycleError: std::error::Error + Send + Sync + 'static,
-{
-    pub fn new(catalog: &'a dill::Catalog, time_source: &'a dyn SystemTimeSource) -> Self {
-        Self {
-            catalog,
-            time_source,
-            _resource: PhantomData,
-        }
-    }
-
-    pub async fn process(&self, id: ResourceID) -> Result<ResourceProcessOutcome, InternalError> {
+#[async_trait::async_trait]
+impl<S: SimpleResourceControllerSpec> ResourceController for SimpleResourceController<S> {
+    async fn process(&self, id: &ResourceID) -> Result<ResourceProcessOutcome, InternalError> {
+        let id = *id;
         let resource = transaction!(
-            |loader: Arc<dyn ResourceAggregateLoader<R>>| -> Result<_, InternalError> {
+            |loader: Arc<dyn ResourceAggregateLoader<S::Resource>>| -> Result<_, InternalError> {
                 loader.load(&id).await.int_err()
             }
         )?;
@@ -96,12 +101,19 @@ where
             Ok(ResourceProcessOutcome::Done(version))
         }
     }
+}
 
-    async fn process_reconciliation(
+impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
+    async fn process_reconciliation<R>(
         &self,
         id: ResourceID,
         loaded: ResourceVersion,
-    ) -> Result<ResourceProcessOutcome, InternalError> {
+    ) -> Result<ResourceProcessOutcome, InternalError>
+    where
+        S: SimpleResourceControllerSpec<Resource = R>,
+        R: EventSourcedResource + 'static,
+        R::LifecycleError: Error + Send + Sync + 'static,
+    {
         use ResourceLifecycleTransitionError as E;
         use ResourceReconcileTransactionError as Reconcile;
         use ResourceStaleExpectationError as Stale;
@@ -185,10 +197,15 @@ where
         }
     }
 
-    async fn process_deletion(
+    async fn process_deletion<R>(
         &self,
         id: ResourceID,
-    ) -> Result<ResourceProcessOutcome, InternalError> {
+    ) -> Result<ResourceProcessOutcome, InternalError>
+    where
+        S: SimpleResourceControllerSpec<Resource = R>,
+        R: EventSourcedResource + 'static,
+        R::LifecycleError: Error + Send + Sync + 'static,
+    {
         use ResourceCleanupTransactionError as Cleanup;
         use SimpleResourceDeletionError as E;
 

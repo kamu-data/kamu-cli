@@ -29,7 +29,7 @@ use serde::de::DeserializeOwned;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub fn decode_resource_spec<R>(
+pub(crate) fn decode_resource_spec<R>(
     schema: &TypeUri,
     spec: serde_json::Value,
 ) -> Result<R::SpecInput, ApplyResourceCrudDispatcherError>
@@ -45,7 +45,7 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub fn map_apply_resource_planning_decision<R>(
+pub(crate) fn map_apply_resource_planning_decision<R>(
     decision: ApplyResourcePlanningDecision<R>,
 ) -> Result<ApplyManifestPlanningDecision, InternalError>
 where
@@ -92,7 +92,7 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub fn map_apply_resource_application_decision<R>(
+pub(crate) fn map_apply_resource_application_decision<R>(
     decision: ApplyResourceApplicationDecision<R>,
 ) -> Result<ApplyManifestApplicationDecision, InternalError>
 where
@@ -133,9 +133,7 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub fn typed_resource_state_to_resource<R>(
-    state: R::ResourceState,
-) -> Result<Resource, InternalError>
+fn typed_resource_state_to_resource<R>(state: R::ResourceState) -> Result<Resource, InternalError>
 where
     R: ResourceSchemaProvider + DeclarativeResource,
     R::Spec: Serialize,

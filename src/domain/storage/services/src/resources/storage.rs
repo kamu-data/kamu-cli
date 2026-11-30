@@ -7,24 +7,20 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_storage::{StorageResource, StorageStateModel};
+use kamu_resources_services::SimpleResourceControllerSpec;
+use kamu_storage::StorageResource;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Persisted in the controller bookkeeping and used as a metric label: changing
-/// it orphans the bookkeeping of every resource of the type
-const STORAGE_CONTROLLER_NAME: &str = "dev.kamu.domain.storage.StorageController";
+/// Names the main lifecycle controller of `StorageResource`
+pub struct StorageControllerSpec;
 
-kamu_resources_services::declare_resource_service_layer!(
-    domain = kamu_storage,
-    name = Storage,
-    resource = StorageResource,
-    state_model = StorageStateModel,
-    controller_name = STORAGE_CONTROLLER_NAME,
-    // Bumped when the reconciler's semantics change: resources it finished
-    // with are processed again if a predicate still selects them, such as a
-    // pending deletion; reconciled resources stay quiet
-    controller_revision = 1
-);
+impl SimpleResourceControllerSpec for StorageControllerSpec {
+    type Resource = StorageResource;
+
+    const NAME: &'static str = "dev.kamu.domain.storage.StorageController";
+
+    const REVISION: u32 = 1;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

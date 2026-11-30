@@ -11,5 +11,6 @@ mod apply;
 mod request_account_resources_deletion;
 mod request_deletion;
 
+pub use apply::*;
 pub use request_account_resources_deletion::*;
 pub use request_deletion::*;

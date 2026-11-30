@@ -12,6 +12,11 @@ use crate::TypeUri;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub trait ResourceSchemaProvider {
+    /// The canonical schema URL as a `&'static str`: the dill `#[meta]` key of
+    /// the type's dispatchers and controllers, which must be const-evaluable.
+    /// [`Self::type_uri`] is the same value as a `TypeUri`.
+    const SCHEMA_STR: &'static str;
+
     /// The canonical schema URL (resource type identity) as an ODF `TypeUri`.
     ///
     /// Backed by a `'static` value (typically a `LazyLock<TypeUri>`), so the

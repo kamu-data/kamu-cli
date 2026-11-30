@@ -9932,7 +9932,6 @@ dependencies = [
  "observability",
  "oop",
  "opendatafabric",
- "paste",
  "pretty_assertions",
  "prometheus",
  "retry-backoff",

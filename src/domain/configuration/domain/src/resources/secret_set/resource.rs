@@ -11,6 +11,7 @@ use event_sourcing::*;
 use kamu_resources::{
     DeclarativeResource,
     DeclarativeResourceState,
+    ResourceEventStore,
     ResourceListColumnDataType,
     ResourceListColumnDefinition,
     ResourceListColumnValue,
@@ -23,22 +24,18 @@ use kamu_resources::{
     TypeUri,
 };
 
-use crate::{SecretSetEventStore, SecretSetSpec, SecretSetSpecInput, SecretSetState};
+use crate::{SecretSetSpec, SecretSetSpecInput, SecretSetState};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Aggregate, Debug)]
-pub struct SecretSetResource(pub(crate) Aggregate<SecretSetState, dyn SecretSetEventStore>);
+pub struct SecretSetResource(
+    pub(crate) Aggregate<SecretSetState, ResourceEventStore<SecretSetState>>,
+);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl SecretSetResource {
-    /// Canonical schema URL as a `&'static str`, sourced from the ODF codegen.
-    ///
-    /// Used as the const dill-registry key (dill `#[meta]` requires a const);
-    /// the typed identity is [`Self::type_uri`] returning a `TypeUri`.
-    pub const SCHEMA_STR: &'static str = odf::metadata::config::SecretSet::type_uri_str();
-
     // "secretset" (lowercase-of-canonical) is deliberately omitted: matching is
     // already case-insensitive, so it would collide with the canonical name.
     kamu_resources::declare_resource_selector_constants!("SecretSet", ["secretsets", "ss"]);
@@ -47,6 +44,8 @@ impl SecretSetResource {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl ResourceSchemaProvider for SecretSetResource {
+    const SCHEMA_STR: &'static str = odf::metadata::config::SecretSet::type_uri_str();
+
     fn type_uri() -> &'static TypeUri {
         odf::metadata::config::SecretSet::type_uri()
     }

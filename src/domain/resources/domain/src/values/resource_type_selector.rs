@@ -128,11 +128,10 @@ resource_selector_value!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Declares a resource type's canonical selector name and aliases from a
-/// single list of `&'static str` literals, generating both the raw
-/// `&'static str` consts (needed as `dill` `#[meta]` registry keys) and the
-/// typed [`ResourceSelectorName`] consts from the same literals — so the two
-/// representations cannot drift apart, with no separate sync test needed.
+/// Declares a resource type's canonical selector name and aliases as typed
+/// [`ResourceSelectorName`] consts from a single list of `&'static str`
+/// literals, plus the canonical name as a `&'static str` const derived from the
+/// same literal, so the two cannot drift apart.
 ///
 /// Selector matching is case-insensitive, so do not list an alias that is
 /// just the canonical name in a different case (e.g. `"secretset"` alongside
@@ -149,7 +148,6 @@ macro_rules! declare_resource_selector_constants {
         pub const CANONICAL_SELECTOR_NAME: $crate::ResourceSelectorName =
             $crate::ResourceSelectorName::new_unchecked_static(Self::CANONICAL_SELECTOR_NAME_STR);
 
-        pub const SELECTOR_ALIAS_STRS: &'static [&'static str] = &[$($alias),*];
         pub const SELECTOR_ALIASES: &'static [$crate::ResourceSelectorName] =
             &[$($crate::ResourceSelectorName::new_unchecked_static($alias)),*];
     };

@@ -13,10 +13,13 @@ use kamu_resources::{
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_DOC,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SHORT_NAME,
+    ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
 };
+
+use crate::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,20 +32,22 @@ const ENVIRONMENT_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-declare_resource_extension_schema_dispatcher!(
-    dispatcher = LabelEnvironmentDispatcher,
-    value = Environment,
-    schema_id = RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
-    kind = ResourceExtensionKind::Label,
-    document = Some(RESOURCE_LABEL_ENVIRONMENT_SCHEMA_DOC),
-    applications = ENVIRONMENT_APPLICATIONS,
-    condition = None
-);
+pub struct LabelEnvironmentSchema;
+
+impl ResourceExtensionSchemaSpec for LabelEnvironmentSchema {
+    type Value = Environment;
+
+    const SCHEMA_ID: &'static str = RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Label;
+    const DOCUMENT: Option<&'static str> = Some(RESOURCE_LABEL_ENVIRONMENT_SCHEMA_DOC);
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = ENVIRONMENT_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = None;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_built_in_label_schema_dispatchers(catalog_builder: &mut CatalogBuilder) {
-    catalog_builder.add::<LabelEnvironmentDispatcher>();
+    catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<LabelEnvironmentSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

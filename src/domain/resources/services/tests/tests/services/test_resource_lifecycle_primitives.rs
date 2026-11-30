@@ -42,6 +42,7 @@ use kamu_resources::{
     ResourcePersistenceService,
     ResourcePhase,
     ResourceRawEventStore,
+    ResourceSchemaProvider,
     ResourceStaleExpectationError,
     ResourceTransitionSkip,
     ResourceTransitionSkipReason,

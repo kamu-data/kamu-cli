@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
@@ -33,6 +34,7 @@ use crate::domain::{
     ResourceLifecycleMessage,
     ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageResourceRef,
+    ResourceLifecyclePrimitives,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
     ResourcePersistenceError,
@@ -52,98 +54,24 @@ use crate::{ResourceConditionPatchChecker, ResourceExtensionSchemaRegistry};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Implements `ResourceLifecyclePrimitives` over the transaction-scoped
-/// services it is given
-pub struct ResourceLifecyclePrimitivesHelper<'a, R>
-where
-    R: EventSourcedResource + ResourceSchemaProvider,
-{
-    resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
-    resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
-    outbox: &'a dyn Outbox,
-    time_source: &'a dyn SystemTimeSource,
-    extension_schema_registry: &'a ResourceExtensionSchemaRegistry,
+#[dill::component(pub)]
+#[dill::interface(dyn ResourceLifecyclePrimitives<R>)]
+pub struct ResourceLifecyclePrimitivesImpl<R: EventSourcedResource + ResourceSchemaProvider> {
+    resource_aggregate_loader: Arc<dyn ResourceAggregateLoader<R>>,
+    resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
+    outbox: Arc<dyn Outbox>,
+    time_source: Arc<dyn SystemTimeSource>,
+    extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
 }
 
 type TransitionResult<T, R> = Result<T, ResourceLifecycleTransitionError<R>>;
 
-impl<'a, R> ResourceLifecyclePrimitivesHelper<'a, R>
+impl<R> ResourceLifecyclePrimitivesImpl<R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
     R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>,
     R::Spec: Serialize,
 {
-    pub fn new(
-        resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
-        resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
-        outbox: &'a dyn Outbox,
-        time_source: &'a dyn SystemTimeSource,
-        extension_schema_registry: &'a ResourceExtensionSchemaRegistry,
-    ) -> Self {
-        Self {
-            resource_aggregate_loader,
-            resource_persistence_service,
-            outbox,
-            time_source,
-            extension_schema_registry,
-        }
-    }
-
-    pub async fn begin_reconciliation(
-        &self,
-        id: &ResourceID,
-        expected_status_generation: Option<u64>,
-    ) -> TransitionResult<Option<R>, R> {
-        let mut resource = self.load(id).await?;
-        if !resource.needs_reconciliation() {
-            return Ok(None);
-        }
-
-        let expected_status_generation =
-            expected_status_generation.unwrap_or(resource.headers().status_generation);
-        let old_status = resource.status().clone();
-        let now = self.time_source.now();
-        resource
-            .try_mark_reconciliation_started(now, expected_status_generation)
-            .map_err(ResourceLifecycleTransitionError::from_lifecycle_error)?;
-        self.save_status_write(now, &mut resource, &old_status)
-            .await?;
-
-        Ok(Some(resource))
-    }
-
-    pub async fn complete_reconciliation(
-        &self,
-        id: &ResourceID,
-        expected: ResourceVersion,
-    ) -> TransitionResult<R, R> {
-        self.record_reconciliation_outcome(id, expected, |resource, now| {
-            resource.try_mark_reconciliation_succeeded(
-                now,
-                expected.generation,
-                expected.status_generation,
-            )
-        })
-        .await
-    }
-
-    pub async fn fail_reconciliation(
-        &self,
-        id: &ResourceID,
-        expected: ResourceVersion,
-        error: &R::ReconcileError,
-    ) -> TransitionResult<R, R> {
-        self.record_reconciliation_outcome(id, expected, |resource, now| {
-            resource.try_mark_reconciliation_failed(
-                now,
-                expected.generation,
-                expected.status_generation,
-                error,
-            )
-        })
-        .await
-    }
-
     /// Records the outcome `mark` writes, on a resource whose reconciliation
     /// still matches `expected`
     async fn record_reconciliation_outcome(
@@ -161,107 +89,6 @@ where
             .await?;
 
         Ok(resource)
-    }
-
-    pub async fn request_deletion(&self, ids: &[ResourceID]) -> TransitionResult<Vec<R>, R> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let now = self.time_source.now();
-        let mut resources = self.load_many(ids).await?;
-        for resource in &mut resources {
-            resource.try_request_deletion(now).map_err(|err| {
-                // The lifecycle error does not name the resource
-                tracing::error!(
-                    resource_id = %resource.id(),
-                    "Failed to request deletion of a resource"
-                );
-                ResourceLifecycleTransitionError::Lifecycle(err)
-            })?;
-        }
-
-        self.resource_persistence_service
-            .save_many(&mut resources)
-            .await?;
-
-        let snapshots = resources
-            .iter()
-            .map(EventSourcedResource::make_resource_snapshot)
-            .collect::<Result<Vec<_>, _>>()?;
-        self.post(ResourceLifecycleMessage::deletion_requested(now, snapshots))
-            .await?;
-
-        Ok(resources)
-    }
-
-    pub async fn complete_deletion(
-        &self,
-        completions: &[ResourceDeletionCompletion],
-    ) -> TransitionResult<ResourceBatchTransition<R>, R> {
-        let now = self.time_source.now();
-        let ids = completions
-            .iter()
-            .map(|completion| completion.id)
-            .collect::<Vec<_>>();
-
-        let (transition, _) = self
-            .transition_awaiting_cleanup(&ids, |resource, index| {
-                if let Some(expected) = completions[index].expected_status_generation
-                    && let Some(conflict) = resource.status_conflict(expected)
-                {
-                    return Err(TransitionStep::Skip(
-                        ResourceTransitionSkipReason::StatusConflict(conflict),
-                    ));
-                }
-                resource
-                    .try_complete_deletion(now)
-                    .map_err(TransitionStep::from_lifecycle_error)
-            })
-            .await?;
-
-        let deleted = transition
-            .transitioned
-            .iter()
-            .filter(|resource| resource.headers().deleted_at.is_some())
-            .map(EventSourcedResource::make_resource_snapshot)
-            .collect::<Result<Vec<_>, _>>()?;
-        if !deleted.is_empty() {
-            self.post(ResourceLifecycleMessage::deleted(now, deleted))
-                .await?;
-        }
-
-        Ok(transition)
-    }
-
-    pub async fn record_cleanup_failure(
-        &self,
-        failures: &[ResourceCleanupFailure],
-    ) -> TransitionResult<ResourceBatchTransition<R>, R> {
-        let now = self.time_source.now();
-        let ids = failures
-            .iter()
-            .map(|failure| failure.id)
-            .collect::<Vec<_>>();
-
-        let (transition, old_statuses) = self
-            .transition_awaiting_cleanup(&ids, |resource, index| {
-                let failure = &failures[index];
-                resource
-                    .try_mark_cleanup_failed(
-                        now,
-                        failure.expected_status_generation,
-                        &failure.error,
-                    )
-                    .map_err(TransitionStep::from_lifecycle_error)
-            })
-            .await?;
-
-        for (resource, old_status) in transition.transitioned.iter().zip(&old_statuses) {
-            self.post_status_updated(now, resource, old_status).await?;
-        }
-
-        Ok(transition)
     }
 
     /// Applies `transition` to every resource still awaiting its cleanup and
@@ -314,44 +141,6 @@ where
         }
 
         Ok((batch, old_statuses))
-    }
-
-    pub async fn update_conditions(
-        &self,
-        id: &ResourceID,
-        expected_status_generation: u64,
-        patch: &ResourceConditionsPatch,
-    ) -> Result<R, ResourceConditionUpdateError<R>> {
-        let mut resource = self
-            .resource_aggregate_loader
-            .load(id)
-            .await
-            .map_err(ResourceLoadError)?;
-        if let Some(conflict) = resource.status_conflict(expected_status_generation) {
-            return Err(ResourceConditionUpdateError::StatusGenerationChanged(
-                conflict,
-            ));
-        }
-
-        let resource_schema = ResourceSchemaId::parse(R::type_uri().as_str()).int_err()?;
-        ResourceConditionPatchChecker::new(self.extension_schema_registry)
-            .check(patch, &resource_schema)?;
-
-        let old_status = resource.status().clone();
-        let mut new_status = old_status.clone();
-        if !patch.apply_to(&mut new_status.conditions) {
-            return Ok(resource);
-        }
-        R::validate_status_change(&old_status, &new_status)?;
-
-        let now = self.time_source.now();
-        resource
-            .try_update_status(now, expected_status_generation, new_status)
-            .map_err(ResourceConditionUpdateError::from_lifecycle_error)?;
-        self.save_status_write(now, &mut resource, &old_status)
-            .await?;
-
-        Ok(resource)
     }
 
     /// Saves a status write of `resource` and announces it
@@ -515,6 +304,208 @@ where
     }
 }
 
+#[async_trait::async_trait]
+impl<R> ResourceLifecyclePrimitives<R> for ResourceLifecyclePrimitivesImpl<R>
+where
+    R: EventSourcedResource + ResourceSchemaProvider,
+    R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>,
+    R::Spec: Serialize,
+{
+    async fn begin_reconciliation(
+        &self,
+        id: &ResourceID,
+        expected_status_generation: Option<u64>,
+    ) -> TransitionResult<Option<R>, R> {
+        let mut resource = self.load(id).await?;
+        if !resource.needs_reconciliation() {
+            return Ok(None);
+        }
+
+        let expected_status_generation =
+            expected_status_generation.unwrap_or(resource.headers().status_generation);
+        let old_status = resource.status().clone();
+        let now = self.time_source.now();
+        resource
+            .try_mark_reconciliation_started(now, expected_status_generation)
+            .map_err(ResourceLifecycleTransitionError::from_lifecycle_error)?;
+        self.save_status_write(now, &mut resource, &old_status)
+            .await?;
+
+        Ok(Some(resource))
+    }
+
+    async fn complete_reconciliation(
+        &self,
+        id: &ResourceID,
+        expected: ResourceVersion,
+    ) -> TransitionResult<R, R> {
+        self.record_reconciliation_outcome(id, expected, |resource, now| {
+            resource.try_mark_reconciliation_succeeded(
+                now,
+                expected.generation,
+                expected.status_generation,
+            )
+        })
+        .await
+    }
+
+    async fn fail_reconciliation(
+        &self,
+        id: &ResourceID,
+        expected: ResourceVersion,
+        error: &R::ReconcileError,
+    ) -> TransitionResult<R, R> {
+        self.record_reconciliation_outcome(id, expected, |resource, now| {
+            resource.try_mark_reconciliation_failed(
+                now,
+                expected.generation,
+                expected.status_generation,
+                error,
+            )
+        })
+        .await
+    }
+
+    async fn request_deletion(&self, ids: &[ResourceID]) -> TransitionResult<Vec<R>, R> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let now = self.time_source.now();
+        let mut resources = self.load_many(ids).await?;
+        for resource in &mut resources {
+            resource.try_request_deletion(now).map_err(|err| {
+                // The lifecycle error does not name the resource
+                tracing::error!(
+                    resource_id = %resource.id(),
+                    "Failed to request deletion of a resource"
+                );
+                ResourceLifecycleTransitionError::Lifecycle(err)
+            })?;
+        }
+
+        self.resource_persistence_service
+            .save_many(&mut resources)
+            .await?;
+
+        let snapshots = resources
+            .iter()
+            .map(EventSourcedResource::make_resource_snapshot)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.post(ResourceLifecycleMessage::deletion_requested(now, snapshots))
+            .await?;
+
+        Ok(resources)
+    }
+
+    async fn complete_deletion(
+        &self,
+        completions: &[ResourceDeletionCompletion],
+    ) -> TransitionResult<ResourceBatchTransition<R>, R> {
+        let now = self.time_source.now();
+        let ids = completions
+            .iter()
+            .map(|completion| completion.id)
+            .collect::<Vec<_>>();
+
+        let (transition, _) = self
+            .transition_awaiting_cleanup(&ids, |resource, index| {
+                if let Some(expected) = completions[index].expected_status_generation
+                    && let Some(conflict) = resource.status_conflict(expected)
+                {
+                    return Err(TransitionStep::Skip(
+                        ResourceTransitionSkipReason::StatusConflict(conflict),
+                    ));
+                }
+                resource
+                    .try_complete_deletion(now)
+                    .map_err(TransitionStep::from_lifecycle_error)
+            })
+            .await?;
+
+        let deleted = transition
+            .transitioned
+            .iter()
+            .filter(|resource| resource.headers().deleted_at.is_some())
+            .map(EventSourcedResource::make_resource_snapshot)
+            .collect::<Result<Vec<_>, _>>()?;
+        if !deleted.is_empty() {
+            self.post(ResourceLifecycleMessage::deleted(now, deleted))
+                .await?;
+        }
+
+        Ok(transition)
+    }
+
+    async fn record_cleanup_failure(
+        &self,
+        failures: &[ResourceCleanupFailure],
+    ) -> TransitionResult<ResourceBatchTransition<R>, R> {
+        let now = self.time_source.now();
+        let ids = failures
+            .iter()
+            .map(|failure| failure.id)
+            .collect::<Vec<_>>();
+
+        let (transition, old_statuses) = self
+            .transition_awaiting_cleanup(&ids, |resource, index| {
+                let failure = &failures[index];
+                resource
+                    .try_mark_cleanup_failed(
+                        now,
+                        failure.expected_status_generation,
+                        &failure.error,
+                    )
+                    .map_err(TransitionStep::from_lifecycle_error)
+            })
+            .await?;
+
+        for (resource, old_status) in transition.transitioned.iter().zip(&old_statuses) {
+            self.post_status_updated(now, resource, old_status).await?;
+        }
+
+        Ok(transition)
+    }
+
+    async fn update_conditions(
+        &self,
+        id: &ResourceID,
+        expected_status_generation: u64,
+        patch: &ResourceConditionsPatch,
+    ) -> Result<R, ResourceConditionUpdateError<R>> {
+        let mut resource = self
+            .resource_aggregate_loader
+            .load(id)
+            .await
+            .map_err(ResourceLoadError)?;
+        if let Some(conflict) = resource.status_conflict(expected_status_generation) {
+            return Err(ResourceConditionUpdateError::StatusGenerationChanged(
+                conflict,
+            ));
+        }
+
+        let resource_schema = ResourceSchemaId::parse(R::type_uri().as_str()).int_err()?;
+        ResourceConditionPatchChecker::new(self.extension_schema_registry.as_ref())
+            .check(patch, &resource_schema)?;
+
+        let old_status = resource.status().clone();
+        let mut new_status = old_status.clone();
+        if !patch.apply_to(&mut new_status.conditions) {
+            return Ok(resource);
+        }
+        R::validate_status_change(&old_status, &new_status)?;
+
+        let now = self.time_source.now();
+        resource
+            .try_update_status(now, expected_status_generation, new_status)
+            .map_err(ResourceConditionUpdateError::from_lifecycle_error)?;
+        self.save_status_write(now, &mut resource, &old_status)
+            .await?;
+
+        Ok(resource)
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Why one resource of a batch was not transitioned
@@ -533,113 +524,5 @@ impl<R: EventSourcedResource> TransitionStep<R> {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[macro_export]
-macro_rules! declare_resource_lifecycle_primitives {
-    (
-        primitives = $primitives:ident,
-        resource = $resource:ty
-    ) => {
-        #[dill::component]
-        #[dill::interface(dyn kamu_resources::ResourceLifecyclePrimitives<$resource>)]
-        pub struct $primitives {
-            resource_aggregate_loader:
-                std::sync::Arc<dyn kamu_resources::ResourceAggregateLoader<$resource>>,
-            resource_persistence_service:
-                std::sync::Arc<dyn kamu_resources::ResourcePersistenceService<$resource>>,
-            outbox: std::sync::Arc<dyn $crate::messaging_outbox::Outbox>,
-            time_source: std::sync::Arc<dyn time_source::SystemTimeSource>,
-            extension_schema_registry: std::sync::Arc<$crate::ResourceExtensionSchemaRegistry>,
-        }
-
-        impl $primitives {
-            fn helper(&self) -> $crate::ResourceLifecyclePrimitivesHelper<'_, $resource> {
-                $crate::ResourceLifecyclePrimitivesHelper::new(
-                    self.resource_aggregate_loader.as_ref(),
-                    self.resource_persistence_service.as_ref(),
-                    self.outbox.as_ref(),
-                    self.time_source.as_ref(),
-                    self.extension_schema_registry.as_ref(),
-                )
-            }
-        }
-
-        #[async_trait::async_trait]
-        impl kamu_resources::ResourceLifecyclePrimitives<$resource> for $primitives {
-            async fn begin_reconciliation(
-                &self,
-                id: &kamu_resources::ResourceID,
-                expected_status_generation: Option<u64>,
-            ) -> Result<
-                Option<$resource>,
-                kamu_resources::ResourceLifecycleTransitionError<$resource>,
-            > {
-                self.helper()
-                    .begin_reconciliation(id, expected_status_generation)
-                    .await
-            }
-
-            async fn complete_reconciliation(
-                &self,
-                id: &kamu_resources::ResourceID,
-                expected: kamu_resources::ResourceVersion,
-            ) -> Result<$resource, kamu_resources::ResourceLifecycleTransitionError<$resource>>
-            {
-                self.helper().complete_reconciliation(id, expected).await
-            }
-
-            async fn fail_reconciliation(
-                &self,
-                id: &kamu_resources::ResourceID,
-                expected: kamu_resources::ResourceVersion,
-                error: &<$resource as kamu_resources::ManagedResource>::ReconcileError,
-            ) -> Result<$resource, kamu_resources::ResourceLifecycleTransitionError<$resource>>
-            {
-                self.helper().fail_reconciliation(id, expected, error).await
-            }
-
-            async fn request_deletion(
-                &self,
-                ids: &[kamu_resources::ResourceID],
-            ) -> Result<Vec<$resource>, kamu_resources::ResourceLifecycleTransitionError<$resource>>
-            {
-                self.helper().request_deletion(ids).await
-            }
-
-            async fn complete_deletion(
-                &self,
-                completions: &[kamu_resources::ResourceDeletionCompletion],
-            ) -> Result<
-                kamu_resources::ResourceBatchTransition<$resource>,
-                kamu_resources::ResourceLifecycleTransitionError<$resource>,
-            > {
-                self.helper().complete_deletion(completions).await
-            }
-
-            async fn record_cleanup_failure(
-                &self,
-                failures: &[kamu_resources::ResourceCleanupFailure],
-            ) -> Result<
-                kamu_resources::ResourceBatchTransition<$resource>,
-                kamu_resources::ResourceLifecycleTransitionError<$resource>,
-            > {
-                self.helper().record_cleanup_failure(failures).await
-            }
-
-            async fn update_conditions(
-                &self,
-                id: &kamu_resources::ResourceID,
-                expected_status_generation: u64,
-                patch: &kamu_resources::ResourceConditionsPatch,
-            ) -> Result<$resource, kamu_resources::ResourceConditionUpdateError<$resource>> {
-                self.helper()
-                    .update_conditions(id, expected_status_generation, patch)
-                    .await
-            }
-        }
-    };
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -31,6 +31,7 @@ use kamu_resources::{
     ResourceID,
     ResourceLifecyclePrimitives,
     ResourcePhase,
+    ResourceSchemaProvider,
     ResourceVersion,
     TypeUri,
 };

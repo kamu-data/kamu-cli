@@ -8,11 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::domain::{
     EventSourcedResource,
     GenericResourceQueryService,
     RequestResourcesDeletionError,
+    RequestResourcesDeletionUseCase,
     ResourceID,
     ResourceLifecyclePrimitives,
     ResourceNotOwnedByAccountError,
@@ -21,30 +23,20 @@ use crate::domain::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct RequestResourcesDeletionUseCaseHelper<'a, R>
-where
-    R: EventSourcedResource + ResourceSchemaProvider,
-{
-    generic_resource_query_service: &'a dyn GenericResourceQueryService,
-    lifecycle_primitives: &'a dyn ResourceLifecyclePrimitives<R>,
+#[dill::component(pub)]
+#[dill::interface(dyn RequestResourcesDeletionUseCase<R>)]
+pub struct RequestResourcesDeletionUseCaseImpl<R: EventSourcedResource + ResourceSchemaProvider> {
+    generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
+    lifecycle_primitives: Arc<dyn ResourceLifecyclePrimitives<R>>,
 }
 
-impl<'a, R> RequestResourcesDeletionUseCaseHelper<'a, R>
+#[async_trait::async_trait]
+impl<R> RequestResourcesDeletionUseCase<R> for RequestResourcesDeletionUseCaseImpl<R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
     R::LifecycleError: std::fmt::Display,
 {
-    pub fn new(
-        generic_resource_query_service: &'a dyn GenericResourceQueryService,
-        lifecycle_primitives: &'a dyn ResourceLifecyclePrimitives<R>,
-    ) -> Self {
-        Self {
-            generic_resource_query_service,
-            lifecycle_primitives,
-        }
-    }
-
-    pub async fn execute(
+    async fn execute(
         &self,
         account_id: odf::AccountID,
         ids: Vec<ResourceID>,
@@ -85,41 +77,6 @@ where
 
         Ok(())
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[macro_export]
-macro_rules! declare_request_resources_deletion_use_case {
-    (
-        use_case = $use_case:ident,
-        resource = $resource:ty
-    ) => {
-        #[dill::component]
-        #[dill::interface(dyn kamu_resources::RequestResourcesDeletionUseCase<$resource>)]
-        pub struct $use_case {
-            generic_resource_query_service:
-                std::sync::Arc<dyn kamu_resources::GenericResourceQueryService>,
-            lifecycle_primitives:
-                std::sync::Arc<dyn kamu_resources::ResourceLifecyclePrimitives<$resource>>,
-        }
-
-        #[async_trait::async_trait]
-        impl kamu_resources::RequestResourcesDeletionUseCase<$resource> for $use_case {
-            async fn execute(
-                &self,
-                account_id: odf::AccountID,
-                ids: Vec<kamu_resources::ResourceID>,
-            ) -> Result<(), kamu_resources::RequestResourcesDeletionError> {
-                let helper = $crate::RequestResourcesDeletionUseCaseHelper::<$resource>::new(
-                    self.generic_resource_query_service.as_ref(),
-                    self.lifecycle_primitives.as_ref(),
-                );
-
-                helper.execute(account_id, ids).await
-            }
-        }
-    };
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
