@@ -13,6 +13,11 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
+## [Unreleased]
+### Changed
+- Dependency updates:
+  - dill 0.17 -> 0.18
+
 ## [0.273.0] - 2026-11-23
 ### Added
 - Config: `protocol.smartTransferProtocol.uploadProgressInterval` sets how often the server asks a
