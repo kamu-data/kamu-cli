@@ -7,15 +7,20 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_configuration::{SecretSetResource, SecretSetStateModel};
+use kamu_configuration::SecretSetResource;
+use kamu_resources_services::SimpleResourceControllerSpec;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-kamu_resources_services::declare_resource_service_layer!(
-    domain = kamu_configuration,
-    name = SecretSet,
-    resource = SecretSetResource,
-    state_model = SecretSetStateModel
-);
+/// Names the main lifecycle controller of `SecretSetResource`
+pub struct SecretSetControllerSpec;
+
+impl SimpleResourceControllerSpec for SecretSetControllerSpec {
+    type Resource = SecretSetResource;
+
+    const NAME: &'static str = "dev.kamu.domain.configuration.SecretSetController";
+
+    const REVISION: u32 = 1;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

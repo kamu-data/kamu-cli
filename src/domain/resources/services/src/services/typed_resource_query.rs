@@ -7,6 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::marker::PhantomData;
+use std::sync::Arc;
+
 use database_common::PaginationOpts;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use tokio_stream::StreamExt;
@@ -27,30 +30,23 @@ use crate::domain::{
     ResourceTypeQuery,
     ResourceVisibility,
     TypedResourceQueryError,
+    TypedResourceQueryService,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct TypedResourceQueryServiceHelper<'a, R>
-where
-    R: ResourceSchemaProvider,
-{
-    resource_repository: &'a dyn ResourceRepository,
-    _marker: std::marker::PhantomData<R>,
+#[dill::component(pub)]
+#[dill::interface(dyn TypedResourceQueryService<R>)]
+pub struct TypedResourceQueryServiceImpl<R: DeclarativeResource + ResourceSchemaProvider> {
+    resource_repository: Arc<dyn ResourceRepository>,
+    _phantom: PhantomData<fn() -> R>,
 }
 
-impl<'a, R> TypedResourceQueryServiceHelper<'a, R>
+impl<R> TypedResourceQueryServiceImpl<R>
 where
-    R: ResourceSchemaProvider,
+    R: DeclarativeResource + ResourceSchemaProvider,
 {
-    pub fn new(resource_repository: &'a dyn ResourceRepository) -> Self {
-        Self {
-            resource_repository,
-            _marker: std::marker::PhantomData,
-        }
-    }
-
-    pub async fn load_snapshot_by_id(
+    async fn load_snapshot_by_id(
         &self,
         id: &ResourceID,
     ) -> Result<ResourceSnapshot, TypedResourceQueryError> {
@@ -85,13 +81,30 @@ where
             .find_resource_snapshot(&query)
             .await
     }
+
+    fn type_mismatch(resource_snapshot: &ResourceSnapshot) -> TypedResourceQueryError {
+        ResourceTypeMismatchError::new(
+            resource_snapshot.id,
+            R::type_uri().cheap_clone(),
+            resource_snapshot.schema.clone(),
+        )
+        .into()
+    }
 }
 
-impl<R> TypedResourceQueryServiceHelper<'_, R>
+#[async_trait::async_trait]
+impl<R> TypedResourceQueryService<R> for TypedResourceQueryServiceImpl<R>
 where
     R: DeclarativeResource + ResourceSchemaProvider,
 {
-    pub async fn get_state_by_id(
+    async fn ensure_resource_id_matches_type(
+        &self,
+        id: &ResourceID,
+    ) -> Result<(), TypedResourceQueryError> {
+        self.load_snapshot_by_id(id).await.map(|_| ())
+    }
+
+    async fn get_state_by_id(
         &self,
         account_id: odf::AccountID,
         id: &ResourceID,
@@ -111,7 +124,7 @@ where
         R::ResourceState::try_from(resource_snapshot).map_err(TypedResourceQueryError::Internal)
     }
 
-    pub async fn list_states(
+    async fn list_states(
         &self,
         account_id: odf::AccountID,
         pagination: PaginationOpts,
@@ -153,79 +166,6 @@ where
 
         Ok(resource_states)
     }
-
-    fn type_mismatch(resource_snapshot: &ResourceSnapshot) -> TypedResourceQueryError {
-        ResourceTypeMismatchError::new(
-            resource_snapshot.id,
-            R::type_uri().cheap_clone(),
-            resource_snapshot.schema.clone(),
-        )
-        .into()
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[macro_export]
-macro_rules! declare_typed_resource_query_service {
-    (
-        service = $service:ident,
-        resource = $resource:ty
-    ) => {
-        #[dill::component]
-        #[dill::interface(dyn kamu_resources::TypedResourceQueryService<$resource>)]
-        pub struct $service {
-            resource_repository: std::sync::Arc<dyn kamu_resources::ResourceRepository>,
-        }
-
-        #[async_trait::async_trait]
-        impl kamu_resources::TypedResourceQueryService<$resource> for $service {
-            async fn ensure_resource_id_matches_type(
-                &self,
-                id: &kamu_resources::ResourceID,
-            ) -> Result<(), kamu_resources::TypedResourceQueryError> {
-                let helper = $crate::TypedResourceQueryServiceHelper::<$resource>::new(
-                    self.resource_repository.as_ref(),
-                );
-
-                helper.load_snapshot_by_id(id).await.map(|_| ())
-            }
-
-            async fn get_state_by_id(
-                &self,
-                account_id: odf::AccountID,
-                id: &kamu_resources::ResourceID,
-            ) -> Result<
-                <$resource as kamu_resources::DeclarativeResource>::ResourceState,
-                kamu_resources::TypedResourceQueryError,
-            > {
-                let helper = $crate::TypedResourceQueryServiceHelper::<$resource>::new(
-                    self.resource_repository.as_ref(),
-                );
-
-                helper.get_state_by_id(account_id, id).await
-            }
-
-            async fn list_states(
-                &self,
-                account_id: odf::AccountID,
-                pagination: database_common::PaginationOpts,
-                label_filter: kamu_resources::ResolvedResourceLabelFilter,
-                query: Option<kamu_resources::ResourceQuery>,
-            ) -> Result<
-                Vec<<$resource as kamu_resources::DeclarativeResource>::ResourceState>,
-                internal_error::InternalError,
-            > {
-                let helper = $crate::TypedResourceQueryServiceHelper::<$resource>::new(
-                    self.resource_repository.as_ref(),
-                );
-
-                helper
-                    .list_states(account_id, pagination, label_filter, query)
-                    .await
-            }
-        }
-    };
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

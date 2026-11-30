@@ -9,13 +9,14 @@ description: Dill dependency-injection patterns for Kamu CLI. Use when defining 
 
 ## Overview
 
-This skill covers five key aspects of dill usage:
+This skill covers six key aspects of dill usage:
 
 1. **Defining Components**: How to mark structs or impl blocks for DI injection
 2. **Scopes**: Controlling whether components are transient (new per request) or singletons (shared)
 3. **Registration**: Adding components, values, and builders to a catalog
 4. **Chaining Catalogs**: Creating child catalogs that inherit parent registrations and add their own
 5. **Resolving Components**: Looking up components from the catalog at runtime
+6. **Generic Components**: One component type instantiated per type argument, instead of a macro per type
 
 ## Defining a Component
 
@@ -90,15 +91,14 @@ construction.
 Inject `dill::CatalogWeakRef` instead and resolve the repository per call:
 
 ```rust
-pub struct InMemoryResourceRepository {
-    state: Arc<Mutex<State>>,
+pub struct MyAgent {
     catalog: CatalogWeakRef,
 }
 
 #[component(pub)]
-#[interface(dyn ResourceRepository)]
+#[interface(dyn BackgroundAgent)]
 #[scope(Singleton)]
-impl InMemoryResourceRepository {
+impl MyAgent {
     pub fn new(catalog: CatalogWeakRef) -> Self { /* ... */ }
 
     fn account_repository(&self) -> Option<Arc<dyn AccountRepository>> {
@@ -107,14 +107,16 @@ impl InMemoryResourceRepository {
 }
 ```
 
-`FlowAgentImpl` and `FlowSystemEventAgentImpl` use the same idiom.
+`FlowAgentImpl` and `FlowSystemEventAgentImpl` use this idiom.
 
-Note that in-memory repositories are themselves singletons, so this applies to
-them too. A violation may stay dormant for a long time: it only fires in a
-configuration that pairs the singleton with a *real* transactional
-implementation of its dependency, e.g. an in-memory repository wired next to a
-database-backed one (see `configure_database_components` for the per-provider
-wiring).
+An in-memory repository that keeps its state itself is a singleton, so this
+applies to it too. The transactional ones (`kamu-datasets-inmem`,
+`kamu-resources-inmem`) are transient components over a singleton state, as a
+database-backed repository is over its pool. A violation may stay dormant for a
+long time: it only fires in a configuration that pairs the singleton with a
+*real* transactional implementation of its dependency, e.g. an in-memory
+repository wired next to a database-backed one (see
+`configure_database_components` for the per-provider wiring).
 
 To audit, parse `#[component]` / `#[interface(dyn ...)]` / `#[scope(Singleton)]`,
 treat any component whose body mentions `TransactionRef` as transaction-scoped,
@@ -178,6 +180,33 @@ impl UpdateAccountUseCaseImpl {
 
 If the shared logic deserves to be injected on its own, it is a service: name it for what it does.
 
+## Generic Components
+
+A family of components that differ only by a type is one generic component, registered once per
+type argument. Never generate a named struct per type with a `macro_rules!` macro: that was a
+workaround from before dill supported generics, and it hides the component from readers and tools.
+
+```rust
+#[dill::component(pub)]
+#[dill::interface(dyn MessageDispatcher)]
+#[dill::scope(dill::Singleton)]
+pub struct MessageDispatcherT<TMessage: Message> { /* … */ }
+
+b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
+```
+
+| Need | Write |
+|---|---|
+| Per-instance constants, for `#[meta]` or names | A marker type per instance implementing a spec trait with associated consts, e.g. the outbox test `ConsumerSpec`: `#[meta(MessageConsumerMeta { consumer_name: S::NAME, .. })]`. Put the marker in the crate that owns the instance: an impl of a foreign trait for a foreign type breaks the orphan rule |
+| Bounds | Give the struct only what its fields need; the trait `impl` carries its own `where`. dill adds `Impl<T>: Iface` to the builder itself |
+| A generic function that registers components | Restate `Impl<T>: Trait<T>` for each component it adds: the bounds of the components' trait impls are not implied |
+| A method generic over an associated type, `S: Spec<Resource = R>` | Also state `R`'s bounds: the equality does not carry the bounds declared on `Spec::Resource` |
+| A field that only names the type argument | `PhantomData<fn() -> T>`, which keeps the component `Send + Sync` whatever `T` is; dill does not inject `PhantomData` fields |
+| A readable name in tests | A type alias: `type TestMessageConsumerA = RecordingMessageConsumer<ConsumerSpecA>;` |
+
+A test macro may still declare the marker types and aliases when many instances differ only by
+data, but the component it names is the generic one.
+
 ## Registration
 
 ```rust
@@ -237,6 +266,7 @@ Do not re-propose these without new evidence.
 | A `Singleton` holding `Arc<dyn SomeRepository>` (directly or via a dependency) | Pins one transaction for the process lifetime; trips the leak guard far from the cause. Use `CatalogWeakRef`. |
 | Silencing the leak-guard panic | It is the only signal of a leaked transaction; the leak itself corrupts transaction boundaries. |
 | `dill::Lazy` fields or `catalog.get_one` inside a method, so a component whose methods need different dependencies stays resolvable everywhere | Hides that the component mixes responsibilities and turns missing registrations into runtime errors; split it by the dependencies each part needs ([Grouping](#grouping-one-dependency-scope-per-component)). |
+| A `macro_rules!` macro that generates a dill component per type | A workaround from before dill had generics; the generated structs are invisible to readers and tools. Use one generic component ([Generic Components](#generic-components)). |
 | A `…Helper` registered as a dill component | Makes shared logic a hidden service that every catalog must register; build helpers in the callers' constructors ([Helpers](#helpers-are-never-components)). |
 
 ## What lives elsewhere

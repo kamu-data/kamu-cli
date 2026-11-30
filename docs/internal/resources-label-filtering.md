@@ -183,7 +183,7 @@ It is maintained by a dedicated sibling trait, `ResourceLabelProjectionRepositor
 `replace_entries(resource_id, &[(String,String)])` /
 `find_entries(resource_id)`), **not** inline inside `ResourceRepository`'s
 `create_resource`/`update_resource(s)`. It is invoked from
-`ResourcePersistenceServiceHelper::sync_snapshots` — the single choke point behind
+`ResourcePersistenceServiceImpl::sync_snapshots` — the single choke point behind
 `create`/`save`/`save_many` — immediately after
 `resource_repository.update_resources(...)` succeeds, with both repositories
 resolved from the same transactional DI scope so the snapshot write and the

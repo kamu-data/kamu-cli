@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use event_sourcing::{Aggregate, AggregateAccess, Projection};
+use event_sourcing::{Aggregate, AggregateAccess, EventStore, Projection};
 use internal_error::InternalError;
 use serde::Serialize;
 
@@ -34,11 +34,20 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The event store an [`EventSourcedResource`] is saved to. An alias, so that
+/// the trait object is `'static` wherever an aggregate names it.
+pub type ResourceEventStore<State> = dyn EventStore<State>;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub trait EventSourcedResource:
     ManagedResource
     + DeclarativeResource<
         ResourceState: Projection<Query = ResourceID, Event = ResourceEvent<Self::SpecInput>>,
-    > + AggregateAccess<Projection = Self::ResourceState>
+    > + AggregateAccess<
+        Projection = Self::ResourceState,
+        Store = ResourceEventStore<Self::ResourceState>,
+    >
 {
     fn apply_event(
         &mut self,
@@ -62,11 +71,15 @@ pub trait EventSourcedResource:
         headers: ResourceHeadersInput,
         spec: Self::SpecInput,
     ) -> ResourceEvent<Self::SpecInput> {
+        let initial_conditions = Self::initial_conditions(&spec);
+
         ResourceEvent::Created(ResourceEventCreated {
             event_time: now,
             id,
             headers,
             spec,
+            initial_conditions: Some(initial_conditions)
+                .filter(|conditions| !conditions.entries.is_empty()),
         })
     }
 

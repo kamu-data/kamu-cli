@@ -7,15 +7,20 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_configuration::{VariableSetResource, VariableSetStateModel};
+use kamu_configuration::VariableSetResource;
+use kamu_resources_services::SimpleResourceControllerSpec;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-kamu_resources_services::declare_resource_service_layer!(
-    domain = kamu_configuration,
-    name = VariableSet,
-    resource = VariableSetResource,
-    state_model = VariableSetStateModel
-);
+/// Names the main lifecycle controller of `VariableSetResource`
+pub struct VariableSetControllerSpec;
+
+impl SimpleResourceControllerSpec for VariableSetControllerSpec {
+    type Resource = VariableSetResource;
+
+    const NAME: &'static str = "dev.kamu.domain.configuration.VariableSetController";
+
+    const REVISION: u32 = 1;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
