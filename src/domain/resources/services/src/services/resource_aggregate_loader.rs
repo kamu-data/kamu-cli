@@ -7,53 +7,38 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::Arc;
+
+use event_sourcing::{Aggregate, EventStore, GetEventsError, LoadError};
+
+use crate::domain::{EventSourcedResource, ResourceAggregateLoader, ResourceID};
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[macro_export]
-macro_rules! declare_resource_aggregate_loader {
-    (
-        loader = $loader:ident,
-        resource = $resource:ty,
-        store = $store:path
-    ) => {
-        #[dill::component]
-        #[dill::interface(dyn kamu_resources::ResourceAggregateLoader<$resource>)]
-        pub struct $loader {
-            event_store: std::sync::Arc<dyn $store>,
-        }
+#[dill::component(pub)]
+#[dill::interface(dyn ResourceAggregateLoader<R>)]
+pub struct ResourceAggregateLoaderImpl<R: EventSourcedResource> {
+    event_store: Arc<dyn EventStore<R::ResourceState>>,
+}
 
-        #[async_trait::async_trait]
-        impl kamu_resources::ResourceAggregateLoader<$resource> for $loader {
-            async fn load(
-                &self,
-                id: &kamu_resources::ResourceID,
-            ) -> Result<
-                $resource,
-                event_sourcing::LoadError<
-                    <$resource as kamu_resources::DeclarativeResource>::ResourceState,
-                >,
-            > {
-                <$resource>::load(id, self.event_store.as_ref()).await
-            }
+#[async_trait::async_trait]
+impl<R: EventSourcedResource> ResourceAggregateLoader<R> for ResourceAggregateLoaderImpl<R> {
+    async fn load(&self, id: &ResourceID) -> Result<R, LoadError<R::ResourceState>> {
+        Aggregate::load(id, self.event_store.as_ref())
+            .await
+            .map(R::from_aggregate)
+    }
 
-            async fn load_many(
-                &self,
-                ids: &[kamu_resources::ResourceID],
-            ) -> Result<
-                Vec<
-                    Result<
-                        $resource,
-                        event_sourcing::LoadError<
-                            <$resource as kamu_resources::DeclarativeResource>::ResourceState,
-                        >,
-                    >,
-                >,
-                event_sourcing::GetEventsError,
-            > {
-                <$resource>::load_multi(ids, self.event_store.as_ref()).await
-            }
-        }
-    };
+    async fn load_many(
+        &self,
+        ids: &[ResourceID],
+    ) -> Result<Vec<Result<R, LoadError<R::ResourceState>>>, GetEventsError> {
+        let aggregates = Aggregate::load_multi(ids, self.event_store.as_ref()).await?;
+        Ok(aggregates
+            .into_iter()
+            .map(|aggregate| aggregate.map(R::from_aggregate))
+            .collect())
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

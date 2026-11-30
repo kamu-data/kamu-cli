@@ -9,6 +9,7 @@
 
 use event_sourcing::*;
 use kamu_resources::*;
+use kamu_resources_services::SimpleResourceControllerSpec;
 use serde::{Deserialize, Serialize};
 
 use crate::tests::utils::test_stage_condition_key;
@@ -75,13 +76,6 @@ impl ResourceStateModel for TestResourceStateModel {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub type TestResourceState = EventSourcedResourceState<TestResourceStateModel>;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceEventStore
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[async_trait::async_trait]
-pub trait TestResourceEventStore: EventStore<TestResourceState> + 'static {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceLifecycleError
@@ -158,18 +152,17 @@ impl ResourceReconcileError for TestResourceReconcileError {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Aggregate, Debug)]
-pub struct TestResource(pub(crate) Aggregate<TestResourceState, dyn TestResourceEventStore>);
+pub struct TestResource(
+    pub(crate) Aggregate<TestResourceState, ResourceEventStore<TestResourceState>>,
+);
 
 impl TestResource {
-    pub const SCHEMA_STR: &'static str = "https://test.kamu.dev/schemas/test/v1/TestResource";
-
     pub const CANONICAL_SELECTOR_NAME_STR: &'static str = "testresources";
     pub const CANONICAL_SELECTOR_NAME: kamu_resources::ResourceSelectorName =
         kamu_resources::ResourceSelectorName::new_unchecked_static(
             Self::CANONICAL_SELECTOR_NAME_STR,
         );
 
-    pub const SELECTOR_ALIAS_STRS: &'static [&'static str] = &[];
     pub const SELECTOR_ALIASES: &'static [kamu_resources::ResourceSelectorName] = &[];
 
     /// A spec value `staged:<stage>` starts the resource with that
@@ -182,6 +175,8 @@ impl TestResource {
 }
 
 impl ResourceSchemaProvider for TestResource {
+    const SCHEMA_STR: &'static str = "https://test.kamu.dev/schemas/test/v1/TestResource";
+
     fn type_uri() -> &'static kamu_resources::TypeUri {
         static TEST_RESOURCE_SCHEMA: std::sync::LazyLock<kamu_resources::TypeUri> =
             std::sync::LazyLock::new(|| {
@@ -292,24 +287,15 @@ impl ResourceSpecSanitizer<TestResource> for TestResourceSpecClearingSanitizer {
 // Service layer
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub const TEST_RESOURCE_SIMPLE_CONTROLLER_NAME: &str = "test-resource-simple-controller";
+/// Names the main lifecycle controller of `TestResource`
+pub struct TestResourceControllerSpec;
 
-kamu_resources_services::declare_resource_service_layer!(
-    domain = crate::tests::utils,
-    name = TestResource,
-    resource = crate::tests::utils::TestResource,
-    state_model = crate::tests::utils::TestResourceStateModel,
-    controller_name = TEST_RESOURCE_SIMPLE_CONTROLLER_NAME,
-    controller_revision = 1
-);
+impl SimpleResourceControllerSpec for TestResourceControllerSpec {
+    type Resource = TestResource;
 
-kamu_resources_services::declare_resource_crud_dispatcher!(
-    dispatcher = TestResourceCrudDispatcher,
-    resource = crate::tests::utils::TestResource
-);
+    const NAME: &'static str = "test-resource-simple-controller";
 
-pub fn register_test_resource_crud_dispatcher(catalog_builder: &mut dill::CatalogBuilder) {
-    catalog_builder.add::<TestResourceCrudDispatcher>();
+    const REVISION: u32 = 1;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

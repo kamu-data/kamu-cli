@@ -25,8 +25,10 @@ use kamu_resources::{
     TypeUri,
 };
 use kamu_resources_services::{
+    ResourceExtensionSchemaDispatcherImpl,
     ResourceExtensionSchemaRegistration,
     ResourceExtensionSchemaRegistry,
+    ResourceExtensionSchemaSpec,
 };
 use pretty_assertions::assert_eq;
 
@@ -115,7 +117,7 @@ fn test_condition_unknown_field_is_rejected() {
 #[test]
 fn test_uri_resolution_reports_unknown_kind_mismatch_and_inapplicable() {
     let harness = ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<ExactOnlyDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ExactOnlySchema>>();
     });
 
     harness.assert_resolve_error(
@@ -155,10 +157,10 @@ fn test_uri_resolution_reports_unknown_kind_mismatch_and_inapplicable() {
 #[test]
 fn test_short_name_resolution_uses_precedence_tiers() {
     let harness = ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<AnyTierDispatcher>();
-        b.add::<ContextTierDispatcher>();
-        b.add::<VersionedContextTierDispatcher>();
-        b.add::<ExactTierDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<AnyTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ContextTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<VersionedContextTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ExactTierSchema>>();
     });
 
     harness.assert_resolves_to_uri_for_schema(
@@ -195,7 +197,7 @@ fn test_short_name_resolution_uses_precedence_tiers() {
 #[should_panic(expected = "Duplicate resource extension schema URI")]
 fn test_duplicate_schema_registration_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<DuplicateEnvironmentDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<DuplicateEnvironmentSchema>>();
     });
 }
 
@@ -205,8 +207,8 @@ fn test_duplicate_schema_registration_fails_registry_construction() {
 #[should_panic(expected = "Resource extension short-name conflict")]
 fn test_duplicate_alias_registration_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<AnyTierDispatcher>();
-        b.add::<AnyTierAliasConflictDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<AnyTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<AnyTierAliasConflictSchema>>();
     });
 }
 
@@ -255,7 +257,7 @@ fn test_condition_meta_by_registration_and_by_uri() {
 #[should_panic(expected = "declares no condition metadata")]
 fn test_condition_without_condition_meta_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<ConditionWithoutMetaDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ConditionWithoutMetaSchema>>();
     });
 }
 
@@ -265,7 +267,7 @@ fn test_condition_without_condition_meta_fails_registry_construction() {
 #[should_panic(expected = "declares condition metadata but is not a condition")]
 fn test_label_with_condition_meta_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<LabelWithConditionMetaDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<LabelWithConditionMetaSchema>>();
     });
 }
 
@@ -275,7 +277,7 @@ fn test_label_with_condition_meta_fails_registry_construction() {
 #[should_panic(expected = "declares a zero size limit")]
 fn test_condition_with_zero_size_limit_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<ConditionWithZeroLimitDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ConditionWithZeroLimitSchema>>();
     });
 }
 
@@ -459,21 +461,24 @@ impl ResourceValidateSchemaValue for TestStringValue {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Declares a test dispatcher of [`TestStringValue`], without a document
-macro_rules! declare_test_dispatcher {
-    ($dispatcher:ident, $schema_id:expr, $kind:ident, $applications:expr) => {
-        declare_test_dispatcher!($dispatcher, $schema_id, $kind, $applications, None);
+/// Declares a test extension schema whose values are [`TestStringValue`],
+/// without a document
+macro_rules! declare_test_schema {
+    ($schema:ident, $schema_id:expr, $kind:ident, $applications:expr) => {
+        declare_test_schema!($schema, $schema_id, $kind, $applications, None);
     };
-    ($dispatcher:ident, $schema_id:expr, $kind:ident, $applications:expr, $condition:expr) => {
-        kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-            dispatcher = $dispatcher,
-            value = TestStringValue,
-            schema_id = $schema_id,
-            kind = ResourceExtensionKind::$kind,
-            document = None,
-            applications = $applications,
-            condition = $condition
-        );
+    ($schema:ident, $schema_id:expr, $kind:ident, $applications:expr, $condition:expr) => {
+        struct $schema;
+
+        impl ResourceExtensionSchemaSpec for $schema {
+            type Value = TestStringValue;
+
+            const SCHEMA_ID: &'static str = $schema_id;
+            const KIND: ResourceExtensionKind = ResourceExtensionKind::$kind;
+            const DOCUMENT: Option<&'static str> = None;
+            const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = $applications;
+            const CONDITION: Option<ResourceConditionSchemaMeta> = $condition;
+        }
     };
 }
 
@@ -499,8 +504,8 @@ const EXACT_ONLY_SCHEMA_ID: &str = "https://kamu.dev/schemas/resource/v1alpha1/l
 const EXACT_ONLY_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
     &[application(WIDGET_SCOPE, "exactonly")];
 
-declare_test_dispatcher!(
-    ExactOnlyDispatcher,
+declare_test_schema!(
+    ExactOnlySchema,
     EXACT_ONLY_SCHEMA_ID,
     Label,
     EXACT_ONLY_APPLICATIONS
@@ -512,8 +517,8 @@ const ANY_TIER_SCHEMA_ID: &str = "https://kamu.dev/schemas/resource/v1alpha1/lab
 const ANY_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
     &[application(ResourceExtensionScopeMeta::AnyResource, "tier")];
 
-declare_test_dispatcher!(
-    AnyTierDispatcher,
+declare_test_schema!(
+    AnyTierSchema,
     ANY_TIER_SCHEMA_ID,
     Label,
     ANY_TIER_APPLICATIONS
@@ -522,8 +527,8 @@ declare_test_dispatcher!(
 const ANY_TIER_ALIAS_CONFLICT_SCHEMA_ID: &str =
     "https://kamu.dev/schemas/resource/v1alpha1/labels/AnyTierConflict";
 
-declare_test_dispatcher!(
-    AnyTierAliasConflictDispatcher,
+declare_test_schema!(
+    AnyTierAliasConflictSchema,
     ANY_TIER_ALIAS_CONFLICT_SCHEMA_ID,
     Label,
     ANY_TIER_APPLICATIONS
@@ -542,8 +547,8 @@ const CONTEXT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] = &[applica
     "tier",
 )];
 
-declare_test_dispatcher!(
-    ContextTierDispatcher,
+declare_test_schema!(
+    ContextTierSchema,
     CONTEXT_TIER_SCHEMA_ID,
     Label,
     CONTEXT_TIER_APPLICATIONS
@@ -562,8 +567,8 @@ const VERSIONED_CONTEXT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
     "tier",
 )];
 
-declare_test_dispatcher!(
-    VersionedContextTierDispatcher,
+declare_test_schema!(
+    VersionedContextTierSchema,
     VERSIONED_CONTEXT_TIER_SCHEMA_ID,
     Label,
     VERSIONED_CONTEXT_TIER_APPLICATIONS
@@ -575,8 +580,8 @@ const EXACT_TIER_SCHEMA_ID: &str = "https://kamu.dev/schemas/resource/v1alpha1/l
 const EXACT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
     &[application(WIDGET_SCOPE, "tier")];
 
-declare_test_dispatcher!(
-    ExactTierDispatcher,
+declare_test_schema!(
+    ExactTierSchema,
     EXACT_TIER_SCHEMA_ID,
     Label,
     EXACT_TIER_APPLICATIONS
@@ -584,8 +589,8 @@ declare_test_dispatcher!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-declare_test_dispatcher!(
-    DuplicateEnvironmentDispatcher,
+declare_test_schema!(
+    DuplicateEnvironmentSchema,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     Label,
     ANY_TIER_APPLICATIONS
@@ -596,15 +601,15 @@ declare_test_dispatcher!(
 const TEST_CONDITION_SCHEMA_ID: &str =
     "https://kamu.dev/schemas/resource/v1alpha1/conditions/TestCondition";
 
-declare_test_dispatcher!(
-    ConditionWithoutMetaDispatcher,
+declare_test_schema!(
+    ConditionWithoutMetaSchema,
     TEST_CONDITION_SCHEMA_ID,
     Condition,
     ANY_TIER_APPLICATIONS
 );
 
-declare_test_dispatcher!(
-    ConditionWithZeroLimitDispatcher,
+declare_test_schema!(
+    ConditionWithZeroLimitSchema,
     TEST_CONDITION_SCHEMA_ID,
     Condition,
     ANY_TIER_APPLICATIONS,
@@ -614,8 +619,8 @@ declare_test_dispatcher!(
     })
 );
 
-declare_test_dispatcher!(
-    LabelWithConditionMetaDispatcher,
+declare_test_schema!(
+    LabelWithConditionMetaSchema,
     ANY_TIER_SCHEMA_ID,
     Label,
     ANY_TIER_APPLICATIONS,

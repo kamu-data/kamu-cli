@@ -28,17 +28,18 @@ use kamu_resources::{
     ResourcePersistenceService,
     TypeRef,
 };
+use kamu_resources_services::register_resource_service_layer;
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 
 use crate::tests::utils::{
     TestResource,
+    TestResourceControllerSpec,
     TestResourceReconcileError,
     TestResourceReconciler,
     TestResourceSpec,
     TestResourceState,
     make_fresh_aggregate,
     make_id,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -294,7 +295,7 @@ impl ResourceDurableStateValidatorHarness {
         let base = BaseResourceServiceHarness::new();
 
         let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_test_resource_resource_service_layer(&mut b);
+        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
         b.add::<TestResourceReconciler>();
 
         Self {

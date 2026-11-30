@@ -17,7 +17,7 @@ use kamu_configuration::{
     VariableSetResource,
     VariableSetSpecInput,
 };
-use kamu_configuration_services::SECRET_SET_CONTROLLER_NAME;
+use kamu_configuration_services::SecretSetControllerSpec;
 use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
 use kamu_resources::{
     ApplyResourceParams,
@@ -30,6 +30,7 @@ use kamu_resources::{
     ResourcePersistenceService,
     ResourcePhase,
 };
+use kamu_resources_services::SimpleResourceControllerSpec;
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -188,7 +189,10 @@ impl ControllersHarness {
         self.catalog()
             .get_one::<dyn ResourceControllerStateRepository>()
             .unwrap()
-            .get_state(&ResourceControllerName::new(SECRET_SET_CONTROLLER_NAME), id)
+            .get_state(
+                &ResourceControllerName::new(SecretSetControllerSpec::NAME),
+                id,
+            )
             .await
             .unwrap()
             .expect("the runtime keeps bookkeeping of every resource it processed")

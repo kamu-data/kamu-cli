@@ -13,10 +13,12 @@ use kamu_resources::{
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
     ResourceExtensionValueError,
+    ResourceSchemaProvider,
     ResourceValidateSchemaValue,
     TypeRef,
     TypeUri,
 };
+use kamu_resources_services::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 
 use crate::tests::utils::TestResource;
 
@@ -70,18 +72,20 @@ impl ResourceValidateSchemaValue for TestStageCondition {
     }
 }
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = TestStageConditionDispatcher,
-    value = TestStageCondition,
-    schema_id = TEST_STAGE_CONDITION_URI,
-    kind = ResourceExtensionKind::Condition,
-    document = None,
-    applications = TEST_RESOURCE_APPLICATIONS,
-    condition = Some(ResourceConditionSchemaMeta {
+pub struct TestStageConditionSchema;
+
+impl ResourceExtensionSchemaSpec for TestStageConditionSchema {
+    type Value = TestStageCondition;
+
+    const SCHEMA_ID: &'static str = TEST_STAGE_CONDITION_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
+    const DOCUMENT: Option<&'static str> = None;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TEST_RESOURCE_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         max_serialized_size: TEST_STAGE_MAX_SERIALIZED_SIZE,
         carried: true,
-    })
-);
+    });
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -101,18 +105,20 @@ impl ResourceValidateSchemaValue for TestPayloadCondition {
     }
 }
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = TestPayloadConditionDispatcher,
-    value = TestPayloadCondition,
-    schema_id = TEST_PAYLOAD_CONDITION_URI,
-    kind = ResourceExtensionKind::Condition,
-    document = None,
-    applications = TEST_RESOURCE_APPLICATIONS,
-    condition = Some(ResourceConditionSchemaMeta {
+pub struct TestPayloadConditionSchema;
+
+impl ResourceExtensionSchemaSpec for TestPayloadConditionSchema {
+    type Value = TestPayloadCondition;
+
+    const SCHEMA_ID: &'static str = TEST_PAYLOAD_CONDITION_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
+    const DOCUMENT: Option<&'static str> = None;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TEST_RESOURCE_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         max_serialized_size: TEST_PAYLOAD_MAX_SERIALIZED_SIZE,
         carried: false,
-    })
-);
+    });
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -125,25 +131,27 @@ const OTHER_TYPE_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
         aliases: &[],
     }];
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = TestOtherTypeConditionDispatcher,
-    value = TestStageCondition,
-    schema_id = TEST_OTHER_TYPE_CONDITION_URI,
-    kind = ResourceExtensionKind::Condition,
-    document = None,
-    applications = OTHER_TYPE_APPLICATIONS,
-    condition = Some(ResourceConditionSchemaMeta {
+pub struct TestOtherTypeConditionSchema;
+
+impl ResourceExtensionSchemaSpec for TestOtherTypeConditionSchema {
+    type Value = TestStageCondition;
+
+    const SCHEMA_ID: &'static str = TEST_OTHER_TYPE_CONDITION_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
+    const DOCUMENT: Option<&'static str> = None;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = OTHER_TYPE_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         max_serialized_size: TEST_STAGE_MAX_SERIALIZED_SIZE,
         carried: true,
-    })
-);
+    });
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_test_condition_schema_dispatchers(catalog_builder: &mut dill::CatalogBuilder) {
-    catalog_builder.add::<TestStageConditionDispatcher>();
-    catalog_builder.add::<TestPayloadConditionDispatcher>();
-    catalog_builder.add::<TestOtherTypeConditionDispatcher>();
+    catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TestStageConditionSchema>>();
+    catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TestPayloadConditionSchema>>();
+    catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TestOtherTypeConditionSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

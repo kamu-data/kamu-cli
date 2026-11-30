@@ -15,7 +15,11 @@ use kamu_configuration::{
     VariableSetProjectionRepository,
     VariableSetResource,
 };
-use kamu_resources::{MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE, ResourceLifecycleMessage};
+use kamu_resources::{
+    MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    ResourceLifecycleMessage,
+    ResourceSchemaProvider,
+};
 use messaging_outbox::{
     InitialConsumerBoundary,
     MessageConsumer,

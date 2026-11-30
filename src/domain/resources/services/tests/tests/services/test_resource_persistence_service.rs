@@ -25,14 +25,15 @@ use kamu_resources::{
     ResourceSchemaProvider,
     ResourceSnapshot,
 };
+use kamu_resources_services::register_resource_service_layer;
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 
 use crate::tests::utils::{
     TestResource,
+    TestResourceControllerSpec,
     TestResourceReconciler,
     TestResourceSpec,
     make_fresh_aggregate,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -384,7 +385,7 @@ impl ResourcePersistenceServiceHarness {
         let base = BaseResourceServiceHarness::new();
 
         let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_test_resource_resource_service_layer(&mut b);
+        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
         b.add::<TestResourceReconciler>();
 
         Self {

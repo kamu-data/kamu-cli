@@ -12,7 +12,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use database_common::NoOpDatabasePlugin;
 use dill::CatalogBuilder;
-use event_sourcing::{GetEventsOpts, SaveEventsItem};
+use event_sourcing::{EventStore, GetEventsOpts, SaveEventsItem};
 use kamu_resources::{
     ResourceID,
     ResourceRawEvent,
@@ -21,15 +21,16 @@ use kamu_resources::{
     TypeUri,
 };
 use kamu_resources_inmem::{InMemoryRawResourceEventState, InMemoryRawResourceEventStore};
+use kamu_resources_services::register_resource_service_layer;
 use tokio_stream::StreamExt;
 
 use crate::tests::utils::{
     TestEvent,
-    TestResourceEventStore,
+    TestResourceControllerSpec,
+    TestResourceState,
     make_created_event,
     make_id,
     make_spec_updated_event,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -38,7 +39,7 @@ use crate::tests::utils::{
 
 #[test_log::test(tokio::test)]
 async fn test_save_and_get_events_round_trip() {
-    let harness = RawResourceEventStoreBridgeHarness::new();
+    let harness = ResourceEventStoreBridgeHarness::new();
     let id = make_id();
 
     let created = make_created_event(id, "res-a", "hello");
@@ -62,7 +63,7 @@ async fn test_save_and_get_events_round_trip() {
 
 #[test_log::test(tokio::test)]
 async fn test_kind_filtering_excludes_unrelated_raw_events() {
-    let harness = RawResourceEventStoreBridgeHarness::new();
+    let harness = ResourceEventStoreBridgeHarness::new();
     let raw_store = harness.raw_store();
     let id = make_id();
 
@@ -93,7 +94,7 @@ async fn test_kind_filtering_excludes_unrelated_raw_events() {
 
 #[test_log::test(tokio::test)]
 async fn test_get_all_events_streams_all_ids() {
-    let harness = RawResourceEventStoreBridgeHarness::new();
+    let harness = ResourceEventStoreBridgeHarness::new();
 
     let id_a = make_id();
     let id_b = make_id();
@@ -128,7 +129,7 @@ async fn test_get_all_events_streams_all_ids() {
 
 #[test_log::test(tokio::test)]
 async fn test_save_events_multi_batch() {
-    let harness = RawResourceEventStoreBridgeHarness::new();
+    let harness = ResourceEventStoreBridgeHarness::new();
 
     let id_a = make_id();
     let id_b = make_id();
@@ -164,7 +165,7 @@ async fn test_save_events_multi_batch() {
 
 #[test_log::test(tokio::test)]
 async fn test_total_events_stored_counts_correctly() {
-    let harness = RawResourceEventStoreBridgeHarness::new();
+    let harness = ResourceEventStoreBridgeHarness::new();
 
     let id = make_id();
     let created = make_created_event(id, "res-count", "v1");
@@ -183,7 +184,7 @@ async fn test_total_events_stored_counts_correctly() {
 
 #[test_log::test(tokio::test)]
 async fn test_get_events_multi_streams_per_id() {
-    let harness = RawResourceEventStoreBridgeHarness::new();
+    let harness = ResourceEventStoreBridgeHarness::new();
 
     let id_a = make_id();
     let id_b = make_id();
@@ -225,21 +226,21 @@ async fn test_get_events_multi_streams_per_id() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-struct RawResourceEventStoreBridgeHarness {
+struct ResourceEventStoreBridgeHarness {
     catalog: dill::Catalog,
 }
 
-impl RawResourceEventStoreBridgeHarness {
+impl ResourceEventStoreBridgeHarness {
     fn new() -> Self {
         let mut b = CatalogBuilder::new();
         b.add::<InMemoryRawResourceEventState>();
         b.add::<InMemoryRawResourceEventStore>();
         NoOpDatabasePlugin::init_database_components(&mut b);
-        register_test_resource_resource_service_layer(&mut b);
+        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
         Self { catalog: b.build() }
     }
 
-    fn bridge(&self) -> Arc<dyn TestResourceEventStore> {
+    fn bridge(&self) -> Arc<dyn EventStore<TestResourceState>> {
         self.catalog.get_one().unwrap()
     }
 

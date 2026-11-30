@@ -30,20 +30,23 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
 };
+use kamu_resources_services::{
+    ResourceCrudDispatcherImpl,
+    SimpleResourceControllerSpec,
+    register_resource_service_layer,
+    register_resource_service_layer_without_controller,
+};
 use messaging_outbox::{MockOutbox, OutboxAgent, OutboxProvider};
 use time_source::FakeSystemTimeSource;
 
 use crate::tests::utils::{
-    TEST_RESOURCE_SIMPLE_CONTROLLER_NAME,
     TestResource,
+    TestResourceControllerSpec,
     TestResourceReconcilerProvider,
     TestResourceSpec,
     TestResourceSpecClearingSanitizer,
     TestResourceSpecSanitizer,
     register_test_condition_schema_dispatchers,
-    register_test_resource_crud_dispatcher,
-    register_test_resource_resource_service_layer,
-    register_test_resource_resource_service_layer_without_controller,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -131,12 +134,12 @@ impl ServiceLayerTestHarness {
 
         let mut b = CatalogBuilder::new_chained(base.catalog());
         if opts.simple_controller {
-            register_test_resource_resource_service_layer(&mut b);
+            register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
             BaseResourceServiceHarness::register_controller_runtime(&mut b);
         } else {
-            register_test_resource_resource_service_layer_without_controller(&mut b);
+            register_resource_service_layer_without_controller::<TestResource>(&mut b);
         }
-        register_test_resource_crud_dispatcher(&mut b);
+        b.add::<ResourceCrudDispatcherImpl<TestResource>>();
         register_test_condition_schema_dispatchers(&mut b);
         opts.reconciler_provider.embed_into_catalog(&mut b);
 
@@ -225,7 +228,7 @@ impl ServiceLayerTestHarness {
             .get_one::<dyn ResourceControllerStateRepository>()
             .unwrap()
             .get_state(
-                &ResourceControllerName::new(TEST_RESOURCE_SIMPLE_CONTROLLER_NAME),
+                &ResourceControllerName::new(TestResourceControllerSpec::NAME),
                 id,
             )
             .await

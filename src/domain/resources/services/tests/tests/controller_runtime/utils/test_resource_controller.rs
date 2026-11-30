@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,10 +19,14 @@ use kamu_resources::{
     DeclarativeResource,
     ResourceAggregateLoader,
     ResourceConditionsPatch,
+    ResourceController,
+    ResourceControllerMeta,
+    ResourceControllerName,
     ResourceDeletionCompletion,
     ResourceID,
     ResourceLifecyclePrimitives,
     ResourceProcessOutcome,
+    ResourceSchemaProvider,
     ResourceVersion,
     TypeUri,
 };
@@ -32,55 +37,6 @@ use crate::tests::utils::{TEST_STAGE_CONDITION_URI, TestResource, test_stage_con
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Declares a `ResourceController` component with its registration, all
-/// delegating to one `TestResourceControllerLogic`
-macro_rules! declare_test_resource_controller {
-    (
-        $controller:ident,
-        schema = $schema:expr,
-        controller_name = $controller_name:expr,
-        revision = $revision:literal,
-        reacts_to_status = $reacts_to_status:literal
-    ) => {
-        #[dill::component]
-        #[dill::interface(dyn kamu_resources::ResourceController)]
-        #[dill::meta(kamu_resources::ResourceControllerMeta {
-                    schema: $schema,
-                    controller_name: kamu_resources::ResourceControllerName::new($controller_name),
-                    controller_revision: $revision,
-                    reacts_to_status: $reacts_to_status,
-                })]
-        pub struct $controller {
-            logic: Arc<TestResourceControllerLogic>,
-        }
-
-        #[async_trait::async_trait]
-        impl kamu_resources::ResourceController for $controller {
-            async fn list_extra_actionable(
-                &self,
-                _now: DateTime<Utc>,
-                limit: usize,
-            ) -> Result<Vec<ResourceID>, InternalError> {
-                self.logic.list_extra_actionable($controller_name, limit)
-            }
-
-            async fn process(
-                &self,
-                id: &ResourceID,
-            ) -> Result<ResourceProcessOutcome, InternalError> {
-                self.logic.process(*id).await
-            }
-
-            async fn next_extra_deadline(
-                &self,
-                after: DateTime<Utc>,
-            ) -> Result<Option<DateTime<Utc>>, InternalError> {
-                self.logic.next_extra_deadline($controller_name, after)
-            }
-        }
-    };
-}
-
 pub const TEST_CONTROLLER_NAME: &str = "dev.kamu.test.TestResourceController";
 
 pub const OTHER_TEST_CONTROLLER_NAME: &str = "dev.kamu.test.OtherResourceController";
@@ -88,53 +44,111 @@ pub const OTHER_TEST_CONTROLLER_NAME: &str = "dev.kamu.test.OtherResourceControl
 /// A schema no resource of these tests has
 pub const TEST_OTHER_SCHEMA: &str = "https://test.kamu.dev/schemas/test/v1/OtherResource";
 
-declare_test_resource_controller!(
-    TestResourceController,
-    schema = TestResource::SCHEMA_STR,
-    controller_name = TEST_CONTROLLER_NAME,
-    revision = 1,
-    reacts_to_status = false
-);
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-declare_test_resource_controller!(
-    TestResourceControllerRevision2,
-    schema = TestResource::SCHEMA_STR,
-    controller_name = TEST_CONTROLLER_NAME,
-    revision = 2,
-    reacts_to_status = false
-);
+/// The registration of one [`ScriptedResourceController`]
+pub trait ScriptedControllerSpec: Send + Sync + 'static {
+    const SCHEMA: &'static str;
+    const NAME: &'static str;
+    const REVISION: u32 = 1;
+    const REACTS_TO_STATUS: bool = false;
+}
 
-declare_test_resource_controller!(
-    TestResourceStatusReactingController,
-    schema = TestResource::SCHEMA_STR,
-    controller_name = TEST_CONTROLLER_NAME,
-    revision = 1,
-    reacts_to_status = true
-);
+/// A `ResourceController` registered as `S` describes, delegating to the one
+/// `TestResourceControllerLogic`
+#[dill::component(pub)]
+#[dill::interface(dyn ResourceController)]
+#[dill::meta(ResourceControllerMeta {
+    schema: S::SCHEMA,
+    controller_name: ResourceControllerName::new(S::NAME),
+    controller_revision: S::REVISION,
+    reacts_to_status: S::REACTS_TO_STATUS,
+})]
+pub struct ScriptedResourceController<S: ScriptedControllerSpec> {
+    logic: Arc<TestResourceControllerLogic>,
+    _phantom: PhantomData<fn() -> S>,
+}
 
-declare_test_resource_controller!(
-    TestResourceSecondController,
-    schema = TestResource::SCHEMA_STR,
-    controller_name = "dev.kamu.test.SecondTestResourceController",
-    revision = 1,
-    reacts_to_status = false
-);
+#[async_trait::async_trait]
+impl<S: ScriptedControllerSpec> ResourceController for ScriptedResourceController<S> {
+    async fn list_extra_actionable(
+        &self,
+        _now: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<ResourceID>, InternalError> {
+        self.logic.list_extra_actionable(S::NAME, limit)
+    }
 
-declare_test_resource_controller!(
-    TestOtherResourceController,
-    schema = TEST_OTHER_SCHEMA,
-    controller_name = OTHER_TEST_CONTROLLER_NAME,
-    revision = 1,
-    reacts_to_status = false
-);
+    async fn process(&self, id: &ResourceID) -> Result<ResourceProcessOutcome, InternalError> {
+        self.logic.process(*id).await
+    }
 
-declare_test_resource_controller!(
-    TestOtherResourceControllerWithSameName,
-    schema = TEST_OTHER_SCHEMA,
-    controller_name = TEST_CONTROLLER_NAME,
-    revision = 1,
-    reacts_to_status = false
-);
+    async fn next_extra_deadline(
+        &self,
+        after: DateTime<Utc>,
+    ) -> Result<Option<DateTime<Utc>>, InternalError> {
+        self.logic.next_extra_deadline(S::NAME, after)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub struct MainSpec;
+
+impl ScriptedControllerSpec for MainSpec {
+    const SCHEMA: &'static str = TestResource::SCHEMA_STR;
+    const NAME: &'static str = TEST_CONTROLLER_NAME;
+}
+
+pub type TestResourceController = ScriptedResourceController<MainSpec>;
+
+pub struct Revision2Spec;
+
+impl ScriptedControllerSpec for Revision2Spec {
+    const SCHEMA: &'static str = TestResource::SCHEMA_STR;
+    const NAME: &'static str = TEST_CONTROLLER_NAME;
+    const REVISION: u32 = 2;
+}
+
+pub type TestResourceControllerRevision2 = ScriptedResourceController<Revision2Spec>;
+
+pub struct StatusReactingSpec;
+
+impl ScriptedControllerSpec for StatusReactingSpec {
+    const SCHEMA: &'static str = TestResource::SCHEMA_STR;
+    const NAME: &'static str = TEST_CONTROLLER_NAME;
+    const REACTS_TO_STATUS: bool = true;
+}
+
+pub type TestResourceStatusReactingController = ScriptedResourceController<StatusReactingSpec>;
+
+pub struct SecondSpec;
+
+impl ScriptedControllerSpec for SecondSpec {
+    const SCHEMA: &'static str = TestResource::SCHEMA_STR;
+    const NAME: &'static str = "dev.kamu.test.SecondTestResourceController";
+}
+
+pub type TestResourceSecondController = ScriptedResourceController<SecondSpec>;
+
+pub struct OtherSchemaSpec;
+
+impl ScriptedControllerSpec for OtherSchemaSpec {
+    const SCHEMA: &'static str = TEST_OTHER_SCHEMA;
+    const NAME: &'static str = OTHER_TEST_CONTROLLER_NAME;
+}
+
+pub type TestOtherResourceController = ScriptedResourceController<OtherSchemaSpec>;
+
+pub struct OtherSchemaSameNameSpec;
+
+impl ScriptedControllerSpec for OtherSchemaSameNameSpec {
+    const SCHEMA: &'static str = TEST_OTHER_SCHEMA;
+    const NAME: &'static str = TEST_CONTROLLER_NAME;
+}
+
+pub type TestOtherResourceControllerWithSameName =
+    ScriptedResourceController<OtherSchemaSameNameSpec>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

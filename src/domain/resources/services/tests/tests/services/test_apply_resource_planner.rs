@@ -25,17 +25,17 @@ use kamu_resources::{
     ResourceSnapshot,
     TypedResourceQueryService,
 };
-use kamu_resources_services::ApplyResourcePlanner;
 use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_resources_services::{ApplyResourcePlanner, register_resource_service_layer};
 use odf::metadata::resources::TypeUri;
 
 use crate::tests::utils::{
     TestResource,
+    TestResourceControllerSpec,
     TestResourceReconciler,
     TestResourceSpec,
     make_id,
     make_resource_params,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -201,7 +201,7 @@ impl ApplyResourcePlannerHarness {
         let base = BaseResourceServiceHarness::new();
 
         let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_test_resource_resource_service_layer(&mut b);
+        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
         b.add::<TestResourceReconciler>();
 
         let catalog = b.build();

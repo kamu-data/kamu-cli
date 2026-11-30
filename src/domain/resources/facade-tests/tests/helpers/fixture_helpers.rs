@@ -8,7 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use kamu_configuration::{SecretSetResource, VariableSetResource};
-use kamu_resources::{ApplyResourceOutcome, ResourceID, ResourceLabelFilterInput, TypeUri};
+use kamu_resources::{
+    ApplyResourceOutcome,
+    ResourceID,
+    ResourceLabelFilterInput,
+    ResourceSchemaProvider,
+    TypeUri,
+};
 use kamu_resources_facade::{ApplyManifestRequest, ResourceManifestFormat};
 
 use crate::harness::{FacadeContractHarness, TestAccount};

@@ -8,6 +8,12 @@
 // by the Apache License, Version 2.0.
 
 use dill::CatalogBuilder;
+use kamu_configuration::{SecretSetResource, VariableSetResource};
+use kamu_resources_services::{
+    ResourceCrudDispatcherImpl,
+    ResourcePresentationDispatcherImpl,
+    register_resource_service_layer,
+};
 
 use crate::message_handlers::{
     ConfigurationDatasetLifecycleMessageConsumer,
@@ -21,12 +27,14 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<ConfigurationResourceLifecycleMessageConsumer>();
     catalog_builder.add::<ConfigurationDatasetLifecycleMessageConsumer>();
 
-    register_variable_set_resource_service_layer(catalog_builder);
-    register_variable_set_resource_crud_dispatcher(catalog_builder);
+    register_resource_service_layer::<VariableSetControllerSpec>(catalog_builder);
+    catalog_builder.add::<ResourceCrudDispatcherImpl<VariableSetResource>>();
+    catalog_builder.add::<ResourcePresentationDispatcherImpl<VariableSetResource>>();
     catalog_builder.add::<VariableSetReconcilerImpl>();
 
-    register_secret_set_resource_service_layer(catalog_builder);
-    register_secret_set_resource_crud_dispatcher(catalog_builder);
+    register_resource_service_layer::<SecretSetControllerSpec>(catalog_builder);
+    catalog_builder.add::<ResourceCrudDispatcherImpl<SecretSetResource>>();
+    catalog_builder.add::<ResourcePresentationDispatcherImpl<SecretSetResource>>();
     catalog_builder.add::<SecretSetReconcilerImpl>();
     catalog_builder.add::<SecretSetSpecSanitizer>();
     catalog_builder.add::<SecretSetSpecViewDispatcher>();

@@ -13,10 +13,13 @@ use kamu_resources::{
     RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_DOC,
     RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
     RESOURCE_ANNOTATION_DESCRIPTION_SHORT_NAME,
+    ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
 };
+
+use crate::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,20 +32,22 @@ const DESCRIPTION_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-declare_resource_extension_schema_dispatcher!(
-    dispatcher = DescriptionAnnotationDispatcher,
-    value = Description,
-    schema_id = RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
-    kind = ResourceExtensionKind::Annotation,
-    document = Some(RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_DOC),
-    applications = DESCRIPTION_APPLICATIONS,
-    condition = None
-);
+pub struct DescriptionAnnotationSchema;
+
+impl ResourceExtensionSchemaSpec for DescriptionAnnotationSchema {
+    type Value = Description;
+
+    const SCHEMA_ID: &'static str = RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Annotation;
+    const DOCUMENT: Option<&'static str> = Some(RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_DOC);
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = DESCRIPTION_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = None;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_built_in_annotation_schema_dispatchers(catalog_builder: &mut CatalogBuilder) {
-    catalog_builder.add::<DescriptionAnnotationDispatcher>();
+    catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<DescriptionAnnotationSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
