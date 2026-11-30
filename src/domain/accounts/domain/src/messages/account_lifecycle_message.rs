@@ -12,7 +12,7 @@ use email_utils::Email;
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::AccountDisplayName;
+use crate::{AccountDisplayName, MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -108,6 +108,8 @@ impl AccountLifecycleMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for AccountLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE;
+
     fn version() -> u32 {
         ACCOUNT_LIFECYCLE_OUTBOX_VERSION
     }

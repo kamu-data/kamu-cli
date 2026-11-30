@@ -56,7 +56,7 @@ async-graphql = { version = "7", default-features = false, features = [
 async-graphql-axum = "7"
 async-trait = { version = "0.1", default-features = false }
 axum = { version = "0.8" }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 indoc = "2"
 pretty_assertions = { version = "1" }
 serde_json = { version = "1" }

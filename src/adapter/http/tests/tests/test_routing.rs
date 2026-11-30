@@ -37,7 +37,7 @@ use kamu_auth_rebac_services::{
 use kamu_datasets::*;
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::*;
-use messaging_outbox::{ConsumerFilter, Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{ConsumerFilter, MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use odf::metadata::testing::MetadataFactory;
 use time_source::SystemTimeSourceDefault;
 use tokio_tungstenite::connect_async;
@@ -102,15 +102,8 @@ impl RepoFixture {
 
         NoOpDatabasePlugin::init_database_components(&mut b);
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
 
         let catalog = b.build();
 

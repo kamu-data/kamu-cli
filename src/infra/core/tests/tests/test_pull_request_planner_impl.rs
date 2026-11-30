@@ -20,11 +20,7 @@ use kamu::utils::ipfs_wrapper::IpfsClient;
 use kamu::utils::simple_transfer_protocol::SimpleTransferProtocol;
 use kamu::*;
 use kamu_accounts::{CurrentAccountSubject, Principal};
-use kamu_datasets::{
-    DatasetReferenceMessage,
-    DatasetRegistry,
-    MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-};
+use kamu_datasets::{DatasetReferenceMessage, DatasetRegistry};
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::{
     AppendDatasetMetadataBatchUseCaseImpl,
@@ -35,7 +31,7 @@ use kamu_datasets_services::{
     DependencyGraphServiceImpl,
     MockDatasetEntryWriter,
 };
-use messaging_outbox::{ConsumerFilter, Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{ConsumerFilter, MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use odf::dataset::testing::create_test_dataset_from_snapshot;
 use odf::metadata::testing::MetadataFactory;
 
@@ -1324,10 +1320,7 @@ impl PullTestHarness {
             }
         }
 
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
 
         database_common::NoOpDatabasePlugin::init_database_components(&mut b);
 

@@ -34,7 +34,7 @@ aws-config = { version = "1", default-features = false }
 aws-sdk-s3 = { version = "1", default-features = false }
 aws-smithy-types = { version = "1" }
 bon = { version = "3", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 prometheus = { version = "0.14", default-features = false }
 tokio = { version = "1", default-features = false, features = [
     "io-util",

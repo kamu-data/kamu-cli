@@ -18,7 +18,7 @@ use kamu_search_elasticsearch::testing::{
     ElasticsearchTestContext,
     SearchTestResponse,
 };
-use messaging_outbox::{Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use time_source::{SystemTimeSourceProvider, SystemTimeSourceStub};
 
 use crate::tests::use_cases::{AccountBaseUseCaseHarness, AccountBaseUseCaseHarnessOpts};
@@ -290,10 +290,7 @@ impl AccountIndexingHarness {
 
         database_common::NoOpDatabasePlugin::init_database_components(&mut b);
 
-        register_message_dispatcher::<AccountLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-        );
+        b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
 
         let catalog = b.build();
 

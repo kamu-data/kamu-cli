@@ -48,7 +48,6 @@ use kamu_configuration_inmem::{
 };
 use kamu_datasets::SecretsEncryptionConfig;
 use kamu_resources::{
-    MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ResourceLifecycleMessage,
     ResourceOwnerRef,
     ResourceSelector,
@@ -60,7 +59,7 @@ use kamu_resources_inmem::{
     InMemoryResourceLabelProjectionRepository,
     InMemoryResourceRepository,
 };
-use messaging_outbox::{OutboxAgent, OutboxProvider, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
 use wakeup_listener::WakeupListenerMetrics;
@@ -218,10 +217,7 @@ impl LocalFacadeHarness {
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
 
-        register_message_dispatcher::<ResourceLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
         let catalog = b.build();
 

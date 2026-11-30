@@ -22,7 +22,7 @@ use kamu_datasets::*;
 use kamu_datasets_services::testing::FakeConnectingDatasetEntryWriter;
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::*;
-use messaging_outbox::{Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::SystemTimeSourceDefault;
@@ -699,25 +699,10 @@ impl DependencyGraphHarness {
         .add::<DatasetReferenceServiceImpl>()
         .add::<DatasetBlockUpdateHandler>();
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetDependenciesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetKeyBlocksMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_KEY_BLOCK_UPDATE_HANDLER,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
+        b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
+        b.add::<MessageDispatcherT<DatasetKeyBlocksMessage>>();
 
         let catalog_without_subject = b.build();
         let catalog = {

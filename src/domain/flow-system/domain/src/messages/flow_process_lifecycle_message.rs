@@ -14,7 +14,13 @@ use kamu_task_system as ts;
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::{FlowBinding, FlowID, FlowProcessAutoStopReason, FlowProcessEffectiveState};
+use crate::{
+    FlowBinding,
+    FlowID,
+    FlowProcessAutoStopReason,
+    FlowProcessEffectiveState,
+    MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -33,6 +39,8 @@ pub enum FlowProcessLifecycleMessage {
 }
 
 impl Message for FlowProcessLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR;
+
     fn version() -> u32 {
         FLOW_PROCESS_LIFECYCLE_MESSAGE_VERSION
     }

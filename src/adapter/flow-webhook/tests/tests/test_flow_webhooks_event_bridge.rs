@@ -32,7 +32,7 @@ use kamu_webhooks_inmem::{
     InMemoryWebhookSubscriptionEventStore,
     InMemoryWebhookWatermarkRepository,
 };
-use messaging_outbox::{Outbox, OutboxExt, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::SystemTimeSourceDefault;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -478,30 +478,11 @@ impl TestWebhooksEventBridgeHarness {
 
         kamu_webhooks_services::register_dependencies(&mut b);
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
-
-        register_message_dispatcher::<FlowTriggerUpdatedMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE,
-        );
-
-        register_message_dispatcher::<WebhookSubscriptionLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_SERVICE,
-        );
-
-        register_message_dispatcher::<WebhookSubscriptionEventChangesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_EVENT_CHANGES_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
+        b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        b.add::<MessageDispatcherT<WebhookSubscriptionLifecycleMessage>>();
+        b.add::<MessageDispatcherT<WebhookSubscriptionEventChangesMessage>>();
 
         let catalog = b.build();
 

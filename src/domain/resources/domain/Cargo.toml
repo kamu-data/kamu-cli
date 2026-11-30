@@ -34,7 +34,7 @@ testing = [
 
 [dependencies]
 database-common = { workspace = true }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 enum-variants = { workspace = true }
 event-sourcing = { workspace = true }
 internal-error = { workspace = true }

@@ -11,6 +11,8 @@ use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
+use crate::MESSAGE_PRODUCER_KAMU_DATASET_SERVICE;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const DATASET_LIFECYCLE_OUTBOX_VERSION: u32 = 2;
@@ -68,6 +70,8 @@ impl DatasetLifecycleMessage {
 }
 
 impl Message for DatasetLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_DATASET_SERVICE;
+
     fn version() -> u32 {
         DATASET_LIFECYCLE_OUTBOX_VERSION
     }

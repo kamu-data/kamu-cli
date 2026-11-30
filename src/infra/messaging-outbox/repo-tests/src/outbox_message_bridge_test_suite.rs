@@ -613,6 +613,8 @@ struct MessageA {
 }
 
 impl Message for MessageA {
+    const PRODUCER_NAME: &'static str = "A";
+
     fn version() -> u32 {
         OUTBOX_MESSAGE_VERSION
     }
@@ -625,6 +627,8 @@ struct MessageB {
 }
 
 impl Message for MessageB {
+    const PRODUCER_NAME: &'static str = "B";
+
     fn version() -> u32 {
         OUTBOX_MESSAGE_VERSION
     }

@@ -27,11 +27,10 @@ use kamu_datasets::{
     DatasetEntryRepository,
     DatasetLifecycleMessage,
     DatasetRegistry,
-    MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
     MockDatasetEntryRepository,
 };
 use kamu_datasets_services::{DatasetEntryIndexer, DatasetEntryServiceImpl};
-use messaging_outbox::{Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_matches};
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
@@ -756,10 +755,7 @@ impl DatasetEntryServiceHarness {
 
             b.add_value(tenancy_config);
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
 
             b.build()
         };

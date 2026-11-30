@@ -24,7 +24,6 @@ use kamu_configuration_inmem::{
 };
 use kamu_configuration_services::ConfigurationResourceLifecycleMessageConsumer;
 use kamu_resources::{
-    MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceID,
@@ -33,7 +32,7 @@ use kamu_resources::{
     ResourceSnapshot,
     TypeUri,
 };
-use messaging_outbox::{MessageConsumerT, OutboxProvider, register_message_dispatcher};
+use messaging_outbox::{MessageConsumerT, MessageDispatcherT, OutboxProvider};
 use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -258,10 +257,7 @@ impl ConfigurationResourceLifecycleConsumerHarness {
         b.add::<InMemorySecretSetProjectionRepository>();
         b.add::<ConfigurationResourceLifecycleMessageConsumer>();
 
-        register_message_dispatcher::<ResourceLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
         Self {
             catalog: b.build(),

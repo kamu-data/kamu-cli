@@ -153,20 +153,9 @@ impl ElasticsearchDatasetBaseHarness {
             b.add::<InMemoryEmbeddingsCacheRepository>();
 
             // Outbox messages
-            register_message_dispatcher::<AccountLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-            );
-
-            register_message_dispatcher::<RebacDatasetPropertiesMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_REBAC_DATASET_PROPERTIES_SERVICE,
-            );
-
-            register_message_dispatcher::<RebacDatasetRelationsMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_REBAC_DATASET_RELATIONS_SERVICE,
-            );
+            b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
+            b.add::<MessageDispatcherT<RebacDatasetPropertiesMessage>>();
+            b.add::<MessageDispatcherT<RebacDatasetRelationsMessage>>();
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 

@@ -20,7 +20,7 @@ use kamu_flow_system::*;
 use kamu_flow_system_inmem::*;
 use kamu_flow_system_services::*;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
-use messaging_outbox::{Outbox, OutboxExt, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::SystemTimeSourceDefault;
 use wakeup_listener::WakeupListenerMetrics;
 
@@ -334,14 +334,8 @@ impl FlowConfigurationHarness {
 
             database_common::NoOpDatabasePlugin::init_database_components(&mut b);
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
-            register_message_dispatcher::<FlowConfigurationUpdatedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+            b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
 
             b.build()
         };
@@ -421,7 +415,7 @@ impl FlowConfigurationHarness {
     }
 
     fn configuration_events_count(&self) -> usize {
-        self.config_listener.configuration_events_count()
+        self.config_listener.get_messages().len()
     }
 
     async fn issue_dataset_deleted(&self, dataset_id: &odf::DatasetID) {

@@ -24,7 +24,7 @@ doctest = false
 [dependencies]
 wakeup-listener = { workspace = true }
 
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 tokio = { version = "1", default-features = false, features = [
     "sync",
 ] }

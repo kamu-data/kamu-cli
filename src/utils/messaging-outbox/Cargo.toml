@@ -44,7 +44,7 @@ wakeup-listener = { workspace = true }
 
 async-trait = "0.1"
 chrono = { version = "0.4" }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = "0.3"
 itertools = "0.15"
 prometheus = { version = "0.14", default-features = false }
@@ -70,6 +70,9 @@ sqlx = { optional = true, version = "0.9", default-features = false, features = 
 [dev-dependencies]
 kamu-messaging-outbox-inmem = { workspace = true }
 kamu-wakeup-listener-inmem = { workspace = true }
+messaging-outbox = { workspace = true, default-features = false, features = [
+    "testing",
+] }
 
 oop = { version = "0.0.2", default-features = false }
 paste = "1"

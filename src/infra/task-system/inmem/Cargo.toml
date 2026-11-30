@@ -29,7 +29,7 @@ odf = { workspace = true }
 wakeup-listener = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = "0.3"
 
 

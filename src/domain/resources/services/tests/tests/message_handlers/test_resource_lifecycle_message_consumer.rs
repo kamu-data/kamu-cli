@@ -14,7 +14,6 @@ use internal_error::InternalError;
 use kamu_resources::{
     CompleteResourceDeletionUseCase,
     CompleteResourceDeletionUseCaseError,
-    MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     MockCompleteResourceDeletionUseCase,
     MockReconcileResourceUseCase,
     ReconcileResourceUseCase,
@@ -28,7 +27,7 @@ use kamu_resources::{
     ResourceSnapshot,
     ResourceStatusConflictError,
 };
-use messaging_outbox::{MessageConsumerT, OutboxProvider, register_message_dispatcher};
+use messaging_outbox::{MessageConsumerT, MessageDispatcherT, OutboxProvider};
 use odf::metadata::resources::TypeUri;
 
 use crate::tests::utils::{TestResource, TestResourceResourceLifecycleDispatcher, make_id};
@@ -300,10 +299,7 @@ impl ResourceLifecycleConsumerHarness {
         b.add::<TestResourceResourceLifecycleDispatcher>();
         b.add::<kamu_resources_services::ResourceLifecycleMessageConsumer>();
 
-        register_message_dispatcher::<ResourceLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
         let catalog = b.build();
         Self { catalog }

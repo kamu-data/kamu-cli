@@ -69,9 +69,9 @@ projections (`FlowSystemEventAgent`), which are a separate mechanism.
 
 | Concept | What it is | In code |
 | --- | --- | --- |
-| **Message** | A serde-serializable type with a schema `version()` | `trait Message` |
+| **Message** | A serde-serializable type with a schema `version()` and the name of its producer | `trait Message` |
 | **Producer** | A stable string name under which messages are posted; one message type per producer | `MESSAGE_PRODUCER_*` constants |
-| **Dispatcher** | Deserializes a producer's JSON into its message type and calls consumers | `register_message_dispatcher::<M>(b, PRODUCER)` |
+| **Dispatcher** | Deserializes a producer's JSON into its message type and calls consumers | `b.add::<MessageDispatcherT<M>>()` |
 | **Consumer** | A dill component implementing `MessageConsumerT<M>`, annotated with `MessageConsumerMeta` | `MESSAGE_CONSUMER_*` constants |
 | **Route** | A (producer, consumer) pair, derived from `feeding_producers` of each consumer | `MessageSubscription` |
 | **Boundary** | Position in a producer's stream: `(tx_id, message_id)` | `OutboxMessageBoundary` |
@@ -124,20 +124,22 @@ pub enum AccountLifecycleMessage {
 }
 
 impl Message for AccountLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE;
+
     fn version() -> u32 {
         ACCOUNT_LIFECYCLE_OUTBOX_VERSION
     }
 }
 ```
 
+`PRODUCER_NAME` binds the type to its producer: the dispatcher reports it, so stored messages of
+that producer are decoded as this type.
+
 **3. Register a dispatcher** for the producer, once per application — in `src/app/cli/src/outbox.rs`
 (`register_base_message_dispatchers`), next to the others:
 
 ```rust
-register_message_dispatcher::<AccountLifecycleMessage>(
-    &mut b,
-    MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-);
+b.add::<MessageDispatcherT<kamu_accounts::AccountLifecycleMessage>>();
 ```
 
 Without it, immediate consumers silently get nothing, and the outbox agent panics
@@ -157,6 +159,7 @@ self.outbox
     .await
 ```
 
+The producer passed here must be the message's own `PRODUCER_NAME`; debug builds assert it.
 Post *after* the change is written but in the same transaction: an immediate consumer may read
 the new state, and a durable message must not exist without the change.
 
@@ -478,8 +481,10 @@ Recommended alerts on these metrics are in [metrics.md](metrics.md#4-recommended
 | Run consumers synchronously in-process | `OutboxProvider::Immediate { force_immediate: true }` — calls **all** consumers inside `post_message`, regardless of mode |
 | Full durable path | `OutboxProvider::Dispatching` + an outbox bridge, then `outbox_agent.run_while_has_tasks()` |
 | Consumer logic alone | Call `consume_message` on the component directly |
+| A consumer that records or rejects messages | `RecordingMessageConsumer<S>` / `FailingMessageConsumer<S>` from `messaging_outbox::testing`, where `S: ConsumerSpec` sets the message type, name, mode and boundary |
 
-`OutboxProvider` lives in `messaging_outbox::testing` (feature `testing`). The agent's own tests
+`OutboxProvider` is exported from the crate root; its `Mock` variant and the
+`messaging_outbox::testing` module need feature `testing`. The agent's own tests
 (`src/utils/messaging-outbox/tests/tests/test_outbox_agent.rs`) cover routing, `Latest`/`All`
 boundaries, failure isolation, self-managed consumers, batching and concurrency limits;
 `src/infra/messaging-outbox/postgres/tests/agent` covers `tx_id` ordering on a real database.
@@ -515,7 +520,7 @@ boundaries, failure isolation, self-managed consumers, batching and concurrency 
 | Boundaries | `messaging-outbox` | `src/utils/messaging-outbox/src/entities` | `outbox_message_boundary.rs` |
 | Storage contract | `messaging-outbox` | `src/utils/messaging-outbox/src/repos` | `outbox_message_bridge.rs` |
 | Storage | `kamu-messaging-outbox-{postgres,sqlite,inmem}` | `src/infra/messaging-outbox/*/src/repos` | `*_outbox_message_bridge.rs` |
-| Testing helpers | `messaging-outbox` (`testing`) | `src/utils/messaging-outbox/src/services/testing` | `test_outbox_provider.rs`, `dummy_outbox_impl.rs`; `MockOutbox` is generated from `services/outbox.rs` |
+| Testing helpers | `messaging-outbox` (`testing`) | `src/utils/messaging-outbox/src/services/testing`, `src/utils/messaging-outbox/src/testing` | `test_outbox_provider.rs`, `dummy_outbox_impl.rs`, `recording_message_consumer.rs`, `failing_message_consumer.rs`; `MockOutbox` is generated from `services/outbox.rs` |
 | Schema | — | `migrations/{postgres,sqlite}` | `*_outbox_messages_consumptions.sql`, `*_outbox_message_version.sql`, `*_outbox_listen_notify.sql`, `*_outbox_wipe*.sql` |
 | App wiring | `kamu-cli` | `src/app/cli/src` | `outbox.rs` (outbox components, dispatchers), `services/config/models.rs` (`BackgroundAgentsConfig`) |
 | Flushing | `kamu-cli`, `kamu-adapter-http` | `src/app/cli/src`, `src/adapter/http/src/e2e` | `outbox.rs` (`process_outbox_after_command`), `e2e_middleware.rs` |

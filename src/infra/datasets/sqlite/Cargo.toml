@@ -38,7 +38,7 @@ cheap-clone = { version = "1", default-features = false, features = [
     "alloc",
 ] }
 chrono = { version = "0.4" }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = "0.3"
 hex = "0.4"
 serde_json = "1"

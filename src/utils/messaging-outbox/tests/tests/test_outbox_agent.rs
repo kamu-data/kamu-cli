@@ -60,28 +60,16 @@ test_message_type!(H);
 test_message_type!(I);
 test_message_type!(J);
 
-test_message_consumer!(A, A, TEST_PRODUCER_A, TransactionalWrapped, All);
-test_message_consumer!(A, A1, TEST_PRODUCER_A, TransactionalWrapped, Latest);
-test_message_consumer!(B, B, TEST_PRODUCER_B, TransactionalWrapped, All);
-test_message_consumer!(C, C1, TEST_PRODUCER_C, TransactionalWrapped, All);
-test_message_consumer!(C, C2, TEST_PRODUCER_C, TransactionalWrapped, All);
-test_message_consumer!(D, DOk, TEST_PRODUCER_D, TransactionalWrapped, All);
-test_message_failing_consumer!(D, DFailing, TEST_PRODUCER_D, TransactionalWrapped, All);
-test_message_failing_consumer!(E, EFailing, TEST_PRODUCER_E, TransactionalWrapped, All);
-test_message_consumer!(
-    F,
-    FSelfManaged,
-    TEST_PRODUCER_F,
-    TransactionalSelfManaged,
-    All
-);
-test_message_failing_consumer!(
-    G,
-    GSelfManagedFailing,
-    TEST_PRODUCER_G,
-    TransactionalSelfManaged,
-    All
-);
+test_message_consumer!(A, A, TransactionalWrapped, All);
+test_message_consumer!(A, A1, TransactionalWrapped, Latest);
+test_message_consumer!(B, B, TransactionalWrapped, All);
+test_message_consumer!(C, C1, TransactionalWrapped, All);
+test_message_consumer!(C, C2, TransactionalWrapped, All);
+test_message_consumer!(D, DOk, TransactionalWrapped, All);
+test_message_failing_consumer!(D, DFailing, TransactionalWrapped, All);
+test_message_failing_consumer!(E, EFailing, TransactionalWrapped, All);
+test_message_consumer!(F, FSelfManaged, TransactionalSelfManaged, All);
+test_message_failing_consumer!(G, GSelfManagedFailing, TransactionalSelfManaged, All);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1391,9 +1379,9 @@ impl OutboxAgentFailureHarness {
         b.add::<TestMessageConsumerDFailing>();
         b.add::<TestMessageConsumerEFailing>();
 
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageD>(&mut b, TEST_PRODUCER_D);
-        register_message_dispatcher::<TestMessageE>(&mut b, TEST_PRODUCER_E);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageD>>();
+        b.add::<MessageDispatcherT<TestMessageE>>();
 
         let catalog = b.build();
 
@@ -1425,9 +1413,9 @@ impl OutboxAgentHarness {
         b.add::<TestMessageConsumerC1>();
         b.add::<TestMessageConsumerC2>();
 
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageB>(&mut b, TEST_PRODUCER_B);
-        register_message_dispatcher::<TestMessageC>(&mut b, TEST_PRODUCER_C);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageB>>();
+        b.add::<MessageDispatcherT<TestMessageC>>();
 
         let catalog = b.build();
 
@@ -1513,8 +1501,8 @@ impl SelfManagedOutboxAgentHarness {
         b.add::<TestMessageConsumerFSelfManaged>();
         b.add::<TestMessageConsumerGSelfManagedFailing>();
 
-        register_message_dispatcher::<TestMessageF>(&mut b, TEST_PRODUCER_F);
-        register_message_dispatcher::<TestMessageG>(&mut b, TEST_PRODUCER_G);
+        b.add::<MessageDispatcherT<TestMessageF>>();
+        b.add::<MessageDispatcherT<TestMessageG>>();
 
         NoOpDatabasePlugin::init_database_components(&mut b);
 
@@ -1552,8 +1540,8 @@ impl OutboxAgentConcurrencyHarness {
         b.add::<TestMessageConsumerH3>();
         b.add::<TestMessageConsumerI>();
 
-        register_message_dispatcher::<TestMessageH>(&mut b, TEST_PRODUCER_H);
-        register_message_dispatcher::<TestMessageI>(&mut b, TEST_PRODUCER_I);
+        b.add::<MessageDispatcherT<TestMessageH>>();
+        b.add::<MessageDispatcherT<TestMessageI>>();
 
         let catalog = b.build();
         let load = catalog.get_one().unwrap();
@@ -1610,7 +1598,7 @@ impl OutboxAgentHeartbeatHarness {
 
         b.add::<TestMessageConsumerJHeartbeatProbe>();
 
-        register_message_dispatcher::<TestMessageJ>(&mut b, TEST_PRODUCER_J);
+        b.add::<MessageDispatcherT<TestMessageJ>>();
 
         let catalog = b.build();
         let probe = catalog.get_one().unwrap();

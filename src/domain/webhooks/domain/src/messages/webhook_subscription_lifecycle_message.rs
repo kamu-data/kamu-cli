@@ -10,7 +10,11 @@
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::{WebhookEventType, WebhookSubscriptionID};
+use crate::{
+    MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_SERVICE,
+    WebhookEventType,
+    WebhookSubscriptionID,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -52,6 +56,8 @@ impl WebhookSubscriptionLifecycleMessage {
 }
 
 impl Message for WebhookSubscriptionLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_SERVICE;
+
     fn version() -> u32 {
         WEBHOOK_SUBSCRIPTION_LIFECYCLE_OUTBOX_VERSION
     }

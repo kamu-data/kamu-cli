@@ -57,13 +57,11 @@ use kamu_datasets::{
     DatasetReferenceMessage,
     DatasetReferenceService,
     DatasetRegistry,
-    MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-    MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
     MockDatasetPermissionChecker,
 };
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::*;
-use messaging_outbox::{ConsumerFilter, Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{ConsumerFilter, MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use reqwest::Url;
 use time_source::{SystemTimeSource, SystemTimeSourceStub};
 
@@ -427,15 +425,8 @@ impl BaseServerSideHarness {
             .add::<OAuthDeviceCodeGeneratorDefault>()
             .add::<InMemoryOAuthDeviceCodeRepository>();
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
     }
 
     /// Runs the startup jobs, such as registering the predefined accounts, and

@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub trait Message: Clone + Serialize + for<'a> Deserialize<'a> + Send + Sync {
+    /// Name of the only producer that posts messages of this type; the outbox
+    /// routes stored messages to their dispatcher by it
+    const PRODUCER_NAME: &'static str;
+
     // Version of outbox message which will be bumped only if the structure contains
     // breaking changes in the message structure
     fn version() -> u32;

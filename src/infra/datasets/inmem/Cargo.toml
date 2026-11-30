@@ -31,7 +31,7 @@ async-trait = { version = "0.1", default-features = false }
 cheap-clone = { version = "1", default-features = false, features = [
     "alloc",
 ] }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false }
 tokio-stream = { version = "0.1", default-features = false }

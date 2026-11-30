@@ -40,10 +40,10 @@ use kamu_datasets::{DatasetLifecycleMessage, MESSAGE_PRODUCER_KAMU_DATASET_SERVI
 use kamu_datasets_services::{DatasetEntryServiceImpl, DatasetEntryWriter};
 use messaging_outbox::{
     ConsumerFilter,
+    MessageDispatcherT,
     Outbox,
     OutboxExt,
     OutboxImmediateImpl,
-    register_message_dispatcher,
 };
 use time_source::SystemTimeSourceDefault;
 
@@ -95,10 +95,7 @@ impl BaseOsoRebacHarness {
 
             kamu_adapter_auth_oso_rebac::register_dependencies(&mut b);
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
 
             b.build()
         };
