@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use database_common::{DatabaseTransactionRunner, NoOpDatabasePlugin};
@@ -32,42 +33,81 @@ use time_source::{SystemTimeSource, SystemTimeSourceStub};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-macro_rules! dummy_auth_provider {
-    ($letter:ident, $name:literal) => {
-        paste::paste! {
-            #[dill::component(pub)]
-            #[dill::interface(dyn AuthenticationProvider)]
-            struct [<DummyAuthenticationProvider $letter>] {}
-
-            #[async_trait::async_trait]
-            impl AuthenticationProvider for [<DummyAuthenticationProvider $letter>] {
-                fn provider_name(&self) -> &'static str {
-                    concat!("method_", stringify!([<$letter:lower>]))
-                }
-
-                async fn login(
-                    &self,
-                    _login_credentials_json: String,
-                ) -> Result<ProviderLoginResponse, ProviderLoginError> {
-                    let letter = stringify!([<$letter:lower>]);
-                    Ok(ProviderLoginResponse {
-                        account_id: None,
-                        account_name: odf::AccountName::new_unchecked($name),
-                        email: Email::parse(&format!("method-{letter}@example.com")).unwrap(),
-                        display_name: String::from($name),
-                        avatar_url: None,
-                        provider_identity_key: format!("method-{letter}-identity"),
-                    })
-                }
-            }
-        }
-    };
+/// A login method of [`DummyAuthenticationProvider`]
+trait DummyLoginMethod: Send + Sync + 'static {
+    const PROVIDER_NAME: &'static str;
+    const LETTER: &'static str;
+    const ACCOUNT_NAME: &'static str;
 }
 
-dummy_auth_provider!(A, "kamu");
-dummy_auth_provider!(B, "kamu");
-dummy_auth_provider!(C, "kamu-method-d");
-dummy_auth_provider!(D, "kamu");
+#[dill::component]
+#[dill::interface(dyn AuthenticationProvider)]
+struct DummyAuthenticationProvider<M: DummyLoginMethod> {
+    _method: PhantomData<fn() -> M>,
+}
+
+impl<M: DummyLoginMethod> DummyAuthenticationProvider<M> {
+    const PROVIDER_NAME: &'static str = M::PROVIDER_NAME;
+}
+
+#[async_trait::async_trait]
+impl<M: DummyLoginMethod> AuthenticationProvider for DummyAuthenticationProvider<M> {
+    fn provider_name(&self) -> &'static str {
+        M::PROVIDER_NAME
+    }
+
+    async fn login(
+        &self,
+        _login_credentials_json: String,
+    ) -> Result<ProviderLoginResponse, ProviderLoginError> {
+        let letter = M::LETTER;
+        Ok(ProviderLoginResponse {
+            account_id: None,
+            account_name: odf::AccountName::new_unchecked(M::ACCOUNT_NAME),
+            email: Email::parse(&format!("method-{letter}@example.com")).unwrap(),
+            display_name: String::from(M::ACCOUNT_NAME),
+            avatar_url: None,
+            provider_identity_key: format!("method-{letter}-identity"),
+        })
+    }
+}
+
+struct MethodA;
+
+impl DummyLoginMethod for MethodA {
+    const PROVIDER_NAME: &'static str = "method_a";
+    const LETTER: &'static str = "a";
+    const ACCOUNT_NAME: &'static str = "kamu";
+}
+
+struct MethodB;
+
+impl DummyLoginMethod for MethodB {
+    const PROVIDER_NAME: &'static str = "method_b";
+    const LETTER: &'static str = "b";
+    const ACCOUNT_NAME: &'static str = "kamu";
+}
+
+struct MethodC;
+
+impl DummyLoginMethod for MethodC {
+    const PROVIDER_NAME: &'static str = "method_c";
+    const LETTER: &'static str = "c";
+    const ACCOUNT_NAME: &'static str = "kamu-method-d";
+}
+
+struct MethodD;
+
+impl DummyLoginMethod for MethodD {
+    const PROVIDER_NAME: &'static str = "method_d";
+    const LETTER: &'static str = "d";
+    const ACCOUNT_NAME: &'static str = "kamu";
+}
+
+type DummyAuthenticationProviderA = DummyAuthenticationProvider<MethodA>;
+type DummyAuthenticationProviderB = DummyAuthenticationProvider<MethodB>;
+type DummyAuthenticationProviderC = DummyAuthenticationProvider<MethodC>;
+type DummyAuthenticationProviderD = DummyAuthenticationProvider<MethodD>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -80,10 +120,10 @@ async fn test_enabled_login_providers() {
 
     assert_eq!(
         [
-            DummyAuthenticationProviderA {}.provider_name(),
-            DummyAuthenticationProviderB {}.provider_name(),
-            DummyAuthenticationProviderC {}.provider_name(),
-            DummyAuthenticationProviderD {}.provider_name(),
+            DummyAuthenticationProviderA::PROVIDER_NAME,
+            DummyAuthenticationProviderB::PROVIDER_NAME,
+            DummyAuthenticationProviderC::PROVIDER_NAME,
+            DummyAuthenticationProviderD::PROVIDER_NAME,
         ],
         *supported_login_methods
     );
@@ -109,7 +149,7 @@ async fn test_login_generate_busy_account_name() {
 
         assert_matches!(
              harness.authentication_service
-                .login(DummyAuthenticationProviderA {}.provider_name(), "dummy".to_string(), None)
+                .login(DummyAuthenticationProviderA::PROVIDER_NAME, "dummy".to_string(), None)
                 .await,
             Ok(LoginResponse {
                 ref account_name,
@@ -121,7 +161,7 @@ async fn test_login_generate_busy_account_name() {
             harness
                 .authentication_service
                 .login(
-                    DummyAuthenticationProviderA {}.provider_name(),
+                    DummyAuthenticationProviderA::PROVIDER_NAME,
                     "dummy".to_string(),
                     None
                 )
@@ -140,7 +180,7 @@ async fn test_login_generate_busy_account_name() {
         assert_matches!(
             harness.authentication_service
                 .login(
-                    DummyAuthenticationProviderB {}.provider_name(),
+                    DummyAuthenticationProviderB::PROVIDER_NAME,
                     "dummy".to_string(),
                     None
                 )
@@ -155,7 +195,7 @@ async fn test_login_generate_busy_account_name() {
             harness
                 .authentication_service
                 .login(
-                    DummyAuthenticationProviderB {}.provider_name(),
+                    DummyAuthenticationProviderB::PROVIDER_NAME,
                     "dummy".to_string(),
                     None
                 )
@@ -174,7 +214,7 @@ async fn test_login_generate_busy_account_name() {
         assert_matches!(
             harness.authentication_service
                 .login(
-                    DummyAuthenticationProviderC {}.provider_name(),
+                    DummyAuthenticationProviderC::PROVIDER_NAME,
                     "dummy".to_string(),
                     None
                 )
@@ -188,7 +228,7 @@ async fn test_login_generate_busy_account_name() {
         let third_login = harness
             .authentication_service
             .login(
-                DummyAuthenticationProviderD {}.provider_name(),
+                DummyAuthenticationProviderD::PROVIDER_NAME,
                 "dummy".to_string(),
                 None,
             )
@@ -207,7 +247,7 @@ async fn test_login_generate_busy_account_name() {
         assert_matches!(
             harness.authentication_service
                 .login(
-                    DummyAuthenticationProviderD {}.provider_name(),
+                    DummyAuthenticationProviderD::PROVIDER_NAME,
                     "dummy".to_string(),
                     None
                 )
@@ -250,7 +290,7 @@ async fn test_account_not_created_in_restrict_anonymous_mode() {
         harness
             .authentication_service
             .login(
-                DummyAuthenticationProviderA {}.provider_name(),
+                DummyAuthenticationProviderA::PROVIDER_NAME,
                 "dummy".to_string(),
                 None,
             )
@@ -276,7 +316,7 @@ async fn test_use_good_access_token() {
     let login_response = harness
         .authentication_service
         .login(
-            DummyAuthenticationProviderA {}.provider_name(),
+            DummyAuthenticationProviderA::PROVIDER_NAME,
             "dummy".to_string(),
             None,
         )

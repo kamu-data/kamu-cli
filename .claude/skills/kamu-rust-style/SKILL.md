@@ -176,6 +176,9 @@ and our own macros are on review.
 Keep macros declarative and thin. Algorithmic logic goes into ordinary functions or services the
 macro calls — macro bodies are hard to read, debug and test.
 
+A macro never generates a dill component: use one generic component instead
+([`kamu-dill-di`, Generic Components](../kamu-dill-di/SKILL.md#generic-components)).
+
 ### Module and file organization
 
 - Split conceptually distinct logic into its own module early, rather than growing a file until it

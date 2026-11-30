@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,12 +19,18 @@ use dill::*;
 use internal_error::InternalError;
 use kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use messaging_outbox::testing::ConsumerSpec;
 use messaging_outbox::*;
 use serde::{Deserialize, Serialize};
 use time_source::SystemTimeSourceDefault;
 use wakeup_listener::{WakeupListener, WakeupListenerConfig, WakeupListenerMetrics};
 
-use crate::{test_message_consumer, test_message_failing_consumer, test_message_type};
+use crate::{
+    test_consumer_spec,
+    test_message_consumer,
+    test_message_failing_consumer,
+    test_message_type,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -81,59 +88,61 @@ struct ConsumerLoad {
     consumed: AtomicUsize,
 }
 
-macro_rules! tracked_message_consumer {
-    ($message_type_suffix: ident, $message_consumer_suffix: ident, $producer_name: ident) => {
-        paste::paste! {
-            struct [<"TestMessageConsumer" $message_consumer_suffix>] {
-                load: Arc<ConsumerLoad>,
-            }
-
-            #[component(pub)]
-            #[scope(Singleton)]
-            #[interface(dyn MessageConsumer)]
-            #[interface(dyn MessageConsumerT<[<TestMessage $message_type_suffix>]>)]
-            #[meta(MessageConsumerMeta {
-                consumer_name: concat!("TestMessageConsumer", stringify!($message_consumer_suffix)),
-                feeding_producers: &[$producer_name],
-                consumption_mode: MessageConsumptionMode::TransactionalWrapped,
-                initial_consumer_boundary: InitialConsumerBoundary::All,
-            })]
-            impl [<"TestMessageConsumer" $message_consumer_suffix>] {
-                fn new(load: Arc<ConsumerLoad>) -> Self {
-                    Self { load }
-                }
-            }
-
-            impl MessageConsumer for [<"TestMessageConsumer" $message_consumer_suffix>] {}
-
-            #[async_trait::async_trait]
-            impl MessageConsumerT<[<TestMessage $message_type_suffix>]> for [<"TestMessageConsumer" $message_consumer_suffix>] {
-                async fn consume_message(
-                    &self,
-                    _: &Catalog,
-                    _: &[<TestMessage $message_type_suffix>],
-                ) -> Result<(), InternalError> {
-                    let in_flight = self.load.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-                    self.load.max_in_flight.fetch_max(in_flight, Ordering::SeqCst);
-
-                    // Let other consumer tasks run, so that they overlap unless limited
-                    for _ in 0..10 {
-                        tokio::task::yield_now().await;
-                    }
-
-                    self.load.in_flight.fetch_sub(1, Ordering::SeqCst);
-                    self.load.consumed.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                }
-            }
-        }
-    };
+/// Records how many messages are being consumed at once
+struct TrackedMessageConsumer<S: ConsumerSpec> {
+    load: Arc<ConsumerLoad>,
+    _spec: PhantomData<fn() -> S>,
 }
 
-tracked_message_consumer!(H, H1, TEST_PRODUCER_H);
-tracked_message_consumer!(H, H2, TEST_PRODUCER_H);
-tracked_message_consumer!(H, H3, TEST_PRODUCER_H);
-tracked_message_consumer!(I, I, TEST_PRODUCER_I);
+#[component(pub)]
+#[scope(Singleton)]
+#[interface(dyn MessageConsumer)]
+#[interface(dyn MessageConsumerT<S::Message>)]
+#[meta(MessageConsumerMeta {
+    consumer_name: S::NAME,
+    feeding_producers: &[<S::Message as Message>::PRODUCER_NAME],
+    consumption_mode: S::MODE,
+    initial_consumer_boundary: S::BOUNDARY,
+})]
+impl<S: ConsumerSpec> TrackedMessageConsumer<S> {
+    fn new(load: Arc<ConsumerLoad>) -> Self {
+        Self {
+            load,
+            _spec: PhantomData,
+        }
+    }
+}
+
+impl<S: ConsumerSpec> MessageConsumer for TrackedMessageConsumer<S> {}
+
+#[async_trait::async_trait]
+impl<S: ConsumerSpec> MessageConsumerT<S::Message> for TrackedMessageConsumer<S> {
+    async fn consume_message(&self, _: &Catalog, _: &S::Message) -> Result<(), InternalError> {
+        let in_flight = self.load.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.load
+            .max_in_flight
+            .fetch_max(in_flight, Ordering::SeqCst);
+
+        // Let other consumer tasks run, so that they overlap unless limited
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+
+        self.load.in_flight.fetch_sub(1, Ordering::SeqCst);
+        self.load.consumed.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+test_consumer_spec!(H, H1, TransactionalWrapped, All);
+test_consumer_spec!(H, H2, TransactionalWrapped, All);
+test_consumer_spec!(H, H3, TransactionalWrapped, All);
+test_consumer_spec!(I, I, TransactionalWrapped, All);
+
+type TestMessageConsumerH1 = TrackedMessageConsumer<ConsumerSpecH1>;
+type TestMessageConsumerH2 = TrackedMessageConsumer<ConsumerSpecH2>;
+type TestMessageConsumerH3 = TrackedMessageConsumer<ConsumerSpecH3>;
+type TestMessageConsumerI = TrackedMessageConsumer<ConsumerSpecI>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

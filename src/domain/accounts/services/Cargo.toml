@@ -89,7 +89,6 @@ messaging-outbox = { workspace = true, features = [
 bon = { version = "3", default-features = false }
 mockall = { version = "0.15", default-features = false }
 oop = "0.0.2"
-paste = { version = "1", default-features = false }
 pretty_assertions = { version = "1", default-features = false, features = [
     "unstable",
 ] }
