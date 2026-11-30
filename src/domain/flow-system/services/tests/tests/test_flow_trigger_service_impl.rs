@@ -525,7 +525,7 @@ impl FlowTriggerHarness {
     }
 
     fn trigger_events_count(&self) -> usize {
-        self.trigger_listener.triggers_events_count()
+        self.trigger_listener.get_messages().len()
     }
 
     async fn issue_dataset_deleted(&self, dataset_id: &odf::DatasetID) {

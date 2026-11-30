@@ -60,28 +60,16 @@ test_message_type!(H);
 test_message_type!(I);
 test_message_type!(J);
 
-test_message_consumer!(A, A, TEST_PRODUCER_A, TransactionalWrapped, All);
-test_message_consumer!(A, A1, TEST_PRODUCER_A, TransactionalWrapped, Latest);
-test_message_consumer!(B, B, TEST_PRODUCER_B, TransactionalWrapped, All);
-test_message_consumer!(C, C1, TEST_PRODUCER_C, TransactionalWrapped, All);
-test_message_consumer!(C, C2, TEST_PRODUCER_C, TransactionalWrapped, All);
-test_message_consumer!(D, DOk, TEST_PRODUCER_D, TransactionalWrapped, All);
-test_message_failing_consumer!(D, DFailing, TEST_PRODUCER_D, TransactionalWrapped, All);
-test_message_failing_consumer!(E, EFailing, TEST_PRODUCER_E, TransactionalWrapped, All);
-test_message_consumer!(
-    F,
-    FSelfManaged,
-    TEST_PRODUCER_F,
-    TransactionalSelfManaged,
-    All
-);
-test_message_failing_consumer!(
-    G,
-    GSelfManagedFailing,
-    TEST_PRODUCER_G,
-    TransactionalSelfManaged,
-    All
-);
+test_message_consumer!(A, A, TransactionalWrapped, All);
+test_message_consumer!(A, A1, TransactionalWrapped, Latest);
+test_message_consumer!(B, B, TransactionalWrapped, All);
+test_message_consumer!(C, C1, TransactionalWrapped, All);
+test_message_consumer!(C, C2, TransactionalWrapped, All);
+test_message_consumer!(D, DOk, TransactionalWrapped, All);
+test_message_failing_consumer!(D, DFailing, TransactionalWrapped, All);
+test_message_failing_consumer!(E, EFailing, TransactionalWrapped, All);
+test_message_consumer!(F, FSelfManaged, TransactionalSelfManaged, All);
+test_message_failing_consumer!(G, GSelfManagedFailing, TransactionalSelfManaged, All);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

@@ -415,7 +415,7 @@ impl FlowConfigurationHarness {
     }
 
     fn configuration_events_count(&self) -> usize {
-        self.config_listener.configuration_events_count()
+        self.config_listener.get_messages().len()
     }
 
     async fn issue_dataset_deleted(&self, dataset_id: &odf::DatasetID) {
