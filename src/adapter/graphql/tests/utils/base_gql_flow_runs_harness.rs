@@ -33,7 +33,7 @@ use kamu_webhooks_inmem::{
     InMemoryWebhookSubscriptionEventStore,
     InMemoryWebhookWatermarkRepository,
 };
-use messaging_outbox::{Outbox, OutboxExt, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt};
 use time_source::SystemTimeSource;
 use wakeup_listener::WakeupListenerConfig;
 
@@ -141,29 +141,11 @@ impl BaseGQLFlowRunsHarness {
         kamu_adapter_flow_dataset::register_dependencies(&mut b, Default::default());
         kamu_adapter_flow_webhook::register_dependencies(&mut b);
 
-        register_message_dispatcher::<TaskProgressMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_TASK_AGENT,
-        );
-
-        register_message_dispatcher::<FlowConfigurationUpdatedMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE,
-        );
-
-        register_message_dispatcher::<FlowTriggerUpdatedMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE,
-        );
-
-        register_message_dispatcher::<WebhookSubscriptionLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_SERVICE,
-        );
-        register_message_dispatcher::<WebhookSubscriptionEventChangesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_EVENT_CHANGES_SERVICE,
-        );
+        b.add::<MessageDispatcherT<TaskProgressMessage>>();
+        b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
+        b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        b.add::<MessageDispatcherT<WebhookSubscriptionLifecycleMessage>>();
+        b.add::<MessageDispatcherT<WebhookSubscriptionEventChangesMessage>>();
 
         b.build()
     }

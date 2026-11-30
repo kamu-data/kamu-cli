@@ -69,9 +69,9 @@ projections (`FlowSystemEventAgent`), which are a separate mechanism.
 
 | Concept | What it is | In code |
 | --- | --- | --- |
-| **Message** | A serde-serializable type with a schema `version()` | `trait Message` |
+| **Message** | A serde-serializable type with a schema `version()` and the name of its producer | `trait Message` |
 | **Producer** | A stable string name under which messages are posted; one message type per producer | `MESSAGE_PRODUCER_*` constants |
-| **Dispatcher** | Deserializes a producer's JSON into its message type and calls consumers | `register_message_dispatcher::<M>(b, PRODUCER)` |
+| **Dispatcher** | Deserializes a producer's JSON into its message type and calls consumers | `b.add::<MessageDispatcherT<M>>()` |
 | **Consumer** | A dill component implementing `MessageConsumerT<M>`, annotated with `MessageConsumerMeta` | `MESSAGE_CONSUMER_*` constants |
 | **Route** | A (producer, consumer) pair, derived from `feeding_producers` of each consumer | `MessageSubscription` |
 | **Boundary** | Position in a producer's stream: `(tx_id, message_id)` | `OutboxMessageBoundary` |
@@ -124,6 +124,8 @@ pub enum AccountLifecycleMessage {
 }
 
 impl Message for AccountLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE;
+
     fn version() -> u32 {
         ACCOUNT_LIFECYCLE_OUTBOX_VERSION
     }
@@ -134,10 +136,7 @@ impl Message for AccountLifecycleMessage {
 (`register_base_message_dispatchers`), next to the others:
 
 ```rust
-register_message_dispatcher::<AccountLifecycleMessage>(
-    &mut b,
-    MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-);
+b.add::<MessageDispatcherT<kamu_accounts::AccountLifecycleMessage>>();
 ```
 
 Without it, immediate consumers silently get nothing, and the outbox agent panics

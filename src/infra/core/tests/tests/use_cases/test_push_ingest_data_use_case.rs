@@ -36,7 +36,7 @@ use kamu_datasets_services::{
     DatasetStatisticsServiceImpl,
     QuotaDefaultsConfig,
 };
-use messaging_outbox::{DummyOutboxImpl, register_message_dispatcher};
+use messaging_outbox::{DummyOutboxImpl, MessageDispatcherT};
 use odf::metadata::testing::MetadataFactory;
 
 use crate::utils::RecordingListener;
@@ -799,10 +799,7 @@ impl PushIngestDataUseCaseHarness {
             .add_value(EngineConfigDatafusionEmbeddedIngest::default())
             .add::<EngineProvisionerNull>();
 
-        register_message_dispatcher::<kamu_datasets::DatasetExternallyChangedMessage>(
-            &mut b,
-            kamu_datasets::MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER,
-        );
+        b.add::<MessageDispatcherT<kamu_datasets::DatasetExternallyChangedMessage>>();
 
         let catalog = b.build();
 

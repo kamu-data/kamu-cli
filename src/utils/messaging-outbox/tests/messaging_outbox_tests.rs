@@ -20,6 +20,9 @@ macro_rules! test_message_type {
             }
 
             impl Message for [<TestMessage $message_type_suffix>] {
+                const PRODUCER_NAME: &'static str =
+                    concat!("TEST-PRODUCER-", stringify!($message_type_suffix));
+
                 fn version() -> u32 {
                     1
                 }

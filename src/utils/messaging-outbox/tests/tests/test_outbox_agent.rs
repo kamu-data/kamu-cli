@@ -1391,9 +1391,9 @@ impl OutboxAgentFailureHarness {
         b.add::<TestMessageConsumerDFailing>();
         b.add::<TestMessageConsumerEFailing>();
 
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageD>(&mut b, TEST_PRODUCER_D);
-        register_message_dispatcher::<TestMessageE>(&mut b, TEST_PRODUCER_E);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageD>>();
+        b.add::<MessageDispatcherT<TestMessageE>>();
 
         let catalog = b.build();
 
@@ -1425,9 +1425,9 @@ impl OutboxAgentHarness {
         b.add::<TestMessageConsumerC1>();
         b.add::<TestMessageConsumerC2>();
 
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageB>(&mut b, TEST_PRODUCER_B);
-        register_message_dispatcher::<TestMessageC>(&mut b, TEST_PRODUCER_C);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageB>>();
+        b.add::<MessageDispatcherT<TestMessageC>>();
 
         let catalog = b.build();
 
@@ -1513,8 +1513,8 @@ impl SelfManagedOutboxAgentHarness {
         b.add::<TestMessageConsumerFSelfManaged>();
         b.add::<TestMessageConsumerGSelfManagedFailing>();
 
-        register_message_dispatcher::<TestMessageF>(&mut b, TEST_PRODUCER_F);
-        register_message_dispatcher::<TestMessageG>(&mut b, TEST_PRODUCER_G);
+        b.add::<MessageDispatcherT<TestMessageF>>();
+        b.add::<MessageDispatcherT<TestMessageG>>();
 
         NoOpDatabasePlugin::init_database_components(&mut b);
 
@@ -1552,8 +1552,8 @@ impl OutboxAgentConcurrencyHarness {
         b.add::<TestMessageConsumerH3>();
         b.add::<TestMessageConsumerI>();
 
-        register_message_dispatcher::<TestMessageH>(&mut b, TEST_PRODUCER_H);
-        register_message_dispatcher::<TestMessageI>(&mut b, TEST_PRODUCER_I);
+        b.add::<MessageDispatcherT<TestMessageH>>();
+        b.add::<MessageDispatcherT<TestMessageI>>();
 
         let catalog = b.build();
         let load = catalog.get_one().unwrap();
@@ -1610,7 +1610,7 @@ impl OutboxAgentHeartbeatHarness {
 
         b.add::<TestMessageConsumerJHeartbeatProbe>();
 
-        register_message_dispatcher::<TestMessageJ>(&mut b, TEST_PRODUCER_J);
+        b.add::<MessageDispatcherT<TestMessageJ>>();
 
         let catalog = b.build();
         let probe = catalog.get_one().unwrap();

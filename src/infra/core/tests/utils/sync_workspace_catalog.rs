@@ -125,14 +125,8 @@ impl SyncWorkspaceCatalog {
             b.add_value(config);
         }
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
         database_common::NoOpDatabasePlugin::init_database_components(&mut b);
 
         b.build()

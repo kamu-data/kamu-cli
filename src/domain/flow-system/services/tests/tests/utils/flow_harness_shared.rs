@@ -26,19 +26,12 @@ use kamu_datasets_services::testing::{FakeDatasetEntryService, FakeDatasetRefere
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::*;
 use kamu_flow_system_services::*;
-use kamu_task_system::{
-    MESSAGE_PRODUCER_KAMU_TASK_AGENT,
-    Task,
-    TaskEventStore,
-    TaskID,
-    TaskOutcome,
-    TaskProgressMessage,
-};
+use kamu_task_system::{Task, TaskEventStore, TaskID, TaskOutcome, TaskProgressMessage};
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::TaskSchedulerImpl;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use kamu_webhooks_inmem::InMemoryWebhookWatermarkRepository;
-use messaging_outbox::{Outbox, OutboxExt, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::task::yield_now;
 use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
@@ -194,30 +187,12 @@ impl FlowHarness {
                 },
             );
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
-            register_message_dispatcher::<DatasetDependenciesMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-            );
-            register_message_dispatcher::<TaskProgressMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_TASK_AGENT,
-            );
-            register_message_dispatcher::<FlowConfigurationUpdatedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE,
-            );
-            register_message_dispatcher::<FlowTriggerUpdatedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE,
-            );
-            register_message_dispatcher::<DatasetExternallyChangedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+            b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
+            b.add::<MessageDispatcherT<TaskProgressMessage>>();
+            b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
+            b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+            b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
             b.build()
         };

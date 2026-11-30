@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::ResourceSnapshot;
+use crate::{MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE, ResourceSnapshot};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -93,6 +93,8 @@ impl ResourceLifecycleMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for ResourceLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE;
+
     fn version() -> u32 {
         RESOURCE_LIFECYCLE_OUTBOX_VERSION
     }

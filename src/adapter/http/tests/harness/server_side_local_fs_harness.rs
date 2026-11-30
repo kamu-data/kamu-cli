@@ -22,7 +22,7 @@ use kamu_datasets_services::testing::{
     RacingDatasetLfsBuilderDatabaseBacked,
 };
 use kamu_datasets_services::*;
-use messaging_outbox::register_message_dispatcher;
+use messaging_outbox::MessageDispatcherT;
 use tempfile::TempDir;
 
 use super::{
@@ -74,10 +74,7 @@ impl ServerSideLocalFsHarness {
             b.add::<InMemoryTransactionManager>();
             b.add::<FailingDatasetChangeListener>();
 
-            register_message_dispatcher::<DatasetExternallyChangedMessage>(
-                b,
-                MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER,
-            );
+            b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
         })
         .await;
 

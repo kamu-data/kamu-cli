@@ -34,7 +34,7 @@ use kamu_resources_inmem::{
     InMemoryResourceLabelProjectionRepository,
     InMemoryResourceRepository,
 };
-use messaging_outbox::{MockOutbox, Outbox, OutboxProvider, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxProvider};
 use time_source::{SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 
@@ -111,10 +111,7 @@ impl BaseResourceServiceHarness {
         crate::register_dependencies(&mut b);
         register_additional_dependencies(&mut b);
 
-        register_message_dispatcher::<ResourceLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
         let catalog = b.build();
 

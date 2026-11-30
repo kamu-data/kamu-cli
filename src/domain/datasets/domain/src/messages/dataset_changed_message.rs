@@ -10,6 +10,8 @@
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
+use crate::MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const DATASET_CHANGED_OUTBOX_VERSION: u32 = 1;
@@ -56,6 +58,8 @@ impl DatasetExternallyChangedMessage {
 }
 
 impl Message for DatasetExternallyChangedMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER;
+
     fn version() -> u32 {
         DATASET_CHANGED_OUTBOX_VERSION
     }

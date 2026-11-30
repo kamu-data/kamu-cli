@@ -34,6 +34,8 @@ struct TestMessageTxOrder {
 }
 
 impl Message for TestMessageTxOrder {
+    const PRODUCER_NAME: &'static str = TEST_PRODUCER_TX_ORDER;
+
     fn version() -> u32 {
         1
     }
@@ -97,6 +99,8 @@ struct TestMessageFailing {
 }
 
 impl Message for TestMessageFailing {
+    const PRODUCER_NAME: &'static str = TEST_PRODUCER_FAILING;
+
     fn version() -> u32 {
         1
     }
@@ -381,10 +385,10 @@ impl PostgresOutboxAgentHarness {
         });
 
         b.add::<TestMessageConsumerTxOrder>();
-        register_message_dispatcher::<TestMessageTxOrder>(&mut b, TEST_PRODUCER_TX_ORDER);
+        b.add::<MessageDispatcherT<TestMessageTxOrder>>();
 
         b.add::<TestMessageConsumerFailing>();
-        register_message_dispatcher::<TestMessageFailing>(&mut b, TEST_PRODUCER_FAILING);
+        b.add::<MessageDispatcherT<TestMessageFailing>>();
 
         let catalog = b.build();
         let outbox_agent = catalog.get_one::<dyn OutboxAgent>().unwrap();

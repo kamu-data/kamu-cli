@@ -36,10 +36,10 @@ use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_datasets_services::*;
 use messaging_outbox::{
     ConsumerFilter,
+    MessageDispatcherT,
     Outbox,
     OutboxExt,
     OutboxImmediateImpl,
-    register_message_dispatcher,
 };
 use time_source::SystemTimeSource;
 
@@ -323,15 +323,8 @@ impl GetDatasetUpstreamDependenciesUseCaseHarness {
             .add_value(DidSecretEncryptionConfig::sample())
             .add::<InMemoryAccountRepository>();
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetDependenciesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
 
         let catalog = b.build();
 

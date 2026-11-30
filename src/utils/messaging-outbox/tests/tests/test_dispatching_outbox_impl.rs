@@ -229,9 +229,9 @@ impl DispatchingOutboxHarness {
         b.add::<TestMessageConsumerCB>();
         b.add::<TestMessageConsumerCD>();
 
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageB>(&mut b, TEST_PRODUCER_B);
-        register_message_dispatcher::<TestMessageC>(&mut b, TEST_PRODUCER_C);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageB>>();
+        b.add::<MessageDispatcherT<TestMessageC>>();
 
         let catalog = b.build();
 

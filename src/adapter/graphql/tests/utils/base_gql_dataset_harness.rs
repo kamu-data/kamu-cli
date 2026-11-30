@@ -118,25 +118,10 @@ impl BaseGQLDatasetHarness {
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
-
-            register_message_dispatcher::<DatasetReferenceMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-            );
-
-            register_message_dispatcher::<DatasetDependenciesMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-            );
-
-            register_message_dispatcher::<DatasetKeyBlocksMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_KEY_BLOCK_UPDATE_HANDLER,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+            b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
+            b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
+            b.add::<MessageDispatcherT<DatasetKeyBlocksMessage>>();
 
             b.build()
         };

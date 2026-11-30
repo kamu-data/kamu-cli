@@ -212,9 +212,9 @@ impl ImmediateOutboxHarness {
         b.add::<TestMessageConsumerB>();
         b.add::<TestMessageConsumerD1>();
         b.add::<TestMessageConsumerD2>();
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageB>(&mut b, TEST_PRODUCER_B);
-        register_message_dispatcher::<TestMessageD>(&mut b, TEST_PRODUCER_D);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageB>>();
+        b.add::<MessageDispatcherT<TestMessageD>>();
 
         let catalog = b.build();
 

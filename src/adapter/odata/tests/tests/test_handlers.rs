@@ -43,7 +43,7 @@ use kamu_auth_rebac_services::{
 use kamu_datasets::*;
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::{AccountQuotaCheckerStorageImpl, DatasetStatisticsServiceImpl, *};
-use messaging_outbox::{Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use odf::metadata::testing::MetadataFactory;
 use time_source::{SystemTimeSource, SystemTimeSourceStub};
 use url::Url;
@@ -494,15 +494,8 @@ impl TestHarness {
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
-
-            register_message_dispatcher::<DatasetReferenceMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+            b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
 
             b.build()
         };

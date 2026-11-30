@@ -12,13 +12,13 @@ use kamu_configuration_inmem::{
     InMemoryVariableSetProjectionRepository,
 };
 use kamu_core::TenancyConfig;
-use kamu_resources::{MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE, ResourceLifecycleMessage};
+use kamu_resources::ResourceLifecycleMessage;
 use kamu_resources_inmem::{
     InMemoryRawResourceEventStore,
     InMemoryResourceLabelProjectionRepository,
     InMemoryResourceRepository,
 };
-use messaging_outbox::{OutboxProvider, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, OutboxProvider};
 
 use crate::utils::BaseGQLDatasetHarness;
 
@@ -50,10 +50,7 @@ impl BaseGQLResourceHarness {
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
 
-        register_message_dispatcher::<ResourceLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-        );
+        b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
         b.build()
     }

@@ -404,10 +404,7 @@ impl DerivedDatasetFlowSensorHarness {
         b.add_builder(OutboxImmediateImpl::builder(ConsumerFilter::AllConsumers));
         b.bind::<dyn Outbox, OutboxImmediateImpl>();
 
-        register_message_dispatcher::<DatasetDependenciesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-        );
+        b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
 
         let catalog = b.build();
         Self {

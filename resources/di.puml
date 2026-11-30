@@ -110,6 +110,7 @@ interface "MessageConsumerT<DatasetReferenceMessage>" <<i>>
 interface "MessageConsumerT<RebacDatasetPropertiesMessage>" <<i>>
 interface "MessageConsumerT<RebacDatasetRelationsMessage>" <<i>>
 interface "MessageConsumerT<ResourceLifecycleMessage>" <<i>>
+interface "MessageDispatcher" <<i>>
 interface "MetadataQueryService" <<i>>
 interface "MetricsProvider" <<i>>
 interface "ModifyAccountPasswordUseCase" <<i>>
@@ -1369,6 +1370,15 @@ class "WsSmartTransferProtocolClient"
 "OutboxAgentImpl"  --> "OutboxAgentConfig"
 "OutboxAgentImpl"  --> "WakeupListenerConfig"
 "MetricsProvider" <|-- "OutboxAgentMetrics"
+"MessageDispatcher" <|-- "MessageDispatcherT<AccountLifecycleMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<RebacDatasetRelationsMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<RebacDatasetPropertiesMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<DatasetExternallyChangedMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<DatasetDependenciesMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<DatasetKeyBlocksMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<DatasetLifecycleMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<DatasetReferenceMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<ResourceLifecycleMessage>"
 "OutboxDispatchingImpl"  --> "Catalog"
 "OutboxDispatchingImpl"  --> "OutboxImmediateImpl"
 "OutboxDispatchingImpl"  --> "OutboxTransactionalImpl"
