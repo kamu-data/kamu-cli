@@ -7981,7 +7981,6 @@ dependencies = [
  "mockall",
  "oop",
  "opendatafabric",
- "paste",
  "pretty_assertions",
  "random-strings",
  "regex",
