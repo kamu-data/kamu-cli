@@ -38,7 +38,7 @@ typed `R::Spec` and typed conditions; JSON comes back only for storage and the A
 > **Well-known annotations.** `description` is not a dedicated header field — it is the *first*
 > well-known entry in `headers.annotations`, establishing the pattern future well-known annotations
 > (e.g. an icon or docs link) will follow. A well-known annotation is declared as a schema URI,
-> embedded JSON Schema doc, and typed validator in
+> embedded JSON Schema doc, and typed value (`ResourceExtensionValueType`) in
 > [`validation/schemas/annotations/description.rs`](/src/domain/resources/domain/src/validation/schemas/annotations/description.rs),
 > mirroring the category-specific schema files used for labels and conditions. A DI-registered
 > extension-schema dispatcher validates the value and the facade apply preparation canonicalizes

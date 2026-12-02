@@ -9,10 +9,13 @@
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub trait ResourceValidateSchemaValue {
-    type ValidationError: std::error::Error;
+/// Typed value of a label, annotation or condition, parsed from the JSON it
+/// is authored and stored as. Parsing checks every rule of the schema, so a
+/// parsed value is valid by construction and needs no further checks.
+pub trait ResourceExtensionValueType: Sized {
+    type ParseError: std::error::Error;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError>;
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

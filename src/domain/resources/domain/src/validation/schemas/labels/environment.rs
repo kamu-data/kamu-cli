@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::ResourceValidateSchemaValue;
+use crate::ResourceExtensionValueType;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -22,7 +22,15 @@ pub(crate) const MAX_LABEL_VALUE_LEN: usize = 63;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct Environment;
+/// A non-empty environment name of at most `MAX_LABEL_VALUE_LEN` characters
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Environment(String);
+
+impl Environment {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EnvironmentValidationError {
@@ -36,10 +44,10 @@ pub enum EnvironmentValidationError {
     TooLong { actual: usize, max: usize },
 }
 
-impl ResourceValidateSchemaValue for Environment {
-    type ValidationError = EnvironmentValidationError;
+impl ResourceExtensionValueType for Environment {
+    type ParseError = EnvironmentValidationError;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
         let Some(value) = value.as_str() else {
             return Err(EnvironmentValidationError::NotAString);
         };
@@ -59,7 +67,7 @@ impl ResourceValidateSchemaValue for Environment {
             });
         }
 
-        Ok(())
+        Ok(Self(value.to_string()))
     }
 }
 
@@ -88,7 +96,7 @@ mod tests {
     #[test]
     fn test_rejects_an_empty_environment() {
         assert_matches!(
-            Environment::validate(&serde_json::json!("")),
+            Environment::parse(&serde_json::json!("")),
             Err(EnvironmentValidationError::Empty)
         );
     }
@@ -98,7 +106,7 @@ mod tests {
         let value = "e".repeat(MAX_LABEL_VALUE_LEN + 1);
 
         assert_matches!(
-            Environment::validate(&serde_json::json!(value)),
+            Environment::parse(&serde_json::json!(value)),
             Err(EnvironmentValidationError::TooLong { .. })
         );
     }
@@ -107,13 +115,18 @@ mod tests {
     fn test_accepts_a_value_at_the_length_limit() {
         let value = "e".repeat(MAX_LABEL_VALUE_LEN);
 
-        assert_matches!(Environment::validate(&serde_json::json!(value)), Ok(()));
+        assert_eq!(
+            Environment::parse(&serde_json::json!(value))
+                .unwrap()
+                .as_str(),
+            value
+        );
     }
 
     #[test]
     fn test_rejects_a_non_string_environment() {
         assert_matches!(
-            Environment::validate(&serde_json::json!(42)),
+            Environment::parse(&serde_json::json!(42)),
             Err(EnvironmentValidationError::NotAString)
         );
     }

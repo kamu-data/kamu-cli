@@ -16,7 +16,7 @@ use crate::domain::{
     ResourceExtensionSchemaDispatcher,
     ResourceExtensionSchemaMeta,
     ResourceExtensionValueError,
-    ResourceValidateSchemaValue,
+    ResourceExtensionValueType,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -25,7 +25,7 @@ use crate::domain::{
 /// as and the registration [`ResourceExtensionSchemaDispatcherImpl`] declares.
 /// Implemented by a marker type, one per schema.
 pub trait ResourceExtensionSchemaSpec: Send + Sync + 'static {
-    type Value: ResourceValidateSchemaValue;
+    type Value: ResourceExtensionValueType;
 
     const SCHEMA_ID: &'static str;
 
@@ -62,7 +62,11 @@ impl<S: ResourceExtensionSchemaSpec> ResourceExtensionSchemaDispatcher
     for ResourceExtensionSchemaDispatcherImpl<S>
 {
     fn validate_value(&self, value: &serde_json::Value) -> Result<(), ResourceExtensionValueError> {
-        S::Value::validate(value).map_err(ResourceExtensionValueError::from_error)
+        // Keyed by URI, the registry cannot hand the typed value on: only
+        // whether it parses matters here
+        S::Value::parse(value)
+            .map(|_| ())
+            .map_err(ResourceExtensionValueError::from_error)
     }
 }
 

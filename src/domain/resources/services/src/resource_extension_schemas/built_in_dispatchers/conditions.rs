@@ -10,7 +10,7 @@
 use dill::CatalogBuilder;
 use kamu_resources::{
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
-    ReconciliationErrorCondition,
+    ReconciliationError,
     ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
@@ -33,7 +33,7 @@ const CONDITION_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
 pub struct ReconciliationErrorConditionSchema;
 
 impl ResourceExtensionSchemaSpec for ReconciliationErrorConditionSchema {
-    type Value = ReconciliationErrorCondition;
+    type Value = ReconciliationError;
 
     const SCHEMA_ID: &'static str = RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;

@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_resources::ResourceValidateSchemaValue;
+use kamu_resources::ResourceExtensionValueType;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -27,7 +27,19 @@ pub const RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_DOC: &str =
 /// rides on the resource itself and is looked up through the label index.
 /// Superseded once `Source` resources gain direct references to `VariableSet`,
 /// at which point this label can be dropped without a DB migration.
-pub struct LegacyConfigTargetDataset;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyConfigTargetDataset(odf::DatasetID);
+
+impl LegacyConfigTargetDataset {
+    pub fn new(dataset_id: odf::DatasetID) -> Self {
+        Self(dataset_id)
+    }
+
+    /// The stored label value: the dataset DID, which the label index matches
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::Value::String(self.0.as_did_str().to_string())
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LegacyConfigTargetDatasetValidationError {
@@ -41,10 +53,10 @@ pub enum LegacyConfigTargetDatasetValidationError {
     NotADatasetId { reason: String },
 }
 
-impl ResourceValidateSchemaValue for LegacyConfigTargetDataset {
-    type ValidationError = LegacyConfigTargetDatasetValidationError;
+impl ResourceExtensionValueType for LegacyConfigTargetDataset {
+    type ParseError = LegacyConfigTargetDatasetValidationError;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
         let Some(value) = value.as_str() else {
             return Err(LegacyConfigTargetDatasetValidationError::NotAString);
         };
@@ -58,13 +70,13 @@ impl ResourceValidateSchemaValue for LegacyConfigTargetDataset {
         // Deliberately no length cap: a full `did:odf:` DID is 77 characters,
         // well past the 63-char DNS-label limit that bounds `Environment`.
         // Parsing is the real constraint, and it is stricter than any length.
-        odf::DatasetID::from_did_str(value).map_err(|err| {
-            LegacyConfigTargetDatasetValidationError::NotADatasetId {
-                reason: err.to_string(),
-            }
-        })?;
-
-        Ok(())
+        odf::DatasetID::from_did_str(value)
+            .map(Self)
+            .map_err(
+                |err| LegacyConfigTargetDatasetValidationError::NotADatasetId {
+                    reason: err.to_string(),
+                },
+            )
     }
 }
 
@@ -98,9 +110,11 @@ mod tests {
 
     #[test]
     fn test_accepts_a_dataset_did() {
-        assert_matches!(
-            LegacyConfigTargetDataset::validate(&serde_json::json!(SAMPLE_DATASET_DID)),
-            Ok(())
+        assert_eq!(
+            LegacyConfigTargetDataset::parse(&serde_json::json!(SAMPLE_DATASET_DID))
+                .unwrap()
+                .to_json(),
+            serde_json::json!(SAMPLE_DATASET_DID)
         );
     }
 
@@ -109,16 +123,18 @@ mod tests {
         // Guards against copying `Environment`'s 63-char cap into this schema.
         assert!(SAMPLE_DATASET_DID.chars().count() > 63);
 
-        assert_matches!(
-            LegacyConfigTargetDataset::validate(&serde_json::json!(SAMPLE_DATASET_DID)),
-            Ok(())
+        assert_eq!(
+            LegacyConfigTargetDataset::parse(&serde_json::json!(SAMPLE_DATASET_DID))
+                .unwrap()
+                .to_json(),
+            serde_json::json!(SAMPLE_DATASET_DID)
         );
     }
 
     #[test]
     fn test_rejects_an_empty_value() {
         assert_matches!(
-            LegacyConfigTargetDataset::validate(&serde_json::json!("")),
+            LegacyConfigTargetDataset::parse(&serde_json::json!("")),
             Err(LegacyConfigTargetDatasetValidationError::Empty)
         );
     }
@@ -126,7 +142,7 @@ mod tests {
     #[test]
     fn test_rejects_a_non_string_value() {
         assert_matches!(
-            LegacyConfigTargetDataset::validate(&serde_json::json!(42)),
+            LegacyConfigTargetDataset::parse(&serde_json::json!(42)),
             Err(LegacyConfigTargetDatasetValidationError::NotAString)
         );
     }
@@ -134,7 +150,7 @@ mod tests {
     #[test]
     fn test_rejects_a_value_that_is_not_a_dataset_did() {
         assert_matches!(
-            LegacyConfigTargetDataset::validate(&serde_json::json!("not-a-did")),
+            LegacyConfigTargetDataset::parse(&serde_json::json!("not-a-did")),
             Err(LegacyConfigTargetDatasetValidationError::NotADatasetId { .. })
         );
     }
@@ -144,7 +160,7 @@ mod tests {
         // Accounts and datasets share the `did:odf:` prefix but not the key
         // type, so a copy-pasted account DID must not silently pass.
         assert_matches!(
-            LegacyConfigTargetDataset::validate(&serde_json::json!("did:odf:fed0")),
+            LegacyConfigTargetDataset::parse(&serde_json::json!("did:odf:fed0")),
             Err(LegacyConfigTargetDatasetValidationError::NotADatasetId { .. })
         );
     }

@@ -19,8 +19,8 @@ use kamu_resources::{
     ResourceExtensionResolutionError,
     ResourceExtensionScopeMeta,
     ResourceExtensionValueError,
+    ResourceExtensionValueType,
     ResourceSchemaId,
-    ResourceValidateSchemaValue,
     TypeName,
     TypeRef,
     TypeUri,
@@ -446,12 +446,12 @@ impl ExtensionRegistryHarness {
 
 struct TestStringValue;
 
-impl ResourceValidateSchemaValue for TestStringValue {
-    type ValidationError = ResourceExtensionValueError;
+impl ResourceExtensionValueType for TestStringValue {
+    type ParseError = ResourceExtensionValueError;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
         if value.is_string() {
-            Ok(())
+            Ok(Self)
         } else {
             Err(ResourceExtensionValueError::new(
                 "test value must be a string",

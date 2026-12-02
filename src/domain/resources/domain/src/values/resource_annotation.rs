@@ -9,7 +9,13 @@
 
 use std::collections::BTreeMap;
 
-use crate::{RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI, TypeRef, TypeUri};
+use crate::{
+    Description,
+    RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
+    ResourceExtensionValueType,
+    TypeRef,
+    TypeUri,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -19,10 +25,11 @@ pub fn description_annotation_type_ref() -> TypeRef {
     ))
 }
 
-pub fn get_description(annotations: &BTreeMap<TypeRef, serde_json::Value>) -> Option<&str> {
+/// The description, when one is set and valid
+pub fn get_description(annotations: &BTreeMap<TypeRef, serde_json::Value>) -> Option<Description> {
     annotations
         .get(&description_annotation_type_ref())
-        .and_then(serde_json::Value::as_str)
+        .and_then(|value| Description::parse(value).ok())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

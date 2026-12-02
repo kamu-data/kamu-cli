@@ -24,6 +24,7 @@ use futures::TryStreamExt;
 use kamu_accounts::{Account, AccountRepository, AccountType};
 use kamu_resources::{
     CreateResourceError,
+    Description,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceID,
@@ -1811,7 +1812,9 @@ pub async fn test_update_resource(catalog: &Catalog) {
         .unwrap()
         .unwrap();
     assert_eq!(
-        get_description(&found.headers.annotations.entries),
+        get_description(&found.headers.annotations.entries)
+            .as_ref()
+            .map(Description::as_str),
         Some("Updated description")
     );
     assert_eq!(found.headers.generation, 1);
