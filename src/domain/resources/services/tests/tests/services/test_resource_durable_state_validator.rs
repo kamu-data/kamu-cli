@@ -15,9 +15,11 @@ use event_sourcing::Aggregate;
 use internal_error::InternalError;
 use kamu_resources::{
     DeclarativeResource,
+    Environment,
     ManagedResource,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
+    ReconciliationError,
     ResourceAggregateLoader,
     ResourceAnnotations,
     ResourceDurableStateValidationError,
@@ -30,6 +32,7 @@ use kamu_resources::{
 };
 use kamu_resources_services::register_resource_service_layer;
 use kamu_resources_services::testing::BaseResourceServiceHarness;
+use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
 
 use crate::tests::utils::{
     TestResource,
@@ -280,6 +283,57 @@ async fn test_malformed_condition_value_fails_durable_state_guard() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_typed_label_under_another_types_key_fails_durable_state_guard() {
+    let harness = ResourceDurableStateValidatorHarness::new();
+
+    let result = harness
+        .create_with_typed_label(
+            "res-misplaced-typed-label",
+            RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+            ResourceExtensionValue::condition(
+                ReconciliationError::from_json(
+                    ResourceDurableStateValidatorHarness::valid_condition_value(),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+
+    harness.assert_invalid_extension_value_error(
+        result,
+        ResourceExtensionKind::Label,
+        &RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_typed_condition_under_another_types_key_fails_durable_state_guard() {
+    let harness = ResourceDurableStateValidatorHarness::new();
+
+    let result = harness
+        .save_with_condition(
+            "res-misplaced-typed-condition",
+            RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI
+                .parse()
+                .unwrap(),
+            ResourceExtensionValue::label(Environment::parse(&serde_json::json!("prod")).unwrap()),
+        )
+        .await;
+
+    harness.assert_invalid_extension_value_error(
+        result,
+        ResourceExtensionKind::Condition,
+        &RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI
+            .parse()
+            .unwrap(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -347,7 +401,19 @@ impl ResourceDurableStateValidatorHarness {
         name: &str,
         labels: Vec<(TypeRef, serde_json::Value)>,
     ) -> Result<(), ResourcePersistenceError> {
+        let labels = labels.into_iter().map(|(k, v)| (k, v.into())).collect();
         let mut agg = self.make_fresh_aggregate_with_metadata(name, labels, Vec::new());
+        self.create_and_revert_on_error(&mut agg).await
+    }
+
+    /// A label set with a typed value, as code holding the value would set it
+    async fn create_with_typed_label(
+        &self,
+        name: &str,
+        key: TypeRef,
+        value: ResourceExtensionValue,
+    ) -> Result<(), ResourcePersistenceError> {
+        let mut agg = self.make_fresh_aggregate_with_metadata(name, vec![(key, value)], Vec::new());
         self.create_and_revert_on_error(&mut agg).await
     }
 
@@ -356,6 +422,10 @@ impl ResourceDurableStateValidatorHarness {
         name: &str,
         annotations: Vec<(TypeRef, serde_json::Value)>,
     ) -> Result<(), ResourcePersistenceError> {
+        let annotations = annotations
+            .into_iter()
+            .map(|(k, v)| (k, v.into()))
+            .collect();
         let mut agg = self.make_fresh_aggregate_with_metadata(name, Vec::new(), annotations);
         self.create_and_revert_on_error(&mut agg).await
     }
@@ -408,7 +478,7 @@ impl ResourceDurableStateValidatorHarness {
         &self,
         name: &str,
         key: TypeRef,
-        value: serde_json::Value,
+        value: impl Into<ResourceExtensionValue>,
     ) -> Result<(), ResourcePersistenceError> {
         let mut agg = self.create_and_load(name).await;
         let mut status = agg.status().clone();
@@ -489,20 +559,17 @@ impl ResourceDurableStateValidatorHarness {
     fn make_fresh_aggregate_with_metadata(
         &self,
         name: &str,
-        labels: Vec<(TypeRef, serde_json::Value)>,
-        annotations: Vec<(TypeRef, serde_json::Value)>,
+        labels: Vec<(TypeRef, ResourceExtensionValue)>,
+        annotations: Vec<(TypeRef, ResourceExtensionValue)>,
     ) -> TestResource {
         let id = make_id();
         let mut headers =
             BaseResourceServiceHarness::make_headers_input(self.account_handle.clone(), name);
         headers.labels = Some(ResourceLabels {
-            entries: labels.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            entries: labels.into_iter().collect(),
         });
         headers.annotations = Some(ResourceAnnotations {
-            entries: annotations
-                .into_iter()
-                .map(|(k, v)| (k, v.into()))
-                .collect(),
+            entries: annotations.into_iter().collect(),
         });
 
         TestResource::try_create(
