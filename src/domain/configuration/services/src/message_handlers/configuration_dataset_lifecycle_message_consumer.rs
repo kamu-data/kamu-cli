@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use dill::{Catalog, component, interface, meta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
@@ -19,21 +18,23 @@ use kamu_configuration::{
 };
 use kamu_datasets::{DatasetLifecycleMessage, MESSAGE_PRODUCER_KAMU_DATASET_SERVICE};
 use kamu_resources::{
-    ApplyManifestApplicationDecision,
-    ResourceCrudDispatcher,
-    ResourceCrudDispatcherApplyRequest,
-    ResourceCrudDispatcherDeletionRequest,
+    ApplyResourceApplicationDecision,
+    ApplyResourceParams,
+    ApplyResourcePrecondition,
+    ApplyResourceUseCaseError,
+    DeclarativeResourceState,
+    EventSourcedResource,
     ResourceHeadersExt,
     ResourceHeadersInputExt,
     ResourceID,
     ResourceName,
     ResourceRepository,
     ResourceSchemaProvider,
-    ResourceSnapshot,
+    ResourceSpecFromInput,
     TypeRef,
     TypeUri,
+    TypedResourceCrudDispatcher,
 };
-use kamu_resources_services::ResourceDispatcherFactory;
 use messaging_outbox::{
     InitialConsumerBoundary,
     MessageConsumer,
@@ -74,14 +75,19 @@ pub struct ConfigurationDatasetLifecycleMessageConsumer {}
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl ConfigurationDatasetLifecycleMessageConsumer {
-    /// One schema's share of the cleanup. Both kinds take the identical shape,
-    /// so the two calls differ only by schema and well-known name.
-    async fn cleanup_schema(
+    /// One resource type's share of the cleanup. Both kinds take the identical
+    /// shape, so the two calls differ only by type and well-known name.
+    async fn cleanup<R>(
         target_catalog: &Catalog,
-        schema: &TypeUri,
         dataset_id: &odf::DatasetID,
         legacy_name: &ResourceName,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), InternalError>
+    where
+        R: EventSourcedResource + ResourceSchemaProvider,
+        R::Spec: ResourceSpecFromInput<R::SpecInput>,
+        ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
+    {
+        let schema = R::type_uri();
         let resource_repo = target_catalog
             .get_one::<dyn ResourceRepository>()
             .map_err(ErrorIntoInternal::int_err)?;
@@ -100,23 +106,25 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
 
         // Skips anything concurrently deleted, so this may be shorter than
         // `ids` -- in which case there is nothing left to clean up.
-        let snapshots = resource_repo
+        let states = resource_repo
             .find_resource_snapshots_by_schema_and_ids(schema, &ids)
-            .await?;
+            .await?
+            .into_iter()
+            .map(R::ResourceState::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
 
         // Full derived name, never a `legacy-vars-` prefix: a set named after
         // some *other* dataset is not ours to delete.
-        let (auto_managed, user_authored): (Vec<_>, Vec<_>) = snapshots
+        let (auto_managed, user_authored): (Vec<_>, Vec<_>) = states
             .into_iter()
-            .partition(|snapshot| snapshot.headers.name == *legacy_name);
+            .partition(|state| state.headers().name == *legacy_name);
 
-        let dispatcher = ResourceDispatcherFactory::crud_dispatcher_for_trusted_schema_in(
-            target_catalog,
-            schema.as_str(),
-        )?;
+        let dispatcher = target_catalog
+            .get_one::<dyn TypedResourceCrudDispatcher<R>>()
+            .int_err()?;
 
-        Self::delete_auto_managed(&dispatcher, auto_managed, dataset_id).await?;
-        Self::strip_dangling_label(&dispatcher, user_authored, dataset_id).await?;
+        Self::delete_auto_managed(dispatcher.as_ref(), auto_managed, dataset_id).await?;
+        Self::strip_dangling_label(dispatcher.as_ref(), user_authored, dataset_id).await?;
 
         Ok(())
     }
@@ -126,33 +134,36 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
     ///
     /// Projection cleanup is inherited: the reconcilers' `cleanup` runs when
     /// the deletion completes.
-    async fn delete_auto_managed(
-        dispatcher: &Arc<dyn ResourceCrudDispatcher>,
-        snapshots: Vec<ResourceSnapshot>,
+    async fn delete_auto_managed<R>(
+        dispatcher: &dyn TypedResourceCrudDispatcher<R>,
+        states: Vec<R::ResourceState>,
         dataset_id: &odf::DatasetID,
-    ) -> Result<(), InternalError> {
-        if snapshots.is_empty() {
+    ) -> Result<(), InternalError>
+    where
+        R: EventSourcedResource + ResourceSchemaProvider,
+    {
+        if states.is_empty() {
             return Ok(());
         }
 
         tracing::info!(
             dataset_id = %dataset_id,
-            resource_count = snapshots.len(),
-            schema = %snapshots[0].schema,
+            resource_count = states.len(),
+            schema = %R::type_uri(),
             "Deleting auto-managed config resources of a deleted dataset"
         );
 
         let mut ids_by_owner: HashMap<odf::AccountID, Vec<ResourceID>> = HashMap::new();
-        for snapshot in snapshots {
+        for state in states {
             ids_by_owner
-                .entry(snapshot.headers.account.did.clone())
+                .entry(state.headers().account.did.clone())
                 .or_default()
-                .push(snapshot.id);
+                .push(*state.id());
         }
 
         for (account_id, ids) in ids_by_owner {
             dispatcher
-                .request_deletion(ResourceCrudDispatcherDeletionRequest { account_id, ids })
+                .request_deletion(account_id, ids)
                 .await
                 // A foreign-owner rejection would mean a snapshot disagrees
                 // about its own owner: integrity bug, not a user denial.
@@ -170,50 +181,57 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
     /// form, which the sanitizer upgrades to `jwe` -- a real spec change in the
     /// same apply. Only reachable here, since auto-managed sets are deleted
     /// rather than stripped.
-    async fn strip_dangling_label(
-        dispatcher: &Arc<dyn ResourceCrudDispatcher>,
-        snapshots: Vec<ResourceSnapshot>,
+    async fn strip_dangling_label<R>(
+        dispatcher: &dyn TypedResourceCrudDispatcher<R>,
+        states: Vec<R::ResourceState>,
         dataset_id: &odf::DatasetID,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), InternalError>
+    where
+        R: EventSourcedResource,
+        R::Spec: ResourceSpecFromInput<R::SpecInput>,
+        ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
+    {
         // Registered labels are canonicalized to their schema URI on the way
         // in, so the URI form is the only key that can be present.
         let label_key = TypeRef::Uri(TypeUri::new_unchecked(
             RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
         ));
 
-        for snapshot in snapshots {
+        for state in states {
+            let (id, headers, spec, _) = state.into_parts();
+
             // Surfaced because this edits a resource on its owner's behalf,
             // triggered by a dataset they may not own.
             tracing::warn!(
-                resource_id = %snapshot.id,
-                resource_name = %snapshot.headers.name,
-                account_id = %snapshot.headers.account.did,
+                resource_id = %id,
+                resource_name = %headers.name,
+                account_id = %headers.account.did,
                 dataset_id = %dataset_id,
                 "Retracting dangling legacy-config-target-dataset label from a user-authored \
                  resource: its target dataset was deleted"
             );
 
-            let mut headers = snapshot.headers.into_input();
+            let mut headers = headers.into_input();
             headers.remove_label(&label_key);
 
             let decision = dispatcher
-                .apply(ResourceCrudDispatcherApplyRequest {
-                    id: Some(snapshot.id),
-                    headers,
-                    // Verbatim: the dispatcher decodes it back per type, so
-                    // both kinds share this path without naming a spec type.
-                    spec: snapshot.spec,
-                })
+                .apply_with_precondition(
+                    ApplyResourceParams {
+                        id: Some(id),
+                        headers,
+                        spec: spec.into_input(),
+                    },
+                    ApplyResourcePrecondition::None,
+                )
                 .await
                 .int_err()?;
 
             // A rejection means an already-persisted resource no longer
             // validates -- a data-integrity problem, not user input.
-            if let ApplyManifestApplicationDecision::Rejected(rejection) = decision {
+            if let ApplyResourceApplicationDecision::Rejected(rejection) = decision {
                 return Err(format!(
-                    "Stripping dangling legacy-config-target-dataset label from resource {} was \
+                    "Stripping dangling legacy-config-target-dataset label from resource {id} was \
                      rejected: {rejection:?}",
-                    snapshot.id,
                 )
                 .int_err());
             }
@@ -249,17 +267,15 @@ impl MessageConsumerT<DatasetLifecycleMessage> for ConfigurationDatasetLifecycle
 
         let dataset_id = &deleted_message.dataset_id;
 
-        Self::cleanup_schema(
+        Self::cleanup::<VariableSetResource>(
             target_catalog,
-            VariableSetResource::type_uri(),
             dataset_id,
             &DatasetEnvVarMutationAdapterImpl::legacy_variable_set_resource_name(dataset_id),
         )
         .await?;
 
-        Self::cleanup_schema(
+        Self::cleanup::<SecretSetResource>(
             target_catalog,
-            SecretSetResource::type_uri(),
             dataset_id,
             &DatasetEnvVarMutationAdapterImpl::legacy_secret_set_resource_name(dataset_id),
         )
