@@ -32,6 +32,9 @@ A user may write **only**: `$schema`, `headers.{id?, account?, name, labels, ann
 `spec`. `deny_unknown_fields` means a manifest **cannot** carry `status`, timestamps, or
 `generation` — those are server-owned.
 
+The manifest is the wire form, so `spec` is JSON here. Once the type is known, code works on the
+typed `R::Spec` and typed conditions; JSON comes back only for storage and the API.
+
 > **Well-known annotations.** `description` is not a dedicated header field — it is the *first*
 > well-known entry in `headers.annotations`, establishing the pattern future well-known annotations
 > (e.g. an icon or docs link) will follow. A well-known annotation is declared as a schema URI,
