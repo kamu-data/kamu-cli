@@ -196,9 +196,10 @@ impl ResourceStatusRules for TestResource {
     fn initial_conditions(spec: &TestResourceSpec) -> ResourceConditions {
         let mut conditions = empty_resource_conditions();
         if let Some(stage) = spec.value.strip_prefix(Self::STAGED_VALUE_PREFIX) {
-            conditions
-                .entries
-                .insert(test_stage_condition_key(), stage.into());
+            conditions.entries.insert(
+                test_stage_condition_key(),
+                serde_json::Value::from(stage).into(),
+            );
         }
         conditions
     }
@@ -209,7 +210,9 @@ impl ResourceStatusRules for TestResource {
     ) -> Result<(), ResourceStatusChangeRejectedError> {
         let key = test_stage_condition_key();
         let old_stage = old.conditions.entries.get(&key);
-        let final_stage = serde_json::Value::from(Self::FINAL_STAGE);
+        let final_stage = odf::metadata::resources::ResourceConditionValue::from(
+            serde_json::Value::from(Self::FINAL_STAGE),
+        );
 
         if old_stage == Some(&final_stage) && new.conditions.entries.get(&key) != old_stage {
             return Err(ResourceStatusChangeRejectedError::new(format!(

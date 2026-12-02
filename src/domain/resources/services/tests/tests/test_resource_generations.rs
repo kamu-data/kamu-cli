@@ -39,7 +39,11 @@ fn test_new_resource_starts_with_the_initial_conditions_of_its_type() {
     assert_eq!(harness.phase(), ResourcePhase::Pending);
     assert_eq!(
         harness.status().conditions.entries,
-        [(test_stage_condition_key(), serde_json::json!("queued"))].into()
+        [(
+            test_stage_condition_key(),
+            odf::metadata::resources::ResourceConditionValue::from(serde_json::json!("queued"))
+        )]
+        .into()
     );
 }
 
@@ -61,7 +65,13 @@ fn test_created_event_records_initial_conditions_only_when_there_are_some() {
     assert_eq!(initial_conditions("v1"), None);
     assert_eq!(
         initial_conditions("staged:queued"),
-        Some([(test_stage_condition_key(), serde_json::json!("queued"))].into())
+        Some(
+            [(
+                test_stage_condition_key(),
+                odf::metadata::resources::ResourceConditionValue::from(serde_json::json!("queued"))
+            )]
+            .into()
+        )
     );
 }
 

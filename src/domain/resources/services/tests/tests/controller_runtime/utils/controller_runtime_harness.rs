@@ -424,8 +424,8 @@ impl ControllerRuntimeHarness {
             .conditions
             .entries
             .get(&test_stage_condition_key())
-            .and_then(|value| value.as_str())
-            .map(ToString::to_string)
+            .and_then(|value| value.to_json().ok())
+            .and_then(|value| value.as_str().map(ToString::to_string))
     }
 
     /// The main controller's bookkeeping row of the resource

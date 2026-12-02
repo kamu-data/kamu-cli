@@ -126,7 +126,7 @@ impl<'a> ResourceDurableStateValidator<'a> {
 
     fn validate_conditions(
         &self,
-        entries: &[(&TypeRef, &serde_json::Value)],
+        entries: &[(&TypeRef, &odf::metadata::resources::ResourceConditionValue)],
         resource_schema: &ResourceSchemaId,
     ) -> Result<(), ResourceDurableStateValidationError> {
         for &(key, value) in entries {
@@ -144,9 +144,14 @@ impl<'a> ResourceDurableStateValidator<'a> {
                 .resolve_uri(ResourceExtensionKind::Condition, uri, resource_schema)
                 .map_err(ResourceDurableStateValidationError::ExtensionResolution)?;
 
+            // A typed condition is valid by construction; only JSON is parsed
+            let odf::metadata::resources::ResourceConditionValue::Unresolved(json) = value else {
+                continue;
+            };
+
             registration
                 .dispatcher()
-                .validate_value(value)
+                .validate_value(json)
                 .map_err(
                     |err| ResourceDurableStateValidationError::InvalidExtensionValue {
                         kind: ResourceExtensionKind::Condition,
@@ -162,10 +167,10 @@ impl<'a> ResourceDurableStateValidator<'a> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn changed_entries<'a>(
-    entries: &'a BTreeMap<TypeRef, serde_json::Value>,
-    stored: Option<&BTreeMap<TypeRef, serde_json::Value>>,
-) -> Vec<(&'a TypeRef, &'a serde_json::Value)> {
+fn changed_entries<'a, V: PartialEq>(
+    entries: &'a BTreeMap<TypeRef, V>,
+    stored: Option<&BTreeMap<TypeRef, V>>,
+) -> Vec<(&'a TypeRef, &'a V)> {
     entries
         .iter()
         .filter(|(key, value)| stored.and_then(|stored| stored.get(*key)) != Some(*value))

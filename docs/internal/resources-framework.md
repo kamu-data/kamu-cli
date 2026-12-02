@@ -779,7 +779,7 @@ found through the same dill metadata pattern as CRUD dispatchers. During catalog
 catalog, constructs `ResourceExtensionSchemaRegistry` from every registered dispatcher, attaches the
 immutable registry value, and returns the final catalog. The registry parses const-friendly metadata
 into runtime records, checks duplicate schema IDs and short-name conflicts, requires condition
-metadata (`ResourceConditionSchemaMeta`: a size limit and whether messages carry the value) on
+metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
 exactly the condition schemas, and precomputes lookup
 indexes by URI plus short-name precedence tiers (exact resource type → versioned context → context →
 any resource). `ResourceExtensionSchemaResolver` sits on top of the registry: exact URI keys are
@@ -855,23 +855,25 @@ write through `update_conditions`, which sets or removes the conditions a
 
 1. **Status generation.** The patch expects the `statusGeneration` its writer read; a stale one fails
    with `ResourceConditionUpdateError::StatusGenerationChanged`.
-2. **The patch** (`ResourceConditionPatchChecker`). A set condition must be registered for the
-   resource type, pass its dispatcher and stay within the size limit of its registration, because
-   every `StatusUpdated` event stores the whole status. `ReconciliationError` belongs to the
-   framework and cannot be patched. A removed condition needs no registration, so one whose schema
-   is gone can still be removed. A failure is `InvalidPatch`.
+2. **The patch.** A patch sets typed conditions only (`ResourceConditionsPatch::set` takes an
+   `odf::metadata::resources::ResourceConditionType`), so a value is valid by construction and is
+   never parsed from JSON here. A set condition must be registered for the resource type.
+   `ReconciliationError` belongs to the framework and cannot be patched. A removed condition needs
+   no registration, so one whose schema is gone can still be removed. A failure is `InvalidPatch`.
 3. **Nothing changed.** A patch that only repeats the current values records and posts nothing.
 4. **The type's rules.** `ResourceStatusRules::validate_status_change` sees the old and new status
    and may reject the change (`Rejected`): schemas check values, this checks transitions and
    combinations of conditions.
 5. **The write.** One `StatusUpdated` event, announced by a `StatusUpdated` message as every status
-   write is. A patch is accepted while the deletion is in progress, so a writer can still record an
-   outcome, and rejected once the resource is deleted.
+   write is. Every status event stores the whole status, so condition types keep their values
+   small, and the event store refuses a status event over `RESOURCE_STATUS_EVENT_MAX_SIZE` (256 KiB
+   of JSON) as an internal error. A patch is accepted while the deletion is in progress, so a
+   writer can still record an outcome, and rejected once the resource is deleted.
 
 A type can also start every new resource with conditions of its own
 (`ResourceStatusRules::initial_conditions`), recorded in the `Created` event. They are checked
-against their schemas as any persisted condition, but not against the size limits or the type's
-status rules, which apply to patches.
+against their schemas as any persisted condition, but not against the type's status rules, which
+apply to patches.
 
 **Condition ownership.** Each type documents which writer owns which of its conditions. For
 `VariableSet`, `SecretSet` and `Storage` the framework writes their only condition,

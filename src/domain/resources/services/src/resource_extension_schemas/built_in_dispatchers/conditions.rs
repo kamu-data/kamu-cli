@@ -39,11 +39,8 @@ impl ResourceExtensionSchemaSpec for ReconciliationErrorConditionSchema {
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = CONDITION_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
-        // Written by the framework's own transitions, never by a condition patch
-        max_serialized_size: 16 * 1024,
-        carried: true,
-    });
+    const CONDITION: Option<ResourceConditionSchemaMeta> =
+        Some(ResourceConditionSchemaMeta { carried: true });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -22,7 +22,7 @@ pub struct ResourceConditionsPatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResourceConditionPatchChange {
-    Set(serde_json::Value),
+    Set(Box<dyn odf::metadata::resources::ResourceCondition>),
     Remove,
 }
 
@@ -31,12 +31,17 @@ impl ResourceConditionsPatch {
         Self::default()
     }
 
-    pub fn set(mut self, key: TypeUri, value: serde_json::Value) -> Self {
-        self.changes
-            .insert(key, ResourceConditionPatchChange::Set(value));
+    /// Sets the condition under the key of its type
+    pub fn set<C: odf::metadata::resources::ResourceConditionType>(mut self, condition: C) -> Self {
+        self.changes.insert(
+            TypeUri::new_unchecked(C::type_uri_str()),
+            ResourceConditionPatchChange::Set(Box::new(condition)),
+        );
         self
     }
 
+    /// Removes a condition by key, so that a condition whose type is no longer
+    /// known can still be removed
     pub fn remove(mut self, key: TypeUri) -> Self {
         self.changes
             .insert(key, ResourceConditionPatchChange::Remove);
@@ -55,16 +60,16 @@ impl ResourceConditionsPatch {
 
         for (key, change) in &self.changes {
             let entry_key = TypeRef::Uri(key.clone());
-            let previous = match change {
-                ResourceConditionPatchChange::Set(value) => {
-                    conditions.entries.insert(entry_key, value.clone())
-                }
-                ResourceConditionPatchChange::Remove => conditions.entries.remove(&entry_key),
-            };
-
             let unchanged = match change {
-                ResourceConditionPatchChange::Set(value) => previous.as_ref() == Some(value),
-                ResourceConditionPatchChange::Remove => previous.is_none(),
+                ResourceConditionPatchChange::Set(condition) => {
+                    let value =
+                        odf::metadata::resources::ResourceConditionValue::Typed(condition.clone());
+                    let previous = conditions.entries.insert(entry_key, value.clone());
+                    previous == Some(value)
+                }
+                ResourceConditionPatchChange::Remove => {
+                    conditions.entries.remove(&entry_key).is_none()
+                }
             };
             changed |= !unchanged;
         }
@@ -77,70 +82,112 @@ impl ResourceConditionsPatch {
 
 #[cfg(test)]
 mod tests {
+    use std::marker::PhantomData;
+
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::empty_resource_conditions;
 
+    trait TestKey: std::fmt::Debug + Clone + PartialEq + Send + Sync + 'static {
+        const URI: &'static str;
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Kept;
+    impl TestKey for Kept {
+        const URI: &'static str = "https://test.kamu.dev/schemas/conditions/Kept";
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Replaced;
+    impl TestKey for Replaced {
+        const URI: &'static str = "https://test.kamu.dev/schemas/conditions/Replaced";
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Added;
+    impl TestKey for Added {
+        const URI: &'static str = "https://test.kamu.dev/schemas/conditions/Added";
+    }
+
+    /// A string condition under the key `K` names
+    #[derive(Debug, Clone, PartialEq)]
+    struct TestCondition<K: TestKey>(String, PhantomData<K>);
+
+    impl<K: TestKey> TestCondition<K> {
+        fn new(value: &str) -> Self {
+            Self(value.to_string(), PhantomData)
+        }
+    }
+
+    impl<K: TestKey> odf::metadata::resources::ResourceConditionType for TestCondition<K> {
+        fn type_uri_str() -> &'static str {
+            K::URI
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            Ok(serde_json::Value::String(self.0.clone()))
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            serde_json::from_value(value).map(|value: String| Self(value, PhantomData))
+        }
+    }
+
     fn key(name: &str) -> TypeUri {
         TypeUri::new_unchecked(&format!("https://test.kamu.dev/schemas/conditions/{name}"))
     }
 
-    fn conditions(entries: &[(&str, serde_json::Value)]) -> ResourceConditions {
+    /// Conditions as loaded from storage: still JSON
+    fn conditions(entries: &[(&str, &str)]) -> ResourceConditions {
         let mut conditions = empty_resource_conditions();
         for (name, value) in entries {
-            conditions
-                .entries
-                .insert(TypeRef::Uri(key(name)), value.clone());
+            conditions.entries.insert(
+                TypeRef::Uri(key(name)),
+                serde_json::Value::from(*value).into(),
+            );
         }
         conditions
     }
 
     #[test]
     fn patch_changes_only_the_named_conditions() {
-        let mut current = conditions(&[
-            ("Kept", serde_json::json!("a")),
-            ("Replaced", serde_json::json!("b")),
-            ("Removed", serde_json::json!("c")),
-        ]);
+        let mut current = conditions(&[("Kept", "a"), ("Replaced", "b"), ("Removed", "c")]);
 
         let changed = ResourceConditionsPatch::new()
-            .set(key("Replaced"), serde_json::json!("b2"))
-            .set(key("Added"), serde_json::json!("d"))
+            .set(TestCondition::<Replaced>::new("b2"))
+            .set(TestCondition::<Added>::new("d"))
             .remove(key("Removed"))
             .apply_to(&mut current);
 
         assert_eq!(
             current,
-            conditions(&[
-                ("Kept", serde_json::json!("a")),
-                ("Replaced", serde_json::json!("b2")),
-                ("Added", serde_json::json!("d")),
-            ])
+            conditions(&[("Kept", "a"), ("Replaced", "b2"), ("Added", "d")])
         );
         assert!(changed);
     }
 
     #[test]
     fn patch_to_the_current_conditions_changes_nothing() {
-        let mut current = conditions(&[("Kept", serde_json::json!("a"))]);
+        let mut current = conditions(&[("Kept", "a")]);
 
         let changed = ResourceConditionsPatch::new()
-            .set(key("Kept"), serde_json::json!("a"))
+            .set(TestCondition::<Kept>::new("a"))
             .remove(key("Absent"))
             .apply_to(&mut current);
 
-        assert_eq!(current, conditions(&[("Kept", serde_json::json!("a"))]));
+        assert_eq!(current, conditions(&[("Kept", "a")]));
         assert!(!changed);
     }
 
     #[test]
     fn last_change_to_a_key_wins() {
-        let mut current = conditions(&[("Stage", serde_json::json!("a"))]);
+        let mut current = conditions(&[("Kept", "a")]);
 
         ResourceConditionsPatch::new()
-            .set(key("Stage"), serde_json::json!("b"))
-            .remove(key("Stage"))
+            .set(TestCondition::<Kept>::new("b"))
+            .remove(key("Kept"))
             .apply_to(&mut current);
 
         assert_eq!(current, conditions(&[]));

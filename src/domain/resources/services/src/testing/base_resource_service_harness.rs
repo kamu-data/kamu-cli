@@ -29,7 +29,6 @@ use kamu_resources::{
     ResourceSnapshot,
     ResourceStatus,
     TypeUri,
-    reconciliation_error_type_ref,
 };
 use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxProvider};
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
@@ -415,14 +414,9 @@ impl BaseResourceServiceHarness {
     ) {
         let error = resource_status
             .conditions
-            .entries
-            .get(&reconciliation_error_type_ref())
-            .map(|value| {
-                let proxy: odf::metadata::serde::yaml::resources::ReconciliationError =
-                    serde_json::from_value(value.clone()).unwrap_or_else(|err| {
-                        panic!("Malformed ReconciliationError {value}: {err}")
-                    });
-                ReconciliationError::try_from(proxy).unwrap()
+            .get::<ReconciliationError>()
+            .map(|error| {
+                error.unwrap_or_else(|err| panic!("Malformed ReconciliationError: {err}"))
             });
 
         assert_eq!(

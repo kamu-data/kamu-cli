@@ -7,9 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use serde::Deserialize;
+use odf::metadata::resources::ResourceConditionType;
 
-use crate::{ResourceExtensionValueError, ResourceValidateSchemaValue};
+use crate::{ReconciliationError, ResourceExtensionValueError, ResourceValidateSchemaValue};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -24,7 +24,7 @@ impl ResourceValidateSchemaValue for ReconciliationErrorCondition {
     type ValidationError = ResourceExtensionValueError;
 
     fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
-        odf::meta::serde::yaml::resources::ReconciliationError::deserialize(value)
+        ReconciliationError::from_json(value.clone())
             .map(|_| ())
             .map_err(|err| {
                 ResourceExtensionValueError::new(format!("condition value is invalid: {err}"))

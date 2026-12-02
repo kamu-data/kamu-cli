@@ -33,7 +33,12 @@ use kamu_resources::{
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::sync::Notify;
 
-use crate::tests::utils::{TEST_STAGE_CONDITION_URI, TestResource, test_stage_condition_key};
+use crate::tests::utils::{
+    TEST_STAGE_CONDITION_URI,
+    TestResource,
+    TestStageCondition,
+    test_stage_condition_key,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -566,12 +571,12 @@ impl TestResourceControllerLogic {
             .conditions
             .entries
             .get(&test_stage_condition_key())
-            .and_then(|value| value.as_str())
-            .map(ToString::to_string)
+            .and_then(|value| value.to_json().ok())
+            .and_then(|value| value.as_str().map(ToString::to_string))
     }
 
     pub fn stage_patch(stage: &str) -> ResourceConditionsPatch {
-        ResourceConditionsPatch::new().set(Self::stage_uri(), serde_json::json!(stage))
+        ResourceConditionsPatch::new().set(TestStageCondition::new(stage))
     }
 
     fn stage_uri() -> TypeUri {

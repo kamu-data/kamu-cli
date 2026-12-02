@@ -13,7 +13,6 @@ use internal_error::{ErrorIntoInternal, InternalError};
 use crate::{
     EventSourcedResource,
     ResourceExtensionResolutionError,
-    ResourceExtensionValueError,
     ResourceLoadError,
     ResourcePersistenceError,
     ResourceStatusConflictError,
@@ -87,19 +86,6 @@ pub enum ResourceConditionPatchError {
     /// Unknown, not a condition, or not applicable to the resource type
     #[error(transparent)]
     Resolution(#[from] ResourceExtensionResolutionError),
-
-    #[error("condition '{key}' value is invalid: {error}")]
-    InvalidValue {
-        key: TypeUri,
-        error: ResourceExtensionValueError,
-    },
-
-    #[error("condition '{key}' takes {size} bytes, more than its limit of {max}")]
-    TooLarge {
-        key: TypeUri,
-        size: usize,
-        max: usize,
-    },
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

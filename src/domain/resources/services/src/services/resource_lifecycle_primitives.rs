@@ -16,19 +16,24 @@ use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
 use time_source::SystemTimeSource;
 
+use crate::ResourceExtensionSchemaRegistry;
 use crate::domain::{
     DeclarativeResource,
     EventSourcedResource,
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     ResourceAggregateLoader,
     ResourceBatchTransition,
     ResourceCleanupFailure,
+    ResourceConditionPatchChange,
+    ResourceConditionPatchError,
     ResourceConditionUpdateError,
     ResourceConditions,
     ResourceConditionsPatch,
     ResourceDeletionCompletion,
     ResourceDeletionInProgressError,
+    ResourceExtensionKind,
     ResourceGenerationConflictError,
     ResourceID,
     ResourceLifecycleMessage,
@@ -50,7 +55,6 @@ use crate::domain::{
     TypeRef,
     TypeUri,
 };
-use crate::{ResourceConditionPatchChecker, ResourceExtensionSchemaRegistry};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -222,7 +226,7 @@ where
                         .is_some_and(|condition| condition.carried);
                     if carried {
                         ResourceLifecycleMessageConditionChange::Set {
-                            value: value.clone(),
+                            value: value.to_json().int_err()?,
                         }
                     } else {
                         ResourceLifecycleMessageConditionChange::SetEmpty
@@ -234,6 +238,35 @@ where
         }
 
         Ok(changes)
+    }
+
+    /// A set condition must be registered for the resource type; its value is
+    /// valid by construction. A removed one only needs to be outside the
+    /// framework's own conditions, so a condition whose schema is no longer
+    /// registered can still be removed
+    fn check_condition_patch(
+        &self,
+        patch: &ResourceConditionsPatch,
+        resource_schema: &ResourceSchemaId,
+    ) -> Result<(), ResourceConditionPatchError> {
+        for (key, change) in patch.changes() {
+            if key.as_str() == RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI {
+                return Err(ResourceConditionPatchError::FrameworkOwned { key: key.clone() });
+            }
+
+            match change {
+                ResourceConditionPatchChange::Set(_) => {
+                    self.extension_schema_registry.resolve_uri(
+                        ResourceExtensionKind::Condition,
+                        key,
+                        resource_schema,
+                    )?;
+                }
+                ResourceConditionPatchChange::Remove => {}
+            }
+        }
+
+        Ok(())
     }
 
     /// Loads a resource whose reconciliation outcome is about to be recorded,
@@ -485,8 +518,7 @@ where
         }
 
         let resource_schema = ResourceSchemaId::parse(R::type_uri().as_str()).int_err()?;
-        ResourceConditionPatchChecker::new(self.extension_schema_registry.as_ref())
-            .check(patch, &resource_schema)?;
+        self.check_condition_patch(patch, &resource_schema)?;
 
         let old_status = resource.status().clone();
         let mut new_status = old_status.clone();

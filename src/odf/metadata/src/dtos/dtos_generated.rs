@@ -3305,7 +3305,7 @@ pub mod resources {
     /// Schema: https://opendatafabric.org/schemas/resources/v1alpha1/ResourceConditions
     #[derive(Clone, PartialEq, Eq, Debug)]
     pub struct ResourceConditions {
-        pub entries: std::collections::BTreeMap<TypeRef, serde_json::Value>,
+        pub entries: std::collections::BTreeMap<TypeRef, crate::resources::ResourceConditionValue>,
     }
 
     /// Link to another resolved resource.
