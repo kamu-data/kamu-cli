@@ -88,6 +88,7 @@ impl DatasetEnvVarServiceHarness {
             self.catalog.get_one().unwrap(),
             self.catalog.get_one().unwrap(),
             self.catalog.get_one().unwrap(),
+            self.catalog.get_one().unwrap(),
             Arc::new(racing_spec_resolver),
             self.catalog.get_one().unwrap(),
         ))
