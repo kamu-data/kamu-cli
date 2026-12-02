@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::ResourceValidateSchemaValue;
+use crate::ResourceExtensionValueType;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -23,7 +23,20 @@ pub(crate) const MAX_DESCRIPTION_LEN: usize = 4096;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct Description;
+/// A non-empty resource description of at most `MAX_DESCRIPTION_LEN`
+/// characters
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Description(String);
+
+impl Description {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DescriptionValidationError {
@@ -37,10 +50,10 @@ pub enum DescriptionValidationError {
     TooLong { actual: usize, max: usize },
 }
 
-impl ResourceValidateSchemaValue for Description {
-    type ValidationError = DescriptionValidationError;
+impl ResourceExtensionValueType for Description {
+    type ParseError = DescriptionValidationError;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
         let description = value
             .as_str()
             .ok_or(DescriptionValidationError::NotAString)?;
@@ -60,7 +73,7 @@ impl ResourceValidateSchemaValue for Description {
             });
         }
 
-        Ok(())
+        Ok(Self(description.to_string()))
     }
 }
 
@@ -89,14 +102,19 @@ mod tests {
     #[test]
     fn test_rejects_an_empty_description() {
         assert_matches!(
-            Description::validate(&serde_json::json!("")),
+            Description::parse(&serde_json::json!("")),
             Err(DescriptionValidationError::Empty)
         );
     }
 
     #[test]
     fn test_accepts_a_non_empty_description() {
-        assert_matches!(Description::validate(&serde_json::json!("hello")), Ok(()));
+        assert_eq!(
+            Description::parse(&serde_json::json!("hello"))
+                .unwrap()
+                .as_str(),
+            "hello"
+        );
     }
 }
 

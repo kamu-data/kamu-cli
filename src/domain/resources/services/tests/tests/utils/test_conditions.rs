@@ -16,8 +16,8 @@ use kamu_resources::{
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
     ResourceExtensionValueError,
+    ResourceExtensionValueType,
     ResourceSchemaProvider,
-    ResourceValidateSchemaValue,
     TypeRef,
     TypeUri,
 };
@@ -85,12 +85,11 @@ impl ResourceConditionType for TestStageCondition {
     }
 }
 
-impl ResourceValidateSchemaValue for TestStageCondition {
-    type ValidationError = ResourceExtensionValueError;
+impl ResourceExtensionValueType for TestStageCondition {
+    type ParseError = ResourceExtensionValueError;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
         Self::from_json(value.clone())
-            .map(|_| ())
             .map_err(|_| ResourceExtensionValueError::new("stage must be a string"))
     }
 }
@@ -137,12 +136,11 @@ impl ResourceConditionType for TestPayloadCondition {
     }
 }
 
-impl ResourceValidateSchemaValue for TestPayloadCondition {
-    type ValidationError = ResourceExtensionValueError;
+impl ResourceExtensionValueType for TestPayloadCondition {
+    type ParseError = ResourceExtensionValueError;
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
         Self::from_json(value.clone())
-            .map(|_| ())
             .map_err(|_| ResourceExtensionValueError::new("payload must be an object"))
     }
 }

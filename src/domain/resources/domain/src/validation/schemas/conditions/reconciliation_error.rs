@@ -9,7 +9,7 @@
 
 use odf::metadata::resources::ResourceConditionType;
 
-use crate::{ReconciliationError, ResourceExtensionValueError, ResourceValidateSchemaValue};
+use crate::{ReconciliationError, ResourceExtensionValueError, ResourceExtensionValueType};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -18,17 +18,13 @@ pub const RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI: &str =
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct ReconciliationErrorCondition;
+impl ResourceExtensionValueType for ReconciliationError {
+    type ParseError = ResourceExtensionValueError;
 
-impl ResourceValidateSchemaValue for ReconciliationErrorCondition {
-    type ValidationError = ResourceExtensionValueError;
-
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
-        ReconciliationError::from_json(value.clone())
-            .map(|_| ())
-            .map_err(|err| {
-                ResourceExtensionValueError::new(format!("condition value is invalid: {err}"))
-            })
+    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
+        Self::from_json(value.clone()).map_err(|err| {
+            ResourceExtensionValueError::new(format!("condition value is invalid: {err}"))
+        })
     }
 }
 

@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    Description,
     ResourceID,
     ResourceListColumnValueView,
     ResourceName,
@@ -59,7 +60,8 @@ impl From<ResourceSnapshot> for ResourceSummaryView {
             schema: value.schema,
             id: value.id,
             name: value.headers.name,
-            description: get_description(&value.headers.annotations.entries).map(str::to_string),
+            description: get_description(&value.headers.annotations.entries)
+                .map(Description::into_string),
             generation: value.headers.generation,
             created_at: value.headers.created_at,
             updated_at: value.headers.updated_at,

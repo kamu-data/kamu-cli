@@ -15,6 +15,7 @@ use crypto_utils::{AesGcmEncryptor, Encryptor};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_accounts::AccountService;
 use kamu_configuration::{
+    LegacyConfigTargetDataset,
     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
     Secret,
     SecretExt,
@@ -845,7 +846,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI
                         .parse()
                         .int_err()?,
-                    serde_json::Value::String(dataset_id.as_did_str().to_string()),
+                    LegacyConfigTargetDataset::new(dataset_id.clone()).to_json(),
                 )]
                 .into_iter()
                 .collect(),
