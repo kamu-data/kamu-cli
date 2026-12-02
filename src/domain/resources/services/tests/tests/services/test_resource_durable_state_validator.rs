@@ -496,10 +496,13 @@ impl ResourceDurableStateValidatorHarness {
         let mut headers =
             BaseResourceServiceHarness::make_headers_input(self.account_handle.clone(), name);
         headers.labels = Some(ResourceLabels {
-            entries: labels.into_iter().collect(),
+            entries: labels.into_iter().map(|(k, v)| (k, v.into())).collect(),
         });
         headers.annotations = Some(ResourceAnnotations {
-            entries: annotations.into_iter().collect(),
+            entries: annotations
+                .into_iter()
+                .map(|(k, v)| (k, v.into()))
+                .collect(),
         });
 
         TestResource::try_create(

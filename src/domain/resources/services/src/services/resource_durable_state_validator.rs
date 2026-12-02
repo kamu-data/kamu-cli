@@ -81,7 +81,7 @@ impl<'a> ResourceDurableStateValidator<'a> {
     fn validate_header_extensions(
         &self,
         kind: ResourceExtensionKind,
-        entries: &[(&TypeRef, &serde_json::Value)],
+        entries: &[(&TypeRef, &odf::metadata::resources::ResourceExtensionValue)],
         resource_schema: &ResourceSchemaId,
     ) -> Result<(), ResourceDurableStateValidationError> {
         for &(key, value) in entries {
@@ -92,9 +92,16 @@ impl<'a> ResourceDurableStateValidator<'a> {
                         .resolve_uri(kind, uri, resource_schema)
                         .map_err(ResourceDurableStateValidationError::ExtensionResolution)?;
 
+                    // A typed value is valid by construction; only JSON is parsed
+                    let odf::metadata::resources::ResourceExtensionValue::Unresolved(value) = value
+                    else {
+                        continue;
+                    };
+
+                    // Stored JSON stays as loaded: only whether it parses matters
                     registration
                         .dispatcher()
-                        .validate_value(value)
+                        .parse_value(value)
                         .map_err(|err| {
                             ResourceDurableStateValidationError::InvalidExtensionValue {
                                 kind,
@@ -149,16 +156,14 @@ impl<'a> ResourceDurableStateValidator<'a> {
                 continue;
             };
 
-            registration
-                .dispatcher()
-                .validate_value(json)
-                .map_err(
-                    |err| ResourceDurableStateValidationError::InvalidExtensionValue {
-                        kind: ResourceExtensionKind::Condition,
-                        key: key.clone(),
-                        error: err,
-                    },
-                )?;
+            // Stored JSON stays as loaded: only whether it parses matters
+            registration.dispatcher().parse_value(json).map_err(|err| {
+                ResourceDurableStateValidationError::InvalidExtensionValue {
+                    kind: ResourceExtensionKind::Condition,
+                    key: key.clone(),
+                    error: err,
+                }
+            })?;
         }
 
         Ok(())

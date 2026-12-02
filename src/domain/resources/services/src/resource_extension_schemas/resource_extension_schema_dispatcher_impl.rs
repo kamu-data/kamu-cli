@@ -9,6 +9,8 @@
 
 use std::marker::PhantomData;
 
+use odf::metadata::resources::ResourceExtensionType as _;
+
 use crate::domain::{
     ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
@@ -16,7 +18,6 @@ use crate::domain::{
     ResourceExtensionSchemaDispatcher,
     ResourceExtensionSchemaMeta,
     ResourceExtensionValueError,
-    ResourceExtensionValueType,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -25,7 +26,7 @@ use crate::domain::{
 /// as and the registration [`ResourceExtensionSchemaDispatcherImpl`] declares.
 /// Implemented by a marker type, one per schema.
 pub trait ResourceExtensionSchemaSpec: Send + Sync + 'static {
-    type Value: ResourceExtensionValueType;
+    type Value: odf::metadata::resources::ResourceExtensionType;
 
     const SCHEMA_ID: &'static str;
 
@@ -61,12 +62,15 @@ pub struct ResourceExtensionSchemaDispatcherImpl<S: ResourceExtensionSchemaSpec>
 impl<S: ResourceExtensionSchemaSpec> ResourceExtensionSchemaDispatcher
     for ResourceExtensionSchemaDispatcherImpl<S>
 {
-    fn validate_value(&self, value: &serde_json::Value) -> Result<(), ResourceExtensionValueError> {
-        // Keyed by URI, the registry cannot hand the typed value on: only
-        // whether it parses matters here
-        S::Value::parse(value)
-            .map(|_| ())
-            .map_err(ResourceExtensionValueError::from_error)
+    fn parse_value(
+        &self,
+        value: &serde_json::Value,
+    ) -> Result<odf::metadata::resources::ResourceExtensionValue, ResourceExtensionValueError> {
+        let value =
+            S::Value::from_json(value.clone()).map_err(ResourceExtensionValueError::from_error)?;
+        Ok(odf::metadata::resources::ResourceExtensionValue::Typed(
+            Box::new(value),
+        ))
     }
 }
 

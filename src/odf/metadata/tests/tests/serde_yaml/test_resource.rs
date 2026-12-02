@@ -343,14 +343,14 @@ fn test_serde_resource_canonical() {
                 },
                 labels: ResourceLabels {
                     entries: BTreeMap::from_iter([
-                        ("string".parse().unwrap(), json!("foo")),
-                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}))
+                        ("string".parse().unwrap(), json!("foo").into()),
+                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}).into())
                     ])
                 },
                 annotations: ResourceAnnotations {
                     entries: BTreeMap::from_iter([
-                        ("string".parse().unwrap(), json!("foo")),
-                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}))
+                        ("string".parse().unwrap(), json!("foo").into()),
+                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}).into())
                     ])
                 },
                 owner_references: None,

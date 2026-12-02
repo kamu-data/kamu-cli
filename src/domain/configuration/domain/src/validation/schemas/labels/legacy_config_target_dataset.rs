@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_resources::ResourceExtensionValueType;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub const RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI: &str =
@@ -34,11 +32,6 @@ impl LegacyConfigTargetDataset {
     pub fn new(dataset_id: odf::DatasetID) -> Self {
         Self(dataset_id)
     }
-
-    /// The stored label value: the dataset DID, which the label index matches
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::Value::String(self.0.as_did_str().to_string())
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,10 +46,11 @@ pub enum LegacyConfigTargetDatasetValidationError {
     NotADatasetId { reason: String },
 }
 
-impl ResourceExtensionValueType for LegacyConfigTargetDataset {
-    type ParseError = LegacyConfigTargetDatasetValidationError;
-
-    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
+impl LegacyConfigTargetDataset {
+    /// Parses the stored or authored JSON, checking every rule of the schema
+    pub fn parse(
+        value: &serde_json::Value,
+    ) -> Result<Self, LegacyConfigTargetDatasetValidationError> {
         let Some(value) = value.as_str() else {
             return Err(LegacyConfigTargetDatasetValidationError::NotAString);
         };
@@ -80,11 +74,30 @@ impl ResourceExtensionValueType for LegacyConfigTargetDataset {
     }
 }
 
+impl odf::metadata::resources::ResourceExtensionType for LegacyConfigTargetDataset {
+    fn type_uri_str() -> &'static str {
+        RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI
+    }
+
+    /// The dataset DID, which the label index matches
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.as_did_str().to_string()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl odf::metadata::resources::ResourceLabelType for LegacyConfigTargetDataset {}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+
+    use odf::metadata::resources::ResourceExtensionType as _;
 
     use super::*;
 
@@ -113,7 +126,8 @@ mod tests {
         assert_eq!(
             LegacyConfigTargetDataset::parse(&serde_json::json!(SAMPLE_DATASET_DID))
                 .unwrap()
-                .to_json(),
+                .to_json()
+                .unwrap(),
             serde_json::json!(SAMPLE_DATASET_DID)
         );
     }
@@ -126,7 +140,8 @@ mod tests {
         assert_eq!(
             LegacyConfigTargetDataset::parse(&serde_json::json!(SAMPLE_DATASET_DID))
                 .unwrap()
-                .to_json(),
+                .to_json()
+                .unwrap(),
             serde_json::json!(SAMPLE_DATASET_DID)
         );
     }

@@ -420,23 +420,19 @@ impl BaseConfigurationServiceHarness {
     ) -> ResourceHeadersInput {
         let mut headers = BaseResourceServiceHarness::make_headers_input(account.clone(), name);
 
-        let mut entries: std::collections::BTreeMap<_, _> = [(
-            RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI
-                .parse()
-                .unwrap(),
-            LegacyConfigTargetDataset::new(dataset_id.clone()).to_json(),
-        )]
-        .into_iter()
-        .collect();
+        let mut labels = kamu_resources::ResourceLabels {
+            entries: std::collections::BTreeMap::new(),
+        };
+        labels.set(LegacyConfigTargetDataset::new(dataset_id.clone()));
 
         for (key, value) in extra_labels {
-            entries.insert(
+            labels.entries.insert(
                 key.parse().unwrap(),
-                serde_json::Value::String(value.to_string()),
+                serde_json::Value::String(value.to_string()).into(),
             );
         }
 
-        headers.labels = Some(kamu_resources::ResourceLabels { entries });
+        headers.labels = Some(labels);
         headers
     }
 
@@ -464,7 +460,7 @@ impl BaseConfigurationServiceHarness {
         headers.updated_at = created_at;
         headers.labels.entries = [(
             label_key.parse().unwrap(),
-            serde_json::Value::String(label_value.clone()),
+            serde_json::Value::String(label_value.clone()).into(),
         )]
         .into_iter()
         .collect();

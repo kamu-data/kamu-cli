@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::ResourceExtensionValueType;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub const RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI: &str =
@@ -44,10 +42,9 @@ pub enum EnvironmentValidationError {
     TooLong { actual: usize, max: usize },
 }
 
-impl ResourceExtensionValueType for Environment {
-    type ParseError = EnvironmentValidationError;
-
-    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
+impl Environment {
+    /// Parses the stored or authored JSON, checking every rule of the schema
+    pub fn parse(value: &serde_json::Value) -> Result<Self, EnvironmentValidationError> {
         let Some(value) = value.as_str() else {
             return Err(EnvironmentValidationError::NotAString);
         };
@@ -70,6 +67,22 @@ impl ResourceExtensionValueType for Environment {
         Ok(Self(value.to_string()))
     }
 }
+
+impl odf::metadata::resources::ResourceExtensionType for Environment {
+    fn type_uri_str() -> &'static str {
+        RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI
+    }
+
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl odf::metadata::resources::ResourceLabelType for Environment {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

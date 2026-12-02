@@ -184,7 +184,7 @@ fn resolve_eq_entry(
     let resolution = resolver.resolve_key(
         ResourceExtensionKind::Label,
         &type_ref,
-        &serde_json::Value::String(value.to_owned()),
+        serde_json::Value::String(value.to_owned()),
         resource_schema,
     )?;
 

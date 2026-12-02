@@ -3297,7 +3297,7 @@ pub mod resources {
     /// Schema: https://opendatafabric.org/schemas/resources/v1alpha1/ResourceAnnotations
     #[derive(Clone, PartialEq, Eq, Debug)]
     pub struct ResourceAnnotations {
-        pub entries: std::collections::BTreeMap<TypeRef, serde_json::Value>,
+        pub entries: std::collections::BTreeMap<TypeRef, crate::resources::ResourceAnnotationValue>,
     }
 
     /// Container of generic contditions that can be added by contollers to provide additional information about the state of a resource. Keys uniquely identify the condition and should be in the form of a schema URL describing this condition, e.g. `https://opendatafabric.org/schemas/tasks/v1/TaskStatus`.
@@ -3411,7 +3411,7 @@ pub mod resources {
     /// Schema: https://opendatafabric.org/schemas/resources/v1alpha1/ResourceLabels
     #[derive(Clone, PartialEq, Eq, Debug)]
     pub struct ResourceLabels {
-        pub entries: std::collections::BTreeMap<TypeRef, serde_json::Value>,
+        pub entries: std::collections::BTreeMap<TypeRef, crate::resources::ResourceLabelValue>,
     }
 
     /// Represents the reconciliation or deletion phase of a resource.

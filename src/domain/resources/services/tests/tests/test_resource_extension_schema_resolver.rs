@@ -20,7 +20,8 @@ use kamu_resources::{
     WARNING_CODE_RESOURCE_FREEFORM_LABELS,
 };
 use kamu_resources_services::ResourceExtensionSchemaResolver;
-use pretty_assertions::assert_eq;
+use odf::metadata::resources::ResourceExtensionValue;
+use pretty_assertions::{assert_eq, assert_matches};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -31,12 +32,14 @@ fn test_short_name_is_canonicalized_and_validated_with_no_warning() {
     let resolved = harness.canonicalize_labels(vec![("environment", serde_json::json!("prod"))]);
 
     assert_eq!(
-        resolved.entries,
+        harness.json_entries(&resolved),
         vec![(
             harness.uri_ref(RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI),
             serde_json::json!("prod")
         )]
     );
+    // A registered key is parsed once and kept typed
+    assert_matches!(resolved.entries[0].1, ResourceExtensionValue::Typed(_));
     assert!(resolved.warnings.is_empty());
 }
 
@@ -52,7 +55,7 @@ fn test_unknown_short_name_is_preserved_as_free_form_with_warning() {
     ]);
 
     assert_eq!(
-        resolved.entries,
+        harness.json_entries(&resolved),
         vec![
             (harness.name_ref("team"), serde_json::json!("data-platform")),
             (
@@ -84,7 +87,7 @@ fn test_unknown_annotation_short_name_uses_annotation_free_form_warning() {
         harness.canonicalize_annotations(vec![("note", serde_json::json!("check this later"))]);
 
     assert_eq!(
-        resolved.entries,
+        harness.json_entries(&resolved),
         vec![(
             harness.name_ref("note"),
             serde_json::json!("check this later")
@@ -247,7 +250,7 @@ impl ExtensionResolverHarness {
             .resolve_key(
                 ResourceExtensionKind::Label,
                 key,
-                value,
+                value.clone(),
                 &self.resource_schema,
             )
             .unwrap_err();
@@ -271,6 +274,18 @@ impl ExtensionResolverHarness {
 
     fn uri_ref(&self, uri: &str) -> TypeRef {
         TypeRef::Uri(TypeUri::new_unchecked(uri))
+    }
+
+    /// Resolved entries as JSON, so typed and free-form values compare alike
+    fn json_entries(
+        &self,
+        resolved: &kamu_resources_services::CanonicalResourceExtensionEntries,
+    ) -> Vec<(TypeRef, serde_json::Value)> {
+        resolved
+            .entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.to_json().unwrap()))
+            .collect()
     }
 }
 

@@ -19,7 +19,6 @@ use kamu_resources::{
     ResourceExtensionResolutionError,
     ResourceExtensionScopeMeta,
     ResourceExtensionValueError,
-    ResourceExtensionValueType,
     ResourceSchemaId,
     TypeName,
     TypeRef,
@@ -109,7 +108,7 @@ fn test_condition_unknown_field_is_rejected() {
             "message": "Internal error",
             "extra": true
         }),
-        "condition value is invalid: unknown field `extra`",
+        "unknown field `extra`",
     );
 }
 
@@ -222,7 +221,7 @@ fn test_built_in_condition_types_resolve_under_their_type_uri() {
     // Writers set a condition by its type, the registry knows it by URI
     harness.resolve_uri(
         ResourceExtensionKind::Condition,
-        <ReconciliationError as odf::metadata::resources::ResourceConditionType>::type_uri_str(),
+        <ReconciliationError as odf::metadata::resources::ResourceExtensionType>::type_uri_str(),
     );
 }
 
@@ -395,7 +394,7 @@ impl ExtensionRegistryHarness {
             .unwrap()
             .unwrap();
 
-        registration.dispatcher().validate_value(value).unwrap();
+        registration.dispatcher().parse_value(value).unwrap();
     }
 
     fn assert_value_invalid(
@@ -438,25 +437,29 @@ impl ExtensionRegistryHarness {
             .unwrap()
             .unwrap();
 
-        registration.dispatcher().validate_value(value).unwrap_err()
+        registration.dispatcher().parse_value(value).unwrap_err()
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-struct TestStringValue;
+#[derive(Debug, Clone, PartialEq)]
+struct TestStringValue(String);
 
-impl ResourceExtensionValueType for TestStringValue {
-    type ParseError = ResourceExtensionValueError;
+impl odf::metadata::resources::ResourceExtensionType for TestStringValue {
+    fn type_uri_str() -> &'static str {
+        "https://test.kamu.dev/schemas/labels/TestStringValue"
+    }
 
-    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
-        if value.is_string() {
-            Ok(Self)
-        } else {
-            Err(ResourceExtensionValueError::new(
-                "test value must be a string",
-            ))
-        }
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        let serde_json::Value::String(value) = value else {
+            return Err(serde::de::Error::custom("test value must be a string"));
+        };
+        Ok(Self(value))
     }
 }
 

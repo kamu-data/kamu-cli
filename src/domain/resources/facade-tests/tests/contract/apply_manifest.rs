@@ -792,18 +792,18 @@ pub async fn test_apply_round_trips_populated_labels_annotations(h: &impl Facade
     assert_eq!(view.headers.labels.entries.len(), 2);
     assert_eq!(
         view.headers.labels.entries.get(&"env".parse().unwrap()),
-        Some(&serde_json::json!("prod"))
+        Some(&serde_json::json!("prod").into())
     );
     assert_eq!(
         view.headers.labels.entries.get(&"team".parse().unwrap()),
-        Some(&serde_json::json!({ "name": "data-platform", "oncall": ["alice", "bob"] }))
+        Some(&serde_json::json!({ "name": "data-platform", "oncall": ["alice", "bob"] }).into())
     );
     assert_eq!(
         view.headers
             .annotations
             .entries
             .get(&"owner".parse().unwrap()),
-        Some(&serde_json::json!("https://github.com/open-data-fabric"))
+        Some(&serde_json::json!("https://github.com/open-data-fabric").into())
     );
 }
 

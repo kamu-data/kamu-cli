@@ -22,7 +22,7 @@ pub struct ResourceConditionsPatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResourceConditionPatchChange {
-    Set(Box<dyn odf::metadata::resources::ResourceCondition>),
+    Set(Box<dyn odf::metadata::resources::ResourceExtension>),
     Remove,
 }
 
@@ -121,7 +121,9 @@ mod tests {
         }
     }
 
-    impl<K: TestKey> odf::metadata::resources::ResourceConditionType for TestCondition<K> {
+    impl<K: TestKey> odf::metadata::resources::ResourceConditionType for TestCondition<K> {}
+
+    impl<K: TestKey> odf::metadata::resources::ResourceExtensionType for TestCondition<K> {
         fn type_uri_str() -> &'static str {
             K::URI
         }

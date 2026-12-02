@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::ResourceExtensionValueType;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub const RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI: &str =
@@ -50,10 +48,9 @@ pub enum DescriptionValidationError {
     TooLong { actual: usize, max: usize },
 }
 
-impl ResourceExtensionValueType for Description {
-    type ParseError = DescriptionValidationError;
-
-    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
+impl Description {
+    /// Parses the stored or authored JSON, checking every rule of the schema
+    pub fn parse(value: &serde_json::Value) -> Result<Self, DescriptionValidationError> {
         let description = value
             .as_str()
             .ok_or(DescriptionValidationError::NotAString)?;
@@ -76,6 +73,22 @@ impl ResourceExtensionValueType for Description {
         Ok(Self(description.to_string()))
     }
 }
+
+impl odf::metadata::resources::ResourceExtensionType for Description {
+    fn type_uri_str() -> &'static str {
+        RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI
+    }
+
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl odf::metadata::resources::ResourceAnnotationType for Description {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

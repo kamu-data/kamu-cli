@@ -33,15 +33,17 @@ A user may write **only**: `$schema`, `headers.{id?, account?, name, labels, ann
 `generation` — those are server-owned.
 
 The manifest is the wire form, so `spec` is JSON here. Once the type is known, code works on the
-typed `R::Spec` and typed conditions; JSON comes back only for storage and the API.
+typed `R::Spec` and typed labels, annotations and conditions; JSON comes back only for storage
+and the API.
 
 > **Well-known annotations.** `description` is not a dedicated header field — it is the *first*
 > well-known entry in `headers.annotations`, establishing the pattern future well-known annotations
 > (e.g. an icon or docs link) will follow. A well-known annotation is declared as a schema URI,
-> embedded JSON Schema doc, and typed value (`ResourceExtensionValueType`) in
+> embedded JSON Schema doc, and typed value (`odf::metadata::resources::ResourceExtensionType` plus
+> the kind trait `ResourceAnnotationType`) in
 > [`validation/schemas/annotations/description.rs`](/src/domain/resources/domain/src/validation/schemas/annotations/description.rs),
 > mirroring the category-specific schema files used for labels and conditions. A DI-registered
-> extension-schema dispatcher validates the value and the facade apply preparation canonicalizes
+> extension-schema dispatcher parses the value into that type and the facade apply preparation canonicalizes
 > authored short names (for example `description`) to the stable schema URI
 > (`https://kamu.dev/schemas/resource/v1alpha1/annotations/Description`) before diffing and storage.
 > Runtime description lookup and the missing-description warning therefore read the canonical URI
@@ -82,8 +84,8 @@ pub struct ResourceHeaders {
     pub id: ResourceID,                      // generated — stable identity, assigned once
     pub account: auth::ResourceOwnerHandle,  // resolved owning account: resource id (`id`) + DID (`did`) + name
     pub name: ResourceName,                  // (authored)
-    pub labels: ResourceLabels,              // (authored) BTreeMap<TypeRef, serde_json::Value>
-    pub annotations: ResourceAnnotations,    // (authored) BTreeMap<TypeRef, serde_json::Value>
+    pub labels: ResourceLabels,              // (authored) BTreeMap<TypeRef, ResourceLabelValue>
+    pub annotations: ResourceAnnotations,    // (authored) BTreeMap<TypeRef, ResourceAnnotationValue>
     pub generation: u64,                     // generated — bumps once per apply that changes headers or spec
     pub status_generation: u64,              // generated — bumps on every status update, deletion request and deletion
     pub created_at: DateTime<Utc>,           // generated
