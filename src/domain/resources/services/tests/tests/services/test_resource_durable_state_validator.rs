@@ -412,7 +412,7 @@ impl ResourceDurableStateValidatorHarness {
     ) -> Result<(), ResourcePersistenceError> {
         let mut agg = self.create_and_load(name).await;
         let mut status = agg.status().clone();
-        status.conditions.entries.insert(key, value);
+        status.conditions.entries.insert(key, value.into());
         agg.try_update_status(Utc::now(), agg.headers().status_generation, status)
             .unwrap();
         self.persistence_svc().save(&mut agg).await
@@ -459,7 +459,7 @@ impl ResourceDurableStateValidatorHarness {
             .unwrap()
             .conditions
             .entries
-            .insert(key, value);
+            .insert(key, value.into());
         let state = TestResourceState::try_from(snapshot.clone()).unwrap();
         let last_event_id = snapshot.last_event_id.unwrap();
         TestResource(Aggregate::from_stored_snapshot(

@@ -193,14 +193,6 @@ impl ResourceExtensionSchemaRegistry {
                 "Resource condition schema '{}' declares no condition metadata",
                 meta.schema_id
             ))),
-            (ResourceExtensionKind::Condition, Some(condition))
-                if condition.max_serialized_size == 0 =>
-            {
-                Err(InternalError::new(format!(
-                    "Resource condition schema '{}' declares a zero size limit",
-                    meta.schema_id
-                )))
-            }
             (ResourceExtensionKind::Label | ResourceExtensionKind::Annotation, Some(_)) => {
                 Err(InternalError::new(format!(
                     "Resource extension schema '{}' declares condition metadata but is not a \

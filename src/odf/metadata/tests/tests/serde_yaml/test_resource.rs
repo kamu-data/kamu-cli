@@ -386,15 +386,15 @@ fn test_serde_resource_canonical() {
                                 "value": "foo",
                                 "observedGeneration": 1,
                                 "lastTransitionTime": "2026-01-01T00:00:00Z",
-                            })
+                            }).into()
                         ),
                         (
                             "https://opendatafabric.org/core/v1/Bool".parse().unwrap(),
-                            json!({"value": true})
+                            json!({"value": true}).into()
                         ),
                         (
                             "https://opendatafabric.org/core/v1/Nested".parse().unwrap(),
-                            json!({"value": {"a": "x", "b": "y"}})
+                            json!({"value": {"a": "x", "b": "y"}}).into()
                         )
                     ])
                 },

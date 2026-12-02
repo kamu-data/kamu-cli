@@ -37,6 +37,14 @@ use crate::domain::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Upper bound of a stored `StatusUpdated` event as compact JSON text. Every
+/// status write stores the whole status, so the bound keeps each status write
+/// cheap however many conditions a resource collects. Condition types keep
+/// their own values small; this bound catches what they do not
+pub const RESOURCE_STATUS_EVENT_MAX_SIZE: usize = 256 * 1024;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// The event store of a resource type, kept in the shared raw resource event
 /// store under the type's schema
 #[dill::component(pub)]
@@ -99,14 +107,42 @@ where
             ));
         }
 
+        let payload = serde_json::to_value(event)
+            .context_int_err(format!("Failed to serialize resource event: id={id}"))?;
+        Self::check_status_event_size(id, event, &payload)?;
+
         Ok(ResourceRawEvent {
             event_id: EventID::new(0),
             query: Self::make_raw_query(id),
             event_time: event.event_time(),
             event_type: event.typename().to_string(),
-            payload: serde_json::to_value(event)
-                .context_int_err(format!("Failed to serialize resource event: id={id}"))?,
+            payload,
         })
+    }
+
+    fn check_status_event_size(
+        id: &ResourceID,
+        event: &ResourceEvent<R::SpecInput>,
+        payload: &serde_json::Value,
+    ) -> Result<(), InternalError> {
+        match event {
+            ResourceEvent::StatusUpdated(_) => {}
+            ResourceEvent::Created(_)
+            | ResourceEvent::HeadersUpdated(_)
+            | ResourceEvent::SpecUpdated(_)
+            | ResourceEvent::DeletionRequested(_)
+            | ResourceEvent::Deleted(_) => return Ok(()),
+        }
+
+        let size = payload.to_string().len();
+        if size > RESOURCE_STATUS_EVENT_MAX_SIZE {
+            return InternalError::bail(format!(
+                "Status event of resource '{id}' takes {size} bytes, more than the limit of \
+                 {RESOURCE_STATUS_EVENT_MAX_SIZE}"
+            ));
+        }
+
+        Ok(())
     }
 }
 

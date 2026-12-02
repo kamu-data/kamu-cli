@@ -32,7 +32,6 @@ use kamu_resources::{
     ResourceDeletionCompletion,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
-    ResourceExtensionValueError,
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageConditionChange,
@@ -50,6 +49,7 @@ use kamu_resources::{
     TypeRef,
     TypeUri,
 };
+use kamu_resources_services::RESOURCE_STATUS_EVENT_MAX_SIZE;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
@@ -57,14 +57,21 @@ use kamu_resources_services::testing::{
 use messaging_outbox::{OutboxMessageBoundary, OutboxMessageBridge, OutboxProvider};
 
 use crate::tests::utils::{
+    LabelUri,
+    OtherTypeConditionUri,
     ServiceLayerTestHarness,
     ServiceLayerTestHarnessOpts,
     TEST_OTHER_TYPE_CONDITION_URI,
     TEST_PAYLOAD_CONDITION_URI,
     TEST_STAGE_CONDITION_URI,
+    TEST_UNKNOWN_CONDITION_URI,
+    TestConditionAt,
+    TestPayloadCondition,
     TestResource,
     TestResourceReconcileError,
     TestResourceSpec,
+    TestStageCondition,
+    UnknownConditionUri,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -437,32 +444,16 @@ async fn test_writer_with_stale_status_generation_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_invalid_condition_patch_changes_nothing() {
-    let oversized = "x".repeat(70);
     let cases = [
         (
-            stage_patch_value(serde_json::json!(5)),
-            ResourceConditionPatchError::InvalidValue {
-                key: uri(TEST_STAGE_CONDITION_URI),
-                error: ResourceExtensionValueError::new("stage must be a string"),
-            },
-        ),
-        (
-            stage_patch(&oversized),
-            ResourceConditionPatchError::TooLarge {
-                key: uri(TEST_STAGE_CONDITION_URI),
-                size: oversized.len() + 2,
-                max: 64,
-            },
-        ),
-        (
-            set_patch("https://test.kamu.dev/schemas/test/v1/conditions/Unknown"),
+            ResourceConditionsPatch::new().set(TestConditionAt::<UnknownConditionUri>::default()),
             ResourceConditionPatchError::Resolution(ResourceExtensionResolutionError::UnknownUri {
                 kind: ResourceExtensionKind::Condition,
-                uri: uri("https://test.kamu.dev/schemas/test/v1/conditions/Unknown"),
+                uri: uri(TEST_UNKNOWN_CONDITION_URI),
             }),
         ),
         (
-            set_patch(TEST_OTHER_TYPE_CONDITION_URI),
+            ResourceConditionsPatch::new().set(TestConditionAt::<OtherTypeConditionUri>::default()),
             ResourceConditionPatchError::Resolution(
                 ResourceExtensionResolutionError::Inapplicable {
                     uri: uri(TEST_OTHER_TYPE_CONDITION_URI),
@@ -471,7 +462,7 @@ async fn test_invalid_condition_patch_changes_nothing() {
             ),
         ),
         (
-            set_patch(RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI),
+            ResourceConditionsPatch::new().set(TestConditionAt::<LabelUri>::default()),
             ResourceConditionPatchError::Resolution(
                 ResourceExtensionResolutionError::KindMismatch {
                     uri: uri(RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI),
@@ -508,6 +499,30 @@ async fn test_invalid_condition_patch_changes_nothing() {
         pretty_assertions::assert_eq!(harness.event_count().await, events, "{expected:?}");
         pretty_assertions::assert_eq!(harness.message_count().await, messages, "{expected:?}");
     }
+}
+
+#[test_log::test(tokio::test)]
+async fn test_status_write_over_the_event_size_limit_changes_nothing() {
+    let harness = LifecyclePrimitivesHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let version = harness.version(&id).await;
+    let events = harness.event_count().await;
+    let messages = harness.message_count().await;
+
+    let result = harness
+        .update_conditions(
+            id,
+            version.status_generation,
+            payload_patch(
+                serde_json::json!({ "data": "x".repeat(RESOURCE_STATUS_EVENT_MAX_SIZE) }),
+            ),
+        )
+        .await;
+
+    assert_matches!(result, Err(ResourceConditionUpdateError::Internal(_)));
+    pretty_assertions::assert_eq!(harness.version(&id).await, version);
+    pretty_assertions::assert_eq!(harness.event_count().await, events);
+    pretty_assertions::assert_eq!(harness.message_count().await, messages);
 }
 
 #[test_log::test(tokio::test)]
@@ -553,10 +568,7 @@ async fn test_status_updated_message_carries_values_of_carried_conditions_only()
         .update_conditions(
             id,
             status_generation,
-            stage_patch("running").set(
-                uri(TEST_PAYLOAD_CONDITION_URI),
-                serde_json::json!({ "step": 1 }),
-            ),
+            stage_patch("running").set(TestPayloadCondition::new(serde_json::json!({ "step": 1 }))),
         )
         .await
         .unwrap();
@@ -583,10 +595,7 @@ async fn test_status_updated_message_names_only_conditions_that_changed() {
         .update_conditions(
             id,
             status_generation,
-            stage_patch("running").set(
-                uri(TEST_PAYLOAD_CONDITION_URI),
-                serde_json::json!({ "step": 1 }),
-            ),
+            stage_patch("running").set(TestPayloadCondition::new(serde_json::json!({ "step": 1 }))),
         )
         .await
         .unwrap();
@@ -818,20 +827,11 @@ fn condition_key(uri: &str) -> TypeRef {
 }
 
 fn stage_patch(stage: &str) -> ResourceConditionsPatch {
-    stage_patch_value(serde_json::json!(stage))
-}
-
-fn stage_patch_value(value: serde_json::Value) -> ResourceConditionsPatch {
-    ResourceConditionsPatch::new().set(uri(TEST_STAGE_CONDITION_URI), value)
+    ResourceConditionsPatch::new().set(TestStageCondition::new(stage))
 }
 
 fn payload_patch(payload: serde_json::Value) -> ResourceConditionsPatch {
-    ResourceConditionsPatch::new().set(uri(TEST_PAYLOAD_CONDITION_URI), payload)
-}
-
-/// Sets the condition `key` to a valid stage
-fn set_patch(key: &str) -> ResourceConditionsPatch {
-    ResourceConditionsPatch::new().set(uri(key), serde_json::json!("running"))
+    ResourceConditionsPatch::new().set(TestPayloadCondition::new(payload))
 }
 
 fn transitioned_ids(transition: &ResourceBatchTransition<TestResource>) -> Vec<ResourceID> {
@@ -992,7 +992,14 @@ impl LifecyclePrimitivesHarness {
     }
 
     async fn conditions(&self, id: &ResourceID) -> BTreeMap<TypeRef, serde_json::Value> {
-        self.load(id).await.status().conditions.entries.clone()
+        self.load(id)
+            .await
+            .status()
+            .conditions
+            .entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.to_json().unwrap()))
+            .collect()
     }
 
     async fn version(&self, id: &ResourceID) -> ResourceVersion {

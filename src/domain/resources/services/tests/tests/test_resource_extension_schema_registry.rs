@@ -12,6 +12,7 @@ use kamu_resources::{
     RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
+    ReconciliationError,
     ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
@@ -215,12 +216,22 @@ fn test_duplicate_alias_registration_fails_registry_construction() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
+fn test_built_in_condition_types_resolve_under_their_type_uri() {
+    let harness = ExtensionRegistryHarness::built_ins();
+
+    // Writers set a condition by its type, the registry knows it by URI
+    harness.resolve_uri(
+        ResourceExtensionKind::Condition,
+        <ReconciliationError as odf::metadata::resources::ResourceConditionType>::type_uri_str(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
 fn test_condition_meta_by_registration_and_by_uri() {
     let harness = ExtensionRegistryHarness::built_ins();
-    let reconciliation_error_meta = ResourceConditionSchemaMeta {
-        max_serialized_size: 16 * 1024,
-        carried: true,
-    };
+    let reconciliation_error_meta = ResourceConditionSchemaMeta { carried: true };
 
     let reconciliation_error = harness.resolve_uri(
         ResourceExtensionKind::Condition,
@@ -268,16 +279,6 @@ fn test_condition_without_condition_meta_fails_registry_construction() {
 fn test_label_with_condition_meta_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
         b.add::<ResourceExtensionSchemaDispatcherImpl<LabelWithConditionMetaSchema>>();
-    });
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test]
-#[should_panic(expected = "declares a zero size limit")]
-fn test_condition_with_zero_size_limit_fails_registry_construction() {
-    ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<ResourceExtensionSchemaDispatcherImpl<ConditionWithZeroLimitSchema>>();
     });
 }
 
@@ -609,25 +610,11 @@ declare_test_schema!(
 );
 
 declare_test_schema!(
-    ConditionWithZeroLimitSchema,
-    TEST_CONDITION_SCHEMA_ID,
-    Condition,
-    ANY_TIER_APPLICATIONS,
-    Some(ResourceConditionSchemaMeta {
-        max_serialized_size: 0,
-        carried: true,
-    })
-);
-
-declare_test_schema!(
     LabelWithConditionMetaSchema,
     ANY_TIER_SCHEMA_ID,
     Label,
     ANY_TIER_APPLICATIONS,
-    Some(ResourceConditionSchemaMeta {
-        max_serialized_size: 64,
-        carried: true,
-    })
+    Some(ResourceConditionSchemaMeta { carried: true })
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

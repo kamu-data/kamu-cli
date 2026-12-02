@@ -13,7 +13,6 @@ use crate::{
     RECONCILIATION_ERROR_CODE_CLEANUP_FAILED,
     ReconciliationError,
     ResourceConditions,
-    ResourceConditionsReconciliationErrorExt,
     ResourceHeaders,
     ResourcePhase,
     empty_resource_conditions,
@@ -150,7 +149,7 @@ impl ResourceStatusExt for ResourceStatus {
         self.phase = ResourcePhase::Ready;
         self.reconciled_generation = Some(reconciled_generation);
         self.reconciled_at = Some(now);
-        self.conditions.clear_reconciliation_error();
+        self.conditions.remove::<ReconciliationError>();
         Ok(())
     }
 
@@ -161,19 +160,17 @@ impl ResourceStatusExt for ResourceStatus {
             ResourcePhase::Degraded
         };
 
-        self.conditions
-            .set_reconciliation_error(ReconciliationError {
-                code: code.into(),
-                message: message.into(),
-            });
+        self.conditions.set(ReconciliationError {
+            code: code.into(),
+            message: message.into(),
+        });
     }
 
     fn mark_cleanup_failed(&mut self, message: impl Into<String>) {
-        self.conditions
-            .set_reconciliation_error(ReconciliationError {
-                code: RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
-                message: message.into(),
-            });
+        self.conditions.set(ReconciliationError {
+            code: RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
+            message: message.into(),
+        });
     }
 }
 
