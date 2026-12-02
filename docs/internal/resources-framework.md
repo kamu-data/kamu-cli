@@ -2303,7 +2303,8 @@ Otherwise the behavior is already guaranteed for both implementations by the con
   `status`, timestamps, or `generation`. Those are server-owned
   ([§5a](#5a-resource-anatomy--input-vs-auto-generated)).
 - **`spec` is stored as `serde_json::Value`** — the framework is schema-agnostic; per-type structure
-  and validation live in the type's `spec.rs`.
+  and validation live in the type's `spec.rs`. JSON is the storage and wire form only: code that
+  knows the type works on `R::Spec` and typed conditions.
 - **Schema strings are validated, not normalized** — `ResourceSchemaId::parse` rejects malformed
   URLs, whitespace, query strings, fragments, trailing slashes, and too-few path segments, but it
   preserves the accepted string (stored as the inner `TypeUri`) and allows non-`opendatafabric.org`

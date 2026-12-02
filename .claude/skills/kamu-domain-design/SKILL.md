@@ -57,6 +57,16 @@ Mechanics (wiring new messages and consumers, consumption modes, ordering) are i
 - When converting owned domain state into views, prefer move-based decomposition over cloning.
 - If trait APIs only expose borrowed accessors, consider adding an owned decomposition method such as `into_parts(self)`.
 
+## Typed Values, JSON At The Boundary
+
+- Domain and service code pass typed values. `serde_json::Value` belongs to storage, wire and
+  manifest boundaries only: event payloads, GraphQL and REST input, user manifests.
+- Parse once, where untrusted input arrives, and keep the typed result. Never deserialize a value
+  only to check it and then pass the JSON on.
+- A value that is already typed is valid by construction; do not validate it again downstream.
+- Example: a condition is set as a typed value (`ResourceConditionsPatch::set(condition)`) and
+  becomes JSON once, when the status event is stored.
+
 ## Event Modeling
 
 - Prefer enums for event types when they improve type safety and clarity.
@@ -85,6 +95,8 @@ Do not re-propose these without new evidence.
 | Database foreign keys across bounded contexts | Couples schemas and blocks splitting contexts into services. Use lifecycle-message cleanup. |
 | Modelling transactions (rollback) in every `*-inmem` repository | They are test-only; the fidelity gain does not justify the complexity. The dataset and resource repositories and the outbox bridge have an opt-in emulation where a test needs rollback (AGENTS.md). |
 | Catch-all `_ =>` arms in error conversions | A new variant then compiles silently into the wrong mapping. List variants explicitly. |
+| Passing `serde_json::Value` between services and re-validating it in each layer | Resource conditions went typed DTO → JSON → registry decode → JSON string for a size check on every write; typing the patch removed all but the storage serialization. |
+| A `validate(&Value) -> Result<()>` that discards the parsed value | Invites the caller to keep the JSON and parse again later; return the typed value instead. |
 
 ## What lives elsewhere
 
