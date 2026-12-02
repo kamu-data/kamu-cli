@@ -27,8 +27,8 @@ pub trait ResourceHeadersInputExt {
     fn try_new(
         account: Option<auth::ResourceOwnerRef>,
         name: &str,
-        labels: Vec<(TypeRef, serde_json::Value)>,
-        annotations: Vec<(TypeRef, serde_json::Value)>,
+        labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
+        annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     ) -> Result<Self, ResourceHeadersValidationError>
     where
         Self: Sized;
@@ -44,8 +44,8 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
     fn try_new(
         account: Option<auth::ResourceOwnerRef>,
         name: &str,
-        labels: Vec<(TypeRef, serde_json::Value)>,
-        annotations: Vec<(TypeRef, serde_json::Value)>,
+        labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
+        annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     ) -> Result<Self, ResourceHeadersValidationError> {
         if name.is_empty() {
             return Err(ResourceHeadersValidationError::EmptyName);
@@ -77,9 +77,12 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
 }
 
 fn entries_to_map(
-    entries: Vec<(TypeRef, serde_json::Value)>,
+    entries: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     field: ResourceHeaderField,
-) -> Result<BTreeMap<TypeRef, serde_json::Value>, ResourceHeadersValidationError> {
+) -> Result<
+    BTreeMap<TypeRef, odf::metadata::resources::ResourceExtensionValue>,
+    ResourceHeadersValidationError,
+> {
     let mut map = BTreeMap::new();
 
     for (key, value) in entries {
@@ -194,8 +197,11 @@ mod tests {
         }
     }
 
-    fn entry(key: &str, value: serde_json::Value) -> (TypeRef, serde_json::Value) {
-        (key.parse().unwrap(), value)
+    fn entry(
+        key: &str,
+        value: serde_json::Value,
+    ) -> (TypeRef, odf::metadata::resources::ResourceExtensionValue) {
+        (key.parse().unwrap(), value.into())
     }
 
     #[test]
@@ -303,7 +309,7 @@ mod tests {
 
         assert_eq!(
             headers.labels.unwrap().entries.get(&"big".parse().unwrap()),
-            Some(&large_value)
+            Some(&large_value.into())
         );
     }
 }

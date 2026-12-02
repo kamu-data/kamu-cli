@@ -12,7 +12,12 @@ use crate::ResourceExtensionValueError;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub trait ResourceExtensionSchemaDispatcher: Send + Sync {
-    fn validate_value(&self, value: &serde_json::Value) -> Result<(), ResourceExtensionValueError>;
+    /// The value parsed into the schema's type, so a valid value is checked
+    /// once and kept typed
+    fn parse_value(
+        &self,
+        value: &serde_json::Value,
+    ) -> Result<odf::metadata::resources::ResourceExtensionValue, ResourceExtensionValueError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

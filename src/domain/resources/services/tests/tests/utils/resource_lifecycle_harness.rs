@@ -120,7 +120,7 @@ impl ResourceLifecycleHarness {
                 .as_mut()
                 .unwrap()
                 .entries
-                .insert("env".parse().unwrap(), serde_json::json!(env));
+                .insert("env".parse().unwrap(), serde_json::json!(env).into());
         }
         headers
     }

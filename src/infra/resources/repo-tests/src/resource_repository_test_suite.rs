@@ -46,7 +46,6 @@ use kamu_resources::{
     TypeUri,
     UpdateResourceError,
     description_annotation_type_ref,
-    get_description,
     new_pending_resource_status,
 };
 
@@ -171,18 +170,18 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
         .headers
         .labels
         .entries
-        .insert("env".parse().unwrap(), serde_json::json!("prod"));
+        .insert("env".parse().unwrap(), serde_json::json!("prod").into());
     snapshot.headers.labels.entries.insert(
         "https://opendatafabric.org/schemas/labels/v1/Team"
             .parse()
             .unwrap(),
-        serde_json::json!({ "name": "data-platform", "oncall": ["alice", "bob"] }),
+        serde_json::json!({ "name": "data-platform", "oncall": ["alice", "bob"] }).into(),
     );
     snapshot.headers.annotations.entries.insert(
         "https://opendatafabric.org/schemas/labels/v1/Repo"
             .parse()
             .unwrap(),
-        serde_json::json!("https://github.com/open-data-fabric/spec"),
+        serde_json::json!("https://github.com/open-data-fabric/spec").into(),
     );
 
     repo.create_resource(&snapshot).await.unwrap();
@@ -199,7 +198,7 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
     updated_headers
         .labels
         .entries
-        .insert("env".parse().unwrap(), serde_json::json!("staging"));
+        .insert("env".parse().unwrap(), serde_json::json!("staging").into());
     updated_headers.labels.entries.remove(
         &"https://opendatafabric.org/schemas/labels/v1/Team"
             .parse()
@@ -207,7 +206,7 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
     );
     updated_headers.annotations.entries.insert(
         "owner".parse().unwrap(),
-        serde_json::json!("https://github.com/open-data-fabric"),
+        serde_json::json!("https://github.com/open-data-fabric").into(),
     );
 
     let event_id = EventID::new(1);
@@ -1166,7 +1165,7 @@ async fn seed_label_filtered_resources(
         snapshot.id = repo.new_resource_id().await.unwrap();
         snapshot.headers.labels.entries = labels
             .iter()
-            .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v)))
+            .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
             .collect();
 
         repo.create_resource(&snapshot).await.unwrap();
@@ -1195,7 +1194,7 @@ async fn seed_labelled_resource(
     snapshot.id = repo.new_resource_id().await.unwrap();
     snapshot.headers.labels.entries = labels
         .iter()
-        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v)))
+        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
         .collect();
 
     repo.create_resource(&snapshot).await.unwrap();
@@ -1789,7 +1788,7 @@ pub async fn test_update_resource(catalog: &Catalog) {
     let mut annotations = snapshot.headers.annotations.entries.clone();
     annotations.insert(
         description_annotation_type_ref(),
-        serde_json::json!("Updated description"),
+        serde_json::json!("Updated description").into(),
     );
     let updated = ResourceSnapshot {
         headers: ResourceHeaders {
@@ -1812,10 +1811,12 @@ pub async fn test_update_resource(catalog: &Catalog) {
         .unwrap()
         .unwrap();
     assert_eq!(
-        get_description(&found.headers.annotations.entries)
-            .as_ref()
-            .map(Description::as_str),
-        Some("Updated description")
+        found
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap),
+        Some(Description::parse(&serde_json::json!("Updated description")).unwrap())
     );
     assert_eq!(found.headers.generation, 1);
     assert_eq!(found.last_event_id, Some(event_id));
@@ -1975,12 +1976,12 @@ pub async fn test_update_resources(catalog: &Catalog) {
     let mut first_annotations = first.headers.annotations.entries.clone();
     first_annotations.insert(
         description_annotation_type_ref(),
-        serde_json::json!("Updated first"),
+        serde_json::json!("Updated first").into(),
     );
     let mut second_annotations = second.headers.annotations.entries.clone();
     second_annotations.insert(
         description_annotation_type_ref(),
-        serde_json::json!("Updated second"),
+        serde_json::json!("Updated second").into(),
     );
 
     let updated_first = ResourceSnapshot {
@@ -2033,15 +2034,31 @@ pub async fn test_update_resources(catalog: &Catalog) {
         .unwrap();
 
     assert_eq!(
-        get_description(&found_first.headers.annotations.entries),
-        get_description(&updated_first.headers.annotations.entries)
+        found_first
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap),
+        updated_first
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap)
     );
     assert_eq!(found_first.headers.generation, 1);
     assert_eq!(found_first.last_event_id, Some(first_event_id));
 
     assert_eq!(
-        get_description(&found_second.headers.annotations.entries),
-        get_description(&updated_second.headers.annotations.entries)
+        found_second
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap),
+        updated_second
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap)
     );
     assert_eq!(found_second.headers.generation, 1);
     assert_eq!(found_second.last_event_id, Some(second_event_id));
@@ -2976,11 +2993,10 @@ async fn create_labelled_test_resource(
     snapshot.id = repo.new_resource_id().await.unwrap();
     snapshot.status = Some(new_pending_resource_status());
     snapshot.last_event_id = Some(EventID::new(1));
-    snapshot
-        .headers
-        .labels
-        .entries
-        .insert(label_key.parse().unwrap(), serde_json::json!(label_value));
+    snapshot.headers.labels.entries.insert(
+        label_key.parse().unwrap(),
+        serde_json::json!(label_value).into(),
+    );
     repo.create_resource(&snapshot).await.unwrap();
     projection_repo
         .replace_entries(
@@ -3129,7 +3145,7 @@ async fn seed_labelled_resource_created_at(
     snapshot.headers.updated_at = created_at;
     snapshot.headers.labels.entries = labels
         .iter()
-        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v)))
+        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
         .collect();
 
     repo.create_resource(&snapshot).await.unwrap();

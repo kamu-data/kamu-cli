@@ -152,7 +152,7 @@ long-term goal. This page documents what exists now.
 | **Dispatcher** | Per-type adapter (`ResourceCrudDispatcher`, …) registered in `dill`, resolved by schema metadata through `ResourceDispatcherFactory`. |
 | **Facade** | The single API seam (`ResourceFacade`); local or remote-GraphQL impl. |
 | **TypeRef** | A label/annotation *key*: a short `TypeName` (e.g. registered `environment`, or free-form `env`) or a full schema URI, per ODF RFC-018 (`odf::metadata::resource::TypeRef` = `Uri \| Name`). `Ord`, so a `BTreeMap` key; serializes as a plain string. |
-| **Labels / Annotations** | `headers.{labels,annotations}`: `BTreeMap<TypeRef, serde_json::Value>` (arbitrary JSON keyed by `TypeRef`, not flat `String → String`). Manifest input starts as ordered `Vec<(TypeRef, Value)>` so duplicate keys can be rejected before map construction; registered extension keys are canonicalized to schema URI and typed-value validated during facade apply preparation. Per RFC-018, labels are meant to be indexed/queryable and annotations not: **string-valued** labels are indexed via `resource_labels_projection` and selectable with `--label`/`-l`; non-string values are stored but not indexed, so they can never be matched by an equality filter. Annotations are never indexed. |
+| **Labels / Annotations** | `headers.{labels,annotations}`: `BTreeMap<TypeRef, ResourceLabelValue>` / `ResourceAnnotationValue` (JSON keyed by `TypeRef`, not flat `String → String`). A value is typed when its key is registered and its type known, and the stored JSON otherwise; `labels.get::<C>()` decodes either, and a map accepts only values of its kind (`ResourceLabelType`, `ResourceAnnotationType`). Manifest input starts as ordered `Vec<(TypeRef, Value)>` so duplicate keys can be rejected before map construction; registered extension keys are canonicalized to schema URI and parsed into their typed value during facade apply preparation, so persistence validates only values still in JSON form. Per RFC-018, labels are meant to be indexed/queryable and annotations not: **string-valued** labels are indexed via `resource_labels_projection` and selectable with `--label`/`-l`; non-string values are stored but not indexed, so they can never be matched by an equality filter. Annotations are never indexed. |
 
 #### Status fields
 
@@ -2304,7 +2304,7 @@ Otherwise the behavior is already guaranteed for both implementations by the con
   ([§5a](#5a-resource-anatomy--input-vs-auto-generated)).
 - **`spec` is stored as `serde_json::Value`** — the framework is schema-agnostic; per-type structure
   and validation live in the type's `spec.rs`. JSON is the storage and wire form only: code that
-  knows the type works on `R::Spec` and typed conditions.
+  knows the type works on `R::Spec` and typed labels, annotations and conditions.
 - **Schema strings are validated, not normalized** — `ResourceSchemaId::parse` rejects malformed
   URLs, whitespace, query strings, fragments, trailing slashes, and too-few path segments, but it
   preserves the accepted string (stored as the inner `TypeUri`) and allows non-`opendatafabric.org`

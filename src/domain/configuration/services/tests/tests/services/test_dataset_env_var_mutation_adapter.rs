@@ -9,11 +9,7 @@
 
 use std::assert_matches;
 
-use kamu_configuration::{
-    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
-    SecretSetResource,
-    VariableSetResource,
-};
+use kamu_configuration::{LegacyConfigTargetDataset, SecretSetResource, VariableSetResource};
 use kamu_configuration_services::DatasetEnvVarMutationAdapterImpl;
 use kamu_datasets::{
     CreateDatasetEnvVarError,
@@ -524,12 +520,6 @@ async fn test_managed_resources_are_stamped_with_the_target_dataset_label() {
         .await
         .unwrap();
 
-    let expected_key: kamu_resources::TypeRef =
-        RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI
-            .parse()
-            .unwrap();
-    let expected_value = serde_json::Value::String(dataset_id.as_did_str().to_string());
-
     for ids in [
         harness
             .variable_sets_targeting(&account_handle, &dataset_id)
@@ -542,8 +532,12 @@ async fn test_managed_resources_are_stamped_with_the_target_dataset_label() {
 
         let snapshot = harness.get_snapshot_by_id(&ids[0]).await.unwrap();
         assert_eq!(
-            snapshot.headers.labels.entries.get(&expected_key),
-            Some(&expected_value),
+            snapshot
+                .headers
+                .labels
+                .get::<LegacyConfigTargetDataset>()
+                .map(Result::unwrap),
+            Some(LegacyConfigTargetDataset::new(dataset_id.clone())),
             "the managed resource must carry the target-dataset label"
         );
     }

@@ -73,11 +73,11 @@ async fn test_create_resource_populates_label_projection() {
         Some(harness.account_handle.clone().into()),
         "res-a",
         vec![
-            ("env".parse().unwrap(), serde_json::json!("prod")),
+            ("env".parse().unwrap(), serde_json::json!("prod").into()),
             // Structured values are not indexed.
             (
                 "coordinates".parse().unwrap(),
-                serde_json::json!({"lat": 1}),
+                serde_json::json!({"lat": 1}).into(),
             ),
         ],
         vec![],
@@ -117,7 +117,7 @@ async fn test_save_resource_resyncs_label_projection() {
     let new_headers = kamu_resources::ResourceHeadersInputExt::try_new(
         Some(harness.account_handle.clone().into()),
         "res-a",
-        vec![("env".parse().unwrap(), serde_json::json!("staging"))],
+        vec![("env".parse().unwrap(), serde_json::json!("staging").into())],
         vec![],
     )
     .unwrap();
@@ -147,7 +147,7 @@ async fn test_completed_deletion_clears_label_projection() {
     let new_headers = kamu_resources::ResourceHeadersInputExt::try_new(
         Some(harness.account_handle.clone().into()),
         "res-a",
-        vec![("env".parse().unwrap(), serde_json::json!("staging"))],
+        vec![("env".parse().unwrap(), serde_json::json!("staging").into())],
         vec![],
     )
     .unwrap();

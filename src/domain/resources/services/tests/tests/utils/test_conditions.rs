@@ -15,14 +15,12 @@ use kamu_resources::{
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
-    ResourceExtensionValueError,
-    ResourceExtensionValueType,
     ResourceSchemaProvider,
     TypeRef,
     TypeUri,
 };
 use kamu_resources_services::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
-use odf::metadata::resources::ResourceConditionType;
+use odf::metadata::resources::{ResourceConditionType, ResourceExtensionType};
 
 use crate::tests::utils::TestResource;
 
@@ -71,7 +69,9 @@ impl TestStageCondition {
     }
 }
 
-impl ResourceConditionType for TestStageCondition {
+impl ResourceConditionType for TestStageCondition {}
+
+impl ResourceExtensionType for TestStageCondition {
     fn type_uri_str() -> &'static str {
         TEST_STAGE_CONDITION_URI
     }
@@ -82,15 +82,6 @@ impl ResourceConditionType for TestStageCondition {
 
     fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(value).map(Self)
-    }
-}
-
-impl ResourceExtensionValueType for TestStageCondition {
-    type ParseError = ResourceExtensionValueError;
-
-    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
-        Self::from_json(value.clone())
-            .map_err(|_| ResourceExtensionValueError::new("stage must be a string"))
     }
 }
 
@@ -122,7 +113,9 @@ impl TestPayloadCondition {
     }
 }
 
-impl ResourceConditionType for TestPayloadCondition {
+impl ResourceConditionType for TestPayloadCondition {}
+
+impl ResourceExtensionType for TestPayloadCondition {
     fn type_uri_str() -> &'static str {
         TEST_PAYLOAD_CONDITION_URI
     }
@@ -133,15 +126,6 @@ impl ResourceConditionType for TestPayloadCondition {
 
     fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(value).map(Self)
-    }
-}
-
-impl ResourceExtensionValueType for TestPayloadCondition {
-    type ParseError = ResourceExtensionValueError;
-
-    fn parse(value: &serde_json::Value) -> Result<Self, Self::ParseError> {
-        Self::from_json(value.clone())
-            .map_err(|_| ResourceExtensionValueError::new("payload must be an object"))
     }
 }
 
@@ -200,7 +184,9 @@ impl<U: TestConditionUri> Default for TestConditionAt<U> {
     }
 }
 
-impl<U: TestConditionUri> ResourceConditionType for TestConditionAt<U> {
+impl<U: TestConditionUri> ResourceConditionType for TestConditionAt<U> {}
+
+impl<U: TestConditionUri> ResourceExtensionType for TestConditionAt<U> {
     fn type_uri_str() -> &'static str {
         U::URI
     }

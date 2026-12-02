@@ -16,7 +16,6 @@ use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_accounts::AccountService;
 use kamu_configuration::{
     LegacyConfigTargetDataset,
-    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
     Secret,
     SecretExt,
     SecretSetResource,
@@ -841,15 +840,12 @@ impl DatasetEnvVarMutationAdapterImpl {
                 name: Some(account_name),
             }),
             name: resource_name,
-            labels: Some(kamu_resources::ResourceLabels {
-                entries: [(
-                    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI
-                        .parse()
-                        .int_err()?,
-                    LegacyConfigTargetDataset::new(dataset_id.clone()).to_json(),
-                )]
-                .into_iter()
-                .collect(),
+            labels: Some({
+                let mut labels = kamu_resources::ResourceLabels {
+                    entries: BTreeMap::new(),
+                };
+                labels.set(LegacyConfigTargetDataset::new(dataset_id.clone()));
+                labels
             }),
             annotations: Some(kamu_resources::ResourceAnnotations {
                 entries: BTreeMap::new(),

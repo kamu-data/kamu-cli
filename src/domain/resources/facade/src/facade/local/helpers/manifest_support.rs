@@ -9,6 +9,7 @@
 
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{
+    Description,
     ResourceHeadersInput,
     ResourceHeadersInputExt,
     ResourceManifest,
@@ -17,6 +18,7 @@ use kamu_resources::{
     resource_label_not_indexed_warning,
     resource_missing_description_warning,
 };
+use odf::metadata::resources::ResourceExtensionValue;
 
 use crate::{ApplyManifestError, ParseResourceManifestError, ResourceManifestFormat};
 
@@ -45,8 +47,8 @@ pub(crate) fn parse_manifest(
 pub(crate) fn make_headers_input(
     name: &str,
     target_account: &odf::ResourceOwnerHandle,
-    labels: Vec<(kamu_resources::TypeRef, serde_json::Value)>,
-    annotations: Vec<(kamu_resources::TypeRef, serde_json::Value)>,
+    labels: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
+    annotations: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
 ) -> Result<ResourceHeadersInput, ApplyManifestError> {
     ResourceHeadersInputExt::try_new(
         Some(target_account.clone().into()),
@@ -60,16 +62,16 @@ pub(crate) fn make_headers_input(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) fn collect_manifest_header_warnings(
-    annotations: &[(kamu_resources::TypeRef, serde_json::Value)],
+    annotations: &[(kamu_resources::TypeRef, ResourceExtensionValue)],
 ) -> Vec<ResourceWarning> {
     let mut warnings = Vec::new();
 
     let description = annotations
         .iter()
         .find(|(key, _)| *key == description_annotation_type_ref())
-        .and_then(|(_, value)| value.as_str());
+        .and_then(|(_, value)| value.decode::<Description>().ok());
 
-    if description.is_none_or(|description| description.trim().is_empty()) {
+    if description.is_none_or(|description| description.as_str().trim().is_empty()) {
         warnings.push(resource_missing_description_warning());
     }
 
@@ -79,11 +81,11 @@ pub(crate) fn collect_manifest_header_warnings(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) fn collect_non_indexable_label_warnings(
-    labels: &[(kamu_resources::TypeRef, serde_json::Value)],
+    labels: &[(kamu_resources::TypeRef, ResourceExtensionValue)],
 ) -> Vec<ResourceWarning> {
     labels
         .iter()
-        .filter(|(_, value)| !value.is_string())
+        .filter(|(_, value)| !value.to_json().is_ok_and(|value| value.is_string()))
         .map(|(key, _)| resource_label_not_indexed_warning(key))
         .collect()
 }
