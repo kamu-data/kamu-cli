@@ -20,7 +20,7 @@ pub trait ResourceExtensionSchemaDispatcher: Send + Sync {
     /// once and kept typed
     fn parse_value(
         &self,
-        value: &serde_json::Value,
+        value: serde_json::Value,
     ) -> Result<odf::metadata::resources::ResourceExtensionValue, ResourceExtensionValueError>;
 }
 

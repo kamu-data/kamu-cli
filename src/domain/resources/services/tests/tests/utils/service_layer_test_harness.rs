@@ -31,7 +31,6 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarnessOpts,
 };
 use kamu_resources_services::{
-    ResourceCrudDispatcherImpl,
     SimpleResourceControllerSpec,
     register_resource_service_layer,
     register_resource_service_layer_without_controller,
@@ -139,7 +138,6 @@ impl ServiceLayerTestHarness {
         } else {
             register_resource_service_layer_without_controller::<TestResource>(&mut b);
         }
-        b.add::<ResourceCrudDispatcherImpl<TestResource>>();
         register_test_condition_schema_dispatchers(&mut b);
         opts.reconciler_provider.embed_into_catalog(&mut b);
 

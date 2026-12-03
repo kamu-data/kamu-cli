@@ -77,7 +77,7 @@ impl ResourceExtensionSchemaResolver {
 
         let value = registration
             .dispatcher()
-            .parse_value(&value)
+            .parse_value(value)
             .map_err(|err| ResourceExtensionResolutionError::InvalidValue {
                 kind,
                 authored_key: authored_key.clone(),

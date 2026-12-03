@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
@@ -166,6 +167,20 @@ impl ResourceExtensionValue {
             Self::Unresolved(value) => Ok(value.clone()),
         }
     }
+
+    /// The value when its JSON form is a string; borrowed from a stored value
+    pub fn as_string(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Self::Typed(value) => {
+                if let Ok(serde_json::Value::String(value)) = value.extension_to_json() {
+                    Some(Cow::Owned(value))
+                } else {
+                    None
+                }
+            }
+            Self::Unresolved(value) => value.as_str().map(Cow::Borrowed),
+        }
+    }
 }
 
 impl PartialEq for ResourceExtensionValue {
@@ -181,6 +196,9 @@ impl PartialEq for ResourceExtensionValue {
     }
 }
 
+/// Not transitive across forms: typed values of two different types are never
+/// equal, even when each equals the same unresolved JSON. Values in one map
+/// slot share a schema, so comparing them never mixes types.
 impl Eq for ResourceExtensionValue {}
 
 impl From<serde_json::Value> for ResourceExtensionValue {
@@ -189,6 +207,9 @@ impl From<serde_json::Value> for ResourceExtensionValue {
     }
 }
 
+/// Panics when a typed value fails to convert, which only a broken
+/// [`ResourceExtensionType::to_json`] does; [`ResourceExtensionValue::to_json`]
+/// returns that error instead.
 impl From<ResourceExtensionValue> for serde_json::Value {
     fn from(value: ResourceExtensionValue) -> Self {
         match value {
