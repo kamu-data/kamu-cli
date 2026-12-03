@@ -353,8 +353,8 @@ and an aggregate. This is the bound that all generic use cases require.
   columns for table/`list` rendering.
 
   > Routing does not go through a `ResourceDescriptor`/`DESCRIPTOR` const; the registry keys
-  > dispatchers on `dill` metadata (`ResourceDispatcherMeta`) and compares it against the target
-  > `TypeUri`/selector — see [§9](#9-services-kamu-resources-services) for the const-string details.
+  > dispatchers on `dill` metadata (`ResourceDispatcherMeta`, the schema alone) and compares it
+  > against the target `TypeUri` — see [§9](#9-services-kamu-resources-services) for the const-string details.
 
 ### Events
 
@@ -686,11 +686,16 @@ This crate turns the domain traits into running code. Module layout: `services/`
   [(c) Deletion](#c-deletion)).
 
 **Who writes a resource.** An aggregate is replayed from the type's event store with
-`EventSourcedResource::load` or `load_many`, and saved only through `ResourcePersistenceService<R>`.
-That service is internal to `kamu-resources-services`; its `testing` module exports it for tests.
-Every other crate reads a resource as its state (`R::ResourceState`) through the query services,
-and changes it through the use cases and `ResourceLifecycleService<R>`, which also return state,
-never the aggregate. A write outside them would skip their checks and lifecycle messages.
+`EventSourcedResource::load` or `load_many`, and saved through `ResourcePersistenceService<R>`,
+which also keeps the `resources` snapshot row in step. That service is internal to
+`kamu-resources-services`; its `testing` module exports it for tests. Every other crate reads a
+resource as its state (`R::ResourceState`) through the query services, and changes it through the
+use cases and `ResourceLifecycleService<R>`, which also return state, never the aggregate. A write
+outside them would skip their checks and lifecycle messages.
+
+The compiler does not close every path: the event store is resolvable from the catalog, and
+`AggregateAccess::aggregate_mut` with `Aggregate::save` would append events directly, leaving the
+snapshot row behind. Saving a resource any other way is a review finding, not a compile error.
 
 **Two-phase apply.** `ApplyResourceUseCase<R>` separates *planning* (validate, diff, decide
 create/update/untouched, without writing) from *application* (persist + publish)
@@ -1750,7 +1755,7 @@ flowchart LR
     APPLY["apply.rs"] -->|Applied| MSG[["ResourceLifecycleMessage"]]
     DEL["request_deletion.rs"] -->|DeletionRequested| MSG
     COMP["resource controllers"] -->|Deleted| MSG
-    PRIM["lifecycle service:<br/>every status write"] -->|StatusUpdated| MSG
+    LCS["lifecycle service:<br/>every status write"] -->|StatusUpdated| MSG
 
     MSG --> OB[("Outbox")]
 
@@ -1878,9 +1883,7 @@ all resolve without a separate alias entry; the registered aliases below add the
 lowercase-plural form and the short code. (A lowercase spelling of the canonical name itself is
 deliberately **not** registered as its own alias — it would collide with the canonical name under
 case-insensitive matching and trip the CLI's duplicate-selector check; see
-[`declare_resource_selector_constants!`](/src/domain/resources/domain/src/values/resource_type_selector.rs),
-which generates the typed [`ResourceSelectorName`] consts and the canonical name as a
-`&'static str` from one list of literals per type, so the two representations cannot drift.)
+[`ResourcePresentationDefinition::new`](/src/domain/resources/domain/src/core/resource_presentation.rs).)
 
 | Schema | Canonical selector | Aliases | Spec | Reconciliation |
 | --- | --- | --- | --- | --- |
@@ -2087,13 +2090,12 @@ pub struct VariableSetResource(
     pub(crate) Aggregate<VariableSetState, ResourceEventStore<VariableSetState>>,
 );
 
-impl VariableSetResource {
-    // The typed `CANONICAL_SELECTOR_NAME`/`SELECTOR_ALIASES` feed `ResourcePresentationDefinition`.
-    // The canonical name is the schema `TypeName`; aliases cover the old lowercase-plural form and
-    // the short code (the singular "variableset" is not a separate alias — it already resolves
-    // case-insensitively against the canonical "VariableSet").
-    kamu_resources::declare_resource_selector_constants!("VariableSet", ["variablesets", "vs"]);
-}
+// The canonical selector is the schema `TypeName`; aliases cover the old lowercase-plural form and
+// the short code. `ResourcePresentationDefinition::new` takes both.
+const SELECTOR_ALIASES: &[ResourceSelectorName] = &[
+    ResourceSelectorName::new_unchecked_static("variablesets"),
+    ResourceSelectorName::new_unchecked_static("vs"),
+];
 // `SCHEMA_STR` is the const dill-registry key of the type's generic components (`#[meta]`
 // requires a const); it and the typed `type_uri()` share one generated static, so they cannot
 // drift.
@@ -2133,10 +2135,9 @@ catalog_builder.add::<VariableSetReconcilerImpl>();
    (`#[serde(deny_unknown_fields)]`, with validation + lint), `state.rs`, `event.rs`,
    and `resource.rs` implementing `ResourceSchemaProvider`, `DeclarativeResource`,
    `ManagedResource`/`EventSourcedResource`, and `ResourcePresentation`
-   (implement `SCHEMA_STR` and `type_uri() -> &'static TypeUri`, and set the selector consts via
-   `kamu_resources::declare_resource_selector_constants!("TypeName", ["alias1", "alias2", ...])` —
-   canonical should be the schema `TypeName`; include at least the singular and plural lowercase
-   forms and a short code as aliases). No `status.rs` is needed — status is inherited automatically
+   (implement `SCHEMA_STR` and `type_uri() -> &'static TypeUri`, and pass the selectors to
+   `ResourcePresentationDefinition::new`: the canonical one is the schema `TypeName`, the aliases
+   the plural lowercase form and a short code; the singular already matches the canonical name). No `status.rs` is needed — status is inherited automatically
    via the shared `ResourceStatus`/`ResourceStatusExt`, written through the generic
    `StatusUpdated` event by the type's controller.
 2. **Implement a `SimpleResourceReconciler<R>`** in `configuration/services/src/reconcilers/`
@@ -2145,9 +2146,9 @@ catalog_builder.add::<VariableSetReconcilerImpl>();
 3. **Name the controller** with a `SimpleResourceControllerSpec` marker type: the resource type, a
    controller name (persisted, see [gotchas](#17-extension-points--gotchas)) and a revision.
 4. **Wire it into DI** from the crate's `dependencies.rs`: `register_resource_service_layer::<S>`
-   registers the service layer (event store bridge, persistence, typed query, all use
-   cases, and `SimpleResourceController<S>`, the type's controller on the
-   [controller runtime](#controller-runtime)); then `add` `ResourceCrudDispatcherImpl<R>`,
+   registers the service layer (the generic components of
+   [§9](#9-services-kamu-resources-services) and `SimpleResourceController<S>`, the type's
+   controller on the [controller runtime](#controller-runtime)); then `add` `ResourceCrudDispatcherImpl<R>`,
    `ResourcePresentationDispatcherImpl<R>`, a spec-view dispatcher if the type has sensitive
    fields, and the `SimpleResourceReconciler<R>` impl.
 5. **Test all three tiers** (see [§15](#15-tests)): a controller/service unit test, a facade contract

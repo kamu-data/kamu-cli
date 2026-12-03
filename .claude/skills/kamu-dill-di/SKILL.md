@@ -202,7 +202,7 @@ b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
 | A generic function that registers components | Restate `Impl<T>: Trait<T>` for each component it adds: the bounds of the components' trait impls are not implied |
 | A method generic over an associated type, `S: Spec<Resource = R>` | Also state `R`'s bounds: the equality does not carry the bounds declared on `Spec::Resource` |
 | A field that only names the type argument | `PhantomData<fn() -> T>`, which keeps the component `Send + Sync` whatever `T` is; dill does not inject `PhantomData` fields |
-| A readable name in tests | A type alias: `type TestMessageConsumerA = RecordingMessageConsumer<ConsumerSpecA>;` |
+| A readable name in tests | A type alias: `type FlowConfigTestListener = RecordingMessageConsumer<FlowConfigTestListenerSpec>;` |
 
 A test macro may still declare the marker types and aliases when many instances differ only by
 data, but the component it names is the generic one.
