@@ -97,10 +97,12 @@ Deduplication stops at a block's edge. A helper may run inside a block, but neve
 method's transactions or folds several into one call, even when the same block repeats across
 jobs.
 
-Step methods are methods of the type that runs the algorithm and take components as `&dyn Iface`;
-a struct built inside a block only to hold those references is not a step. A domain function that
-needs a `'static` trait object (an aggregate's `load` from an event store) takes `&Arc<dyn Iface>`
-instead.
+Step methods take the block's components as `&dyn Iface`. A callee that needs a `'static` trait
+object, such as an aggregate loaded from an event store, takes `&Arc<dyn Iface>`
+(`TaskAgentImpl`), or a reference to an alias that names the object `'static`
+(`EventSourcedResource::load` takes `&ResourceEventStore<State>`). Whether a step is a method or a
+type of its own:
+[`kamu-rust-style`](../../.claude/skills/kamu-rust-style/SKILL.md#types-methods-and-helpers).
 
 ## 4. `transaction!`
 
