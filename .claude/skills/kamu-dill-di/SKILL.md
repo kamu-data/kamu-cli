@@ -150,8 +150,8 @@ background catalog by design, and in a singleton that resolves repositories per 
 
 ### Helpers are never components
 
-A helper — a type named `…Helper` holding shared logic for a few callers — is a plain struct:
-each caller builds it in its own constructor from dependencies the caller already injects.
+A helper — a type named `…Helper` holding logic shared by two or more callers — is a plain
+struct: each caller builds it in its own constructor from dependencies the caller already injects.
 Registering it would make it a service without saying so, and every catalog that resolves its
 callers would have to register it too.
 

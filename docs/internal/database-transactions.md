@@ -97,8 +97,10 @@ Deduplication stops at a block's edge. A helper may run inside a block, but neve
 method's transactions or folds several into one call, even when the same block repeats across
 jobs.
 
-Step methods take components as `&dyn Iface`. A domain function that needs a `'static` trait object
-(an aggregate's `load` from an event store) takes `&Arc<dyn Iface>` instead.
+Step methods are methods of the type that runs the algorithm and take components as `&dyn Iface`;
+a struct built inside a block only to hold those references is not a step. A domain function that
+needs a `'static` trait object (an aggregate's `load` from an event store) takes `&Arc<dyn Iface>`
+instead.
 
 ## 4. `transaction!`
 
