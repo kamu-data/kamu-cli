@@ -101,6 +101,9 @@ Choose by what the code under test touches, not by how small the test is.
   rather than testing the private item inline or widening visibility only for the test. Example:
   `EngineTransformOutput` checks an engine's output files against its response as a public type
   tested from `tests/`, instead of a private `ODFEngine` method tested inline with temp files.
+  A step of its owner's algorithm is not such a concept: test it through the owner, with a fake
+  that sets up the case (the `SimpleResourceController` race tests make the concurrent write from
+  a test reconciler).
 - Pure helpers private to a module stay private and get an inline unit test.
 
 ---

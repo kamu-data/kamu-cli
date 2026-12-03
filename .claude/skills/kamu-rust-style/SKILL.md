@@ -24,6 +24,9 @@ Clippy sees unused private items only. Everything else is on whoever changes the
 - **Before writing a helper, a conversion or a test setup, search for an existing one** (a `From`
   impl for the same source error, a harness method, a `testing` module helper) and use or extend
   it. A second copy of the same mapping drifts from the first.
+- **Removing a reason removes what it justified.** When a macro, a trait or a `dyn` boundary
+  goes, fold back what existed only to serve it: adapters, forwarding methods, helper types split
+  out to keep a macro thin. They are still called, so neither a lint nor a grep finds them.
 - **Code a later stage needs is not dead:** check the plan before removing it, and say in its doc
   comment what it is for.
 - Deduplication stops at a visible transaction block
@@ -199,6 +202,13 @@ A macro never generates a dill component: use one generic component instead
   own.
 - One concept per file. A module that grows several independent concepts becomes a directory with
   a file per type, with its errors and its tests in files of their own.
+- **A type for a concept, a method for a step.** A type earns its place with a contract a reader
+  can state without its caller and an algorithm worth reading and testing on its own, even with
+  one caller: `ResourceControllerPassPlanner` selects a pass, `ResourceProcessExecutor` isolates
+  panics. A struct that only borrows its owner's fields to host a step of the owner's work is a
+  method of the owner (`ResourceControllerLoop::wait`). A long file is not a reason for a type.
+- A private helper of a type's methods is an associated function of that type, not a free
+  function beside it.
 
 ### Dividing lines
 
@@ -250,6 +260,7 @@ Do not re-propose these without new evidence.
 | Importing ODF types with `use odf::…` to shorten signatures | Loses the protocol-type marker and invites clashes with Kamu types of the same name. |
 | Hand-written `match` for enum ↔ string | Drifts from the variants; `strum` derives stay in sync. |
 | Catch-all `_` arm on an enum we own, "to keep the match short" | A new variant silently takes the fallback path instead of failing to compile where a decision is needed. |
+| A `…Helper` or `…Recorder` struct borrowing its owner's fields to wrap a few calls for one caller | Most of its code is declarations, and the reader follows a hop to find a call or two; write a method on the owner ([rule](#module-and-file-organization)). |
 | One file of free functions passing the same data along, "since it is only a few helpers" | Reads as a procedure and hides which concepts exist; a type per concept, in its own file, names them and keeps each one's parsing and checks together. |
 | An extension trait to attach helpers to a type, "so calls read as methods" | Callers import the trait anyway and the method's origin is hidden; use an inherent method on our types and a free function on foreign ones ([rule](#no-extension-traits-for-convenience-methods)). |
 | Silencing a lint instead of fixing it, or without a `reason` | Hides the problem; most suppressions removed in the cleanup turned out to be fixable or stale. |
