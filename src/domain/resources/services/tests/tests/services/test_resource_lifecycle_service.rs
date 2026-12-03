@@ -18,11 +18,11 @@ use internal_error::InternalError;
 use kamu_resources::{
     ApplyResourceParams,
     DeclarativeResource,
+    DeclarativeResourceState,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
-    ResourceAggregateLoader,
     ResourceBatchTransition,
     ResourceCleanupError,
     ResourceCleanupFailure,
@@ -36,9 +36,8 @@ use kamu_resources::{
     ResourceLifecycleMessage,
     ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageStatusUpdated,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourceLifecycleTransitionError,
-    ResourcePersistenceService,
     ResourcePhase,
     ResourceRawEventStore,
     ResourceSchemaProvider,
@@ -53,6 +52,7 @@ use kamu_resources_services::RESOURCE_STATUS_EVENT_MAX_SIZE;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
+    ResourcePersistenceService,
 };
 use messaging_outbox::{OutboxMessageBoundary, OutboxMessageBridge, OutboxProvider};
 
@@ -70,6 +70,7 @@ use crate::tests::utils::{
     TestResource,
     TestResourceReconcileError,
     TestResourceSpec,
+    TestResourceState,
     TestStageCondition,
     UnknownConditionUri,
 };
@@ -78,7 +79,7 @@ use crate::tests::utils::{
 
 #[test_log::test(tokio::test)]
 async fn test_begin_reconciliation_marks_reconciling_and_posts_status() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let mark = harness.message_count().await;
 
@@ -101,7 +102,7 @@ async fn test_begin_reconciliation_marks_reconciling_and_posts_status() {
 
 #[test_log::test(tokio::test)]
 async fn test_begin_reconciliation_of_reconciled_resource_changes_nothing() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_begin("res-a").await;
     let version = harness.version(&id).await;
     harness
@@ -124,7 +125,7 @@ async fn test_begin_reconciliation_of_reconciled_resource_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_begin_reconciliation_of_reconciling_resource_posts_nothing() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_begin("res-a").await;
     let reconciling = harness.version(&id).await;
     let mark = harness.message_count().await;
@@ -144,7 +145,7 @@ async fn test_begin_reconciliation_of_reconciling_resource_posts_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_begin_reconciliation_rejects_stale_status_generation() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
 
     let stale = harness.version(&id).await.status_generation + 1;
@@ -163,7 +164,7 @@ async fn test_begin_reconciliation_rejects_stale_status_generation() {
 
 #[test_log::test(tokio::test)]
 async fn test_complete_reconciliation_marks_ready_and_posts_status() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_begin("res-a").await;
     let mark = harness.message_count().await;
 
@@ -182,7 +183,7 @@ async fn test_complete_reconciliation_marks_ready_and_posts_status() {
 
 #[test_log::test(tokio::test)]
 async fn test_fail_reconciliation_marks_failed_and_posts_status() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_begin("res-a").await;
     let mark = harness.message_count().await;
 
@@ -220,7 +221,7 @@ async fn test_reconciliation_outcome_rejects_stale_expectations() {
         (Outcome::Failed, Staleness::StatusGeneration),
         (Outcome::Failed, Staleness::DeletionRequested),
     ] {
-        let harness = LifecyclePrimitivesHarness::new().await;
+        let harness = LifecycleServiceHarness::new().await;
         let id = harness.apply_and_begin("res-a").await;
         let version = harness.version(&id).await;
         harness.make_stale(&id, staleness).await;
@@ -262,7 +263,7 @@ async fn test_reconciliation_outcome_rejects_stale_expectations() {
 
 #[test_log::test(tokio::test)]
 async fn test_request_deletion_posts_one_message_for_the_batch() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let ids = [harness.apply("res-a").await, harness.apply("res-b").await];
     let mark = harness.message_count().await;
 
@@ -282,7 +283,7 @@ async fn test_request_deletion_posts_one_message_for_the_batch() {
 
 #[test_log::test(tokio::test)]
 async fn test_complete_deletion_skips_resources_not_awaiting_cleanup() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let deleting = harness.apply_and_request_deletion("res-a").await;
     let live = harness.apply("res-b").await;
     let mark = harness.message_count().await;
@@ -308,7 +309,7 @@ async fn test_complete_deletion_skips_resources_not_awaiting_cleanup() {
 
 #[test_log::test(tokio::test)]
 async fn test_complete_deletion_with_stale_status_generation_is_skipped() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let stale = harness.version(&id).await.status_generation + 1;
     let mark = harness.message_count().await;
@@ -331,7 +332,7 @@ async fn test_complete_deletion_with_stale_status_generation_is_skipped() {
 
 #[test_log::test(tokio::test)]
 async fn test_record_cleanup_failure_keeps_deletion_in_progress() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     let mark = harness.message_count().await;
@@ -354,7 +355,7 @@ async fn test_record_cleanup_failure_keeps_deletion_in_progress() {
 
 #[test_log::test(tokio::test)]
 async fn test_record_cleanup_failure_with_stale_status_generation_is_skipped() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let stale = harness.version(&id).await.status_generation + 1;
 
@@ -379,7 +380,7 @@ async fn test_record_cleanup_failure_with_stale_status_generation_is_skipped() {
 
 #[test_log::test(tokio::test)]
 async fn test_writers_patching_different_conditions_keep_both() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let read_by_both = harness.version(&id).await.status_generation;
 
@@ -416,7 +417,7 @@ async fn test_writers_patching_different_conditions_keep_both() {
 
 #[test_log::test(tokio::test)]
 async fn test_writer_with_stale_status_generation_changes_nothing() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let read_by_both = harness.version(&id).await.status_generation;
     harness
@@ -481,7 +482,7 @@ async fn test_invalid_condition_patch_changes_nothing() {
     ];
 
     for (patch, expected) in cases {
-        let harness = LifecyclePrimitivesHarness::new().await;
+        let harness = LifecycleServiceHarness::new().await;
         let id = harness.apply("res-a").await;
         let version = harness.version(&id).await;
         let events = harness.event_count().await;
@@ -503,7 +504,7 @@ async fn test_invalid_condition_patch_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_status_write_over_the_event_size_limit_changes_nothing() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let version = harness.version(&id).await;
     let events = harness.event_count().await;
@@ -527,7 +528,7 @@ async fn test_status_write_over_the_event_size_limit_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_change_rejected_by_status_rules_changes_nothing() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     harness
@@ -559,7 +560,7 @@ async fn test_change_rejected_by_status_rules_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_status_updated_message_carries_values_of_carried_conditions_only() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     let mark = harness.message_count().await;
@@ -588,7 +589,7 @@ async fn test_status_updated_message_carries_values_of_carried_conditions_only()
 
 #[test_log::test(tokio::test)]
 async fn test_status_updated_message_names_only_conditions_that_changed() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     let staged = harness
@@ -623,7 +624,7 @@ async fn test_status_updated_message_names_only_conditions_that_changed() {
 
 #[test_log::test(tokio::test)]
 async fn test_patch_that_changes_nothing_records_nothing() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     harness
@@ -650,7 +651,7 @@ async fn test_patch_that_changes_nothing_records_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_conditions_are_patched_while_deleting_but_not_once_deleted() {
-    let harness = LifecyclePrimitivesHarness::new().await;
+    let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     let mark = harness.message_count().await;
@@ -698,7 +699,7 @@ async fn test_rolled_back_transition_leaves_no_event_and_no_message() {
         Transition::RecordCleanupFailure,
         Transition::UpdateConditions,
     ] {
-        let harness = LifecyclePrimitivesHarness::new().await;
+        let harness = LifecycleServiceHarness::new().await;
         let id = harness.prepare_for(transition).await;
         let version = harness.version(&id).await;
         let events = harness.event_count().await;
@@ -744,48 +745,48 @@ impl Transition {
     /// Applies the transition and expects it to succeed
     async fn apply(
         self,
-        primitives: &dyn ResourceLifecyclePrimitives<TestResource>,
+        lifecycle_service: &dyn ResourceLifecycleService<TestResource>,
         id: ResourceID,
         version: ResourceVersion,
     ) {
         match self {
             Self::BeginReconciliation => {
-                primitives
+                lifecycle_service
                     .begin_reconciliation(&id, Some(version.status_generation))
                     .await
                     .unwrap();
             }
             Self::CompleteReconciliation => {
-                primitives
+                lifecycle_service
                     .complete_reconciliation(&id, version)
                     .await
                     .unwrap();
             }
             Self::FailReconciliation => {
-                primitives
+                lifecycle_service
                     .fail_reconciliation(&id, version, &reconcile_error())
                     .await
                     .unwrap();
             }
             Self::RequestDeletion => {
-                primitives.request_deletion(&[id]).await.unwrap();
+                lifecycle_service.request_deletion(&[id]).await.unwrap();
             }
             Self::CompleteDeletion => {
-                let transition = primitives
+                let transition = lifecycle_service
                     .complete_deletion(&[completion(id, None)])
                     .await
                     .unwrap();
                 pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
             }
             Self::RecordCleanupFailure => {
-                let transition = primitives
+                let transition = lifecycle_service
                     .record_cleanup_failure(&[cleanup_failure(id, version.status_generation)])
                     .await
                     .unwrap();
                 pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
             }
             Self::UpdateConditions => {
-                primitives
+                lifecycle_service
                     .update_conditions(&id, version.status_generation, &stage_patch("running"))
                     .await
                     .unwrap();
@@ -834,7 +835,7 @@ fn payload_patch(payload: serde_json::Value) -> ResourceConditionsPatch {
     ResourceConditionsPatch::new().set(TestPayloadCondition::new(payload))
 }
 
-fn transitioned_ids(transition: &ResourceBatchTransition<TestResource>) -> Vec<ResourceID> {
+fn transitioned_ids(transition: &ResourceBatchTransition<TestResourceState>) -> Vec<ResourceID> {
     transition
         .transitioned
         .iter()
@@ -845,12 +846,12 @@ fn transitioned_ids(transition: &ResourceBatchTransition<TestResource>) -> Vec<R
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[oop::extend(ServiceLayerTestHarness, base)]
-struct LifecyclePrimitivesHarness {
+struct LifecycleServiceHarness {
     base: ServiceLayerTestHarness,
     account: odf::ResourceOwnerHandle,
 }
 
-impl LifecyclePrimitivesHarness {
+impl LifecycleServiceHarness {
     async fn new() -> Self {
         let base = ServiceLayerTestHarness::new_with_opts(ServiceLayerTestHarnessOpts {
             base_opts: BaseResourceServiceHarnessOpts {
@@ -866,31 +867,31 @@ impl LifecyclePrimitivesHarness {
         Self { base, account }
     }
 
-    /// Runs `f` with the primitives of a transaction that commits
+    /// Runs `f` with the lifecycle service of a transaction that commits
     async fn commit<F, Fut, T>(&self, f: F) -> T
     where
-        F: FnOnce(Arc<dyn ResourceLifecyclePrimitives<TestResource>>) -> Fut,
+        F: FnOnce(Arc<dyn ResourceLifecycleService<TestResource>>) -> Fut,
         Fut: Future<Output = T>,
     {
         in_committed_transaction(self.catalog(), |catalog| async move {
-            f(Self::primitives_in(&catalog)).await
+            f(Self::lifecycle_service_in(&catalog)).await
         })
         .await
     }
 
-    /// Runs `f` with the primitives of a transaction that rolls back
+    /// Runs `f` with the lifecycle service of a transaction that rolls back
     async fn roll_back<F, Fut>(&self, f: F)
     where
-        F: FnOnce(Arc<dyn ResourceLifecyclePrimitives<TestResource>>) -> Fut,
+        F: FnOnce(Arc<dyn ResourceLifecycleService<TestResource>>) -> Fut,
         Fut: Future<Output = ()>,
     {
         in_rolled_back_transaction(self.catalog(), |catalog| async move {
-            f(Self::primitives_in(&catalog)).await;
+            f(Self::lifecycle_service_in(&catalog)).await;
         })
         .await;
     }
 
-    fn primitives_in(catalog: &Catalog) -> Arc<dyn ResourceLifecyclePrimitives<TestResource>> {
+    fn lifecycle_service_in(catalog: &Catalog) -> Arc<dyn ResourceLifecycleService<TestResource>> {
         catalog.get_one().unwrap()
     }
 
@@ -983,7 +984,7 @@ impl LifecyclePrimitivesHarness {
         id: ResourceID,
         expected_status_generation: u64,
         patch: ResourceConditionsPatch,
-    ) -> Result<TestResource, ResourceConditionUpdateError<TestResource>> {
+    ) -> Result<TestResourceState, ResourceConditionUpdateError<TestResource>> {
         self.commit(|p| async move {
             p.update_conditions(&id, expected_status_generation, &patch)
                 .await
@@ -1018,15 +1019,6 @@ impl LifecyclePrimitivesHarness {
             resource.status(),
             Some("cleanup-failed"),
         );
-    }
-
-    async fn load(&self, id: &ResourceID) -> TestResource {
-        self.catalog()
-            .get_one::<dyn ResourceAggregateLoader<TestResource>>()
-            .unwrap()
-            .load(id)
-            .await
-            .unwrap()
     }
 
     async fn event_count(&self) -> usize {

@@ -12,22 +12,24 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use database_common::transaction;
+use event_sourcing::EventStore;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use time_source::SystemTimeSource;
 
 use crate::SimpleResourceControllerSpec;
 use crate::domain::{
     DeclarativeResource,
+    DeclarativeResourceState,
     EventSourcedResource,
     ManagedResource,
-    ResourceAggregateLoader,
     ResourceCleanupFailure,
     ResourceController,
     ResourceControllerMeta,
     ResourceControllerName,
     ResourceDeletionCompletion,
+    ResourceEventStore,
     ResourceID,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
     ResourceProcessOutcome,
@@ -82,11 +84,12 @@ pub struct SimpleResourceController<S: SimpleResourceControllerSpec> {
 impl<S: SimpleResourceControllerSpec> ResourceController for SimpleResourceController<S> {
     async fn process(&self, id: &ResourceID) -> Result<ResourceProcessOutcome, InternalError> {
         let id = *id;
-        let resource = transaction!(
-            |loader: Arc<dyn ResourceAggregateLoader<S::Resource>>| -> Result<_, InternalError> {
-                loader.load(&id).await.int_err()
-            }
-        )?;
+        let resource = transaction!(|event_store: Arc<
+            dyn EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
+        >|
+         -> Result<_, InternalError> {
+            S::Resource::load(&id, event_store.as_ref()).await.int_err()
+        })?;
         let version = ResourceVersion::from(resource.headers());
 
         if resource.needs_cleanup() {
@@ -119,8 +122,8 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         // 1: Start, committed before the reconciler runs, a stable hand-off
         // point for the second phase
         let started = transaction!(
-            |primitives: Arc<dyn ResourceLifecyclePrimitives<R>>| -> Result<_, E<R>> {
-                primitives.begin_reconciliation(&id, None).await
+            |lifecycle_service: Arc<dyn ResourceLifecycleService<R>>| -> Result<_, E<R>> {
+                lifecycle_service.begin_reconciliation(&id, None).await
             }
         );
         let started = match started {
@@ -142,14 +145,14 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         let started_version = ResourceVersion::from(started.headers());
 
         // 2: Reconcile and complete
-        let reconciled = transaction!(|primitives: Arc<dyn ResourceLifecyclePrimitives<R>>,
+        let reconciled = transaction!(|lifecycle_service: Arc<dyn ResourceLifecycleService<R>>,
                                        reconciler: Arc<dyn SimpleResourceReconciler<R>>|
          -> Result<_, Reconcile<R>> {
             reconciler
                 .reconcile(&started)
                 .await
                 .map_err(Reconcile::ReconcileFailed)?;
-            let completed = primitives
+            let completed = lifecycle_service
                 .complete_reconciliation(&id, started_version)
                 .await
                 .map(Outcome::Reconciled);
@@ -160,8 +163,8 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             Err(Reconcile::ReconcileFailed(error)) => {
                 // 2a: Record the failure
                 transaction!(
-                    |primitives: Arc<dyn ResourceLifecyclePrimitives<R>>| -> Result<_, Failure<R>> {
-                        let failed = primitives
+                    |lifecycle_service: Arc<dyn ResourceLifecycleService<R>>| -> Result<_, Failure<R>> {
+                        let failed = lifecycle_service
                             .fail_reconciliation(&id, started_version, &error)
                             .await
                             .map(|recorded| Outcome::Failed { recorded, error });
@@ -209,20 +212,21 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         use SimpleResourceDeletionError as E;
 
         // 1: Clean up
-        let cleaned_up = transaction!(|loader: Arc<dyn ResourceAggregateLoader<R>>,
+        let cleaned_up = transaction!(|event_store: Arc<dyn EventStore<R::ResourceState>>,
                                        reconciler: Arc<dyn SimpleResourceReconciler<R>>|
          -> Result<_, Cleanup<R>> {
-            Self::cleanup(loader.as_ref(), reconciler.as_ref(), id).await
+            Self::cleanup(event_store.as_ref(), reconciler.as_ref(), id).await
         });
         match cleaned_up {
             Ok(CleanupOutcome::CleanedUp) => {}
             Ok(CleanupOutcome::NotAwaitingCleanup) => {
                 // The deletion completed meanwhile
-                let deleted = transaction!(
-                    |loader: Arc<dyn ResourceAggregateLoader<R>>| -> Result<_, InternalError> {
-                        loader.load(&id).await.int_err()
-                    }
-                )?;
+                let deleted = transaction!(|event_store: Arc<
+                    dyn EventStore<R::ResourceState>,
+                >|
+                 -> Result<_, InternalError> {
+                    R::load(&id, event_store.as_ref()).await.int_err()
+                })?;
                 return Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
                     deleted.headers(),
                 )));
@@ -232,11 +236,11 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
 
                 // 2a: Record the failure, skipped when another writer updated
                 // the status since the cleanup started
-                let recorded = transaction!(|primitives: Arc<
-                    dyn ResourceLifecyclePrimitives<R>,
+                let recorded = transaction!(|lifecycle_service: Arc<
+                    dyn ResourceLifecycleService<R>,
                 >|
                  -> Result<_, E<R>> {
-                    let transition = primitives.record_cleanup_failure(&[failure]).await?;
+                    let transition = lifecycle_service.record_cleanup_failure(&[failure]).await?;
                     Self::log_skipped_outcomes(&transition.skipped);
                     Ok(())
                 });
@@ -255,8 +259,8 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
 
         // 2b: Complete the deletion
         let completed = transaction!(
-            |primitives: Arc<dyn ResourceLifecyclePrimitives<R>>| -> Result<_, E<R>> {
-                let transition = primitives
+            |lifecycle_service: Arc<dyn ResourceLifecycleService<R>>| -> Result<_, E<R>> {
+                let transition = lifecycle_service
                     .complete_deletion(&[ResourceDeletionCompletion {
                         id,
                         expected_status_generation: None,
@@ -272,11 +276,12 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             ))),
             Ok(None) => {
                 // The deletion completed meanwhile
-                let deleted = transaction!(
-                    |loader: Arc<dyn ResourceAggregateLoader<R>>| -> Result<_, InternalError> {
-                        loader.load(&id).await.int_err()
-                    }
-                )?;
+                let deleted = transaction!(|event_store: Arc<
+                    dyn EventStore<R::ResourceState>,
+                >|
+                 -> Result<_, InternalError> {
+                    R::load(&id, event_store.as_ref()).await.int_err()
+                })?;
                 Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
                     deleted.headers(),
                 )))
@@ -290,12 +295,11 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
     /// Runs the cleanup of one resource. A failed cleanup is returned as an
     /// error, so that the transaction it runs in rolls back.
     async fn cleanup<R: EventSourcedResource>(
-        loader: &dyn ResourceAggregateLoader<R>,
+        event_store: &ResourceEventStore<R::ResourceState>,
         reconciler: &dyn SimpleResourceReconciler<R>,
         id: ResourceID,
     ) -> Result<CleanupOutcome, CleanupTransactionError<R>> {
-        let resource = loader
-            .load(&id)
+        let resource = R::load(&id, event_store)
             .await
             .map_err(ResourceLoadError)
             .map_err(SimpleResourceDeletionError::LoadFailed)
@@ -305,7 +309,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         }
 
         let status_generation = resource.headers().status_generation;
-        match reconciler.cleanup(&resource).await {
+        match reconciler.cleanup(resource.as_ref()).await {
             Ok(()) => Ok(CleanupOutcome::CleanedUp),
             Err(err) => {
                 tracing::warn!(
@@ -386,10 +390,10 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
 
 /// How a reconciliation ended once its outcome was written, or not
 enum ReconciliationOutcome<R: EventSourcedResource> {
-    Reconciled(R),
+    Reconciled(R::ResourceState),
     /// The resource as the failure left it, with the error recorded
     Failed {
-        recorded: R,
+        recorded: R::ResourceState,
         error: R::ReconcileError,
     },
     /// Nothing was recorded: the deletion of the resource was requested, or

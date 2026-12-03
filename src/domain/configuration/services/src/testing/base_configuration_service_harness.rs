@@ -31,7 +31,6 @@ use kamu_resources::{
     ApplyResourceUseCase,
     DeclarativeResource,
     RequestResourcesDeletionUseCase,
-    ResourceAggregateLoader,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceHeadersInput,
@@ -104,15 +103,11 @@ impl BaseConfigurationServiceHarness {
     }
 
     pub async fn load_variable_set(&self, id: &ResourceID) -> VariableSetResource {
-        let loader: Arc<dyn ResourceAggregateLoader<VariableSetResource>> =
-            self.catalog.get_one().unwrap();
-        loader.load(id).await.unwrap()
+        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
     }
 
     pub async fn load_secret_set(&self, id: &ResourceID) -> SecretSetResource {
-        let loader: Arc<dyn ResourceAggregateLoader<SecretSetResource>> =
-            self.catalog.get_one().unwrap();
-        loader.load(id).await.unwrap()
+        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
     }
 
     pub fn resource_repo(&self) -> Arc<dyn ResourceRepository> {

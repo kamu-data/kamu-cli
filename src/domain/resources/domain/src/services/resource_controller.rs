@@ -40,7 +40,7 @@ pub trait ResourceController: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Does the next step for one resource, composing lifecycle primitives in
+    /// Does the next step for one resource, composing lifecycle transitions in
     /// short transactions it opens itself. Idempotent: it reads the current
     /// state, so a second call, or a call after a crash, is safe.
     ///

@@ -8,12 +8,10 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
-use std::sync::Arc;
 
 use chrono::TimeDelta;
 use kamu_resources::{
     DeclarativeResource,
-    ResourceAggregateLoader,
     ResourceID,
     ResourcePhase,
     ResourceProcessOutcome,
@@ -28,7 +26,6 @@ use messaging_outbox::{MockOutbox, OutboxProvider};
 use crate::tests::utils::{
     ServiceLayerTestHarness,
     ServiceLayerTestHarnessOpts,
-    TestResource,
     TestResourceReconcilerProvider,
 };
 
@@ -221,7 +218,6 @@ async fn test_failed_cleanup_after_concurrent_status_update_is_not_recorded() {
 #[oop::extend(ServiceLayerTestHarness, base)]
 struct CompleteDeletionTestHarness {
     base: ServiceLayerTestHarness,
-    loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
 }
 
 impl CompleteDeletionTestHarness {
@@ -263,16 +259,9 @@ impl CompleteDeletionTestHarness {
     }
 
     fn new_with_opts(opts: ServiceLayerTestHarnessOpts) -> Self {
-        let base = ServiceLayerTestHarness::new_with_opts(opts);
-
         Self {
-            loader: base.catalog().get_one().unwrap(),
-            base,
+            base: ServiceLayerTestHarness::new_with_opts(opts),
         }
-    }
-
-    async fn load(&self, id: &ResourceID) -> TestResource {
-        self.loader.load(id).await.unwrap()
     }
 
     async fn assert_cleanup_failed(&self, id: &ResourceID) {

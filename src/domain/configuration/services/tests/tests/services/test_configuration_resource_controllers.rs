@@ -26,12 +26,11 @@ use kamu_resources::{
     ResourceControllerState,
     ResourceControllerStateRepository,
     ResourceID,
-    ResourceLifecyclePrimitives,
-    ResourcePersistenceService,
+    ResourceLifecycleService,
     ResourcePhase,
 };
 use kamu_resources_services::SimpleResourceControllerSpec;
-use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // The real types on the controller runtime. Their stuck states are written
@@ -147,9 +146,9 @@ impl ControllersHarness {
     /// The first phase of a reconciliation, as a controller that crashed
     /// right after it would leave the resource
     async fn start_variable_set_reconciliation(&self, id: &ResourceID) {
-        let primitives: Arc<dyn ResourceLifecyclePrimitives<VariableSetResource>> =
+        let lifecycle_service: Arc<dyn ResourceLifecycleService<VariableSetResource>> =
             self.catalog().get_one().unwrap();
-        primitives
+        lifecycle_service
             .begin_reconciliation(id, None)
             .await
             .unwrap()

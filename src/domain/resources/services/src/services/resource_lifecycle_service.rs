@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use event_sourcing::EventStore;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
@@ -23,7 +24,6 @@ use crate::domain::{
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
-    ResourceAggregateLoader,
     ResourceBatchTransition,
     ResourceCleanupFailure,
     ResourceConditionPatchChange,
@@ -39,11 +39,10 @@ use crate::domain::{
     ResourceLifecycleMessage,
     ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageResourceRef,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
     ResourcePersistenceError,
-    ResourcePersistenceService,
     ResourceSchemaId,
     ResourceSchemaProvider,
     ResourceStaleExpectationError,
@@ -55,13 +54,14 @@ use crate::domain::{
     TypeRef,
     TypeUri,
 };
+use crate::services::ResourcePersistenceService;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[dill::component(pub)]
-#[dill::interface(dyn ResourceLifecyclePrimitives<R>)]
-pub struct ResourceLifecyclePrimitivesImpl<R: EventSourcedResource + ResourceSchemaProvider> {
-    resource_aggregate_loader: Arc<dyn ResourceAggregateLoader<R>>,
+#[dill::interface(dyn ResourceLifecycleService<R>)]
+pub struct ResourceLifecycleServiceImpl<R: EventSourcedResource + ResourceSchemaProvider> {
+    event_store: Arc<dyn EventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
@@ -70,7 +70,7 @@ pub struct ResourceLifecyclePrimitivesImpl<R: EventSourcedResource + ResourceSch
 
 type TransitionResult<T, R> = Result<T, ResourceLifecycleTransitionError<R>>;
 
-impl<R> ResourceLifecyclePrimitivesImpl<R>
+impl<R> ResourceLifecycleServiceImpl<R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
     R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>,
@@ -83,7 +83,7 @@ where
         id: &ResourceID,
         expected: ResourceVersion,
         mark: impl FnOnce(&mut R, DateTime<Utc>) -> Result<(), R::LifecycleError>,
-    ) -> TransitionResult<R, R> {
+    ) -> TransitionResult<R::ResourceState, R> {
         let mut resource = self.load_reconcilable(id, expected).await?;
         let old_status = resource.status().clone();
         let now = self.time_source.now();
@@ -92,7 +92,7 @@ where
         self.save_status_write(now, &mut resource, &old_status)
             .await?;
 
-        Ok(resource)
+        Ok(resource.into())
     }
 
     /// Applies `transition` to every resource still awaiting its cleanup and
@@ -306,16 +306,14 @@ where
     }
 
     async fn load(&self, id: &ResourceID) -> TransitionResult<R, R> {
-        self.resource_aggregate_loader
-            .load(id)
+        R::load(id, self.event_store.as_ref())
             .await
             .map_err(|err| ResourceLoadError(err).into())
     }
 
     /// Loads the resources in the order of `ids`
     async fn load_many(&self, ids: &[ResourceID]) -> TransitionResult<Vec<R>, R> {
-        self.resource_aggregate_loader
-            .load_many(ids)
+        R::load_many(ids, self.event_store.as_ref())
             .await
             .map_err(ErrorIntoInternal::int_err)?
             .into_iter()
@@ -329,6 +327,19 @@ where
             .collect()
     }
 
+    fn into_states(
+        transition: ResourceBatchTransition<R>,
+    ) -> ResourceBatchTransition<R::ResourceState> {
+        ResourceBatchTransition {
+            transitioned: transition
+                .transitioned
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            skipped: transition.skipped,
+        }
+    }
+
     async fn post(&self, message: ResourceLifecycleMessage) -> TransitionResult<(), R> {
         self.outbox
             .post_message(MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE, message)
@@ -338,7 +349,7 @@ where
 }
 
 #[async_trait::async_trait]
-impl<R> ResourceLifecyclePrimitives<R> for ResourceLifecyclePrimitivesImpl<R>
+impl<R> ResourceLifecycleService<R> for ResourceLifecycleServiceImpl<R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
     R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>,
@@ -348,7 +359,7 @@ where
         &self,
         id: &ResourceID,
         expected_status_generation: Option<u64>,
-    ) -> TransitionResult<Option<R>, R> {
+    ) -> TransitionResult<Option<R::ResourceState>, R> {
         let mut resource = self.load(id).await?;
         if !resource.needs_reconciliation() {
             return Ok(None);
@@ -364,14 +375,14 @@ where
         self.save_status_write(now, &mut resource, &old_status)
             .await?;
 
-        Ok(Some(resource))
+        Ok(Some(resource.into()))
     }
 
     async fn complete_reconciliation(
         &self,
         id: &ResourceID,
         expected: ResourceVersion,
-    ) -> TransitionResult<R, R> {
+    ) -> TransitionResult<R::ResourceState, R> {
         self.record_reconciliation_outcome(id, expected, |resource, now| {
             resource.try_mark_reconciliation_succeeded(
                 now,
@@ -387,7 +398,7 @@ where
         id: &ResourceID,
         expected: ResourceVersion,
         error: &R::ReconcileError,
-    ) -> TransitionResult<R, R> {
+    ) -> TransitionResult<R::ResourceState, R> {
         self.record_reconciliation_outcome(id, expected, |resource, now| {
             resource.try_mark_reconciliation_failed(
                 now,
@@ -399,9 +410,9 @@ where
         .await
     }
 
-    async fn request_deletion(&self, ids: &[ResourceID]) -> TransitionResult<Vec<R>, R> {
+    async fn request_deletion(&self, ids: &[ResourceID]) -> TransitionResult<(), R> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
 
         let now = self.time_source.now();
@@ -426,15 +437,13 @@ where
             .map(EventSourcedResource::make_resource_snapshot)
             .collect::<Result<Vec<_>, _>>()?;
         self.post(ResourceLifecycleMessage::deletion_requested(now, snapshots))
-            .await?;
-
-        Ok(resources)
+            .await
     }
 
     async fn complete_deletion(
         &self,
         completions: &[ResourceDeletionCompletion],
-    ) -> TransitionResult<ResourceBatchTransition<R>, R> {
+    ) -> TransitionResult<ResourceBatchTransition<R::ResourceState>, R> {
         let now = self.time_source.now();
         let ids = completions
             .iter()
@@ -467,13 +476,13 @@ where
                 .await?;
         }
 
-        Ok(transition)
+        Ok(Self::into_states(transition))
     }
 
     async fn record_cleanup_failure(
         &self,
         failures: &[ResourceCleanupFailure],
-    ) -> TransitionResult<ResourceBatchTransition<R>, R> {
+    ) -> TransitionResult<ResourceBatchTransition<R::ResourceState>, R> {
         let now = self.time_source.now();
         let ids = failures
             .iter()
@@ -497,7 +506,7 @@ where
             self.post_status_updated(now, resource, old_status).await?;
         }
 
-        Ok(transition)
+        Ok(Self::into_states(transition))
     }
 
     async fn update_conditions(
@@ -505,10 +514,8 @@ where
         id: &ResourceID,
         expected_status_generation: u64,
         patch: &ResourceConditionsPatch,
-    ) -> Result<R, ResourceConditionUpdateError<R>> {
-        let mut resource = self
-            .resource_aggregate_loader
-            .load(id)
+    ) -> Result<R::ResourceState, ResourceConditionUpdateError<R>> {
+        let mut resource = R::load(id, self.event_store.as_ref())
             .await
             .map_err(ResourceLoadError)?;
         if let Some(conflict) = resource.status_conflict(expected_status_generation) {
@@ -523,7 +530,7 @@ where
         let old_status = resource.status().clone();
         let mut new_status = old_status.clone();
         if !patch.apply_to(&mut new_status.conditions) {
-            return Ok(resource);
+            return Ok(resource.into());
         }
         R::validate_status_change(&old_status, &new_status)?;
 
@@ -534,7 +541,7 @@ where
         self.save_status_write(now, &mut resource, &old_status)
             .await?;
 
-        Ok(resource)
+        Ok(resource.into())
     }
 }
 

@@ -10,3 +10,5 @@
 mod base_resource_service_harness;
 
 pub use base_resource_service_harness::*;
+
+pub use crate::services::resource_persistence::ResourcePersistenceService;

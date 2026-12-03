@@ -10,24 +10,29 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use event_sourcing::EventStore;
 use internal_error::ErrorIntoInternal;
 use kamu_resources::{
     ApplyResourceParams,
     ApplyResourceUseCase,
     DeclarativeResource,
+    DeclarativeResourceState,
     ManagedResource,
     RequestResourcesDeletionUseCase,
-    ResourceAggregateLoader,
     ResourceCleanupError,
     ResourceDeletionCompletion,
-    ResourceLifecyclePrimitives,
-    ResourcePersistenceService,
+    ResourceLifecycleService,
     ResourceVersion,
     SimpleResourceReconciler,
 };
-use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 
-use crate::tests::utils::{TestResource, TestResourceReconcileError, TestResourceSpec};
+use crate::tests::utils::{
+    TestResource,
+    TestResourceReconcileError,
+    TestResourceSpec,
+    TestResourceState,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceReconciler
@@ -39,11 +44,14 @@ pub struct TestResourceReconciler;
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Ok(())
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }
@@ -58,13 +66,16 @@ pub struct TestResourceFailingReconciler;
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Err(TestResourceReconcileError::Internal(
             "simulated reconcile failure".int_err(),
         ))
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Err(ResourceCleanupError::Internal(
             "simulated cleanup failure".int_err(),
         ))
@@ -83,12 +94,15 @@ pub struct TestResourceCountingReconciler {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceCountingReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         self.call_count.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }
@@ -104,11 +118,14 @@ pub struct TestResourceSelectiveCleanupReconciler {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceSelectiveCleanupReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Ok(())
     }
 
-    async fn cleanup(&self, resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         if resource.headers().name.as_str() == self.failing_name {
             return Err(ResourceCleanupError::Internal(
                 "simulated cleanup failure".int_err(),
@@ -127,7 +144,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceSelectiveCleanupReco
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceInterferingCleanupReconciler {
-    loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    event_store: Arc<dyn EventStore<TestResourceState>>,
     persistence: Arc<dyn ResourcePersistenceService<TestResource>>,
     interference: Arc<TestCleanupInterference>,
 }
@@ -139,17 +156,22 @@ pub struct TestCleanupInterference {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceInterferingCleanupReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Ok(())
     }
 
-    async fn cleanup(&self, resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         if self.interference.done.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
 
         // Another writer's status update
-        let mut current = self.loader.load(resource.id()).await.unwrap();
+        let mut current = TestResource::load(resource.id(), self.event_store.as_ref())
+            .await
+            .unwrap();
         let mut new_status = current.status().clone();
         new_status.observed_at = Some(chrono::Utc::now());
         let status_generation = current.headers().status_generation;
@@ -176,17 +198,20 @@ impl SimpleResourceReconciler<TestResource> for TestResourceInterferingCleanupRe
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceCompletingCleanupReconciler {
-    lifecycle_primitives: Arc<dyn ResourceLifecyclePrimitives<TestResource>>,
+    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
 }
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceCompletingCleanupReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Ok(())
     }
 
-    async fn cleanup(&self, resource: &TestResource) -> Result<(), ResourceCleanupError> {
-        self.lifecycle_primitives
+    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
+        self.lifecycle_service
             .complete_deletion(&[ResourceDeletionCompletion {
                 id: *resource.id(),
                 expected_status_generation: None,
@@ -207,7 +232,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceCompletingCleanupRec
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceInterferingReconciler {
-    loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    event_store: Arc<dyn EventStore<TestResourceState>>,
     persistence: Arc<dyn ResourcePersistenceService<TestResource>>,
     interference: Arc<TestReconcileInterference>,
 }
@@ -218,9 +243,14 @@ pub struct TestReconcileInterference {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceInterferingReconciler {
-    async fn reconcile(&self, resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         // Another writer's status update
-        let mut current = self.loader.load(resource.id()).await.unwrap();
+        let mut current = TestResource::load(resource.id(), self.event_store.as_ref())
+            .await
+            .unwrap();
         let mut new_status = current.status().clone();
         new_status.observed_at = Some(chrono::Utc::now());
         let status_generation = current.headers().status_generation;
@@ -237,7 +267,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceInterferingReconcile
         Ok(())
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }
@@ -260,11 +290,14 @@ pub struct TestCleanupFailureOnce {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceFailingCleanupOnceReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Ok(())
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         if self.failure.done.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
@@ -286,13 +319,16 @@ pub struct TestResourceRejectingReconciler;
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceRejectingReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         Err(TestResourceReconcileError::Rejected(
             "simulated invalid spec".to_string(),
         ))
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }
@@ -316,7 +352,10 @@ pub struct TestReconcileFailureOnce {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconcileOnceReconciler {
-    async fn reconcile(&self, _resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        _resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         if self.failure.done.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
@@ -326,7 +365,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconcileOnce
         ))
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }
@@ -367,7 +406,10 @@ pub enum TestConcurrentWrite {
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteReconciler {
-    async fn reconcile(&self, resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+    async fn reconcile(
+        &self,
+        resource: &TestResourceState,
+    ) -> Result<(), TestResourceReconcileError> {
         if self.concurrent_write.done.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
@@ -405,16 +447,16 @@ impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteRecon
                     .unwrap();
             }
             TestConcurrentWrite::ReconcileAgain => {
-                let primitives = self
+                let lifecycle_service = self
                     .catalog
-                    .get_one::<dyn ResourceLifecyclePrimitives<TestResource>>()
+                    .get_one::<dyn ResourceLifecycleService<TestResource>>()
                     .unwrap();
-                let started = primitives
+                let started = lifecycle_service
                     .begin_reconciliation(resource.id(), None)
                     .await
                     .unwrap()
                     .expect("resource should need reconciliation");
-                primitives
+                lifecycle_service
                     .complete_reconciliation(
                         resource.id(),
                         ResourceVersion::from(started.headers()),
@@ -426,7 +468,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteRecon
         Ok(())
     }
 
-    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }

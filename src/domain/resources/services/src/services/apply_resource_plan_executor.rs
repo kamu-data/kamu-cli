@@ -27,7 +27,7 @@ use crate::domain::{
     IntoApplyResourceRejection,
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-    ResourceAggregateLoader,
+    ResourceEventStore,
     ResourceHeadersExt,
     ResourceHeadersValidationError,
     ResourceLifecycleMessage,
@@ -35,12 +35,12 @@ use crate::domain::{
     ResourceLinterSpec,
     ResourceLoadError,
     ResourcePersistenceError,
-    ResourcePersistenceService,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
+use crate::services::ResourcePersistenceService;
 use crate::{ApplyResourcePlanner, PlannedApplyResource, PlannedApplyResourceDecision};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -51,7 +51,7 @@ where
 {
     generic_resource_query_service: &'a dyn GenericResourceQueryService,
     typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
-    resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
+    event_store: &'a ResourceEventStore<R::ResourceState>,
     resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
     outbox: &'a dyn Outbox,
     time_source: &'a dyn SystemTimeSource,
@@ -70,7 +70,7 @@ where
     pub fn new(
         generic_resource_query_service: &'a dyn GenericResourceQueryService,
         typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
-        resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
+        event_store: &'a ResourceEventStore<R::ResourceState>,
         resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
         outbox: &'a dyn Outbox,
         time_source: &'a dyn SystemTimeSource,
@@ -78,7 +78,7 @@ where
         Self {
             generic_resource_query_service,
             typed_resource_query_service,
-            resource_aggregate_loader,
+            event_store,
             resource_persistence_service,
             outbox,
             time_source,
@@ -169,7 +169,7 @@ where
         let planner = ApplyResourcePlanner::<R>::new(
             self.generic_resource_query_service,
             self.typed_resource_query_service,
-            self.resource_aggregate_loader,
+            self.event_store,
             self.time_source,
         );
 
@@ -191,9 +191,7 @@ where
 
         planner.ensure_resource_id_matches_type(&id).await?;
 
-        let existing_resource = self
-            .resource_aggregate_loader
-            .load(&id)
+        let existing_resource = R::load(&id, self.event_store)
             .await
             .map_err(ResourceLoadError)
             .map_err(ApplyResourceUseCaseError::LoadFailed)?;

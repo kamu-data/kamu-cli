@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_resources::{
     ApplyResourceAction,
     ApplyResourceApplicationDecision,
@@ -18,7 +19,6 @@ use kamu_resources::{
     ApplyResourcePlanningDecision,
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
-    ResourceAggregateLoader,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceID,
@@ -34,6 +34,7 @@ use crate::tests::utils::{
     TestResourceControllerSpec,
     TestResourceReconciler,
     TestResourceSpec,
+    TestResourceState,
     make_id,
     make_resource_params,
 };
@@ -191,7 +192,7 @@ struct ApplyResourcePlannerHarness {
     base: BaseResourceServiceHarness,
     _catalog: dill::Catalog,
     typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
-    aggregate_loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    event_store: Arc<dyn EventStore<TestResourceState>>,
     apply_svc: Arc<dyn ApplyResourceUseCase<TestResource>>,
     account_handle: odf::ResourceOwnerHandle,
 }
@@ -207,14 +208,14 @@ impl ApplyResourcePlannerHarness {
         let catalog = b.build();
 
         let typed_query_svc = catalog.get_one().unwrap();
-        let aggregate_loader = catalog.get_one().unwrap();
+        let event_store = catalog.get_one().unwrap();
         let apply_svc = catalog.get_one().unwrap();
 
         Self {
             base,
             _catalog: catalog,
             typed_query_svc,
-            aggregate_loader,
+            event_store,
             apply_svc,
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
@@ -224,7 +225,7 @@ impl ApplyResourcePlannerHarness {
         ApplyResourcePlanner::new(
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
-            self.aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
             self.time_source(),
         )
     }
