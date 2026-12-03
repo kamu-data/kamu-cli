@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use kamu_resources::{ManagedResource, ResourceCleanupError, SimpleResourceReconciler};
-use kamu_storage::StorageResource;
+use kamu_storage::{StorageResource, StorageState};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -22,14 +22,14 @@ pub struct StorageReconcilerImpl {}
 impl SimpleResourceReconciler<StorageResource> for StorageReconcilerImpl {
     async fn reconcile(
         &self,
-        _resource: &StorageResource,
+        _resource: &StorageState,
     ) -> Result<(), <StorageResource as ManagedResource>::ReconcileError> {
         // TODO: actually synchronize storage and resolve references
 
         Ok(())
     }
 
-    async fn cleanup(&self, _resource: &StorageResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, _resource: &StorageState) -> Result<(), ResourceCleanupError> {
         Ok(())
     }
 }

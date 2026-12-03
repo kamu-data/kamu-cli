@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use event_sourcing::EventStore;
 use internal_error::InternalError;
 use messaging_outbox::Outbox;
 use serde::Serialize;
@@ -27,11 +28,9 @@ use crate::domain::{
     GenericResourceQueryService,
     IntoApplyResourceRejection,
     InvariantViolationOf,
-    ResourceAggregateLoader,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
     ResourceLoadError,
-    ResourcePersistenceService,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecSanitizer,
@@ -39,6 +38,7 @@ use crate::domain::{
     SanitizeSpecOutcome,
     TypedResourceQueryService,
 };
+use crate::services::ResourcePersistenceService;
 use crate::{ApplyResourcePlanExecutor, ApplyResourcePlanner, PlannedApplyResourceDecision};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -48,7 +48,7 @@ use crate::{ApplyResourcePlanExecutor, ApplyResourcePlanner, PlannedApplyResourc
 pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
     typed_resource_query_service: Arc<dyn TypedResourceQueryService<R>>,
-    resource_aggregate_loader: Arc<dyn ResourceAggregateLoader<R>>,
+    event_store: Arc<dyn EventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
     resource_spec_sanitizer: Option<Arc<dyn ResourceSpecSanitizer<R>>>,
     outbox: Arc<dyn Outbox>,
@@ -128,9 +128,7 @@ where
                 .await
                 .map_err(ApplyResourceUseCaseError::from)?;
 
-            let resource = self
-                .resource_aggregate_loader
-                .load(&id)
+            let resource = R::load(&id, self.event_store.as_ref())
                 .await
                 .map_err(ResourceLoadError)
                 .map_err(ApplyResourceUseCaseError::LoadFailed)?;
@@ -186,7 +184,7 @@ where
         let planner = ApplyResourcePlanner::<R>::new(
             self.generic_resource_query_service.as_ref(),
             self.typed_resource_query_service.as_ref(),
-            self.resource_aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
             self.time_source.as_ref(),
         );
 
@@ -217,7 +215,7 @@ where
         let planner = ApplyResourcePlanner::<R>::new(
             self.generic_resource_query_service.as_ref(),
             self.typed_resource_query_service.as_ref(),
-            self.resource_aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
             self.time_source.as_ref(),
         );
         let plan = planner.plan_internal(params, precondition).await?;
@@ -232,7 +230,7 @@ where
         let executor = ApplyResourcePlanExecutor::<R>::new(
             self.generic_resource_query_service.as_ref(),
             self.typed_resource_query_service.as_ref(),
-            self.resource_aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
             self.resource_persistence_service.as_ref(),
             self.outbox.as_ref(),
             self.time_source.as_ref(),

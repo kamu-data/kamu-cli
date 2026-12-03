@@ -166,6 +166,10 @@ impl ServiceLayerTestHarness {
         &self.catalog
     }
 
+    pub async fn load(&self, id: &ResourceID) -> TestResource {
+        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
+    }
+
     pub fn apply_test_uc(&self) -> Arc<dyn ApplyResourceUseCase<TestResource>> {
         self.catalog.get_one().unwrap()
     }

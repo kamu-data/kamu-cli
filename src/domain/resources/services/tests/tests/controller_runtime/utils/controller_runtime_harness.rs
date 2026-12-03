@@ -29,7 +29,7 @@ use kamu_resources::{
     ResourceControllerState,
     ResourceControllerStateRepository,
     ResourceID,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourcePhase,
     ResourceSchemaProvider,
     ResourceVersion,
@@ -387,8 +387,8 @@ impl ControllerRuntimeHarness {
 
         transaction!(
             #[catalog(self.catalog())]
-            |primitives: Arc<dyn ResourceLifecyclePrimitives<TestResource>>| -> Result<_, InternalError> {
-                primitives
+            |lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>| -> Result<_, InternalError> {
+                lifecycle_service
                     .update_conditions(&id, status_generation, &patch)
                     .await
                     .int_err()

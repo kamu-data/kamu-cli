@@ -9,22 +9,23 @@
 
 use dill::CatalogBuilder;
 use event_sourcing::EventStore;
+use serde::Serialize;
 
 use crate::domain::{
     ApplyResourceUseCase,
     DeclarativeResource,
     EventSourcedResource,
+    InvariantViolationOf,
+    ManagedResource,
     RequestResourcesDeletionUseCase,
-    ResourceLifecyclePrimitives,
-    ResourcePersistenceService,
+    ResourceLifecycleService,
     ResourceSchemaProvider,
 };
 use crate::{
     ApplyResourceUseCaseImpl,
     RequestResourcesDeletionUseCaseImpl,
-    ResourceAggregateLoaderImpl,
     ResourceEventStoreBridge,
-    ResourceLifecyclePrimitivesImpl,
+    ResourceLifecycleServiceImpl,
     ResourcePersistenceServiceImpl,
     SimpleResourceController,
     SimpleResourceControllerSpec,
@@ -42,8 +43,10 @@ where
     S: SimpleResourceControllerSpec,
     ResourceEventStoreBridge<S::Resource>:
         EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
-    ResourcePersistenceServiceImpl<S::Resource>: ResourcePersistenceService<S::Resource>,
-    ResourceLifecyclePrimitivesImpl<S::Resource>: ResourceLifecyclePrimitives<S::Resource>,
+    <S::Resource as ManagedResource>::LifecycleError:
+        InvariantViolationOf<<S::Resource as DeclarativeResource>::ResourceState>,
+    <S::Resource as DeclarativeResource>::Spec: Serialize,
+    ResourceLifecycleServiceImpl<S::Resource>: ResourceLifecycleService<S::Resource>,
     ApplyResourceUseCaseImpl<S::Resource>: ApplyResourceUseCase<S::Resource>,
     RequestResourcesDeletionUseCaseImpl<S::Resource>: RequestResourcesDeletionUseCase<S::Resource>,
 {
@@ -59,16 +62,16 @@ pub fn register_resource_service_layer_without_controller<R>(catalog_builder: &m
 where
     R: EventSourcedResource + ResourceSchemaProvider + 'static,
     ResourceEventStoreBridge<R>: EventStore<R::ResourceState>,
-    ResourcePersistenceServiceImpl<R>: ResourcePersistenceService<R>,
-    ResourceLifecyclePrimitivesImpl<R>: ResourceLifecyclePrimitives<R>,
+    R::LifecycleError: InvariantViolationOf<R::ResourceState>,
+    R::Spec: Serialize,
+    ResourceLifecycleServiceImpl<R>: ResourceLifecycleService<R>,
     ApplyResourceUseCaseImpl<R>: ApplyResourceUseCase<R>,
     RequestResourcesDeletionUseCaseImpl<R>: RequestResourcesDeletionUseCase<R>,
 {
     catalog_builder.add::<ApplyResourceUseCaseImpl<R>>();
     catalog_builder.add::<RequestResourcesDeletionUseCaseImpl<R>>();
     catalog_builder.add::<ResourceEventStoreBridge<R>>();
-    catalog_builder.add::<ResourceAggregateLoaderImpl<R>>();
-    catalog_builder.add::<ResourceLifecyclePrimitivesImpl<R>>();
+    catalog_builder.add::<ResourceLifecycleServiceImpl<R>>();
     catalog_builder.add::<ResourcePersistenceServiceImpl<R>>();
     catalog_builder.add::<TypedResourceQueryServiceImpl<R>>();
     catalog_builder.add::<TypedResourceCrudDispatcherImpl<R>>();

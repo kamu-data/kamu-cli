@@ -32,7 +32,7 @@ use crate::domain::{
     IntoApplyResourceRejection,
     InvariantViolationOf,
     ManagedResource,
-    ResourceAggregateLoader,
+    ResourceEventStore,
     ResourceHeadersInput,
     ResourceHeadersValidationError,
     ResourceID,
@@ -52,7 +52,7 @@ where
 {
     generic_resource_query_service: &'a dyn GenericResourceQueryService,
     typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
-    resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
+    event_store: &'a ResourceEventStore<R::ResourceState>,
     time_source: &'a dyn SystemTimeSource,
 }
 
@@ -69,13 +69,13 @@ where
     pub fn new(
         generic_resource_query_service: &'a dyn GenericResourceQueryService,
         typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
-        resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
+        event_store: &'a ResourceEventStore<R::ResourceState>,
         time_source: &'a dyn SystemTimeSource,
     ) -> Self {
         Self {
             generic_resource_query_service,
             typed_resource_query_service,
-            resource_aggregate_loader,
+            event_store,
             time_source,
         }
     }
@@ -123,9 +123,7 @@ where
 
         self.ensure_resource_id_matches_type(&id).await?;
 
-        let resource = self
-            .resource_aggregate_loader
-            .load(&id)
+        let resource = R::load(&id, self.event_store)
             .await
             .map_err(ResourceLoadError)
             .map_err(ApplyResourceUseCaseError::LoadFailed)?;

@@ -22,7 +22,6 @@ use crate::domain::{
     ResourceID,
     ResourceLabelProjectionRepository,
     ResourcePersistenceError,
-    ResourcePersistenceService,
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSnapshotUpdate,
@@ -34,6 +33,22 @@ use crate::{
     ResourceExtensionSchemaRegistry,
     ResourceExtensionState,
 };
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Commits aggregate changes as events and a snapshot. Internal to this
+/// crate: a write that skips the use cases and `ResourceLifecycleService`
+/// would skip their checks and messages.
+#[async_trait::async_trait]
+pub trait ResourcePersistenceService<R: EventSourcedResource>: Send + Sync {
+    async fn create(&self, resource: &mut R) -> Result<(), ResourcePersistenceError>;
+
+    async fn save(&self, resource: &mut R) -> Result<(), ResourcePersistenceError>;
+
+    /// Saves the resources in one batch; fails with a concurrent modification
+    /// when any of them changed since it was loaded.
+    async fn save_many(&self, resources: &mut [R]) -> Result<(), ResourcePersistenceError>;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

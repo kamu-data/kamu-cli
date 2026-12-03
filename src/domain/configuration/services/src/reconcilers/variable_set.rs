@@ -16,9 +16,10 @@ use kamu_configuration::{
     VariableSetProjectionRepository,
     VariableSetReconcileError,
     VariableSetResource,
+    VariableSetState,
 };
 use kamu_resources::{
-    DeclarativeResource,
+    DeclarativeResourceState,
     ManagedResource,
     ResourceCleanupError,
     ResourceID,
@@ -44,7 +45,7 @@ pub struct VariableSetReconcilerImpl {
 impl SimpleResourceReconciler<VariableSetResource> for VariableSetReconcilerImpl {
     async fn reconcile(
         &self,
-        resource: &VariableSetResource,
+        resource: &VariableSetState,
     ) -> Result<(), <VariableSetResource as ManagedResource>::ReconcileError> {
         let now = self.time_source.now();
         let resource_id = *resource.id();
@@ -92,7 +93,7 @@ impl SimpleResourceReconciler<VariableSetResource> for VariableSetReconcilerImpl
         Ok(())
     }
 
-    async fn cleanup(&self, resource: &VariableSetResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, resource: &VariableSetState) -> Result<(), ResourceCleanupError> {
         self.variable_set_projection_repository
             .delete_all_entries(&[*resource.id()])
             .await?;

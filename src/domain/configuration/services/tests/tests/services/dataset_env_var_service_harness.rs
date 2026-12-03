@@ -38,7 +38,8 @@ use kamu_datasets::{
     UpsertDatasetEnvVarError,
     UpsertDatasetEnvVarStatus,
 };
-use kamu_resources::{EventSourcedResource, ResourcePersistenceService};
+use kamu_resources::EventSourcedResource;
+use kamu_resources_services::testing::ResourcePersistenceService;
 use secrecy::SecretString;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

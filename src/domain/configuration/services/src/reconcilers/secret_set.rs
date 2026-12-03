@@ -20,10 +20,11 @@ use kamu_configuration::{
     SecretSetProjectionRepository,
     SecretSetReconcileError,
     SecretSetResource,
+    SecretSetState,
 };
 use kamu_datasets::SecretsEncryptionConfig;
 use kamu_resources::{
-    DeclarativeResource,
+    DeclarativeResourceState,
     ManagedResource,
     ResourceCleanupError,
     ResourceID,
@@ -51,7 +52,7 @@ pub struct SecretSetReconcilerImpl {
 impl SimpleResourceReconciler<SecretSetResource> for SecretSetReconcilerImpl {
     async fn reconcile(
         &self,
-        resource: &SecretSetResource,
+        resource: &SecretSetState,
     ) -> Result<(), <SecretSetResource as ManagedResource>::ReconcileError> {
         let now = self.time_source.now();
         let resource_id = *resource.id();
@@ -87,7 +88,7 @@ impl SimpleResourceReconciler<SecretSetResource> for SecretSetReconcilerImpl {
         Ok(())
     }
 
-    async fn cleanup(&self, resource: &SecretSetResource) -> Result<(), ResourceCleanupError> {
+    async fn cleanup(&self, resource: &SecretSetState) -> Result<(), ResourceCleanupError> {
         self.secret_set_projection_repository
             .delete_all_entries(&[*resource.id()])
             .await?;

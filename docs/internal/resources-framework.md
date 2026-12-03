@@ -136,7 +136,7 @@ long-term goal. This page documents what exists now.
 | **Descriptor** | Schema (`TypeUri`) + selector name/aliases identifying a type for routing/presentation; domain type `ResourceTypeDescriptor`. Dispatchers are found in `dill` by the schema alone (`ResourceDispatcherMeta`). |
 | **Manifest** | The user-authored wire document (`$schema`/`headers`/`spec`) in YAML or JSON. |
 | **Spec** | The desired-state portion authored by the user; stored as `serde_json::Value`. |
-| **Status** | Server-owned observed state (`ResourceStatus`), written only by the lifecycle primitives ([§9](#lifecycle-primitives)); see [Status fields](#status-fields). `generation` lives in **headers**, not status. |
+| **Status** | Server-owned observed state (`ResourceStatus`), written only by the lifecycle service ([§9](#lifecycle-service)); see [Status fields](#status-fields). `generation` lives in **headers**, not status. |
 | **Snapshot** | The persisted materialized form of a resource (`ResourceSnapshot`). |
 | **Phase** | Lifecycle stage: `Pending`, `Reconciling`, `Ready`, `Degraded`, `Failed`, `Deleting`, `Deleted` (ODF `ResourcePhase`). `Pending`, `Deleting` and `Deleted` are derived from the headers, deletion first: `Deleted` once `deletedAt` is set, `Deleting` once `deletionRequestedAt` is set, otherwise `Pending` whenever `observedGeneration` is absent or lower than `generation`. See [§13 state machine](#lifecycle-state-machine). |
 | **Two-phase deletion** | Deleting a resource requests its deletion (`Deleting`); its main controller cleans up, then the deletion completes (`Deleted`). A resource being deleted gives up its name at once. See [(c) Deletion](#c-deletion). |
@@ -188,7 +188,7 @@ not break; most are enforced in code and exercised by tests — pointers given w
 - **`headers.generation` changes only when desired state changes.** It starts at 1 on create and is
   bumped by the aggregate only when an apply produces a real headers/spec change (`Update`), once
   per apply even when both change; an unchanged apply is `Untouched` and does not bump it.
-- **Status is written only through `StatusUpdated`, by the lifecycle primitives.** Header and spec
+- **Status is written only through `StatusUpdated`, by the lifecycle service.** Header and spec
   updates never write status ([`Pending` is derived](#lifecycle-state-machine)). Each
   `StatusUpdated` bumps `headers.statusGeneration`, as do `DeletionRequested` and `Deleted`, since
   they change the derived phase. Every status write is conditional on the `statusGeneration` its
@@ -263,7 +263,7 @@ behavior (verified by the same contract tests — see [§15](#15-tests)).
 | Crate | Path | Role |
 | --- | --- | --- |
 | `kamu-resources` | `src/domain/resources/domain` | Base domain model: traits, values, manifests, events, repo & dispatcher interfaces, use-case traits, messages. |
-| `kamu-resources-services` | `src/domain/resources/services` | Implementations: the generic per-type components (event store bridge, loader, persistence, query services, use cases, dispatchers, the simple controller) and their registration, the dispatcher registry, message handlers. |
+| `kamu-resources-services` | `src/domain/resources/services` | Implementations: the generic per-type components (event store bridge, persistence, query services, use cases, dispatchers, the simple controller) and their registration, the dispatcher registry, message handlers. |
 | `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait + `Local` and `RemoteGraphql` implementations. |
 | `kamu-resources-facade-tests` | `src/domain/resources/facade-tests` | Cross-implementation contract tests enforcing local/remote symmetry for covered behavior. |
 | `kamu-configuration` / `kamu-configuration-services` | `src/domain/configuration/{domain,services}` | Concrete types: `VariableSet`, `SecretSet`. |
@@ -485,7 +485,7 @@ and the later `*_resource_*` migrations (SQLite mirrors alongside).
   (FK → `resources`), `resource_schema`, `event_time`, `event_type`, `event_payload` (JSONB).
 
 **Source of truth.** The event log is authoritative — aggregates are rebuilt by projecting events
-(`ResourceAggregateLoader`). The `resources` row is a **derived snapshot** maintained in the same
+(`EventSourcedResource::load`). The `resources` row is a **derived snapshot** maintained in the same
 transaction as the event append; it exists for efficient queries/listing/uniqueness and should never
 diverge. If they ever disagree, the events win and the snapshot is the bug.
 
@@ -666,11 +666,10 @@ This crate turns the domain traits into running code. Module layout: `services/`
 
 **Supporting services:**
 
-- **`ResourceAggregateLoader<R>`** — replays the event stream and projects a resource aggregate.
 - **`ResourcePersistenceService<R>`** — commits aggregate changes as events + snapshot (`create`,
   `save`, and `save_many` for one batch).
-- **`ResourceLifecyclePrimitives<R>`** — the lifecycle transitions, each joining the caller's
-  transaction ([Lifecycle primitives](#lifecycle-primitives)).
+- **`ResourceLifecycleService<R>`** — the lifecycle transitions, each joining the caller's
+  transaction ([Lifecycle service](#lifecycle-service)).
 - **`GenericResourceQueryService`** (impl `GenericResourceQueryServiceImpl`) — descriptor-agnostic
   queries (allocate UID, find by name, search identities) delegating to `ResourceRepository`.
 - **`TypedResourceQueryService<R>`** — type-safe queries for a single type.
@@ -682,8 +681,16 @@ This crate turns the domain traits into running code. Module layout: `services/`
   [controller runtime](#controller-runtime). `S` is a `SimpleResourceControllerSpec` marker type in
   the type's services crate that names the resource type, the controller name and its revision,
   which the component's `ResourceControllerMeta` needs as constants. It runs the reconciler and
-  records the outcome through the lifecycle primitives; each of its transactions is a `transaction!` block in the method that runs
-  the phase ([(b) Reconciliation](#b-reconciliation), [(c) Deletion](#c-deletion)).
+  records the outcome through the lifecycle service; each of its transactions is a `transaction!`
+  block in the method that runs the phase ([(b) Reconciliation](#b-reconciliation),
+  [(c) Deletion](#c-deletion)).
+
+**Who writes a resource.** An aggregate is replayed from the type's event store with
+`EventSourcedResource::load` or `load_many`, and saved only through `ResourcePersistenceService<R>`.
+That service is internal to `kamu-resources-services`; its `testing` module exports it for tests.
+Every other crate reads a resource as its state (`R::ResourceState`) through the query services,
+and changes it through the use cases and `ResourceLifecycleService<R>`, which also return state,
+never the aggregate. A write outside them would skip their checks and lifecycle messages.
 
 **Two-phase apply.** `ApplyResourceUseCase<R>` separates *planning* (validate, diff, decide
 create/update/untouched, without writing) from *application* (persist + publish)
@@ -712,11 +719,10 @@ checks that no event was appended since, so the check and the write are atomic.
 
 **Generic components.** Every per-type service is one generic `dill` component instantiated per
 resource type: `ApplyResourceUseCaseImpl<R>`, `RequestResourcesDeletionUseCaseImpl<R>`,
-`ResourceLifecyclePrimitivesImpl<R>`, `ResourcePersistenceServiceImpl<R>`,
-`TypedResourceQueryServiceImpl<R>`, `ResourceAggregateLoaderImpl<R>` and
-`ResourceEventStoreBridge<R>`. `register_resource_service_layer::<S>` registers them with
-`SimpleResourceController<S>`; `register_resource_service_layer_without_controller::<R>` registers
-them alone.
+`ResourceLifecycleServiceImpl<R>`, `ResourcePersistenceServiceImpl<R>`,
+`TypedResourceQueryServiceImpl<R>` and `ResourceEventStoreBridge<R>`.
+`register_resource_service_layer::<S>` registers them with `SimpleResourceController<S>`;
+`register_resource_service_layer_without_controller::<R>` registers them alone.
 
 **Dispatchers + registry.** Each type registers `ResourceCrudDispatcherImpl<R>` and
 `ResourcePresentationDispatcherImpl<R>`. Lookup is by schema metadata through `dill` — the registry
@@ -805,14 +811,15 @@ rejected earlier. Label indexing and filtering are implemented — see
 [§10](#10-facade-kamu-resources-facade) for the resolved-filter tree and the AND-only evaluation
 boundary.
 
-### Lifecycle primitives
+### Lifecycle service
 
-Reconciliation and deletion transitions go through the primitives of
-[`ResourceLifecyclePrimitives<R>`](/src/domain/resources/domain/src/services/resource_lifecycle_primitives.rs).
-Each one loads the resources, checks the caller's expectations, applies the aggregate transition,
-persists its event and posts the matching lifecycle message:
+Reconciliation and deletion transitions go through
+[`ResourceLifecycleService<R>`](/src/domain/resources/domain/src/services/resource_lifecycle_service.rs).
+Each transition loads the resources, checks the caller's expectations, applies the aggregate
+transition, persists its event and posts the matching lifecycle message. It returns the state the
+transition left (`R::ResourceState`), so a caller cannot change the aggregate past it:
 
-| Primitive | Transition | Message |
+| Method | Transition | Message |
 | --- | --- | --- |
 | `begin_reconciliation(id, expected_status_generation?)` | `Reconciling`, observed generation recorded; nothing when no reconciliation is needed | `StatusUpdated` |
 | `complete_reconciliation(id, expected)` | `Ready`, reconciled generation recorded | `StatusUpdated` |
@@ -822,7 +829,7 @@ persists its event and posts the matching lifecycle message:
 | `record_cleanup_failure(failures)` | stays `Deleting`, `ReconciliationError{code: cleanup-failed}` | one `StatusUpdated` per resource |
 | `update_conditions(id, expected_status_generation, patch)` | the named conditions set or removed ([below](#condition-patches)) | `StatusUpdated` |
 
-- **Every status write is announced.** A primitive that records a `StatusUpdated` event posts a
+- **Every status write is announced.** A transition that records a `StatusUpdated` event posts a
   `StatusUpdated` message in the same transaction; a write that leaves the status as it was records
   and posts nothing. The message names the resource by ID, schema and headers, carries the status
   fields other than the conditions, and lists every changed condition: `Set` with the new value when
@@ -831,23 +838,23 @@ persists its event and posts the matching lifecycle message:
   consumers that need a transition read it from the message, which reaches them even when the
   resource is gone by then. `ReconciliationError` is carried.
 
-- **They join the caller's transaction.** A primitive is resolved from the transaction catalog and
+- **It joins the caller's transaction.** The service is resolved from the transaction catalog and
   never opens a transaction, so a caller can commit a transition together with writes of its own.
   A rolled-back transaction leaves neither the event nor the message behind. The use cases and the
-  simple controller of [§13](#13-data-flow-walkthroughs) call them inside the transactions they
+  simple controller of [§13](#13-data-flow-walkthroughs) call it inside the transactions they
   own.
 - **Stale expectations are typed errors.** A reconciliation outcome expects the generation and
   status generation it started from (`ResourceVersion`). The checks run in the order an
   outcome is discarded: a deletion request, a newer generation, then another status writer, and
   fail with `ResourceLifecycleTransitionError::Stale` carrying the matching
   `ResourceStaleExpectationError`. A caller can tell "someone else changed it" from a failure.
-- **Batch primitives skip instead of failing.** `complete_deletion` and `record_cleanup_failure`
+- **Batch transitions skip instead of failing.** `complete_deletion` and `record_cleanup_failure`
   return a `ResourceBatchTransition`: the resources they transitioned, and the skipped ones with a reason
   (`NotAwaitingCleanup`, `StatusConflict`).
 - **Completing a deletion may ignore the status.** `ResourceDeletionCompletion` takes an optional
   expected status generation. `SimpleResourceController` passes none, so a status written during
   the cleanup does not hold the completion back.
-- **One generic component**, `ResourceLifecyclePrimitivesImpl<R>`, registered with the rest of the
+- **One generic component**, `ResourceLifecycleServiceImpl<R>`, registered with the rest of the
   type's service layer.
 
 ### Condition patches
@@ -885,7 +892,7 @@ apply to patches.
 ### Controller runtime
 
 A **`ResourceController`** answers one question for one resource: what is the next step? Its
-`process(id)` does that step through the [lifecycle primitives](#lifecycle-primitives), in short
+`process(id)` does that step through the [lifecycle service](#lifecycle-service), in short
 transactions it opens itself, and returns an outcome. It is idempotent and level-triggered: it
 reads the current state, so a second call, or a call after a crash, is safe. A multi-step
 reconciliation is a series of `process` calls, each persisting its progress (in a condition, for
@@ -1014,8 +1021,8 @@ bookkeeping (`count_failing_resources`) after every drain.
 **Limits.**
 
 - The status predicate has no index (see [Controller bookkeeping](#controller-bookkeeping)).
-- Several node instances each run the runtime. The compare-and-set of every primitive keeps that
-  safe, but the work is duplicated.
+- Several node instances each run the runtime. The compare-and-set of every lifecycle transition
+  keeps that safe, but the work is duplicated.
 
 **Tuning** — batch size, `process` concurrency and both backoffs — comes from
 `backgroundAgents` ([wakeup-listeners.md](wakeup-listeners.md#7-configuration)).
@@ -1622,7 +1629,7 @@ lines rather than two whole-object dumps — the property that motivated this de
 sequenceDiagram
     participant A as SimpleResourceController<R> (process)
     participant Ctl as SimpleResourceReconciler<R>
-    participant P as LifecyclePrimitives<R>
+    participant P as LifecycleService<R>
 
     rect rgba(100, 150, 255, 0.15)
         A->>P: begin_reconciliation(id) → StatusUpdated if the generation is not yet reconciled and not already Reconciling (status gen. N)
@@ -1642,7 +1649,7 @@ sequenceDiagram
 
 Reconciliation is one `process` call of the type's controller on the
 [controller runtime](#controller-runtime), in **two separately-committed phases**, each writing the
-status at most once through a [lifecycle primitive](#lifecycle-primitives).
+status at most once through the [lifecycle service](#lifecycle-service).
 `SimpleResourceController::process_reconciliation` opens both transactions
 ([`controllers/simple_resource_controller.rs`](/src/domain/resources/services/src/controllers/simple_resource_controller.rs)):
 
@@ -1678,7 +1685,7 @@ status at most once through a [lifecycle primitive](#lifecycle-primitives).
 ```mermaid
 sequenceDiagram
     participant RQ as RequestResourcesDeletionUseCase<R>
-    participant P as LifecyclePrimitives<R>
+    participant P as LifecycleService<R>
     participant OB as Outbox
     participant RT as Controller runtime
     participant A as SimpleResourceController<R> (process)
@@ -1735,7 +1742,7 @@ Deletion runs in two steps, as the ODF resource framework defines them
 ### Outbox connections
 
 Producer: **`MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE`** (`dev.kamu.domain.resources.ResourceService`).
-The apply use case and the lifecycle primitives that the other use cases call publish
+The apply use case and the lifecycle service that the other use cases call publish
 `ResourceLifecycleMessage` variants:
 
 ```mermaid
@@ -1743,7 +1750,7 @@ flowchart LR
     APPLY["apply.rs"] -->|Applied| MSG[["ResourceLifecycleMessage"]]
     DEL["request_deletion.rs"] -->|DeletionRequested| MSG
     COMP["resource controllers"] -->|Deleted| MSG
-    PRIM["lifecycle primitives:<br/>every status write"] -->|StatusUpdated| MSG
+    PRIM["lifecycle service:<br/>every status write"] -->|StatusUpdated| MSG
 
     MSG --> OB[("Outbox")]
 
@@ -1760,7 +1767,7 @@ flowchart LR
 
 - **Resource lifecycle** — `Applied` (from `use_cases/apply.rs`), `DeletionRequested`
   (`use_cases/request_deletion.rs`), `Deleted` (a controller completing a deletion), and
-  `StatusUpdated` for every status write of a [lifecycle primitive](#lifecycle-primitives): a
+  `StatusUpdated` for every status write of the [lifecycle service](#lifecycle-service): a
   reconciliation started, succeeded or failed, a cleanup failed, or a condition patch. Consumed by
   the **event bridge**, which hints the [controller runtime](#controller-runtime), and by the
   configuration crate's
@@ -2138,7 +2145,7 @@ catalog_builder.add::<VariableSetReconcilerImpl>();
 3. **Name the controller** with a `SimpleResourceControllerSpec` marker type: the resource type, a
    controller name (persisted, see [gotchas](#17-extension-points--gotchas)) and a revision.
 4. **Wire it into DI** from the crate's `dependencies.rs`: `register_resource_service_layer::<S>`
-   registers the service layer (event store bridge, loader, persistence, typed query, all use
+   registers the service layer (event store bridge, persistence, typed query, all use
    cases, and `SimpleResourceController<S>`, the type's controller on the
    [controller runtime](#controller-runtime)); then `add` `ResourceCrudDispatcherImpl<R>`,
    `ResourcePresentationDispatcherImpl<R>`, a spec-view dispatcher if the type has sensitive
@@ -2157,7 +2164,7 @@ client depends on type-specific shapes, and any type-specific spec-view/sanitize
 Instead of step 2's simple reconciler, and steps 3 and 4's simple controller:
 
 1. **Implement `ResourceController`**: `process(id)` does the next step through the
-   [lifecycle primitives](#lifecycle-primitives) in transactions of its own and returns `Done`
+   [lifecycle service](#lifecycle-service) in transactions of its own and returns `Done`
    ([which version](#controller-runtime)) or `RetryAt`. Add `list_extra_actionable` and
    `next_extra_deadline` only if something besides the resource makes it actionable (a claim that
    expires, for example).

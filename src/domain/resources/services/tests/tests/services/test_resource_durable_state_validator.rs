@@ -20,18 +20,17 @@ use kamu_resources::{
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     ReconciliationError,
-    ResourceAggregateLoader,
     ResourceAnnotations,
     ResourceDurableStateValidationError,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
+    ResourceID,
     ResourceLabels,
     ResourcePersistenceError,
-    ResourcePersistenceService,
     TypeRef,
 };
 use kamu_resources_services::register_resource_service_layer;
-use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
 
 use crate::tests::utils::{
@@ -363,8 +362,8 @@ impl ResourceDurableStateValidatorHarness {
         self.catalog.get_one().unwrap()
     }
 
-    fn aggregate_loader(&self) -> Arc<dyn ResourceAggregateLoader<TestResource>> {
-        self.catalog.get_one().unwrap()
+    async fn load(&self, id: &ResourceID) -> TestResource {
+        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
     }
 
     fn assert_durable_state_error(
@@ -542,7 +541,7 @@ impl ResourceDurableStateValidatorHarness {
     async fn create_and_load(&self, name: &str) -> TestResource {
         let (id, mut agg) = make_fresh_aggregate(self.account_handle.clone(), name);
         self.persistence_svc().create(&mut agg).await.unwrap();
-        self.aggregate_loader().load(&id).await.unwrap()
+        self.load(&id).await
     }
 
     async fn create_and_revert_on_error(

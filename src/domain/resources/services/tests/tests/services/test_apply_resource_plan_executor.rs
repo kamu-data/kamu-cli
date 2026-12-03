@@ -11,19 +11,19 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_resources::{
     ApplyResourceOutcome,
     ApplyResourceParams,
     ApplyResourcePrecondition,
     ApplyResourceUseCaseError,
-    ResourceAggregateLoader,
     ResourceLifecycleMessageOutcome,
-    ResourcePersistenceService,
     TypedResourceQueryService,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
+    ResourcePersistenceService,
 };
 use kamu_resources_services::{
     ApplyResourcePlanExecutor,
@@ -39,6 +39,7 @@ use crate::tests::utils::{
     TestResourceControllerSpec,
     TestResourceReconciler,
     TestResourceSpec,
+    TestResourceState,
     make_fresh_aggregate,
 };
 
@@ -284,7 +285,7 @@ struct ApplyResourcePlanExecutorHarness {
     base: BaseResourceServiceHarness,
     _catalog: dill::Catalog,
     typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
-    aggregate_loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    event_store: Arc<dyn EventStore<TestResourceState>>,
     persistence_svc: Arc<dyn ResourcePersistenceService<TestResource>>,
 }
 
@@ -302,14 +303,14 @@ impl ApplyResourcePlanExecutorHarness {
         let catalog = b.build();
 
         let typed_query_svc = catalog.get_one().unwrap();
-        let aggregate_loader = catalog.get_one().unwrap();
+        let event_store = catalog.get_one().unwrap();
         let persistence_svc = catalog.get_one().unwrap();
 
         Self {
             base,
             _catalog: catalog,
             typed_query_svc,
-            aggregate_loader,
+            event_store,
             persistence_svc,
         }
     }
@@ -318,7 +319,7 @@ impl ApplyResourcePlanExecutorHarness {
         ApplyResourcePlanner::new(
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
-            self.aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
             self.time_source(),
         )
     }
@@ -327,7 +328,7 @@ impl ApplyResourcePlanExecutorHarness {
         ApplyResourcePlanExecutor::new(
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
-            self.aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
             self.persistence_svc.as_ref(),
             self.outbox(),
             self.time_source(),

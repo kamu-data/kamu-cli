@@ -13,9 +13,11 @@ use std::sync::Arc;
 use chrono::Utc;
 use database_common::{InMemoryTransactionManager, NoOpDatabasePlugin};
 use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_accounts::{Account, AccountRepository, AccountType};
 use kamu_accounts_inmem::InMemoryAccountRepository;
 use kamu_resources::{
+    EventSourcedResource,
     GenericResourceQueryService,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ReconciliationError,
@@ -403,6 +405,16 @@ impl BaseResourceServiceHarness {
                     )
             })
             .returning(|_, _, _| Ok(()));
+    }
+
+    /// Replays the events of the resource from the event store `catalog`
+    /// resolves for its type
+    pub async fn load_resource<R: EventSourcedResource>(
+        catalog: &dill::Catalog,
+        id: &ResourceID,
+    ) -> R {
+        let event_store: Arc<dyn EventStore<R::ResourceState>> = catalog.get_one().unwrap();
+        R::load(id, event_store.as_ref()).await.unwrap()
     }
 
     /// Asserts the code of the `ReconciliationError` condition in `status`,

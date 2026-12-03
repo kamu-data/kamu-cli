@@ -15,18 +15,16 @@ use dill::CatalogBuilder;
 use kamu_resources::{
     DeclarativeResource,
     ManagedResource,
-    ResourceAggregateLoader,
     ResourceID,
     ResourceLabelProjectionRepository,
     ResourcePersistenceError,
-    ResourcePersistenceService,
     ResourcePhase,
     ResourceRawEventQuery,
     ResourceSchemaProvider,
     ResourceSnapshot,
 };
 use kamu_resources_services::register_resource_service_layer;
-use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 
 use crate::tests::utils::{
     TestResource,
@@ -47,7 +45,7 @@ async fn test_create_resource_persists_snapshot_and_events() {
 
     harness.persistence_svc().create(&mut agg).await.unwrap();
 
-    let loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let loaded = harness.load(&id).await;
     assert_eq!(*loaded.id(), id);
     assert_eq!(loaded.spec().value, "res-a");
     assert_eq!(loaded.headers().name.as_str(), "res-a");
@@ -113,7 +111,7 @@ async fn test_save_resource_resyncs_label_projection() {
 
     assert_eq!(harness.label_projection_entries(&id).await, vec![]);
 
-    let mut loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut loaded = harness.load(&id).await;
     let new_headers = kamu_resources::ResourceHeadersInputExt::try_new(
         Some(harness.account_handle.clone().into()),
         "res-a",
@@ -143,7 +141,7 @@ async fn test_completed_deletion_clears_label_projection() {
     let (id, mut agg) = make_fresh_aggregate(harness.account_handle.clone(), "res-a");
     harness.persistence_svc().create(&mut agg).await.unwrap();
 
-    let mut loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut loaded = harness.load(&id).await;
     let new_headers = kamu_resources::ResourceHeadersInputExt::try_new(
         Some(harness.account_handle.clone().into()),
         "res-a",
@@ -163,7 +161,7 @@ async fn test_completed_deletion_clears_label_projection() {
         "precondition: the label is projected while the resource is live"
     );
 
-    let mut loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut loaded = harness.load(&id).await;
     harness
         .save_deletion_requested(&mut loaded, Utc::now())
         .await;
@@ -210,7 +208,7 @@ async fn test_save_resource_updates_snapshot() {
     let (id, mut agg) = make_fresh_aggregate(harness.account_handle.clone(), "res-a");
     harness.persistence_svc().create(&mut agg).await.unwrap();
 
-    let mut loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut loaded = harness.load(&id).await;
     let new_generation = loaded.headers().generation + 1;
     loaded
         .try_update_spec(
@@ -223,7 +221,7 @@ async fn test_save_resource_updates_snapshot() {
         .unwrap();
     harness.persistence_svc().save(&mut loaded).await.unwrap();
 
-    let reloaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let reloaded = harness.load(&id).await;
     assert_eq!(reloaded.spec().value, "updated");
 
     let snapshot = harness.find_snapshot(&id).await;
@@ -239,11 +237,11 @@ async fn test_requested_deletion_keeps_resource_live() {
     let (id, mut agg) = make_fresh_aggregate(harness.account_handle.clone(), "res-a");
     harness.persistence_svc().create(&mut agg).await.unwrap();
 
-    let mut loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut loaded = harness.load(&id).await;
     let now = Utc::now();
     harness.save_deletion_requested(&mut loaded, now).await;
 
-    let reloaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let reloaded = harness.load(&id).await;
     assert_eq!(reloaded.headers().deletion_requested_at, Some(now));
     assert_eq!(reloaded.headers().deleted_at, None);
     assert_eq!(reloaded.status().phase, ResourcePhase::Deleting);
@@ -261,12 +259,12 @@ async fn test_completed_deletion_hides_resource() {
     let (id, mut agg) = make_fresh_aggregate(harness.account_handle.clone(), "res-a");
     harness.persistence_svc().create(&mut agg).await.unwrap();
 
-    let mut loaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut loaded = harness.load(&id).await;
     let now = Utc::now();
     harness.save_deletion_requested(&mut loaded, now).await;
     harness.save_deletion_completed(&mut loaded, now).await;
 
-    let reloaded = harness.aggregate_loader().load(&id).await.unwrap();
+    let reloaded = harness.load(&id).await;
     assert_eq!(reloaded.headers().deleted_at, Some(now));
     assert_eq!(reloaded.status().phase, ResourcePhase::Deleted);
 
@@ -291,9 +289,9 @@ async fn test_save_many_resources_batch() {
     harness.persistence_svc().create(&mut agg_b).await.unwrap();
     harness.persistence_svc().create(&mut agg_c).await.unwrap();
 
-    let loaded_a = harness.aggregate_loader().load(&id_a).await.unwrap();
-    let loaded_b = harness.aggregate_loader().load(&id_b).await.unwrap();
-    let loaded_c = harness.aggregate_loader().load(&id_c).await.unwrap();
+    let loaded_a = harness.load(&id_a).await;
+    let loaded_b = harness.load(&id_b).await;
+    let loaded_c = harness.load(&id_c).await;
 
     let now = Utc::now();
     let mut resources = [loaded_a, loaded_b, loaded_c];
@@ -307,7 +305,7 @@ async fn test_save_many_resources_batch() {
         .unwrap();
 
     for id in [&id_a, &id_b, &id_c] {
-        let reloaded = harness.aggregate_loader().load(id).await.unwrap();
+        let reloaded = harness.load(id).await;
         assert_eq!(
             reloaded.headers().deletion_requested_at,
             Some(now),
@@ -333,8 +331,8 @@ async fn test_concurrent_modification_detected() {
     harness.persistence_svc().create(&mut agg).await.unwrap();
 
     // Load the same aggregate into two independent instances
-    let mut agg_1 = harness.aggregate_loader().load(&id).await.unwrap();
-    let mut agg_2 = harness.aggregate_loader().load(&id).await.unwrap();
+    let mut agg_1 = harness.load(&id).await;
+    let mut agg_2 = harness.load(&id).await;
 
     let now = Utc::now();
 
@@ -409,8 +407,8 @@ impl ResourcePersistenceServiceHarness {
         self.persistence_svc().save(resource).await.unwrap();
     }
 
-    fn aggregate_loader(&self) -> Arc<dyn ResourceAggregateLoader<TestResource>> {
-        self.catalog.get_one().unwrap()
+    async fn load(&self, id: &ResourceID) -> TestResource {
+        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
     }
 
     async fn find_snapshot(&self, id: &ResourceID) -> ResourceSnapshot {

@@ -22,11 +22,12 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The lifecycle transitions of one resource type. Each loads the resources,
-/// checks the caller's expectations, applies the transition, persists its
-/// event and posts the matching lifecycle message.
+/// The lifecycle transitions of one resource type, the only writer of its
+/// status. Each loads the resources, checks the caller's expectations,
+/// applies the transition, persists its event and posts the matching
+/// lifecycle message. It returns the resulting state, never the aggregate.
 ///
-/// The primitives join the caller's transaction and never open one, so a
+/// The service joins the caller's transaction and never opens one, so a
 /// caller can commit a transition together with writes of its own. A rolled
 /// back transaction leaves neither the event nor the message behind.
 ///
@@ -36,7 +37,7 @@ use crate::{
 /// The batch transitions take each resource at most once; a repeated id fails
 /// the whole batch.
 #[async_trait::async_trait]
-pub trait ResourceLifecyclePrimitives<R: EventSourcedResource>: Send + Sync {
+pub trait ResourceLifecycleService<R: EventSourcedResource>: Send + Sync {
     /// Moves the resource to `Reconciling` and records the generation it
     /// observed. Returns `None`, changing nothing, when the resource does not
     /// need reconciliation, and a resource already reconciling as it is. The
@@ -46,14 +47,14 @@ pub trait ResourceLifecyclePrimitives<R: EventSourcedResource>: Send + Sync {
         &self,
         id: &ResourceID,
         expected_status_generation: Option<u64>,
-    ) -> Result<Option<R>, ResourceLifecycleTransitionError<R>>;
+    ) -> Result<Option<R::ResourceState>, ResourceLifecycleTransitionError<R>>;
 
     /// Moves the resource to `Ready` with the expected generation reconciled
     async fn complete_reconciliation(
         &self,
         id: &ResourceID,
         expected: ResourceVersion,
-    ) -> Result<R, ResourceLifecycleTransitionError<R>>;
+    ) -> Result<R::ResourceState, ResourceLifecycleTransitionError<R>>;
 
     /// Moves the resource to `Failed` or `Degraded` with the error as its
     /// `ReconciliationError`
@@ -62,7 +63,7 @@ pub trait ResourceLifecyclePrimitives<R: EventSourcedResource>: Send + Sync {
         id: &ResourceID,
         expected: ResourceVersion,
         error: &R::ReconcileError,
-    ) -> Result<R, ResourceLifecycleTransitionError<R>>;
+    ) -> Result<R::ResourceState, ResourceLifecycleTransitionError<R>>;
 
     /// Requests the deletion of the resources and posts one
     /// `DeletionRequested` for all of them. Requesting it again for a resource
@@ -70,20 +71,20 @@ pub trait ResourceLifecyclePrimitives<R: EventSourcedResource>: Send + Sync {
     async fn request_deletion(
         &self,
         ids: &[ResourceID],
-    ) -> Result<Vec<R>, ResourceLifecycleTransitionError<R>>;
+    ) -> Result<(), ResourceLifecycleTransitionError<R>>;
 
     /// Completes the deletion of the resources and posts one `Deleted` for
     /// those it completed
     async fn complete_deletion(
         &self,
         completions: &[ResourceDeletionCompletion],
-    ) -> Result<ResourceBatchTransition<R>, ResourceLifecycleTransitionError<R>>;
+    ) -> Result<ResourceBatchTransition<R::ResourceState>, ResourceLifecycleTransitionError<R>>;
 
     /// Records failed cleanups; the deletions stay in progress
     async fn record_cleanup_failure(
         &self,
         failures: &[ResourceCleanupFailure],
-    ) -> Result<ResourceBatchTransition<R>, ResourceLifecycleTransitionError<R>>;
+    ) -> Result<ResourceBatchTransition<R::ResourceState>, ResourceLifecycleTransitionError<R>>;
 
     /// Sets and removes the conditions the patch names, each checked against
     /// its registered schema and the change against the type's status rules.
@@ -94,7 +95,7 @@ pub trait ResourceLifecyclePrimitives<R: EventSourcedResource>: Send + Sync {
         id: &ResourceID,
         expected_status_generation: u64,
         patch: &ResourceConditionsPatch,
-    ) -> Result<R, ResourceConditionUpdateError<R>>;
+    ) -> Result<R::ResourceState, ResourceConditionUpdateError<R>>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -121,9 +122,9 @@ pub struct ResourceCleanupFailure {
 
 /// The outcome of a transition applied to several resources
 #[derive(Debug)]
-pub struct ResourceBatchTransition<R> {
+pub struct ResourceBatchTransition<S> {
     /// The resources the transition was recorded for, in their new state
-    pub transitioned: Vec<R>,
+    pub transitioned: Vec<S>,
     /// The resources left as they were
     pub skipped: Vec<ResourceTransitionSkip>,
 }

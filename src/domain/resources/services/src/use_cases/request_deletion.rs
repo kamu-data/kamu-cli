@@ -16,7 +16,7 @@ use crate::domain::{
     RequestResourcesDeletionError,
     RequestResourcesDeletionUseCase,
     ResourceID,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourceNotOwnedByAccountError,
     ResourceSchemaProvider,
 };
@@ -27,7 +27,7 @@ use crate::domain::{
 #[dill::interface(dyn RequestResourcesDeletionUseCase<R>)]
 pub struct RequestResourcesDeletionUseCaseImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
-    lifecycle_primitives: Arc<dyn ResourceLifecyclePrimitives<R>>,
+    lifecycle_service: Arc<dyn ResourceLifecycleService<R>>,
 }
 
 #[async_trait::async_trait]
@@ -71,7 +71,7 @@ where
             .map(|snapshot| snapshot.id)
             .collect::<Vec<_>>();
 
-        self.lifecycle_primitives
+        self.lifecycle_service
             .request_deletion(&owned_resource_ids)
             .await?;
 

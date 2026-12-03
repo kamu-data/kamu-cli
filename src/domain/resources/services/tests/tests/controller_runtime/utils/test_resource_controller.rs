@@ -14,17 +14,18 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use database_common::transaction;
+use event_sourcing::EventStore;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{
     DeclarativeResource,
-    ResourceAggregateLoader,
+    DeclarativeResourceState,
     ResourceConditionsPatch,
     ResourceController,
     ResourceControllerMeta,
     ResourceControllerName,
     ResourceDeletionCompletion,
     ResourceID,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourceProcessOutcome,
     ResourceSchemaProvider,
     ResourceVersion,
@@ -36,6 +37,7 @@ use tokio::sync::Notify;
 use crate::tests::utils::{
     TEST_STAGE_CONDITION_URI,
     TestResource,
+    TestResourceState,
     TestStageCondition,
     test_stage_condition_key,
 };
@@ -453,14 +455,16 @@ impl TestResourceControllerLogic {
                 self.finish_at_current_version(id).await
             }
             TestControllerBehavior::Stepwise { step_wait } => {
-                transaction!(
-                    |primitives: Arc<dyn ResourceLifecyclePrimitives<TestResource>>,
-                     loader: Arc<dyn ResourceAggregateLoader<TestResource>>|
-                     -> Result<_, InternalError> {
-                        let resource = loader.load(&id).await.int_err()?;
-                        Self::next_step(primitives.as_ref(), resource, now + step_wait).await
-                    }
-                )
+                transaction!(|lifecycle_service: Arc<
+                    dyn ResourceLifecycleService<TestResource>,
+                >,
+                              event_store: Arc<dyn EventStore<TestResourceState>>|
+                 -> Result<_, InternalError> {
+                    let resource = TestResource::load(&id, event_store.as_ref())
+                        .await
+                        .int_err()?;
+                    Self::next_step(lifecycle_service.as_ref(), resource, now + step_wait).await
+                })
             }
             TestControllerBehavior::RetryAfter(delay) => {
                 Ok(ResourceProcessOutcome::RetryAt(now + delay))
@@ -475,8 +479,10 @@ impl TestResourceControllerLogic {
         id: ResourceID,
     ) -> Result<ResourceProcessOutcome, InternalError> {
         transaction!(
-            |loader: Arc<dyn ResourceAggregateLoader<TestResource>>| -> Result<_, InternalError> {
-                let resource = loader.load(&id).await.int_err()?;
+            |event_store: Arc<dyn EventStore<TestResourceState>>| -> Result<_, InternalError> {
+                let resource = TestResource::load(&id, event_store.as_ref())
+                    .await
+                    .int_err()?;
                 Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
                     resource.headers(),
                 )))
@@ -486,7 +492,7 @@ impl TestResourceControllerLogic {
 
     /// One step of `TestControllerBehavior::Stepwise`
     async fn next_step(
-        primitives: &dyn ResourceLifecyclePrimitives<TestResource>,
+        lifecycle_service: &dyn ResourceLifecycleService<TestResource>,
         resource: TestResource,
         next_step_at: DateTime<Utc>,
     ) -> Result<ResourceProcessOutcome, InternalError> {
@@ -500,7 +506,7 @@ impl TestResourceControllerLogic {
 
         if resource.headers().deletion_requested_at.is_some() {
             if stage.as_deref() != Some(TEST_STAGE_FINALIZING) {
-                primitives
+                lifecycle_service
                     .update_conditions(
                         &id,
                         version.status_generation,
@@ -511,7 +517,7 @@ impl TestResourceControllerLogic {
                 return Ok(ResourceProcessOutcome::RetryAt(next_step_at));
             }
 
-            let completed = primitives
+            let completed = lifecycle_service
                 .complete_deletion(&[ResourceDeletionCompletion {
                     id,
                     expected_status_generation: None,
@@ -530,14 +536,14 @@ impl TestResourceControllerLogic {
         }
 
         if stage.as_deref() != Some(TEST_STAGE_PREPARED) {
-            let status_generation = primitives
+            let status_generation = lifecycle_service
                 .begin_reconciliation(&id, None)
                 .await
                 .int_err()?
                 .map_or(version.status_generation, |started| {
                     started.headers().status_generation
                 });
-            primitives
+            lifecycle_service
                 .update_conditions(
                     &id,
                     status_generation,
@@ -548,7 +554,7 @@ impl TestResourceControllerLogic {
             return Ok(ResourceProcessOutcome::RetryAt(next_step_at));
         }
 
-        let cleared = primitives
+        let cleared = lifecycle_service
             .update_conditions(
                 &id,
                 version.status_generation,
@@ -556,7 +562,7 @@ impl TestResourceControllerLogic {
             )
             .await
             .int_err()?;
-        let completed = primitives
+        let completed = lifecycle_service
             .complete_reconciliation(&id, ResourceVersion::from(cleared.headers()))
             .await
             .int_err()?;

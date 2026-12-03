@@ -8,7 +8,14 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use event_sourcing::{Aggregate, AggregateAccess, EventStore, Projection};
+use event_sourcing::{
+    Aggregate,
+    AggregateAccess,
+    EventStore,
+    GetEventsError,
+    LoadError,
+    Projection,
+};
 use internal_error::InternalError;
 use serde::Serialize;
 
@@ -37,6 +44,9 @@ use crate::{
 /// The event store an [`EventSourcedResource`] is saved to. An alias, so that
 /// the trait object is `'static` wherever an aggregate names it.
 pub type ResourceEventStore<State> = dyn EventStore<State>;
+
+/// The outcome of replaying the events of one resource
+pub type ResourceLoadResult<R> = Result<R, LoadError<<R as DeclarativeResource>::ResourceState>>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -207,6 +217,39 @@ pub trait EventSourcedResource:
     fn from_aggregate(aggregate: Aggregate<Self::ResourceState, Self::Store>) -> Self
     where
         Self: Sized;
+
+    /// Replays the events of the resource
+    fn load(
+        id: &ResourceID,
+        event_store: &ResourceEventStore<Self::ResourceState>,
+    ) -> impl Future<Output = ResourceLoadResult<Self>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            Aggregate::load(id, event_store)
+                .await
+                .map(Self::from_aggregate)
+        }
+    }
+
+    /// Replays the events of several resources, with a result per resource in
+    /// the order of `ids`
+    fn load_many(
+        ids: &[ResourceID],
+        event_store: &ResourceEventStore<Self::ResourceState>,
+    ) -> impl Future<Output = Result<Vec<ResourceLoadResult<Self>>, GetEventsError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let aggregates = Aggregate::load_multi(ids, event_store).await?;
+            Ok(aggregates
+                .into_iter()
+                .map(|aggregate| aggregate.map(Self::from_aggregate))
+                .collect())
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

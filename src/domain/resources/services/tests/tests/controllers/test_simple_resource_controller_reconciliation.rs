@@ -12,14 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use chrono::TimeDelta;
-use kamu_resources::{
-    DeclarativeResource,
-    ResourceAggregateLoader,
-    ResourceID,
-    ResourcePhase,
-    ResourceProcessOutcome,
-    ResourceVersion,
-};
+use kamu_resources::{DeclarativeResource, ResourcePhase, ResourceProcessOutcome, ResourceVersion};
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
@@ -31,7 +24,6 @@ use crate::tests::utils::{
     ServiceLayerTestHarnessOpts,
     TEST_RECONCILIATION_ERROR_CODE_REJECTED,
     TestConcurrentWrite,
-    TestResource,
     TestResourceReconcilerProvider,
 };
 
@@ -480,7 +472,6 @@ async fn test_completion_discards_outcome_of_resource_being_deleted() {
 #[oop::extend(ServiceLayerTestHarness, base)]
 struct ReconcileTestHarness {
     base: ServiceLayerTestHarness,
-    loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
 }
 
 impl ReconcileTestHarness {
@@ -514,16 +505,7 @@ impl ReconcileTestHarness {
             ..Default::default()
         });
 
-        let catalog = base.catalog();
-
-        Self {
-            loader: catalog.get_one().unwrap(),
-            base,
-        }
-    }
-
-    async fn load(&self, id: &ResourceID) -> TestResource {
-        self.loader.load(id).await.unwrap()
+        Self { base }
     }
 }
 
