@@ -2043,8 +2043,9 @@ Encryption happens in **two places — not (primarily) in the reconciler**, whic
 assumption:
 
 1. **Spec sanitizer — the pre-persistence boundary** ([`sanitizers/secret_set.rs`](/src/domain/configuration/services/src/sanitizers/secret_set.rs)).
-   `SecretSetSpecSanitizer` runs as the **very first step** of both `plan` and `apply`, before the
-   planner and before any event/snapshot write. It encrypts each non-encrypted secret into a compact
+   `SecretSetSpecSanitizer` runs inside the planner of both `plan` and `apply`, right after it loads
+   the stored resource and before any validation or event/snapshot write; it receives the stored
+   spec from that same load. It encrypts each non-encrypted secret into a compact
    **JWE** token (`dir` + `A256GCM`, via `crypto_utils::SecretCryptor` / `crypto_utils::jwe`) and
    stores it as `Secret { value: <jwe>, contentEncoding: Some("jwe") }`, so the persisted `spec`
    **already holds ciphertext.**

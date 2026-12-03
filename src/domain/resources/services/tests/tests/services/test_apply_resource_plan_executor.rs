@@ -320,18 +320,16 @@ impl ApplyResourcePlanExecutorHarness {
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
             self.event_store.as_ref(),
+            None,
             self.time_source(),
         )
     }
 
     fn make_executor(&self) -> ApplyResourcePlanExecutor<'_, TestResource> {
         ApplyResourcePlanExecutor::new(
-            self.generic_query_svc(),
-            self.typed_query_svc.as_ref(),
-            self.event_store.as_ref(),
+            self.make_planner(),
             self.persistence_svc.as_ref(),
             self.outbox(),
-            self.time_source(),
         )
     }
 

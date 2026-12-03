@@ -20,22 +20,18 @@ use crate::domain::{
     ApplyResourceParams,
     ApplyResourcePlanningDecision,
     ApplyResourcePrecondition,
-    ApplyResourceRejection,
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
-    DeclarativeResource,
     EventSourcedResource,
     GenericResourceQueryService,
     IntoApplyResourceRejection,
     InvariantViolationOf,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
-    ResourceLoadError,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecSanitizer,
     ResourceValidateSpec,
-    SanitizeSpecOutcome,
     TypedResourceQueryService,
 };
 use crate::services::ResourcePersistenceService;
@@ -89,66 +85,14 @@ where
         }
     }
 
-    /// Runs the optional sanitizer and surfaces sanitizer-level
-    /// business rejections before planning.
-    async fn sanitize_params(
-        &self,
-        params: ApplyResourceParams<R>,
-    ) -> Result<SanitizeParamsOutcome<R>, ApplyResourceUseCaseError<R>> {
-        let Some(sanitizer) = &self.resource_spec_sanitizer else {
-            return Ok(SanitizeParamsOutcome::Sanitized(params));
-        };
-
-        let maybe_resource_id = match params.id {
-            Some(id) => Some(id),
-            None => {
-                let account_id = params
-                    .headers
-                    .account
-                    .as_ref()
-                    .and_then(|a| a.did.as_ref())
-                    .expect("resource headers account must be resolved by this point");
-
-                self.generic_resource_query_service
-                    .find_resource_id_by_name(account_id, R::type_uri(), &params.headers.name)
-                    .await
-                    .map_err(ApplyResourceUseCaseError::Internal)?
-            }
-        };
-
-        // The sanitizer compares the new spec with the stored one
-        let current_spec = if let Some(id) = maybe_resource_id {
-            self.typed_resource_query_service
-                .ensure_resource_id_matches_type(&id)
-                .await
-                .map_err(ApplyResourceUseCaseError::from)?;
-
-            let resource = R::load(&id, self.event_store.as_ref())
-                .await
-                .map_err(ResourceLoadError)
-                .map_err(ApplyResourceUseCaseError::LoadFailed)?;
-
-            Some(R::spec(&resource).clone())
-        } else {
-            None
-        };
-
-        let outcome = sanitizer
-            .sanitize_new_spec(params.spec, current_spec.as_ref())
-            .await
-            .map_err(ApplyResourceUseCaseError::Internal)?;
-
-        let spec = match outcome {
-            SanitizeSpecOutcome::Sanitized(spec) => spec,
-            SanitizeSpecOutcome::Rejected(rejection) => {
-                return Ok(SanitizeParamsOutcome::Rejected(rejection));
-            }
-        };
-
-        Ok(SanitizeParamsOutcome::Sanitized(ApplyResourceParams {
-            spec,
-            ..params
-        }))
+    fn planner(&self) -> ApplyResourcePlanner<'_, R> {
+        ApplyResourcePlanner::new(
+            self.generic_resource_query_service.as_ref(),
+            self.typed_resource_query_service.as_ref(),
+            self.event_store.as_ref(),
+            self.resource_spec_sanitizer.as_deref(),
+            self.time_source.as_ref(),
+        )
     }
 }
 
@@ -168,21 +112,7 @@ where
         params: ApplyResourceParams<R>,
     ) -> Result<ApplyResourcePlanningDecision<R>, ApplyResourceUseCaseError<R>> {
         Self::ensure_params_account_resolved(&params)?;
-        let params = match self.sanitize_params(params).await? {
-            SanitizeParamsOutcome::Sanitized(params) => params,
-            SanitizeParamsOutcome::Rejected(rejection) => {
-                return Ok(ApplyResourcePlanningDecision::Rejected(rejection));
-            }
-        };
-
-        let planner = ApplyResourcePlanner::<R>::new(
-            self.generic_resource_query_service.as_ref(),
-            self.typed_resource_query_service.as_ref(),
-            self.event_store.as_ref(),
-            self.time_source.as_ref(),
-        );
-
-        planner.plan(params).await
+        self.planner().plan(params).await
     }
 
     async fn apply(
@@ -199,19 +129,7 @@ where
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
         Self::ensure_params_account_resolved(&params)?;
-        let params = match self.sanitize_params(params).await? {
-            SanitizeParamsOutcome::Sanitized(params) => params,
-            SanitizeParamsOutcome::Rejected(rejection) => {
-                return Ok(ApplyResourceApplicationDecision::Rejected(rejection));
-            }
-        };
-
-        let planner = ApplyResourcePlanner::<R>::new(
-            self.generic_resource_query_service.as_ref(),
-            self.typed_resource_query_service.as_ref(),
-            self.event_store.as_ref(),
-            self.time_source.as_ref(),
-        );
+        let planner = self.planner();
         let plan = planner.plan_internal(params, precondition).await?;
 
         let plan = match plan {
@@ -221,27 +139,14 @@ where
             }
         };
 
-        let executor = ApplyResourcePlanExecutor::<R>::new(
-            self.generic_resource_query_service.as_ref(),
-            self.typed_resource_query_service.as_ref(),
-            self.event_store.as_ref(),
+        let executor = ApplyResourcePlanExecutor::new(
+            planner,
             self.resource_persistence_service.as_ref(),
             self.outbox.as_ref(),
-            self.time_source.as_ref(),
         );
 
         executor.execute(plan, precondition).await
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Outcome of running a resource's sanitizer over `ApplyResourceParams`
-/// (before planning). Named rather than a nested `Result` so both `plan` and
-/// `apply` can match on it directly.
-enum SanitizeParamsOutcome<R: DeclarativeResource> {
-    Sanitized(ApplyResourceParams<R>),
-    Rejected(ApplyResourceRejection),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
