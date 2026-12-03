@@ -10,12 +10,7 @@
 use event_sourcing::ConcurrentModificationError;
 use internal_error::{ErrorIntoInternal, InternalError};
 
-use crate::{
-    EventSourcedResource,
-    ResourceLifecycleTransitionError,
-    ResourceLoadError,
-    ResourcePersistenceError,
-};
+use crate::{EventSourcedResource, ResourceLifecycleTransitionError, ResourceLoadError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -38,29 +33,6 @@ pub enum SimpleResourceDeletionError<R: EventSourcedResource> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-impl<R> From<ResourcePersistenceError> for SimpleResourceDeletionError<R>
-where
-    R: EventSourcedResource,
-{
-    fn from(err: ResourcePersistenceError) -> Self {
-        match err {
-            ResourcePersistenceError::Duplicate(err) => Self::Internal(
-                err.int_err()
-                    .with_context("Unexpected duplicate resource state while completing deletion"),
-            ),
-            ResourcePersistenceError::ConcurrentModification(err) => {
-                Self::ConcurrentModification(err)
-            }
-            ResourcePersistenceError::InvalidDurableState(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::Internal(err) => Self::Internal(err),
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Recording cleanup outcomes skips resources whose expectations no longer
-/// hold, so a stale expectation reaches it only as an internal error
 impl<R> From<ResourceLifecycleTransitionError<R>> for SimpleResourceDeletionError<R>
 where
     R: EventSourcedResource,

@@ -1585,6 +1585,31 @@ pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl Faca
         .items;
 
     assert_eq!(sorted_summary_names(items), vec!["list-filter-did-base58"]);
+
+    // The stored form is the canonical one, so it matches as well
+    let base16_dataset_did = odf::DatasetID::from_did_str(BASE58_DATASET_DID)
+        .unwrap()
+        .as_did_str()
+        .to_string();
+    assert_ne!(base16_dataset_did, BASE58_DATASET_DID);
+
+    let items = facade
+        .search(SearchResourcesRequest {
+            visibility: ResourceVisibility::Active,
+            selectors: vec![ResourceSelector {
+                labels: Some(label_filter(&[(
+                    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+                    &base16_dataset_did,
+                )])),
+                ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
+            }],
+            pagination: PaginationOpts::from_max_results(1000),
+        })
+        .await
+        .unwrap()
+        .items;
+
+    assert_eq!(sorted_summary_names(items), vec!["list-filter-did-base58"]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

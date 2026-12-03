@@ -56,15 +56,15 @@ impl<'a> ResourceDurableStateValidator<'a> {
         state: ResourceExtensionState<'_>,
         stored: Option<ResourceExtensionState<'_>>,
     ) -> Result<(), ResourceDurableStateValidationError> {
-        let labels = changed_entries(
+        let labels = Self::changed_entries(
             &state.headers.labels.entries,
             stored.map(|stored| &stored.headers.labels.entries),
         );
-        let annotations = changed_entries(
+        let annotations = Self::changed_entries(
             &state.headers.annotations.entries,
             stored.map(|stored| &stored.headers.annotations.entries),
         );
-        let conditions = changed_entries(
+        let conditions = Self::changed_entries(
             &state.status.conditions.entries,
             stored.map(|stored| &stored.status.conditions.entries),
         );
@@ -96,7 +96,7 @@ impl<'a> ResourceDurableStateValidator<'a> {
                         .resolve_uri(kind, uri, resource_schema)
                         .map_err(ResourceDurableStateValidationError::ExtensionResolution)?;
 
-                    validate_extension_value(
+                    Self::validate_extension_value(
                         kind,
                         key,
                         uri,
@@ -145,7 +145,7 @@ impl<'a> ResourceDurableStateValidator<'a> {
                 .resolve_uri(ResourceExtensionKind::Condition, uri, resource_schema)
                 .map_err(ResourceDurableStateValidationError::ExtensionResolution)?;
 
-            validate_extension_value(
+            Self::validate_extension_value(
                 ResourceExtensionKind::Condition,
                 key,
                 uri,
@@ -156,53 +156,49 @@ impl<'a> ResourceDurableStateValidator<'a> {
 
         Ok(())
     }
-}
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A typed value is valid by construction, but only under the key of its own
-/// type: the maps are public, so nothing else ties a typed value to its key.
-/// Stored JSON is parsed to check it and stays as loaded.
-fn validate_extension_value(
-    kind: ResourceExtensionKind,
-    key: &TypeRef,
-    uri: &TypeUri,
-    value: &ResourceExtensionValue,
-    dispatcher: &dyn ResourceExtensionSchemaDispatcher,
-) -> Result<(), ResourceDurableStateValidationError> {
-    let result = match value {
-        ResourceExtensionValue::Typed(typed) => {
-            if typed.extension_type_uri() == uri.as_str() {
-                Ok(())
-            } else {
-                Err(ResourceExtensionValueError::new(format!(
-                    "holds a value of type '{}'",
-                    typed.extension_type_uri()
-                )))
+    /// A typed value is valid by construction, but only under the key of its
+    /// own type: the maps are public, so nothing else ties a typed value to
+    /// its key. Stored JSON is parsed to check it and stays as loaded.
+    fn validate_extension_value(
+        kind: ResourceExtensionKind,
+        key: &TypeRef,
+        uri: &TypeUri,
+        value: &ResourceExtensionValue,
+        dispatcher: &dyn ResourceExtensionSchemaDispatcher,
+    ) -> Result<(), ResourceDurableStateValidationError> {
+        let result = match value {
+            ResourceExtensionValue::Typed(typed) => {
+                if typed.extension_type_uri() == uri.as_str() {
+                    Ok(())
+                } else {
+                    Err(ResourceExtensionValueError::new(format!(
+                        "holds a value of type '{}'",
+                        typed.extension_type_uri()
+                    )))
+                }
             }
-        }
-        ResourceExtensionValue::Unresolved(json) => dispatcher.parse_value(json).map(|_| ()),
-    };
+            ResourceExtensionValue::Unresolved(json) => dispatcher.parse_value(json).map(|_| ()),
+        };
 
-    result.map_err(
-        |error| ResourceDurableStateValidationError::InvalidExtensionValue {
-            kind,
-            key: key.clone(),
-            error,
-        },
-    )
-}
+        result.map_err(
+            |error| ResourceDurableStateValidationError::InvalidExtensionValue {
+                kind,
+                key: key.clone(),
+                error,
+            },
+        )
+    }
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn changed_entries<'a, V: PartialEq>(
-    entries: &'a BTreeMap<TypeRef, V>,
-    stored: Option<&BTreeMap<TypeRef, V>>,
-) -> Vec<(&'a TypeRef, &'a V)> {
-    entries
-        .iter()
-        .filter(|(key, value)| stored.and_then(|stored| stored.get(*key)) != Some(*value))
-        .collect()
+    fn changed_entries<'e, V: PartialEq>(
+        entries: &'e BTreeMap<TypeRef, V>,
+        stored: Option<&BTreeMap<TypeRef, V>>,
+    ) -> Vec<(&'e TypeRef, &'e V)> {
+        entries
+            .iter()
+            .filter(|(key, value)| stored.and_then(|stored| stored.get(*key)) != Some(*value))
+            .collect()
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

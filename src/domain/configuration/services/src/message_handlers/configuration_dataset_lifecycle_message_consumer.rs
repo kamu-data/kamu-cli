@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use dill::{Catalog, component, interface, meta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_configuration::{
+    LegacyConfigTargetDataset,
     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
     SecretSetResource,
     VariableSetResource,
@@ -25,14 +26,11 @@ use kamu_resources::{
     DeclarativeResourceState,
     EventSourcedResource,
     ResourceHeadersExt,
-    ResourceHeadersInputExt,
     ResourceID,
     ResourceName,
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
-    TypeRef,
-    TypeUri,
     TypedResourceCrudDispatcher,
 };
 use messaging_outbox::{
@@ -191,12 +189,6 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
         R::Spec: ResourceSpecFromInput<R::SpecInput>,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
-        // Registered labels are canonicalized to their schema URI on the way
-        // in, so the URI form is the only key that can be present.
-        let label_key = TypeRef::Uri(TypeUri::new_unchecked(
-            RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
-        ));
-
         for state in states {
             let (id, headers, spec, _) = state.into_parts();
 
@@ -212,7 +204,9 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
             );
 
             let mut headers = headers.into_input();
-            headers.remove_label(&label_key);
+            if let Some(labels) = headers.labels.as_mut() {
+                labels.remove::<LegacyConfigTargetDataset>();
+            }
 
             let decision = dispatcher
                 .apply_with_precondition(

@@ -65,13 +65,11 @@ where
         + From<ResourceHeadersValidationError>
         + From<<R::SpecInput as ResourceValidateSpec>::ValidationError>,
 {
-    /// `headers.account` must already be a resolved by
-    /// the time it reaches `plan`/`apply` — resolving an id/name selector is
-    /// the caller's responsibility (via the facade's
-    /// `ResourceAccountResolver`, or by threading an already-known handle, as
-    /// `DatasetEnvVarMutationAdapterImpl` does). This is enforced here rather
-    /// than silently trusted, since the event-sourced projector downstream is
-    /// pure/sync and cannot resolve accounts itself.
+    /// `headers.account` must arrive fully resolved: resolving an id or name
+    /// selector is the caller's job (the facade's `ResourceAccountResolver`,
+    /// or a handle the caller already has). Checked rather than trusted,
+    /// since the projector downstream is synchronous and cannot resolve
+    /// accounts itself.
     fn ensure_params_account_resolved(
         params: &ApplyResourceParams<R>,
     ) -> Result<(), ApplyResourceUseCaseError<R>> {
@@ -97,12 +95,10 @@ where
         &self,
         params: ApplyResourceParams<R>,
     ) -> Result<SanitizeParamsOutcome<R>, ApplyResourceUseCaseError<R>> {
-        // If no sanitizer is provided, return the original params
         let Some(sanitizer) = &self.resource_spec_sanitizer else {
             return Ok(SanitizeParamsOutcome::Sanitized(params));
         };
 
-        // Find the resource UID if not provided
         let maybe_resource_id = match params.id {
             Some(id) => Some(id),
             None => {
@@ -120,8 +116,7 @@ where
             }
         };
 
-        // Load the current spec if the resource exists to provide it to the sanitizer for
-        // comparison
+        // The sanitizer compares the new spec with the stored one
         let current_spec = if let Some(id) = maybe_resource_id {
             self.typed_resource_query_service
                 .ensure_resource_id_matches_type(&id)
@@ -138,7 +133,6 @@ where
             None
         };
 
-        // Sanitize the new spec using the current spec for comparison
         let outcome = sanitizer
             .sanitize_new_spec(params.spec, current_spec.as_ref())
             .await

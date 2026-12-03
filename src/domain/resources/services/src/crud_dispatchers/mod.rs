@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod resource_crud_dispatcher_helpers;
 mod resource_crud_dispatcher_impl;
 mod resource_dispatcher_factory;
 mod resource_presentation_dispatcher_impl;
@@ -25,7 +24,6 @@ pub use kamu_resources::{
     ResourceCrudDispatcherDeletionRequest,
     UnsupportedResourceDescriptorError,
 };
-pub(crate) use resource_crud_dispatcher_helpers::*;
 pub use resource_crud_dispatcher_impl::*;
 pub use resource_dispatcher_factory::*;
 pub use resource_presentation_dispatcher_impl::*;

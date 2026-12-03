@@ -19,7 +19,6 @@ use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{
     DeclarativeResource,
     DeclarativeResourceState,
-    ResourceConditionsPatch,
     ResourceController,
     ResourceControllerMeta,
     ResourceControllerName,
@@ -29,18 +28,11 @@ use kamu_resources::{
     ResourceProcessOutcome,
     ResourceSchemaProvider,
     ResourceVersion,
-    TypeUri,
 };
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::sync::Notify;
 
-use crate::tests::utils::{
-    TEST_STAGE_CONDITION_URI,
-    TestResource,
-    TestResourceState,
-    TestStageCondition,
-    test_stage_condition_key,
-};
+use crate::tests::utils::{TestResource, TestResourceState, TestStageCondition};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -510,7 +502,7 @@ impl TestResourceControllerLogic {
                     .update_conditions(
                         &id,
                         version.status_generation,
-                        &Self::stage_patch(TEST_STAGE_FINALIZING),
+                        &TestStageCondition::patch(TEST_STAGE_FINALIZING),
                     )
                     .await
                     .int_err()?;
@@ -547,7 +539,7 @@ impl TestResourceControllerLogic {
                 .update_conditions(
                     &id,
                     status_generation,
-                    &Self::stage_patch(TEST_STAGE_PREPARED),
+                    &TestStageCondition::patch(TEST_STAGE_PREPARED),
                 )
                 .await
                 .int_err()?;
@@ -558,7 +550,7 @@ impl TestResourceControllerLogic {
             .update_conditions(
                 &id,
                 version.status_generation,
-                &ResourceConditionsPatch::new().remove(Self::stage_uri()),
+                &TestStageCondition::removal_patch(),
             )
             .await
             .int_err()?;
@@ -572,21 +564,7 @@ impl TestResourceControllerLogic {
     }
 
     pub fn stage_of(resource: &TestResource) -> Option<String> {
-        resource
-            .status()
-            .conditions
-            .entries
-            .get(&test_stage_condition_key())
-            .and_then(|value| value.to_json().ok())
-            .and_then(|value| value.as_str().map(ToString::to_string))
-    }
-
-    pub fn stage_patch(stage: &str) -> ResourceConditionsPatch {
-        ResourceConditionsPatch::new().set(TestStageCondition::new(stage))
-    }
-
-    fn stage_uri() -> TypeUri {
-        TypeUri::new_unchecked(TEST_STAGE_CONDITION_URI)
+        TestStageCondition::of(&resource.status().conditions)
     }
 }
 

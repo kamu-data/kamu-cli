@@ -10,24 +10,23 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use event_sourcing::EventStore;
 use internal_error::ErrorIntoInternal;
 use kamu_resources::{
     ApplyResourceParams,
     ApplyResourceUseCase,
-    DeclarativeResource,
     DeclarativeResourceState,
-    ManagedResource,
     RequestResourcesDeletionUseCase,
     ResourceCleanupError,
+    ResourceConditionsPatch,
     ResourceDeletionCompletion,
     ResourceLifecycleService,
     ResourceVersion,
     SimpleResourceReconciler,
 };
-use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
+use kamu_resources_services::testing::BaseResourceServiceHarness;
 
 use crate::tests::utils::{
+    TestPayloadCondition,
     TestResource,
     TestResourceReconcileError,
     TestResourceSpec,
@@ -144,8 +143,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceSelectiveCleanupReco
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceInterferingCleanupReconciler {
-    event_store: Arc<dyn EventStore<TestResourceState>>,
-    persistence: Arc<dyn ResourcePersistenceService<TestResource>>,
+    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
     interference: Arc<TestCleanupInterference>,
 }
 
@@ -169,16 +167,16 @@ impl SimpleResourceReconciler<TestResource> for TestResourceInterferingCleanupRe
         }
 
         // Another writer's status update
-        let mut current = TestResource::load(resource.id(), self.event_store.as_ref())
+        self.lifecycle_service
+            .update_conditions(
+                resource.id(),
+                resource.headers().status_generation,
+                &ResourceConditionsPatch::new().set(TestPayloadCondition::new(
+                    serde_json::json!({ "writer": "another" }),
+                )),
+            )
             .await
             .unwrap();
-        let mut new_status = current.status().clone();
-        new_status.observed_at = Some(chrono::Utc::now());
-        let status_generation = current.headers().status_generation;
-        current
-            .try_update_status(chrono::Utc::now(), status_generation, new_status)
-            .unwrap();
-        self.persistence.save(&mut current).await.unwrap();
 
         if self.interference.then_fails {
             return Err(ResourceCleanupError::Internal(
@@ -232,8 +230,7 @@ impl SimpleResourceReconciler<TestResource> for TestResourceCompletingCleanupRec
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceInterferingReconciler {
-    event_store: Arc<dyn EventStore<TestResourceState>>,
-    persistence: Arc<dyn ResourcePersistenceService<TestResource>>,
+    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
     interference: Arc<TestReconcileInterference>,
 }
 
@@ -248,16 +245,16 @@ impl SimpleResourceReconciler<TestResource> for TestResourceInterferingReconcile
         resource: &TestResourceState,
     ) -> Result<(), TestResourceReconcileError> {
         // Another writer's status update
-        let mut current = TestResource::load(resource.id(), self.event_store.as_ref())
+        self.lifecycle_service
+            .update_conditions(
+                resource.id(),
+                resource.headers().status_generation,
+                &ResourceConditionsPatch::new().set(TestPayloadCondition::new(
+                    serde_json::json!({ "writer": "another" }),
+                )),
+            )
             .await
             .unwrap();
-        let mut new_status = current.status().clone();
-        new_status.observed_at = Some(chrono::Utc::now());
-        let status_generation = current.headers().status_generation;
-        current
-            .try_update_status(chrono::Utc::now(), status_generation, new_status)
-            .unwrap();
-        self.persistence.save(&mut current).await.unwrap();
 
         if self.interference.then_fails {
             return Err(TestResourceReconcileError::Rejected(
@@ -380,7 +377,9 @@ impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconcileOnce
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceConcurrentWriteReconciler {
-    catalog: dill::Catalog,
+    apply_use_case: Arc<dyn ApplyResourceUseCase<TestResource>>,
+    request_deletion_use_case: Arc<dyn RequestResourcesDeletionUseCase<TestResource>>,
+    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
     concurrent_write: Arc<TestConcurrentWriteOnce>,
 }
 
@@ -393,13 +392,9 @@ pub struct TestConcurrentWriteOnce {
 pub enum TestConcurrentWrite {
     /// Applies a new spec, which bumps the generation
     UpdateSpec {
-        account_handle: odf::ResourceOwnerHandle,
-        name: &'static str,
         value: &'static str,
     },
-    RequestDeletion {
-        account_id: odf::AccountID,
-    },
+    RequestDeletion,
     /// Starts and completes another reconciliation of the same generation
     ReconcileAgain,
 }
@@ -415,42 +410,31 @@ impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteRecon
         }
 
         match &self.concurrent_write.write {
-            TestConcurrentWrite::UpdateSpec {
-                account_handle,
-                name,
-                value,
-            } => {
+            TestConcurrentWrite::UpdateSpec { value } => {
                 let params = ApplyResourceParams {
                     id: Some(*resource.id()),
                     headers: BaseResourceServiceHarness::make_headers_input(
-                        account_handle.clone(),
-                        name,
+                        resource.headers().account.clone(),
+                        resource.headers().name.as_str(),
                     ),
                     spec: TestResourceSpec {
                         value: (*value).to_string(),
                     },
                 };
-                self.catalog
-                    .get_one::<dyn ApplyResourceUseCase<TestResource>>()
-                    .unwrap()
+                self.apply_use_case
                     .apply(params)
                     .await
                     .unwrap()
                     .expect_applied();
             }
-            TestConcurrentWrite::RequestDeletion { account_id } => {
-                self.catalog
-                    .get_one::<dyn RequestResourcesDeletionUseCase<TestResource>>()
-                    .unwrap()
-                    .execute(account_id.clone(), vec![*resource.id()])
+            TestConcurrentWrite::RequestDeletion => {
+                self.request_deletion_use_case
+                    .execute(resource.headers().account.did.clone(), vec![*resource.id()])
                     .await
                     .unwrap();
             }
             TestConcurrentWrite::ReconcileAgain => {
-                let lifecycle_service = self
-                    .catalog
-                    .get_one::<dyn ResourceLifecycleService<TestResource>>()
-                    .unwrap();
+                let lifecycle_service = &self.lifecycle_service;
                 let started = lifecycle_service
                     .begin_reconciliation(resource.id(), None)
                     .await

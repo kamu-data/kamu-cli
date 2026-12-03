@@ -66,7 +66,7 @@ use crate::tests::utils::{
     ServiceLayerTestHarnessOpts,
     TestResource,
     TestResourceSpec,
-    test_stage_condition_key,
+    TestStageCondition,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -383,7 +383,7 @@ impl ControllerRuntimeHarness {
     /// Another writer patches the `TestStage` condition of the resource
     pub async fn write_stage_as_other_writer(&self, id: ResourceID, stage: &str) {
         let status_generation = self.version(id).await.status_generation;
-        let patch = TestResourceControllerLogic::stage_patch(stage);
+        let patch = TestStageCondition::patch(stage);
 
         transaction!(
             #[catalog(self.catalog())]
@@ -416,16 +416,8 @@ impl ControllerRuntimeHarness {
 
     /// The `TestStage` condition of the resource
     pub async fn stage(&self, id: ResourceID) -> Option<String> {
-        self.get_snapshot_by_id(&id)
-            .await
-            .unwrap()
-            .status
-            .unwrap()
-            .conditions
-            .entries
-            .get(&test_stage_condition_key())
-            .and_then(|value| value.to_json().ok())
-            .and_then(|value| value.as_str().map(ToString::to_string))
+        let status = self.get_snapshot_by_id(&id).await.unwrap().status.unwrap();
+        TestStageCondition::of(&status.conditions)
     }
 
     /// The main controller's bookkeeping row of the resource
