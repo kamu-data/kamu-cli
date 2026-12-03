@@ -12,17 +12,22 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use internal_error::ErrorIntoInternal;
 use kamu_resources::{
+    ApplyResourceParams,
+    ApplyResourceUseCase,
     DeclarativeResource,
     ManagedResource,
+    RequestResourcesDeletionUseCase,
     ResourceAggregateLoader,
     ResourceCleanupError,
     ResourceDeletionCompletion,
     ResourceLifecyclePrimitives,
     ResourcePersistenceService,
+    ResourceVersion,
     SimpleResourceReconciler,
 };
+use kamu_resources_services::testing::BaseResourceServiceHarness;
 
-use crate::tests::utils::{TestResource, TestResourceReconcileError};
+use crate::tests::utils::{TestResource, TestResourceReconcileError, TestResourceSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceReconciler
@@ -317,6 +322,106 @@ impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconcileOnce
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// TestResourceConcurrentWriteReconciler
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Makes a write of another writer, committed at once, during its first
+/// reconciliation: the outcome of that reconciliation is recorded after it.
+/// Needs a harness whose writes do not wait for a commit.
+#[dill::component(pub)]
+#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
+pub struct TestResourceConcurrentWriteReconciler {
+    catalog: dill::Catalog,
+    concurrent_write: Arc<TestConcurrentWriteOnce>,
+}
+
+pub struct TestConcurrentWriteOnce {
+    write: TestConcurrentWrite,
+    done: AtomicBool,
+}
+
+/// The write [`TestResourceConcurrentWriteReconciler`] makes
+pub enum TestConcurrentWrite {
+    /// Applies a new spec, which bumps the generation
+    UpdateSpec {
+        account_handle: odf::ResourceOwnerHandle,
+        name: &'static str,
+        value: &'static str,
+    },
+    RequestDeletion {
+        account_id: odf::AccountID,
+    },
+    /// Starts and completes another reconciliation of the same generation
+    ReconcileAgain,
+}
+
+#[async_trait::async_trait]
+impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteReconciler {
+    async fn reconcile(&self, resource: &TestResource) -> Result<(), TestResourceReconcileError> {
+        if self.concurrent_write.done.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+
+        match &self.concurrent_write.write {
+            TestConcurrentWrite::UpdateSpec {
+                account_handle,
+                name,
+                value,
+            } => {
+                let params = ApplyResourceParams {
+                    id: Some(*resource.id()),
+                    headers: BaseResourceServiceHarness::make_headers_input(
+                        account_handle.clone(),
+                        name,
+                    ),
+                    spec: TestResourceSpec {
+                        value: (*value).to_string(),
+                    },
+                };
+                self.catalog
+                    .get_one::<dyn ApplyResourceUseCase<TestResource>>()
+                    .unwrap()
+                    .apply(params)
+                    .await
+                    .unwrap()
+                    .expect_applied();
+            }
+            TestConcurrentWrite::RequestDeletion { account_id } => {
+                self.catalog
+                    .get_one::<dyn RequestResourcesDeletionUseCase<TestResource>>()
+                    .unwrap()
+                    .execute(account_id.clone(), vec![*resource.id()])
+                    .await
+                    .unwrap();
+            }
+            TestConcurrentWrite::ReconcileAgain => {
+                let primitives = self
+                    .catalog
+                    .get_one::<dyn ResourceLifecyclePrimitives<TestResource>>()
+                    .unwrap();
+                let started = primitives
+                    .begin_reconciliation(resource.id(), None)
+                    .await
+                    .unwrap()
+                    .expect("resource should need reconciliation");
+                primitives
+                    .complete_reconciliation(
+                        resource.id(),
+                        ResourceVersion::from(started.headers()),
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        Ok(())
+    }
+
+    async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
+        Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Plays a writer other than the one running: saves a status update of a
 /// resource through the services of its catalog
@@ -365,6 +470,7 @@ pub enum TestResourceReconcilerProvider {
     },
     Rejecting,
     FailingReconcileOnce,
+    ConcurrentWrite(TestConcurrentWrite),
 }
 
 impl TestResourceReconcilerProvider {
@@ -411,6 +517,13 @@ impl TestResourceReconcilerProvider {
             TestResourceReconcilerProvider::FailingReconcileOnce => {
                 b.add_value(TestReconcileFailureOnce::default());
                 b.add::<TestResourceFailingReconcileOnceReconciler>();
+            }
+            TestResourceReconcilerProvider::ConcurrentWrite(write) => {
+                b.add_value(TestConcurrentWriteOnce {
+                    write,
+                    done: AtomicBool::new(false),
+                });
+                b.add::<TestResourceConcurrentWriteReconciler>();
             }
         }
     }
