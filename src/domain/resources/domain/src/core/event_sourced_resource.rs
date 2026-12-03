@@ -37,6 +37,7 @@ use crate::{
     ResourceSnapshot,
     ResourceStatus,
     make_typed_resource_snapshot,
+    try_create_resource,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -180,7 +181,7 @@ pub trait EventSourcedResource:
             + From<crate::ResourceHeadersValidationError>
             + From<<Self::SpecInput as crate::ResourceValidateSpec>::ValidationError>,
     {
-        crate::try_create_resource::<Self, _, _>(now, id, headers, spec, Aggregate::new)
+        try_create_resource::<Self, _, _>(now, id, headers, spec, Aggregate::new)
             .map(Self::from_aggregate)
     }
 

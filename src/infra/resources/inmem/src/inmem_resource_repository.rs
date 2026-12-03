@@ -41,8 +41,7 @@ use kamu_resources::{
     string_label_entries,
 };
 
-use crate::InMemoryResourceState;
-use crate::inmem_resource_state::{ResourceLookupKey, ResourceStateView};
+use crate::{InMemoryResourceState, ResourceLookupKey, ResourceStateView};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

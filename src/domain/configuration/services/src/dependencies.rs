@@ -15,11 +15,11 @@ use kamu_resources_services::{
     register_resource_service_layer,
 };
 
-use crate::message_handlers::{
+use crate::{
     ConfigurationDatasetLifecycleMessageConsumer,
     ConfigurationResourceLifecycleMessageConsumer,
+    *,
 };
-use crate::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

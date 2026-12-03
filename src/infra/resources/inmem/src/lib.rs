@@ -24,4 +24,4 @@ pub use inmem_raw_resource_event_store::*;
 pub use inmem_resource_controller_state_repository::*;
 pub use inmem_resource_label_projection_repository::*;
 pub use inmem_resource_repository::*;
-pub use inmem_resource_state::InMemoryResourceState;
+pub use inmem_resource_state::*;

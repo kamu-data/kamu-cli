@@ -18,8 +18,12 @@ use kamu_adapter_resources_facade_graphql::RemoteGraphqlResourceFacadeImpl;
 use kamu_resources_facade::ResourceFacade;
 use strum::IntoEnumIterator;
 
-use super::facade_harness_trait::{FacadeContractHarness, TestAccount};
-use super::local_facade_harness::{LocalFacadeHarness, LocalFacadeHarnessOpts};
+use crate::harness::{
+    FacadeContractHarness,
+    LocalFacadeHarness,
+    LocalFacadeHarnessOpts,
+    TestAccount,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

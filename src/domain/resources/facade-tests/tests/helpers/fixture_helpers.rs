@@ -18,7 +18,7 @@ use kamu_resources::{
 use kamu_resources_facade::{ApplyManifestRequest, ResourceManifestFormat};
 
 use crate::harness::{FacadeContractHarness, TestAccount};
-use crate::helpers::assert_applied_outcome;
+use crate::helpers::{assert_applied_outcome, normalize_handles, normalize_summary_views};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -107,7 +107,7 @@ pub fn variable_set_manifest_yaml(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn sorted_handle_names(mut items: Vec<kamu_resources::ResourceHandle>) -> Vec<String> {
-    crate::helpers::normalize_handles(&mut items);
+    normalize_handles(&mut items);
     items
         .into_iter()
         .map(|item| item.name.to_string())
@@ -115,7 +115,7 @@ pub fn sorted_handle_names(mut items: Vec<kamu_resources::ResourceHandle>) -> Ve
 }
 
 pub fn sorted_summary_names(mut items: Vec<kamu_resources::ResourceSummaryView>) -> Vec<String> {
-    crate::helpers::normalize_summary_views(&mut items);
+    normalize_summary_views(&mut items);
     items
         .into_iter()
         .map(|item| item.name.to_string())

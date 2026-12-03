@@ -11,7 +11,7 @@ use dill::{Singleton, component, interface, scope};
 use observability::metrics::MetricsProvider;
 use strum::IntoEnumIterator as _;
 
-use crate::controller_runtime::ResourceProcessAttemptKind;
+use crate::ResourceProcessAttemptKind;
 use crate::domain::ResourceControllerName;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

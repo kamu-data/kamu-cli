@@ -15,7 +15,12 @@ use internal_error::{InternalError, ResultIntoInternal};
 use time_source::SystemTimeSource;
 use wakeup_listener::{WakeHint, WakeupListener, WakeupListenerConfig};
 
-use crate::controller_runtime::{
+use crate::domain::{
+    ResourceControllerRuntimeConfig,
+    ResourceControllerStateRepository,
+    ResourceID,
+};
+use crate::{
     ResourceControllerDrainGate,
     ResourceControllerDrainHoldBack,
     ResourceControllerPassPlanner,
@@ -23,11 +28,6 @@ use crate::controller_runtime::{
     ResourceControllerRuntimeMetrics,
     ResourceProcessAttempt,
     ResourceProcessExecutor,
-};
-use crate::domain::{
-    ResourceControllerRuntimeConfig,
-    ResourceControllerStateRepository,
-    ResourceID,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

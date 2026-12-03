@@ -22,7 +22,7 @@ use kamu_datasets::{
 use kamu_resources::ResourceSchemaProvider;
 use secrecy::SecretString;
 
-use crate::tests::services::dataset_env_var_service_harness::DatasetEnvVarServiceHarness;
+use crate::tests::services::DatasetEnvVarServiceHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
