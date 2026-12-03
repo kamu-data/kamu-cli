@@ -12,6 +12,10 @@ use crate::ResourceExtensionValueError;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub trait ResourceExtensionSchemaDispatcher: Send + Sync {
+    /// The type URI of the values `parse_value` returns, which must be the
+    /// URI the schema is registered under
+    fn value_type_uri(&self) -> &'static str;
+
     /// The value parsed into the schema's type, so a valid value is checked
     /// once and kept typed
     fn parse_value(

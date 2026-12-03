@@ -12,7 +12,7 @@ use kamu_resources::*;
 use kamu_resources_services::SimpleResourceControllerSpec;
 use serde::{Deserialize, Serialize};
 
-use crate::tests::utils::test_stage_condition_key;
+use crate::tests::utils::TestStageCondition;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceSpec
@@ -157,14 +157,6 @@ pub struct TestResource(
 );
 
 impl TestResource {
-    pub const CANONICAL_SELECTOR_NAME_STR: &'static str = "testresources";
-    pub const CANONICAL_SELECTOR_NAME: kamu_resources::ResourceSelectorName =
-        kamu_resources::ResourceSelectorName::new_unchecked_static(
-            Self::CANONICAL_SELECTOR_NAME_STR,
-        );
-
-    pub const SELECTOR_ALIASES: &'static [kamu_resources::ResourceSelectorName] = &[];
-
     /// A spec value `staged:<stage>` starts the resource with that
     /// `TestStage` condition
     pub const STAGED_VALUE_PREFIX: &'static str = "staged:";
@@ -196,10 +188,7 @@ impl ResourceStatusRules for TestResource {
     fn initial_conditions(spec: &TestResourceSpec) -> ResourceConditions {
         let mut conditions = empty_resource_conditions();
         if let Some(stage) = spec.value.strip_prefix(Self::STAGED_VALUE_PREFIX) {
-            conditions.entries.insert(
-                test_stage_condition_key(),
-                serde_json::Value::from(stage).into(),
-            );
+            conditions.set(TestStageCondition::new(stage));
         }
         conditions
     }
@@ -208,13 +197,10 @@ impl ResourceStatusRules for TestResource {
         old: &ResourceStatus,
         new: &ResourceStatus,
     ) -> Result<(), ResourceStatusChangeRejectedError> {
-        let key = test_stage_condition_key();
-        let old_stage = old.conditions.entries.get(&key);
-        let final_stage = odf::metadata::resources::ResourceConditionValue::from(
-            serde_json::Value::from(Self::FINAL_STAGE),
-        );
-
-        if old_stage == Some(&final_stage) && new.conditions.entries.get(&key) != old_stage {
+        let old_stage = TestStageCondition::of(&old.conditions);
+        if old_stage.as_deref() == Some(Self::FINAL_STAGE)
+            && TestStageCondition::of(&new.conditions) != old_stage
+        {
             return Err(ResourceStatusChangeRejectedError::new(format!(
                 "stage '{}' is final",
                 Self::FINAL_STAGE
@@ -226,8 +212,8 @@ impl ResourceStatusRules for TestResource {
 
 impl ResourcePresentation for TestResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
-        Self::CANONICAL_SELECTOR_NAME,
-        Self::SELECTOR_ALIASES,
+        ResourceSelectorName::new_unchecked_static("testresources"),
+        &[],
         &[ResourceListColumnDefinition {
             key: "value",
             header: "Value",

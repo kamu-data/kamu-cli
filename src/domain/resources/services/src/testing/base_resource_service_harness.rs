@@ -30,13 +30,18 @@ use kamu_resources::{
     ResourceRepository,
     ResourceSnapshot,
     ResourceStatus,
+    TypeRef,
     TypeUri,
 };
 use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxProvider};
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 
-use crate::{BackgroundWorkFinalizer, ResourceControllerRuntimeImpl};
+use crate::{
+    BackgroundWorkFinalizer,
+    CanonicalResourceExtensionEntries,
+    ResourceControllerRuntimeImpl,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -405,6 +410,17 @@ impl BaseResourceServiceHarness {
                     )
             })
             .returning(|_, _, _| Ok(()));
+    }
+
+    /// The resolved entries with their values as JSON
+    pub fn json_entries(
+        resolved: &CanonicalResourceExtensionEntries,
+    ) -> Vec<(TypeRef, serde_json::Value)> {
+        resolved
+            .entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.to_json().unwrap()))
+            .collect()
     }
 
     /// Replays the events of the resource from the event store `catalog`

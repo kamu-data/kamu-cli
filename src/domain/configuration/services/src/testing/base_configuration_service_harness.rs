@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -36,6 +37,7 @@ use kamu_resources::{
     ResourceHeadersInput,
     ResourceID,
     ResourceLabelProjectionRepository,
+    ResourceLabels,
     ResourcePhase,
     ResourceRepository,
     ResourceSchemaProvider,
@@ -415,8 +417,8 @@ impl BaseConfigurationServiceHarness {
     ) -> ResourceHeadersInput {
         let mut headers = BaseResourceServiceHarness::make_headers_input(account.clone(), name);
 
-        let mut labels = kamu_resources::ResourceLabels {
-            entries: std::collections::BTreeMap::new(),
+        let mut labels = ResourceLabels {
+            entries: BTreeMap::new(),
         };
         labels.set(LegacyConfigTargetDataset::new(dataset_id.clone()));
 

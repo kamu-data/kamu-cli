@@ -155,6 +155,14 @@ impl ResourceExtensionSchemaRegistry {
     ) -> Result<ResourceExtensionSchemaRegistration, InternalError> {
         ensure_https_uri(meta.schema_id, "resource extension schema URI")?;
 
+        if dispatcher.value_type_uri() != meta.schema_id {
+            return Err(InternalError::new(format!(
+                "Resource extension schema '{}' parses values of type '{}'",
+                meta.schema_id,
+                dispatcher.value_type_uri()
+            )));
+        }
+
         let schema_id = ResourceSchemaId::parse(meta.schema_id).map_err(|err| {
             InternalError::new(format!(
                 "Invalid resource extension schema URI '{}': {err}",

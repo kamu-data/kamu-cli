@@ -41,8 +41,6 @@ const TEST_PRODUCER_D: &str = "TEST-PRODUCER-D";
 const TEST_PRODUCER_E: &str = "TEST-PRODUCER-E";
 const TEST_PRODUCER_F: &str = "TEST-PRODUCER-F";
 const TEST_PRODUCER_G: &str = "TEST-PRODUCER-G";
-const TEST_PRODUCER_H: &str = "TEST-PRODUCER-H";
-const TEST_PRODUCER_I: &str = "TEST-PRODUCER-I";
 const TEST_PRODUCER_J: &str = "TEST-PRODUCER-J";
 const TEST_PRODUCER_K: &str = "TEST-PRODUCER-K";
 
@@ -1693,11 +1691,14 @@ impl OutboxAgentConcurrencyHarness {
         for i in 0..count {
             let body = format!("message-{i}");
             self.outbox
-                .post_message(TEST_PRODUCER_H, TestMessageH { body: body.clone() })
+                .post_message(
+                    TestMessageH::PRODUCER_NAME,
+                    TestMessageH { body: body.clone() },
+                )
                 .await
                 .unwrap();
             self.outbox
-                .post_message(TEST_PRODUCER_I, TestMessageI { body })
+                .post_message(TestMessageI::PRODUCER_NAME, TestMessageI { body })
                 .await
                 .unwrap();
         }

@@ -12,6 +12,8 @@ use std::marker::PhantomData;
 use kamu_resources::{
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     ResourceConditionSchemaMeta,
+    ResourceConditions,
+    ResourceConditionsPatch,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
@@ -39,10 +41,11 @@ pub fn test_stage_condition_key() -> TypeRef {
 pub const TEST_PAYLOAD_CONDITION_URI: &str =
     "https://test.kamu.dev/schemas/test/v1/conditions/TestPayload";
 
-/// A condition registered for another resource type only
+/// A condition registered for no resource type
 pub const TEST_UNKNOWN_CONDITION_URI: &str =
     "https://test.kamu.dev/schemas/test/v1/conditions/Unknown";
 
+/// A condition registered for another resource type only
 pub const TEST_OTHER_TYPE_CONDITION_URI: &str =
     "https://test.kamu.dev/schemas/test/v1/conditions/TestOtherType";
 
@@ -66,6 +69,19 @@ pub struct TestStageCondition(pub String);
 impl TestStageCondition {
     pub fn new(stage: &str) -> Self {
         Self(stage.to_string())
+    }
+
+    /// The stage `conditions` record, if any
+    pub fn of(conditions: &ResourceConditions) -> Option<String> {
+        conditions.get::<Self>().map(|stage| stage.unwrap().0)
+    }
+
+    pub fn patch(stage: &str) -> ResourceConditionsPatch {
+        ResourceConditionsPatch::new().set(Self::new(stage))
+    }
+
+    pub fn removal_patch() -> ResourceConditionsPatch {
+        ResourceConditionsPatch::new().remove(TypeUri::new_unchecked(TEST_STAGE_CONDITION_URI))
     }
 }
 
@@ -156,7 +172,7 @@ const OTHER_TYPE_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
 pub struct TestOtherTypeConditionSchema;
 
 impl ResourceExtensionSchemaSpec for TestOtherTypeConditionSchema {
-    type Value = TestStageCondition;
+    type Value = TestConditionAt<OtherTypeConditionUri>;
 
     const SCHEMA_ID: &'static str = TEST_OTHER_TYPE_CONDITION_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;

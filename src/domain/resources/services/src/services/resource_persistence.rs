@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use event_sourcing::{EventID, EventStore, SaveError};
+use event_sourcing::{EventID, EventStore};
 use internal_error::ErrorIntoInternal;
 
 use crate::domain::{
@@ -147,12 +147,14 @@ where
             }
             Err(UpdateResourceError::Duplicate(err)) => {
                 return Err(ResourcePersistenceError::Internal(
-                    format!("{err}").int_err().with_context(
+                    err.int_err().with_context(
                         "Unexpected duplicate resource state while syncing resources",
                     ),
                 ));
             }
-            Err(err) => return Err(ResourcePersistenceError::Internal(err.int_err())),
+            Err(UpdateResourceError::Internal(err)) => {
+                return Err(ResourcePersistenceError::Internal(err));
+            }
         }
 
         for update in &updates {
@@ -195,19 +197,10 @@ where
             }
         }
 
-        match resource
+        resource
             .aggregate_mut()
             .save(self.event_store.as_ref())
-            .await
-        {
-            Ok(()) => {}
-            Err(SaveError::ConcurrentModification(err)) => {
-                return Err(ResourcePersistenceError::ConcurrentModification(err));
-            }
-            Err(err) => {
-                return Err(ResourcePersistenceError::Internal(err.int_err()));
-            }
-        }
+            .await?;
 
         self.sync_snapshot(resource, None).await
     }
@@ -217,19 +210,10 @@ where
         self.validate(resource)?;
         let outdates_controller_outcomes = Self::outdates_controller_outcomes(resource);
 
-        match resource
+        resource
             .aggregate_mut()
             .save(self.event_store.as_ref())
-            .await
-        {
-            Ok(()) => {}
-            Err(SaveError::ConcurrentModification(err)) => {
-                return Err(ResourcePersistenceError::ConcurrentModification(err));
-            }
-            Err(err) => {
-                return Err(ResourcePersistenceError::Internal(err.int_err()));
-            }
-        }
+            .await?;
 
         self.sync_snapshot(resource, expected_last_event_id).await?;
 
@@ -254,15 +238,7 @@ where
             .map(|resource| resource.aggregate().last_stored_event_id())
             .collect::<Vec<_>>();
 
-        match event_sourcing::Aggregate::save_multi(resources, self.event_store.as_ref()).await {
-            Ok(()) => {}
-            Err(SaveError::ConcurrentModification(err)) => {
-                return Err(ResourcePersistenceError::ConcurrentModification(err));
-            }
-            Err(err) => {
-                return Err(ResourcePersistenceError::Internal(err.int_err()));
-            }
-        }
+        event_sourcing::Aggregate::save_multi(resources, self.event_store.as_ref()).await?;
 
         self.sync_snapshots(resources, expected_last_event_ids)
             .await?;

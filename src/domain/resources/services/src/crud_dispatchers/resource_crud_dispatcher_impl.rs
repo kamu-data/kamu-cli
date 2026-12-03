@@ -10,15 +10,24 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use internal_error::{InternalError, ResultIntoInternal};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::domain::{
     ApplyManifestApplicationDecision,
+    ApplyManifestDocumentSource,
+    ApplyManifestPlan,
     ApplyManifestPlanningDecision,
+    ApplyManifestResult,
+    ApplyResourceApplicationDecision,
     ApplyResourceParams,
+    ApplyResourcePlanningDecision,
     ApplyResourcePrecondition,
+    DeclarativeResource,
+    DeclarativeResourceState,
     EventSourcedResource,
+    Resource,
     ResourceDispatcherMeta,
     ResourceSchemaProvider,
     TypeUri,
@@ -30,9 +39,6 @@ use crate::{
     ResourceCrudDispatcher,
     ResourceCrudDispatcherApplyRequest,
     ResourceCrudDispatcherDeletionRequest,
-    decode_resource_spec,
-    map_apply_resource_application_decision,
-    map_apply_resource_planning_decision,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -63,7 +69,7 @@ where
         request: ResourceCrudDispatcherApplyRequest,
     ) -> Result<ApplyManifestPlanningDecision, ApplyResourceCrudDispatcherError> {
         let schema = R::type_uri();
-        let spec = decode_resource_spec::<R>(schema, request.spec)?;
+        let spec = Self::decode_resource_spec(schema, request.spec)?;
 
         let plan = self
             .typed_dispatcher
@@ -75,7 +81,7 @@ where
             .await
             .map_err(ApplyResourceCrudDispatcherError::from)?;
 
-        map_apply_resource_planning_decision::<R>(plan).map_err(Into::into)
+        Self::map_apply_resource_planning_decision(plan).map_err(Into::into)
     }
 
     async fn apply_with_precondition(
@@ -84,7 +90,7 @@ where
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyManifestApplicationDecision, ApplyResourceCrudDispatcherError> {
         let schema = R::type_uri();
-        let spec = decode_resource_spec::<R>(schema, request.spec)?;
+        let spec = Self::decode_resource_spec(schema, request.spec)?;
 
         let result = self
             .typed_dispatcher
@@ -99,7 +105,7 @@ where
             .await
             .map_err(ApplyResourceCrudDispatcherError::from)?;
 
-        map_apply_resource_application_decision::<R>(result).map_err(Into::into)
+        Self::map_apply_resource_application_decision(result).map_err(Into::into)
     }
 
     async fn request_deletion(
@@ -110,6 +116,119 @@ where
             .request_deletion(request.account_id, request.ids)
             .await
             .map_err(RequestResourcesDeletionCrudDispatcherError::from)
+    }
+}
+
+impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImpl<R> {
+    fn decode_resource_spec(
+        schema: &TypeUri,
+        spec: serde_json::Value,
+    ) -> Result<R::SpecInput, ApplyResourceCrudDispatcherError>
+    where
+        R: EventSourcedResource,
+        R::SpecInput: DeserializeOwned,
+    {
+        serde_json::from_value(spec).map_err(|e| ApplyResourceCrudDispatcherError::InvalidSpec {
+            schema: schema.clone(),
+            message: e.to_string(),
+        })
+    }
+
+    fn map_apply_resource_planning_decision(
+        decision: ApplyResourcePlanningDecision<R>,
+    ) -> Result<ApplyManifestPlanningDecision, InternalError>
+    where
+        R: ResourceSchemaProvider + DeclarativeResource,
+        R::Spec: Serialize,
+    {
+        Ok(match decision {
+            ApplyResourcePlanningDecision::Planned(plan) => {
+                let kamu_resources::ApplyResourcePlan {
+                    state,
+                    action,
+                    reconciliation_required,
+                    executable,
+                    warnings,
+                    previous_state,
+                    ..
+                } = plan;
+
+                let resource = Self::typed_resource_state_to_resource(state)?;
+                let previous_resource = previous_state
+                    .map(Self::typed_resource_state_to_resource)
+                    .transpose()?;
+
+                ApplyManifestPlanningDecision::Planned(ApplyManifestPlan {
+                    resource,
+                    outcome: action.into(),
+                    reconciliation_required,
+                    executable,
+                    warnings,
+                    // Deliberately not canonicalized here: the facade corrects
+                    // `headers.account` after this dispatcher returns, and the
+                    // account is part of the canonical manifest.
+                    documents: ApplyManifestDocumentSource::Pair {
+                        previous: previous_resource,
+                    },
+                })
+            }
+            ApplyResourcePlanningDecision::Rejected(rejection) => {
+                ApplyManifestPlanningDecision::Rejected(rejection.into())
+            }
+        })
+    }
+
+    fn map_apply_resource_application_decision(
+        decision: ApplyResourceApplicationDecision<R>,
+    ) -> Result<ApplyManifestApplicationDecision, InternalError>
+    where
+        R: ResourceSchemaProvider + DeclarativeResource,
+        R::Spec: Serialize,
+    {
+        Ok(match decision {
+            ApplyResourceApplicationDecision::Applied(result) => {
+                let kamu_resources::ApplyResourceResult {
+                    state,
+                    outcome,
+                    warnings,
+                    previous_state,
+                    ..
+                } = result;
+                let resource = Self::typed_resource_state_to_resource(state)?;
+                let previous_resource = previous_state
+                    .map(Self::typed_resource_state_to_resource)
+                    .transpose()?;
+
+                ApplyManifestApplicationDecision::Applied(ApplyManifestResult {
+                    resource,
+                    outcome,
+                    warnings,
+                    // See the planning path: canonicalized only after the facade's
+                    // `headers.account` fixup.
+                    documents: ApplyManifestDocumentSource::Pair {
+                        previous: previous_resource,
+                    },
+                })
+            }
+            ApplyResourceApplicationDecision::Rejected(rejection) => {
+                ApplyManifestApplicationDecision::Rejected(rejection.into())
+            }
+        })
+    }
+
+    fn typed_resource_state_to_resource(state: R::ResourceState) -> Result<Resource, InternalError>
+    where
+        R: ResourceSchemaProvider + DeclarativeResource,
+        R::Spec: Serialize,
+    {
+        let (_id, headers, spec, status) = state.into_parts();
+
+        Ok(Resource {
+            schema: R::type_uri().cheap_clone(),
+            headers,
+            spec: serde_json::to_value(spec).int_err()?,
+            status,
+        })
     }
 }
 

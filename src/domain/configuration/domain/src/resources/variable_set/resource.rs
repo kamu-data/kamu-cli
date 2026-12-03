@@ -20,6 +20,7 @@ use kamu_resources::{
     ResourcePresentation,
     ResourcePresentationDefinition,
     ResourceSchemaProvider,
+    ResourceSelectorName,
     ResourceStatusRules,
     TypeUri,
 };
@@ -32,14 +33,6 @@ use crate::{VariableSetSpec, VariableSetSpecInput, VariableSetState};
 pub struct VariableSetResource(
     pub(crate) Aggregate<VariableSetState, ResourceEventStore<VariableSetState>>,
 );
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl VariableSetResource {
-    // "variableset" (lowercase-of-canonical) is deliberately omitted: matching
-    // is already case-insensitive, so it would collide with the canonical name.
-    kamu_resources::declare_resource_selector_constants!("VariableSet", ["variablesets", "vs"]);
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -65,10 +58,17 @@ impl ResourceStatusRules for VariableSetResource {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+const SELECTOR_ALIASES: &[ResourceSelectorName] = &[
+    ResourceSelectorName::new_unchecked_static("variablesets"),
+    ResourceSelectorName::new_unchecked_static("vs"),
+];
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 impl ResourcePresentation for VariableSetResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
-        Self::CANONICAL_SELECTOR_NAME,
-        Self::SELECTOR_ALIASES,
+        ResourceSelectorName::new_unchecked_static("VariableSet"),
+        SELECTOR_ALIASES,
         &[ResourceListColumnDefinition {
             key: "variables",
             header: "Variables",

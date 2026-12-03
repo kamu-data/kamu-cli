@@ -297,16 +297,14 @@ async fn test_non_transient_failure_posts_status_updates_to_failed() {
 #[test_log::test(tokio::test)]
 async fn test_completion_discards_outcome_of_superseded_generation() {
     // A concurrent apply during the reconciliation bumps the generation. The
-    // outcome computed for the old generation is dropped, and the runtime
-    // reconciles the new generation.
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    // outcome computed for the old generation is dropped, and the runtime is
+    // asked to process the resource again at once.
     let harness = ReconcileTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::UpdateSpec {
-            account_handle: account_handle.clone(),
-            name: "res-a",
             value: "updated-concurrently",
         }),
     );
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
@@ -444,12 +442,10 @@ async fn test_process_of_resource_being_deleted_completes_its_deletion_without_r
 
 #[test_log::test(tokio::test)]
 async fn test_completion_discards_outcome_of_resource_being_deleted() {
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let harness = ReconcileTestHarness::dispatching(
-        TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::RequestDeletion {
-            account_id: account_handle.did.clone(),
-        }),
+        TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::RequestDeletion),
     );
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 

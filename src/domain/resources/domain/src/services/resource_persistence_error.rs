@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use event_sourcing::ConcurrentModificationError;
+use event_sourcing::{ConcurrentModificationError, SaveError};
 use internal_error::InternalError;
 
 use crate::{ResourceDuplicateError, ResourceDurableStateValidationError};
@@ -27,6 +27,15 @@ pub enum ResourcePersistenceError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl From<SaveError> for ResourcePersistenceError {
+    fn from(err: SaveError) -> Self {
+        match err {
+            SaveError::ConcurrentModification(err) => Self::ConcurrentModification(err),
+            SaveError::Internal(err) => Self::Internal(err),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

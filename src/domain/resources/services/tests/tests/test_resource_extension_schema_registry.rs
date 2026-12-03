@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::marker::PhantomData;
+
 use dill::CatalogBuilder;
 use kamu_resources::{
     RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
@@ -443,12 +445,35 @@ impl ExtensionRegistryHarness {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, Clone, PartialEq)]
-struct TestStringValue(String);
+/// The URI a [`TestStringValue`] is keyed by
+trait TestSchemaId: Send + Sync + 'static {
+    const ID: &'static str;
+}
 
-impl odf::metadata::resources::ResourceExtensionType for TestStringValue {
+/// A string value of the test schema `S`, keyed by that schema's URI
+struct TestStringValue<S>(String, PhantomData<fn() -> S>);
+
+impl<S> std::fmt::Debug for TestStringValue<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("TestStringValue").field(&self.0).finish()
+    }
+}
+
+impl<S> Clone for TestStringValue<S> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), PhantomData)
+    }
+}
+
+impl<S> PartialEq for TestStringValue<S> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<S: TestSchemaId> odf::metadata::resources::ResourceExtensionType for TestStringValue<S> {
     fn type_uri_str() -> &'static str {
-        "https://test.kamu.dev/schemas/labels/TestStringValue"
+        S::ID
     }
 
     fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
@@ -459,7 +484,7 @@ impl odf::metadata::resources::ResourceExtensionType for TestStringValue {
         let serde_json::Value::String(value) = value else {
             return Err(serde::de::Error::custom("test value must be a string"));
         };
-        Ok(Self(value))
+        Ok(Self(value, PhantomData))
     }
 }
 
@@ -474,8 +499,12 @@ macro_rules! declare_test_schema {
     ($schema:ident, $schema_id:expr, $kind:ident, $applications:expr, $condition:expr) => {
         struct $schema;
 
+        impl TestSchemaId for $schema {
+            const ID: &'static str = $schema_id;
+        }
+
         impl ResourceExtensionSchemaSpec for $schema {
-            type Value = TestStringValue;
+            type Value = TestStringValue<$schema>;
 
             const SCHEMA_ID: &'static str = $schema_id;
             const KIND: ResourceExtensionKind = ResourceExtensionKind::$kind;

@@ -46,42 +46,6 @@ impl<R> TypedResourceQueryServiceImpl<R>
 where
     R: DeclarativeResource + ResourceSchemaProvider,
 {
-    async fn load_snapshot_by_id(
-        &self,
-        id: &ResourceID,
-    ) -> Result<ResourceSnapshot, TypedResourceQueryError> {
-        let snapshot = self
-            .resource_repository
-            .find_resource_snapshot_by_id(id)
-            .await?
-            .ok_or(ResourceIDNotFoundError(*id))?;
-
-        if snapshot.schema != *R::type_uri() {
-            return Err(ResourceTypeMismatchError::new(
-                *id,
-                R::type_uri().cheap_clone(),
-                snapshot.schema,
-            )
-            .into());
-        }
-
-        Ok(snapshot)
-    }
-
-    async fn get_snapshot_by_query(
-        &self,
-        id: &ResourceID,
-    ) -> Result<Option<ResourceSnapshot>, InternalError> {
-        let query = ResourceRawEventQuery {
-            schema: R::type_uri().cheap_clone(),
-            id: *id,
-        };
-
-        self.resource_repository
-            .find_resource_snapshot(&query)
-            .await
-    }
-
     fn type_mismatch(resource_snapshot: &ResourceSnapshot) -> TypedResourceQueryError {
         ResourceTypeMismatchError::new(
             resource_snapshot.id,
@@ -101,7 +65,16 @@ where
         &self,
         id: &ResourceID,
     ) -> Result<(), TypedResourceQueryError> {
-        self.load_snapshot_by_id(id).await.map(|_| ())
+        let snapshot = self
+            .resource_repository
+            .find_resource_snapshot_by_id(id)
+            .await?
+            .ok_or(ResourceIDNotFoundError(*id))?;
+
+        if snapshot.schema != *R::type_uri() {
+            return Err(Self::type_mismatch(&snapshot));
+        }
+        Ok(())
     }
 
     async fn get_state_by_id(
@@ -109,16 +82,21 @@ where
         account_id: odf::AccountID,
         id: &ResourceID,
     ) -> Result<R::ResourceState, TypedResourceQueryError> {
-        let Some(resource_snapshot) = self.get_snapshot_by_query(id).await? else {
+        let query = ResourceRawEventQuery {
+            schema: R::type_uri().cheap_clone(),
+            id: *id,
+        };
+        // The query is by schema, so a resource of another type is not found
+        let Some(resource_snapshot) = self
+            .resource_repository
+            .find_resource_snapshot(&query)
+            .await?
+        else {
             return Err(ResourceIDNotFoundError(*id).into());
         };
 
         if resource_snapshot.headers.account.did != account_id {
             return Err(ResourceIDNotFoundError(*id).into());
-        }
-
-        if resource_snapshot.schema != *R::type_uri() {
-            return Err(Self::type_mismatch(&resource_snapshot));
         }
 
         R::ResourceState::try_from(resource_snapshot).map_err(TypedResourceQueryError::Internal)
@@ -131,8 +109,7 @@ where
         label_filter: ResolvedResourceLabelFilter,
         query: Option<ResourceQuery>,
     ) -> Result<Vec<R::ResourceState>, InternalError> {
-        // The filter rides inside the scope now, so flatten it onto the single
-        // row this builds.
+        // A type scope carries the filter as one conjunction of label pairs
         let label_pairs = ResourceLabelFilterPredicate::flatten_conjunction(&label_filter)
             .int_err()?
             .into_iter()

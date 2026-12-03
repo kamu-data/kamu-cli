@@ -20,6 +20,7 @@ use kamu_resources::{
     ResourcePresentation,
     ResourcePresentationDefinition,
     ResourceSchemaProvider,
+    ResourceSelectorName,
     ResourceStatusRules,
     TypeUri,
 };
@@ -34,10 +35,6 @@ pub struct StorageResource(pub(crate) Aggregate<StorageState, ResourceEventStore
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl StorageResource {
-    // "storage" (lowercase-of-canonical) is deliberately omitted: matching is
-    // already case-insensitive, so it would collide with the canonical name.
-    kamu_resources::declare_resource_selector_constants!("Storage", ["storages", "st"]);
-
     fn provider_detail(spec: &StorageSpec) -> String {
         match &spec.provider {
             StorageProviderSpec::LocalFs(local_fs) => local_fs.workspace_path.clone(),
@@ -78,10 +75,17 @@ impl ResourceStatusRules for StorageResource {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+const SELECTOR_ALIASES: &[ResourceSelectorName] = &[
+    ResourceSelectorName::new_unchecked_static("storages"),
+    ResourceSelectorName::new_unchecked_static("st"),
+];
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 impl ResourcePresentation for StorageResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
-        Self::CANONICAL_SELECTOR_NAME,
-        Self::SELECTOR_ALIASES,
+        ResourceSelectorName::new_unchecked_static("Storage"),
+        SELECTOR_ALIASES,
         &[
             ResourceListColumnDefinition {
                 key: "provider",

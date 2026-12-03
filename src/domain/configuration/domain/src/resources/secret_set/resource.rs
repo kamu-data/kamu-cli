@@ -20,6 +20,7 @@ use kamu_resources::{
     ResourcePresentation,
     ResourcePresentationDefinition,
     ResourceSchemaProvider,
+    ResourceSelectorName,
     ResourceStatusRules,
     TypeUri,
 };
@@ -32,14 +33,6 @@ use crate::{SecretSetSpec, SecretSetSpecInput, SecretSetState};
 pub struct SecretSetResource(
     pub(crate) Aggregate<SecretSetState, ResourceEventStore<SecretSetState>>,
 );
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl SecretSetResource {
-    // "secretset" (lowercase-of-canonical) is deliberately omitted: matching is
-    // already case-insensitive, so it would collide with the canonical name.
-    kamu_resources::declare_resource_selector_constants!("SecretSet", ["secretsets", "ss"]);
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -65,10 +58,17 @@ impl ResourceStatusRules for SecretSetResource {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+const SELECTOR_ALIASES: &[ResourceSelectorName] = &[
+    ResourceSelectorName::new_unchecked_static("secretsets"),
+    ResourceSelectorName::new_unchecked_static("ss"),
+];
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 impl ResourcePresentation for SecretSetResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
-        Self::CANONICAL_SELECTOR_NAME,
-        Self::SELECTOR_ALIASES,
+        ResourceSelectorName::new_unchecked_static("SecretSet"),
+        SELECTOR_ALIASES,
         &[ResourceListColumnDefinition {
             key: "secrets",
             header: "Secrets",

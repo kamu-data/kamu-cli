@@ -62,6 +62,10 @@ pub struct ResourceExtensionSchemaDispatcherImpl<S: ResourceExtensionSchemaSpec>
 impl<S: ResourceExtensionSchemaSpec> ResourceExtensionSchemaDispatcher
     for ResourceExtensionSchemaDispatcherImpl<S>
 {
+    fn value_type_uri(&self) -> &'static str {
+        S::Value::type_uri_str()
+    }
+
     fn parse_value(
         &self,
         value: &serde_json::Value,

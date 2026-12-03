@@ -300,7 +300,30 @@ async fn test_typed_label_under_another_types_key_fails_durable_state_guard() {
         )
         .await;
 
-    harness.assert_invalid_extension_value_error(
+    harness.assert_misplaced_typed_value_error(
+        result,
+        ResourceExtensionKind::Label,
+        &RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_typed_label_of_another_label_type_fails_durable_state_guard() {
+    // Its JSON is a valid `Environment`, so only the type of the value tells
+    // it does not belong under that key
+    let harness = ResourceDurableStateValidatorHarness::new();
+
+    let result = harness
+        .create_with_typed_label(
+            "res-other-label-type",
+            RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+            ResourceExtensionValue::label(OtherStringLabel("prod".to_string())),
+        )
+        .await;
+
+    harness.assert_misplaced_typed_value_error(
         result,
         ResourceExtensionKind::Label,
         &RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
@@ -323,7 +346,7 @@ async fn test_typed_condition_under_another_types_key_fails_durable_state_guard(
         )
         .await;
 
-    harness.assert_invalid_extension_value_error(
+    harness.assert_misplaced_typed_value_error(
         result,
         ResourceExtensionKind::Condition,
         &RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI
@@ -331,6 +354,28 @@ async fn test_typed_condition_under_another_types_key_fails_durable_state_guard(
             .unwrap(),
     );
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A string label of a type no schema registers
+#[derive(Debug, Clone, PartialEq)]
+struct OtherStringLabel(String);
+
+impl odf::metadata::resources::ResourceExtensionType for OtherStringLabel {
+    fn type_uri_str() -> &'static str {
+        "https://test.kamu.dev/schemas/test/v1/labels/OtherString"
+    }
+
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(value).map(Self)
+    }
+}
+
+impl odf::metadata::resources::ResourceLabelType for OtherStringLabel {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
@@ -388,6 +433,24 @@ impl ResourceDurableStateValidatorHarness {
             Err(ResourcePersistenceError::InvalidDurableState(
                 ResourceDurableStateValidationError::InvalidExtensionValue { kind, key, .. }
             )) if kind == expected_kind && key == *expected_key
+        );
+    }
+
+    /// The value is rejected by the check that a typed value sits under the
+    /// key of its own type
+    fn assert_misplaced_typed_value_error(
+        &self,
+        result: Result<(), ResourcePersistenceError>,
+        expected_kind: ResourceExtensionKind,
+        expected_key: &TypeRef,
+    ) {
+        pretty_assertions::assert_matches!(
+            result,
+            Err(ResourcePersistenceError::InvalidDurableState(
+                ResourceDurableStateValidationError::InvalidExtensionValue { kind, key, error }
+            )) if kind == expected_kind
+                && key == *expected_key
+                && error.to_string().contains("holds a value of type")
         );
     }
 

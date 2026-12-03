@@ -14,7 +14,6 @@ use crate::{
     EventSourcedResource,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
-    ResourcePersistenceError,
     ResourceStaleExpectationError,
     ResourceStatusConflictError,
 };
@@ -44,29 +43,6 @@ pub enum SimpleResourceReconciliationError<R: EventSourcedResource> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-impl<R> From<ResourcePersistenceError> for SimpleResourceReconciliationError<R>
-where
-    R: EventSourcedResource,
-{
-    fn from(err: ResourcePersistenceError) -> Self {
-        match err {
-            ResourcePersistenceError::Duplicate(err) => Self::Internal(err.int_err().with_context(
-                "Unexpected duplicate resource state while reconciling existing resource",
-            )),
-            ResourcePersistenceError::ConcurrentModification(err) => {
-                Self::ConcurrentModification(err)
-            }
-            ResourcePersistenceError::InvalidDurableState(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::Internal(err) => Self::Internal(err),
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The reconciliation discards its outcome on a deletion request or a newer
-/// generation before converting, so those expectations reach it only as
-/// internal errors
 impl<R> From<ResourceLifecycleTransitionError<R>> for SimpleResourceReconciliationError<R>
 where
     R: EventSourcedResource,

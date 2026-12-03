@@ -35,7 +35,7 @@ impl LegacyConfigTargetDataset {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum LegacyConfigTargetDatasetValidationError {
+enum LegacyConfigTargetDatasetValidationError {
     #[error("legacy config target dataset must be a string")]
     NotAString,
 
@@ -48,9 +48,7 @@ pub enum LegacyConfigTargetDatasetValidationError {
 
 impl LegacyConfigTargetDataset {
     /// Parses the stored or authored JSON, checking every rule of the schema
-    pub fn parse(
-        value: &serde_json::Value,
-    ) -> Result<Self, LegacyConfigTargetDatasetValidationError> {
+    fn parse(value: &serde_json::Value) -> Result<Self, LegacyConfigTargetDatasetValidationError> {
         let Some(value) = value.as_str() else {
             return Err(LegacyConfigTargetDatasetValidationError::NotAString);
         };

@@ -385,7 +385,7 @@ async fn test_writers_patching_different_conditions_keep_both() {
     let read_by_both = harness.version(&id).await.status_generation;
 
     let first = harness
-        .update_conditions(id, read_by_both, stage_patch("running"))
+        .update_conditions(id, read_by_both, TestStageCondition::patch("running"))
         .await
         .unwrap();
     let after_first = first.headers().status_generation;
@@ -421,7 +421,7 @@ async fn test_writer_with_stale_status_generation_changes_nothing() {
     let id = harness.apply("res-a").await;
     let read_by_both = harness.version(&id).await.status_generation;
     harness
-        .update_conditions(id, read_by_both, stage_patch("running"))
+        .update_conditions(id, read_by_both, TestStageCondition::patch("running"))
         .await
         .unwrap();
     let version = harness.version(&id).await;
@@ -520,10 +520,53 @@ async fn test_status_write_over_the_event_size_limit_changes_nothing() {
         )
         .await;
 
-    assert_matches!(result, Err(ResourceConditionUpdateError::Internal(_)));
+    assert_matches!(
+        &result,
+        Err(ResourceConditionUpdateError::Internal(err))
+            if std::error::Error::source(err)
+                .is_some_and(|source| source.to_string().contains("more than the limit"))
+    );
     pretty_assertions::assert_eq!(harness.version(&id).await, version);
     pretty_assertions::assert_eq!(harness.event_count().await, events);
     pretty_assertions::assert_eq!(harness.message_count().await, messages);
+}
+
+#[test_log::test(tokio::test)]
+async fn test_status_write_under_the_event_size_limit_is_recorded() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let version = harness.version(&id).await;
+
+    let result = harness
+        .update_conditions(
+            id,
+            version.status_generation,
+            payload_patch(
+                serde_json::json!({ "data": "x".repeat(RESOURCE_STATUS_EVENT_MAX_SIZE - 4096) }),
+            ),
+        )
+        .await;
+
+    assert_matches!(result, Ok(_));
+}
+
+#[test_log::test(tokio::test)]
+async fn test_spec_over_the_status_event_size_limit_is_saved() {
+    // The limit bounds status events only
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let version = harness.version(&id).await;
+
+    harness
+        .update_spec(
+            &harness.account,
+            id,
+            "res-a",
+            &"x".repeat(RESOURCE_STATUS_EVENT_MAX_SIZE + 1),
+        )
+        .await;
+
+    assert!(harness.version(&id).await.generation > version.generation);
 }
 
 #[test_log::test(tokio::test)]
@@ -535,7 +578,7 @@ async fn test_change_rejected_by_status_rules_changes_nothing() {
         .update_conditions(
             id,
             status_generation,
-            stage_patch(TestResource::FINAL_STAGE),
+            TestStageCondition::patch(TestResource::FINAL_STAGE),
         )
         .await
         .unwrap();
@@ -544,7 +587,7 @@ async fn test_change_rejected_by_status_rules_changes_nothing() {
     let messages = harness.message_count().await;
 
     for patch in [
-        stage_patch("running"),
+        TestStageCondition::patch("running"),
         ResourceConditionsPatch::new().remove(uri(TEST_STAGE_CONDITION_URI)),
     ] {
         let result = harness
@@ -569,7 +612,8 @@ async fn test_status_updated_message_carries_values_of_carried_conditions_only()
         .update_conditions(
             id,
             status_generation,
-            stage_patch("running").set(TestPayloadCondition::new(serde_json::json!({ "step": 1 }))),
+            TestStageCondition::patch("running")
+                .set(TestPayloadCondition::new(serde_json::json!({ "step": 1 }))),
         )
         .await
         .unwrap();
@@ -596,7 +640,8 @@ async fn test_status_updated_message_names_only_conditions_that_changed() {
         .update_conditions(
             id,
             status_generation,
-            stage_patch("running").set(TestPayloadCondition::new(serde_json::json!({ "step": 1 }))),
+            TestStageCondition::patch("running")
+                .set(TestPayloadCondition::new(serde_json::json!({ "step": 1 }))),
         )
         .await
         .unwrap();
@@ -606,7 +651,7 @@ async fn test_status_updated_message_names_only_conditions_that_changed() {
         .update_conditions(
             id,
             staged.headers().status_generation,
-            stage_patch("running").remove(uri(TEST_PAYLOAD_CONDITION_URI)),
+            TestStageCondition::patch("running").remove(uri(TEST_PAYLOAD_CONDITION_URI)),
         )
         .await
         .unwrap();
@@ -628,7 +673,7 @@ async fn test_patch_that_changes_nothing_records_nothing() {
     let id = harness.apply("res-a").await;
     let status_generation = harness.version(&id).await.status_generation;
     harness
-        .update_conditions(id, status_generation, stage_patch("running"))
+        .update_conditions(id, status_generation, TestStageCondition::patch("running"))
         .await
         .unwrap();
     let version = harness.version(&id).await;
@@ -639,7 +684,7 @@ async fn test_patch_that_changes_nothing_records_nothing() {
         .update_conditions(
             id,
             version.status_generation,
-            stage_patch("running").remove(uri(TEST_PAYLOAD_CONDITION_URI)),
+            TestStageCondition::patch("running").remove(uri(TEST_PAYLOAD_CONDITION_URI)),
         )
         .await
         .unwrap();
@@ -660,7 +705,7 @@ async fn test_conditions_are_patched_while_deleting_but_not_once_deleted() {
         .update_conditions(
             id,
             status_generation,
-            stage_patch(TestResource::FINAL_STAGE),
+            TestStageCondition::patch(TestResource::FINAL_STAGE),
         )
         .await
         .unwrap();
@@ -787,7 +832,11 @@ impl Transition {
             }
             Self::UpdateConditions => {
                 lifecycle_service
-                    .update_conditions(&id, version.status_generation, &stage_patch("running"))
+                    .update_conditions(
+                        &id,
+                        version.status_generation,
+                        &TestStageCondition::patch("running"),
+                    )
                     .await
                     .unwrap();
             }
@@ -825,10 +874,6 @@ fn uri(uri: &str) -> TypeUri {
 
 fn condition_key(uri: &str) -> TypeRef {
     TypeRef::Uri(TypeUri::new_unchecked(uri))
-}
-
-fn stage_patch(stage: &str) -> ResourceConditionsPatch {
-    ResourceConditionsPatch::new().set(TestStageCondition::new(stage))
 }
 
 fn payload_patch(payload: serde_json::Value) -> ResourceConditionsPatch {

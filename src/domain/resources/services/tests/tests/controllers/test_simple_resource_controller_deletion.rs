@@ -26,6 +26,7 @@ use messaging_outbox::{MockOutbox, OutboxProvider};
 use crate::tests::utils::{
     ServiceLayerTestHarness,
     ServiceLayerTestHarnessOpts,
+    TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
 
@@ -207,7 +208,13 @@ async fn test_failed_cleanup_after_concurrent_status_update_is_not_recorded() {
 
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Deleting);
-    assert!(resource.status().observed_at.is_some());
+    assert!(
+        resource
+            .status()
+            .conditions
+            .get::<TestPayloadCondition>()
+            .is_some()
+    );
     BaseResourceServiceHarness::assert_reconciliation_error(resource.status(), None);
 }
 
