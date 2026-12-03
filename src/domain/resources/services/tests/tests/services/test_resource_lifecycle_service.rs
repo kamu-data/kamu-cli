@@ -59,8 +59,8 @@ use messaging_outbox::{OutboxMessageBoundary, OutboxMessageBridge, OutboxProvide
 use crate::tests::utils::{
     LabelUri,
     OtherTypeConditionUri,
-    ServiceLayerTestHarness,
-    ServiceLayerTestHarnessOpts,
+    ResourceServiceLayerTestHarness,
+    ResourceServiceLayerTestHarnessOpts,
     TEST_OTHER_TYPE_CONDITION_URI,
     TEST_PAYLOAD_CONDITION_URI,
     TEST_STAGE_CONDITION_URI,
@@ -890,23 +890,24 @@ fn transitioned_ids(transition: &ResourceBatchTransition<TestResourceState>) -> 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ServiceLayerTestHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct LifecycleServiceHarness {
-    base: ServiceLayerTestHarness,
+    base: ResourceServiceLayerTestHarness,
     account: odf::ResourceOwnerHandle,
 }
 
 impl LifecycleServiceHarness {
     async fn new() -> Self {
-        let base = ServiceLayerTestHarness::new_with_opts(ServiceLayerTestHarnessOpts {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Dispatching,
-                transactional: true,
-                fake_time: false,
+        let base =
+            ResourceServiceLayerTestHarness::new_with_opts(ResourceServiceLayerTestHarnessOpts {
+                base_opts: BaseResourceServiceHarnessOpts {
+                    outbox_provider: OutboxProvider::Dispatching,
+                    transactional: true,
+                    fake_time: false,
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
-            ..Default::default()
-        });
+            });
         let account = base.ensure_test_account("test-owner").await;
 
         Self { base, account }

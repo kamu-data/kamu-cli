@@ -10,8 +10,6 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use database_common::NoOpDatabasePlugin;
-use dill::CatalogBuilder;
 use event_sourcing::{EventStore, GetEventsOpts, SaveEventsItem};
 use kamu_resources::{
     ResourceID,
@@ -20,13 +18,11 @@ use kamu_resources::{
     ResourceRawEventStore,
     TypeUri,
 };
-use kamu_resources_inmem::{InMemoryRawResourceEventState, InMemoryRawResourceEventStore};
-use kamu_resources_services::register_resource_service_layer;
 use tokio_stream::StreamExt;
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestEvent,
-    TestResourceControllerSpec,
     TestResourceState,
     make_created_event,
     make_id,
@@ -226,26 +222,24 @@ async fn test_get_events_multi_streams_per_id() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ResourceEventStoreBridgeHarness {
-    catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
 }
 
 impl ResourceEventStoreBridgeHarness {
     fn new() -> Self {
-        let mut b = CatalogBuilder::new();
-        b.add::<InMemoryRawResourceEventState>();
-        b.add::<InMemoryRawResourceEventStore>();
-        NoOpDatabasePlugin::init_database_components(&mut b);
-        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
-        Self { catalog: b.build() }
+        Self {
+            base: ResourceServiceLayerTestHarness::new(),
+        }
     }
 
     fn bridge(&self) -> Arc<dyn EventStore<TestResourceState>> {
-        self.catalog.get_one().unwrap()
+        self.catalog().get_one().unwrap()
     }
 
     fn raw_store(&self) -> Arc<dyn ResourceRawEventStore> {
-        self.catalog.get_one().unwrap()
+        self.catalog().get_one().unwrap()
     }
 
     async fn get_events_for(&self, id: ResourceID) -> Vec<TestEvent> {

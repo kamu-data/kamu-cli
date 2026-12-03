@@ -13,15 +13,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use chrono::TimeDelta;
 use kamu_resources::{DeclarativeResource, ResourcePhase, ResourceProcessOutcome, ResourceVersion};
-use kamu_resources_services::testing::{
-    BaseResourceServiceHarness,
-    BaseResourceServiceHarnessOpts,
-};
-use messaging_outbox::{MockOutbox, OutboxProvider};
+use kamu_resources_services::testing::BaseResourceServiceHarness;
+use messaging_outbox::MockOutbox;
 
 use crate::tests::utils::{
-    ServiceLayerTestHarness,
-    ServiceLayerTestHarnessOpts,
+    ResourceServiceLayerTestHarness,
     TEST_RECONCILIATION_ERROR_CODE_REJECTED,
     TestConcurrentWrite,
     TestResourceReconcilerProvider,
@@ -33,7 +29,8 @@ use crate::tests::utils::{
 
 #[test_log::test(tokio::test)]
 async fn test_process_returns_error_for_non_applied_resource() {
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
+    let harness =
+        ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
 
     let id = harness.allocate_resource_id().await;
     let result = harness.process(&id).await;
@@ -47,7 +44,8 @@ async fn test_process_returns_error_for_non_applied_resource() {
 
 #[test_log::test(tokio::test)]
 async fn test_reconcile_success_transitions_resource_to_ready() {
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
+    let harness =
+        ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -82,7 +80,8 @@ async fn test_reconcile_success_transitions_resource_to_ready() {
 
 #[test_log::test(tokio::test)]
 async fn test_non_transient_failure_transitions_resource_to_failed_and_is_done() {
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Rejecting);
+    let harness =
+        ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Rejecting);
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -111,7 +110,8 @@ async fn test_non_transient_failure_transitions_resource_to_failed_and_is_done()
 
 #[test_log::test(tokio::test)]
 async fn test_transient_failure_is_recorded_and_returned_as_an_error() {
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Failing);
+    let harness =
+        ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Failing);
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -132,8 +132,9 @@ async fn test_transient_failure_is_recorded_and_returned_as_an_error() {
 
 #[test_log::test(tokio::test)]
 async fn test_transient_failure_is_retried_after_backoff_and_then_succeeds() {
-    let harness =
-        ReconcileTestHarness::with_fake_time(TestResourceReconcilerProvider::FailingReconcileOnce);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::FailingReconcileOnce,
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -171,7 +172,9 @@ async fn test_transient_failure_is_retried_after_backoff_and_then_succeeds() {
 
 #[test_log::test(tokio::test)]
 async fn test_non_transient_failure_is_not_retried() {
-    let harness = ReconcileTestHarness::with_fake_time(TestResourceReconcilerProvider::Rejecting);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::Rejecting,
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -200,9 +203,9 @@ async fn test_already_reconciled_is_no_op_and_reconciler_is_not_called() {
     // Already reconciled at the current generation, so needs_reconciliation()
     // is false and process() returns `Done` without invoking the reconciler
     let counter = Arc::new(AtomicU32::new(0));
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Counting(
-        counter.clone(),
-    ));
+    let harness = ResourceServiceLayerTestHarness::dispatching(
+        TestResourceReconcilerProvider::Counting(counter.clone()),
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -251,7 +254,7 @@ async fn test_reconcile_success_posts_status_updates_to_ready() {
         ResourcePhase::Ready,
     );
 
-    let harness = ServiceLayerTestHarness::new_with_mock_outbox_and_reconciler(
+    let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox_and_reconciler(
         mock_outbox,
         TestResourceReconcilerProvider::Stub,
     );
@@ -278,7 +281,7 @@ async fn test_non_transient_failure_posts_status_updates_to_failed() {
         ResourcePhase::Failed,
     );
 
-    let harness = ServiceLayerTestHarness::new_with_mock_outbox_and_reconciler(
+    let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox_and_reconciler(
         mock_outbox,
         TestResourceReconcilerProvider::Rejecting,
     );
@@ -299,7 +302,7 @@ async fn test_completion_discards_outcome_of_superseded_generation() {
     // A concurrent apply during the reconciliation bumps the generation. The
     // outcome computed for the old generation is dropped, and the runtime is
     // asked to process the resource again at once.
-    let harness = ReconcileTestHarness::dispatching(
+    let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::UpdateSpec {
             value: "updated-concurrently",
         }),
@@ -328,10 +331,9 @@ async fn test_reconciler_write_rolls_back_when_outcome_is_not_recorded() {
     // The reconciler's own write commits only together with the outcome:
     // here it updates the status, so recording the outcome fails and the
     // transaction discards both
-    let harness =
-        ReconcileTestHarness::transactional(TestResourceReconcilerProvider::InterferingReconcile {
-            then_fails: false,
-        });
+    let harness = ResourceServiceLayerTestHarness::dispatching_transactional(
+        TestResourceReconcilerProvider::InterferingReconcile { then_fails: false },
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -360,10 +362,9 @@ async fn test_failed_reconcile_is_recorded_after_its_writes_roll_back() {
     // A database may refuse every further statement of a transaction in which
     // one failed, so the failure is recorded in a transaction of its own, after
     // the reconciler's writes are discarded
-    let harness =
-        ReconcileTestHarness::transactional(TestResourceReconcilerProvider::InterferingReconcile {
-            then_fails: true,
-        });
+    let harness = ResourceServiceLayerTestHarness::dispatching_transactional(
+        TestResourceReconcilerProvider::InterferingReconcile { then_fails: true },
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -395,7 +396,7 @@ async fn test_overlapping_reconciliations_of_one_generation_record_one_outcome()
     // the resource `Reconciling` already, so its start writes no status, and
     // records its outcome; the first one then finds the status changed and
     // records nothing.
-    let harness = ReconcileTestHarness::dispatching(
+    let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::ReconcileAgain),
     );
 
@@ -420,9 +421,9 @@ async fn test_overlapping_reconciliations_of_one_generation_record_one_outcome()
 #[test_log::test(tokio::test)]
 async fn test_process_of_resource_being_deleted_completes_its_deletion_without_reconciling() {
     let counter = Arc::new(AtomicU32::new(0));
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Counting(
-        counter.clone(),
-    ));
+    let harness = ResourceServiceLayerTestHarness::dispatching(
+        TestResourceReconcilerProvider::Counting(counter.clone()),
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -442,7 +443,7 @@ async fn test_process_of_resource_being_deleted_completes_its_deletion_without_r
 
 #[test_log::test(tokio::test)]
 async fn test_completion_discards_outcome_of_resource_being_deleted() {
-    let harness = ReconcileTestHarness::dispatching(
+    let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::RequestDeletion),
     );
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
@@ -459,50 +460,6 @@ async fn test_completion_discards_outcome_of_resource_being_deleted() {
     assert!(resource.headers().deletion_requested_at.is_some());
     assert_eq!(resource.status().phase, ResourcePhase::Deleting);
     assert_eq!(resource.headers().status_generation, 3);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Local harness
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[oop::extend(ServiceLayerTestHarness, base)]
-struct ReconcileTestHarness {
-    base: ServiceLayerTestHarness,
-}
-
-impl ReconcileTestHarness {
-    fn dispatching(reconciler_provider: TestResourceReconcilerProvider) -> Self {
-        Self::new(reconciler_provider, false, false)
-    }
-
-    /// Writes roll back with the transaction they ran in
-    fn transactional(reconciler_provider: TestResourceReconcilerProvider) -> Self {
-        Self::new(reconciler_provider, true, false)
-    }
-
-    /// Time stands still until `advance_time`, so backoffs end only then
-    fn with_fake_time(reconciler_provider: TestResourceReconcilerProvider) -> Self {
-        Self::new(reconciler_provider, false, true)
-    }
-
-    fn new(
-        reconciler_provider: TestResourceReconcilerProvider,
-        transactional: bool,
-        fake_time: bool,
-    ) -> Self {
-        let base = ServiceLayerTestHarness::new_with_opts(ServiceLayerTestHarnessOpts {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Dispatching,
-                transactional,
-                fake_time,
-                ..Default::default()
-            },
-            reconciler_provider,
-            ..Default::default()
-        });
-
-        Self { base }
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

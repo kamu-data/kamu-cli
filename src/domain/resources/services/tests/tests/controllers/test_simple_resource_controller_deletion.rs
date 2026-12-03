@@ -10,22 +10,12 @@
 use std::assert_matches;
 
 use chrono::TimeDelta;
-use kamu_resources::{
-    DeclarativeResource,
-    ResourceID,
-    ResourcePhase,
-    ResourceProcessOutcome,
-    ResourceVersion,
-};
-use kamu_resources_services::testing::{
-    BaseResourceServiceHarness,
-    BaseResourceServiceHarnessOpts,
-};
-use messaging_outbox::{MockOutbox, OutboxProvider};
+use kamu_resources::{DeclarativeResource, ResourcePhase, ResourceProcessOutcome, ResourceVersion};
+use kamu_resources_services::testing::BaseResourceServiceHarness;
+use messaging_outbox::MockOutbox;
 
 use crate::tests::utils::{
-    ServiceLayerTestHarness,
-    ServiceLayerTestHarnessOpts,
+    ResourceServiceLayerTestHarness,
     TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
@@ -34,7 +24,9 @@ use crate::tests::utils::{
 
 #[test_log::test(tokio::test)]
 async fn test_cleanup_completes_requested_deletion() {
-    let harness = CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::Stub);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::Stub,
+    );
     let [id] = harness.apply_and_request_deletion(["res-a"]).await;
 
     let outcome = harness.process(&id).await.unwrap();
@@ -54,7 +46,9 @@ async fn test_cleanup_completes_requested_deletion() {
 
 #[test_log::test(tokio::test)]
 async fn test_failed_cleanup_keeps_deletion_in_progress_and_is_returned_as_an_error() {
-    let harness = CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::Failing);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::Failing,
+    );
     let [id] = harness.apply_and_request_deletion(["res-a"]).await;
     let status_generation_before = harness.load(&id).await.headers().status_generation;
 
@@ -77,8 +71,9 @@ async fn test_failed_cleanup_keeps_deletion_in_progress_and_is_returned_as_an_er
 
 #[test_log::test(tokio::test)]
 async fn test_failed_cleanup_is_retried_after_backoff() {
-    let harness =
-        CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::FailingCleanupOnce);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::FailingCleanupOnce,
+    );
     let [id] = harness.apply_and_request_deletion(["res-a"]).await;
 
     harness.settle().await;
@@ -99,7 +94,9 @@ async fn test_failed_cleanup_is_retried_after_backoff() {
 
 #[test_log::test(tokio::test)]
 async fn test_processing_deleted_resource_records_nothing() {
-    let harness = CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::Stub);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::Stub,
+    );
     let [id] = harness.apply_and_request_deletion(["res-a"]).await;
 
     harness.process(&id).await.unwrap();
@@ -127,7 +124,7 @@ async fn test_each_completed_deletion_posts_its_own_deleted_message() {
     BaseResourceServiceHarness::expect_deletion_requested_message(&mut mock_outbox, 2);
     BaseResourceServiceHarness::expect_deleted_messages(&mut mock_outbox, 2, 1);
 
-    let harness = CompleteDeletionTestHarness::with_mock_outbox(mock_outbox);
+    let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
     let [id_a, id_b] = harness.apply_and_request_deletion(["res-a", "res-b"]).await;
 
     harness.process(&id_a).await.unwrap();
@@ -138,8 +135,9 @@ async fn test_each_completed_deletion_posts_its_own_deleted_message() {
 
 #[test_log::test(tokio::test)]
 async fn test_failed_cleanup_holds_back_only_its_resource() {
-    let harness =
-        CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::FailingCleanupOf("res-b"));
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::FailingCleanupOf("res-b"),
+    );
     let [id_a, id_b] = harness.apply_and_request_deletion(["res-a", "res-b"]).await;
 
     harness.settle().await;
@@ -155,10 +153,9 @@ async fn test_failed_cleanup_holds_back_only_its_resource() {
 
 #[test_log::test(tokio::test)]
 async fn test_status_update_during_cleanup_does_not_hold_back_completion() {
-    let harness =
-        CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::InterferingCleanup {
-            then_fails: false,
-        });
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::InterferingCleanup { then_fails: false },
+    );
     let [id_a, id_b] = harness.apply_and_request_deletion(["res-a", "res-b"]).await;
 
     harness.settle().await;
@@ -177,8 +174,9 @@ async fn test_status_update_during_cleanup_does_not_hold_back_completion() {
 
 #[test_log::test(tokio::test)]
 async fn test_deletion_completed_by_another_writer_during_cleanup_is_done() {
-    let harness =
-        CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::CompletingCleanup);
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::CompletingCleanup,
+    );
     let [id] = harness.apply_and_request_deletion(["res"]).await;
 
     let outcome = harness.process(&id).await.unwrap();
@@ -197,10 +195,9 @@ async fn test_deletion_completed_by_another_writer_during_cleanup_is_done() {
 #[test_log::test(tokio::test)]
 async fn test_failed_cleanup_after_concurrent_status_update_is_not_recorded() {
     // The other writer's status wins; the runtime retries the cleanup
-    let harness =
-        CompleteDeletionTestHarness::new(TestResourceReconcilerProvider::InterferingCleanup {
-            then_fails: true,
-        });
+    let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
+        TestResourceReconcilerProvider::InterferingCleanup { then_fails: true },
+    );
     let [id] = harness.apply_and_request_deletion(["res"]).await;
 
     let result = harness.process(&id).await;
@@ -216,69 +213,6 @@ async fn test_failed_cleanup_after_concurrent_status_update_is_not_recorded() {
             .is_some()
     );
     BaseResourceServiceHarness::assert_reconciliation_error(resource.status(), None);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Local harness
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[oop::extend(ServiceLayerTestHarness, base)]
-struct CompleteDeletionTestHarness {
-    base: ServiceLayerTestHarness,
-}
-
-impl CompleteDeletionTestHarness {
-    /// Applies one resource per name, all of one owner, and requests their
-    /// deletion
-    async fn apply_and_request_deletion<const N: usize>(
-        &self,
-        names: [&str; N],
-    ) -> [ResourceID; N] {
-        let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
-        let ids = self.apply_all(&account_handle, &names).await;
-        self.request_resources_deletion(account_handle.did, ids.clone())
-            .await;
-        ids.try_into().unwrap()
-    }
-
-    /// Messages wait in the outbox, so each step runs only when a test calls
-    /// it. Time stands still until `advance_time`, so backoffs end only then.
-    fn new(reconciler_provider: TestResourceReconcilerProvider) -> Self {
-        Self::new_with_opts(ServiceLayerTestHarnessOpts {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Dispatching,
-                fake_time: true,
-                ..Default::default()
-            },
-            reconciler_provider,
-            ..Default::default()
-        })
-    }
-
-    fn with_mock_outbox(mock_outbox: MockOutbox) -> Self {
-        Self::new_with_opts(ServiceLayerTestHarnessOpts {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Mock(mock_outbox),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-    }
-
-    fn new_with_opts(opts: ServiceLayerTestHarnessOpts) -> Self {
-        Self {
-            base: ServiceLayerTestHarness::new_with_opts(opts),
-        }
-    }
-
-    async fn assert_cleanup_failed(&self, id: &ResourceID) {
-        let resource = self.load(id).await;
-        assert_eq!(resource.status().phase, ResourcePhase::Deleting);
-        BaseResourceServiceHarness::assert_reconciliation_error(
-            resource.status(),
-            Some("cleanup-failed"),
-        );
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
