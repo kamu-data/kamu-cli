@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use dill::CatalogBuilder;
+use dill::{CatalogBuilder, Component, TypedBuilder};
 use event_sourcing::Aggregate;
 use internal_error::InternalError;
 use kamu_accounts_services::AccountServiceImpl;
@@ -84,15 +84,10 @@ impl DatasetEnvVarServiceHarness {
             racing_write: Mutex::new(Some((key.to_string(), value))),
         };
 
-        Arc::new(DatasetEnvVarMutationAdapterImpl::new(
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            Arc::new(racing_spec_resolver),
-            self.catalog.get_one().unwrap(),
-        ))
+        DatasetEnvVarMutationAdapterImpl::builder()
+            .with_spec_resolver(Arc::new(racing_spec_resolver))
+            .get(&self.catalog)
+            .unwrap()
     }
 
     /// The projection-backed resolver, as ingest resolves it.

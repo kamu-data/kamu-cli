@@ -48,10 +48,12 @@ use kamu_resources::{
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
+    ApplyResourceUseCase,
     ApplyResourceUseCaseError,
     DeclarativeResourceState,
     EventSourcedResource,
     GenericResourceQueryService,
+    RequestResourcesDeletionUseCase,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceHeadersInput,
@@ -60,44 +62,28 @@ use kamu_resources::{
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     TypeUri,
-    TypedResourceCrudDispatcher,
+    TypedResourceQueryService,
 };
 use secrecy::ExposeSecret;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[dill::component(pub)]
+#[dill::interface(dyn DatasetEnvVarMutationAdapter)]
 pub struct DatasetEnvVarMutationAdapterImpl {
-    variable_sets: Arc<dyn TypedResourceCrudDispatcher<VariableSetResource>>,
-    secret_sets: Arc<dyn TypedResourceCrudDispatcher<SecretSetResource>>,
+    variable_set_query_service: Arc<dyn TypedResourceQueryService<VariableSetResource>>,
+    apply_variable_set_use_case: Arc<dyn ApplyResourceUseCase<VariableSetResource>>,
+    request_variable_sets_deletion_use_case:
+        Arc<dyn RequestResourcesDeletionUseCase<VariableSetResource>>,
+    secret_set_query_service: Arc<dyn TypedResourceQueryService<SecretSetResource>>,
+    apply_secret_set_use_case: Arc<dyn ApplyResourceUseCase<SecretSetResource>>,
+    request_secret_sets_deletion_use_case:
+        Arc<dyn RequestResourcesDeletionUseCase<SecretSetResource>>,
     dataset_entry_repository: Arc<dyn DatasetEntryRepository>,
     account_service: Arc<dyn AccountService>,
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
     spec_resolver: Arc<dyn DatasetEnvVarSpecResolver>,
     secrets_encryption_config: Arc<SecretsEncryptionConfig>,
-}
-
-#[dill::component(pub)]
-#[dill::interface(dyn DatasetEnvVarMutationAdapter)]
-impl DatasetEnvVarMutationAdapterImpl {
-    pub fn new(
-        variable_sets: Arc<dyn TypedResourceCrudDispatcher<VariableSetResource>>,
-        secret_sets: Arc<dyn TypedResourceCrudDispatcher<SecretSetResource>>,
-        dataset_entry_repository: Arc<dyn DatasetEntryRepository>,
-        account_service: Arc<dyn AccountService>,
-        generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
-        spec_resolver: Arc<dyn DatasetEnvVarSpecResolver>,
-        secrets_encryption_config: Arc<SecretsEncryptionConfig>,
-    ) -> Self {
-        Self {
-            variable_sets,
-            secret_sets,
-            dataset_entry_repository,
-            account_service,
-            generic_resource_query_service,
-            spec_resolver,
-            secrets_encryption_config,
-        }
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -206,11 +192,11 @@ impl DatasetEnvVarMutationAdapterImpl {
     /// pre-reconcile read would rebuild the spec without any entry added since
     /// and silently retract it.
     async fn load_set<R: EventSourcedResource>(
-        sets: &dyn TypedResourceCrudDispatcher<R>,
+        query_service: &dyn TypedResourceQueryService<R>,
         owner_id: &odf::AccountID,
         resource_id: &ResourceID,
     ) -> Result<(ResourceHeaders, R::Spec), InternalError> {
-        let (_, headers, spec, _) = sets
+        let (_, headers, spec, _) = query_service
             .get_state_by_id(owner_id.clone(), resource_id)
             .await
             .int_err()?
@@ -221,7 +207,7 @@ impl DatasetEnvVarMutationAdapterImpl {
     /// Writes a set read earlier, as long as it is still in the state
     /// `precondition` describes, so a concurrent write is never overwritten
     async fn apply_set<R>(
-        sets: &dyn TypedResourceCrudDispatcher<R>,
+        apply_use_case: &dyn ApplyResourceUseCase<R>,
         params: ApplyResourceParams<R>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ResourceID, EnvVarSetWriteError>
@@ -229,7 +215,10 @@ impl DatasetEnvVarMutationAdapterImpl {
         R: EventSourcedResource + ResourceSchemaProvider,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
-        let decision = match sets.apply_with_precondition(params, precondition).await {
+        let decision = match apply_use_case
+            .apply_with_precondition(params, precondition)
+            .await
+        {
             Ok(decision) => decision,
             Err(ApplyResourceUseCaseError::ConcurrentModification(_)) => {
                 return Err(EnvVarSetWriteError::ConcurrentModification);
@@ -353,7 +342,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             .await?;
 
         Self::apply_set(
-            self.variable_sets.as_ref(),
+            self.apply_variable_set_use_case.as_ref(),
             ApplyResourceParams {
                 id: existing_id,
                 headers,
@@ -449,7 +438,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             .await?;
 
         Self::apply_set(
-            self.secret_sets.as_ref(),
+            self.apply_secret_set_use_case.as_ref(),
             ApplyResourceParams {
                 id: existing_id,
                 headers,
@@ -497,20 +486,24 @@ impl DatasetEnvVarMutationAdapterImpl {
         resource_id: ResourceID,
         key: &str,
     ) -> Result<(), EnvVarSetWriteError> {
-        let (headers, mut spec) =
-            Self::load_set(self.variable_sets.as_ref(), owner_id, &resource_id).await?;
+        let (headers, mut spec) = Self::load_set(
+            self.variable_set_query_service.as_ref(),
+            owner_id,
+            &resource_id,
+        )
+        .await?;
         let precondition = ApplyResourcePrecondition::Generation(headers.generation);
 
         spec.variables.entries.remove(key);
 
         if spec.variables.entries.is_empty() {
-            self.variable_sets
-                .request_deletion(headers.account.did.clone(), vec![resource_id])
+            self.request_variable_sets_deletion_use_case
+                .execute(headers.account.did.clone(), vec![resource_id])
                 .await
                 .int_err()?;
         } else {
             Self::apply_set(
-                self.variable_sets.as_ref(),
+                self.apply_variable_set_use_case.as_ref(),
                 ApplyResourceParams {
                     id: Some(resource_id),
                     headers: headers.into_input(),
@@ -530,16 +523,20 @@ impl DatasetEnvVarMutationAdapterImpl {
         resource_id: ResourceID,
         key: &str,
     ) -> Result<(), EnvVarSetWriteError> {
-        let (headers, spec) =
-            Self::load_set(self.secret_sets.as_ref(), owner_id, &resource_id).await?;
+        let (headers, spec) = Self::load_set(
+            self.secret_set_query_service.as_ref(),
+            owner_id,
+            &resource_id,
+        )
+        .await?;
         let precondition = ApplyResourcePrecondition::Generation(headers.generation);
 
         let mut decrypted = self.decrypt_secret_entries(spec.into_dto())?;
         decrypted.remove(key);
 
         if decrypted.is_empty() {
-            self.secret_sets
-                .request_deletion(headers.account.did.clone(), vec![resource_id])
+            self.request_secret_sets_deletion_use_case
+                .execute(headers.account.did.clone(), vec![resource_id])
                 .await
                 .int_err()?;
         } else {
@@ -560,7 +557,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                 },
             });
             Self::apply_set(
-                self.secret_sets.as_ref(),
+                self.apply_secret_set_use_case.as_ref(),
                 ApplyResourceParams {
                     id: Some(resource_id),
                     headers: headers.into_input(),
@@ -625,7 +622,12 @@ impl DatasetEnvVarMutationAdapterImpl {
             return Ok(None);
         };
 
-        let (_, spec) = Self::load_set(self.secret_sets.as_ref(), owner_id, &resource_id).await?;
+        let (_, spec) = Self::load_set(
+            self.secret_set_query_service.as_ref(),
+            owner_id,
+            &resource_id,
+        )
+        .await?;
 
         if spec.secrets.entries.contains_key(key) {
             return Ok(Some((resource_id, key.to_string())));
@@ -651,7 +653,12 @@ impl DatasetEnvVarMutationAdapterImpl {
             return Ok(None);
         };
 
-        let (_, spec) = Self::load_set(self.variable_sets.as_ref(), owner_id, &resource_id).await?;
+        let (_, spec) = Self::load_set(
+            self.variable_set_query_service.as_ref(),
+            owner_id,
+            &resource_id,
+        )
+        .await?;
 
         if spec.variables.entries.contains_key(key) {
             return Ok(Some((resource_id, key.to_string())));
@@ -706,7 +713,8 @@ impl DatasetEnvVarMutationAdapterImpl {
             return Ok(LoadedEnvVarSet::absent());
         };
 
-        let (headers, spec) = Self::load_set(self.variable_sets.as_ref(), account_id, &id).await?;
+        let (headers, spec) =
+            Self::load_set(self.variable_set_query_service.as_ref(), account_id, &id).await?;
 
         Ok(LoadedEnvVarSet {
             id: Some(id),
@@ -728,7 +736,8 @@ impl DatasetEnvVarMutationAdapterImpl {
             return Ok(LoadedEnvVarSet::absent());
         };
 
-        let (headers, spec) = Self::load_set(self.secret_sets.as_ref(), account_id, &id).await?;
+        let (headers, spec) =
+            Self::load_set(self.secret_set_query_service.as_ref(), account_id, &id).await?;
 
         let entries = self
             .decrypt_secret_entries(spec.into_dto())?

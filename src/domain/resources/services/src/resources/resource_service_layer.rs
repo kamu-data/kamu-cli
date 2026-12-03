@@ -29,7 +29,6 @@ use crate::{
     ResourcePersistenceServiceImpl,
     SimpleResourceController,
     SimpleResourceControllerSpec,
-    TypedResourceCrudDispatcherImpl,
     TypedResourceQueryServiceImpl,
 };
 
@@ -74,7 +73,6 @@ where
     catalog_builder.add::<ResourceLifecycleServiceImpl<R>>();
     catalog_builder.add::<ResourcePersistenceServiceImpl<R>>();
     catalog_builder.add::<TypedResourceQueryServiceImpl<R>>();
-    catalog_builder.add::<TypedResourceCrudDispatcherImpl<R>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

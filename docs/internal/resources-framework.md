@@ -421,9 +421,9 @@ spec fields on request). Each carries
 schema plus presentation metadata as `dill` metadata for registry lookup
 (see [§9](#9-services-kamu-resources-services)).
 
-Code that knows the type uses `TypedResourceCrudDispatcher<R>` instead: the same operations, with
-typed specs and states and no JSON in between. Each resource's service layer registers it, and
-`ResourceCrudDispatcherImpl<R>` is the JSON layer on top of it.
+Code that knows the type needs no dispatcher: it injects `TypedResourceQueryService<R>` and the
+[use cases](#use-case-traits) of `R`, so specs and states stay typed. `ResourceCrudDispatcherImpl<R>`
+is the JSON layer over those same use cases.
 
 ### Use-case traits
 
