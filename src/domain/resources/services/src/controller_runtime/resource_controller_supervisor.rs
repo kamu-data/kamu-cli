@@ -17,7 +17,7 @@ use retry_backoff::RetryBackoff;
 use time_source::SystemTimeSource;
 use wakeup_listener::WakeupListener;
 
-use crate::controller_runtime::{
+use crate::{
     ResourceControllerDrainHoldBack,
     ResourceControllerLoop,
     ResourceControllerRuntimeMetrics,

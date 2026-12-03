@@ -61,7 +61,7 @@ use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
 use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 
-use super::facade_harness_trait::{FacadeContractHarness, TestAccount};
+use crate::harness::{FacadeContractHarness, TestAccount};
 use crate::helpers::{VARIABLE_SET_CANONICAL_SELECTOR, sorted_handle_names};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

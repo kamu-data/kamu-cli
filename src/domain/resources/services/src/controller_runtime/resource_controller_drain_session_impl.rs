@@ -9,8 +9,8 @@
 
 use internal_error::InternalError;
 
-use crate::controller_runtime::{ResourceControllerDrainHoldBack, ResourceControllerLoop};
 use crate::domain::{ResourceControllerDrainSession, ResourceControllerSessionDrainReport};
+use crate::{ResourceControllerDrainHoldBack, ResourceControllerLoop};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

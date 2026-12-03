@@ -14,13 +14,13 @@ use chrono::{DateTime, Utc};
 use database_common::transaction;
 use internal_error::InternalError;
 
-use crate::controller_runtime::{
+use crate::domain::{ResourceControllerStateRepository, ResourceID};
+use crate::{
     ResourceControllerCandidate,
     ResourceControllerDrainHoldBack,
     ResourceControllerPass,
     ResourceControllerRegistration,
 };
-use crate::domain::{ResourceControllerStateRepository, ResourceID};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

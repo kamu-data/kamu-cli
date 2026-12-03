@@ -13,6 +13,8 @@ use database_common::testing::{in_committed_transaction, in_rolled_back_transact
 use dill::Catalog;
 use kamu_resources::{ResourceID, ResourceLabelProjectionRepository, ResourceRepository, TypeUri};
 
+use crate::resource_repository_test_suite::make_test_snapshot;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 static TEST_KIND: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("TestKind"));
@@ -27,8 +29,7 @@ async fn create_test_resource(catalog: &Catalog, name: &str) -> ResourceID {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
 
     let account = odf::ResourceOwnerHandle::new_test("test-account");
-    let snapshot =
-        crate::resource_repository_test_suite::make_test_snapshot(&account, &TEST_KIND, name);
+    let snapshot = make_test_snapshot(&account, &TEST_KIND, name);
     let id = snapshot.id;
 
     repo.create_resource(&snapshot).await.unwrap();

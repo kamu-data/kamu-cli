@@ -72,10 +72,12 @@ fn resolve(id: &odf::DatasetID) -> odf::DatasetAlias { ... }
 ```
 
 Inside a crate, each `mod.rs` re-exports its files' items (`pub use x::*;`, or `pub(crate) use x::*;`
-for crate-private ones), and code imports them from the crate root: `use crate::{Foo, FooError};`.
-Never reach into a sibling file with `use super::file::Item` or `use crate::module::file::Item`:
-the path couples the caller to the file layout. The exception is a `testing` module that
-exposes a crate-private item as `pub`: Rust lets only the item's own path be re-exported more widely.
+for crate-private ones), and code imports them through that re-export: from the crate root when
+the crate re-exports the module (`use crate::{Foo, FooError};`), otherwise from the module
+(`use crate::tests::utils::TestResource;`). Never reach into a sibling file with
+`use super::file::Item` or `use crate::module::file::Item`: the path couples the caller to the
+file layout. The exception is a `testing` module that exposes a crate-private item as `pub`: Rust
+lets only the item's own path be re-exported more widely.
 
 ### Numeric conversions never use `as`
 

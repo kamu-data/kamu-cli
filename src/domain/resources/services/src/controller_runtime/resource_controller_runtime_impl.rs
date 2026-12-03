@@ -17,14 +17,6 @@ use time_source::SystemTimeSource;
 use tokio::task::JoinSet;
 use wakeup_listener::WakeupListenerConfig;
 
-use crate::controller_runtime::{
-    ResourceControllerDrainGate,
-    ResourceControllerDrainSessionImpl,
-    ResourceControllerLoop,
-    ResourceControllerRegistration,
-    ResourceControllerRuntimeMetrics,
-    ResourceControllerSupervisor,
-};
 use crate::domain::{
     RESOURCE_CONTROLLER_RUNTIME_AGENT_NAME,
     ResourceControllerDrainSession,
@@ -32,6 +24,14 @@ use crate::domain::{
     ResourceControllerName,
     ResourceControllerRuntime,
     ResourceControllerRuntimeConfig,
+};
+use crate::{
+    ResourceControllerDrainGate,
+    ResourceControllerDrainSessionImpl,
+    ResourceControllerLoop,
+    ResourceControllerRegistration,
+    ResourceControllerRuntimeMetrics,
+    ResourceControllerSupervisor,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

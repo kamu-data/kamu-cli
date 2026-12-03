@@ -13,11 +13,7 @@ use async_utils::join_error_message;
 use tokio::task::{JoinError, JoinSet};
 use tracing::Instrument as _;
 
-use crate::controller_runtime::{
-    ResourceControllerCandidate,
-    ResourceControllerRegistration,
-    ResourceProcessAttempt,
-};
+use crate::{ResourceControllerCandidate, ResourceControllerRegistration, ResourceProcessAttempt};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

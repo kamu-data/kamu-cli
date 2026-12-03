@@ -12,7 +12,7 @@ use std::assert_matches;
 use kamu_datasets::GetDatasetEnvVarError;
 use pretty_assertions::assert_eq;
 
-use crate::tests::services::dataset_env_var_service_harness::DatasetEnvVarServiceHarness;
+use crate::tests::services::DatasetEnvVarServiceHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Semantics of the spec-backed resolver, which must stay identical to the

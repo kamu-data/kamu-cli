@@ -9,13 +9,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::controller_runtime::{
+use crate::domain::ResourceID;
+use crate::{
     ResourceControllerCandidate,
     ResourceControllerCandidateOrigin,
     ResourceProcessAttempt,
     ResourceProcessAttemptKind,
 };
-use crate::domain::ResourceID;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
