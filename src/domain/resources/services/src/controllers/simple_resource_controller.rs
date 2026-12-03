@@ -16,7 +16,6 @@ use event_sourcing::EventStore;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use time_source::SystemTimeSource;
 
-use crate::SimpleResourceControllerSpec;
 use crate::domain::{
     DeclarativeResource,
     DeclarativeResourceState,
@@ -39,8 +38,11 @@ use crate::domain::{
     ResourceTransitionSkip,
     ResourceTransitionSkipReason,
     ResourceVersion,
-    SimpleResourceDeletionError,
     SimpleResourceReconciler,
+};
+use crate::{
+    SimpleResourceControllerSpec,
+    SimpleResourceDeletionError,
     SimpleResourceReconciliationError,
 };
 

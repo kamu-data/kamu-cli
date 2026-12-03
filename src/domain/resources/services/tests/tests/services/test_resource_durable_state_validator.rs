@@ -26,11 +26,14 @@ use kamu_resources::{
     ResourceExtensionResolutionError,
     ResourceID,
     ResourceLabels,
-    ResourcePersistenceError,
     TypeRef,
 };
 use kamu_resources_services::register_resource_service_layer;
-use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
+};
 use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
 
 use crate::tests::utils::{

@@ -10,7 +10,7 @@
 use event_sourcing::ConcurrentModificationError;
 use internal_error::{ErrorIntoInternal, InternalError};
 
-use crate::{
+use crate::domain::{
     EventSourcedResource,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
@@ -23,7 +23,7 @@ use crate::{
 /// Why recording a reconciliation failed. A failed `reconcile` is an outcome,
 /// recorded in the status, not this error
 #[derive(thiserror::Error, Debug)]
-pub enum SimpleResourceReconciliationError<R: EventSourcedResource> {
+pub(crate) enum SimpleResourceReconciliationError<R: EventSourcedResource> {
     #[error(transparent)]
     LoadFailed(#[from] ResourceLoadError<R::ResourceState>),
 

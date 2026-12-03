@@ -13,6 +13,7 @@ mod generic_resource_query;
 mod resource_durable_state_validator;
 mod resource_lifecycle_service;
 pub(crate) mod resource_persistence;
+pub(crate) mod resource_persistence_error;
 mod typed_resource_query;
 
 pub use apply_resource_plan_executor::*;
@@ -21,4 +22,5 @@ pub use generic_resource_query::*;
 pub use resource_durable_state_validator::*;
 pub use resource_lifecycle_service::*;
 pub(crate) use resource_persistence::*;
+pub(crate) use resource_persistence_error::*;
 pub use typed_resource_query::*;

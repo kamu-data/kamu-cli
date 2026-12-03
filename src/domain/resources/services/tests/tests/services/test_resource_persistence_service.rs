@@ -17,14 +17,17 @@ use kamu_resources::{
     ManagedResource,
     ResourceID,
     ResourceLabelProjectionRepository,
-    ResourcePersistenceError,
     ResourcePhase,
     ResourceRawEventQuery,
     ResourceSchemaProvider,
     ResourceSnapshot,
 };
 use kamu_resources_services::register_resource_service_layer;
-use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
+};
 
 use crate::tests::utils::{
     TestResource,
