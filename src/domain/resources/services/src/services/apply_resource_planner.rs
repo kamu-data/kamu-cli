@@ -40,7 +40,9 @@ use crate::domain::{
     ResourceLoadError,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
+    ResourceSpecSanitizer,
     ResourceValidateSpec,
+    SanitizeSpecOutcome,
     TypedResourceQueryService,
 };
 
@@ -53,6 +55,7 @@ where
     generic_resource_query_service: &'a dyn GenericResourceQueryService,
     typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
     event_store: &'a ResourceEventStore<R::ResourceState>,
+    resource_spec_sanitizer: Option<&'a dyn ResourceSpecSanitizer<R>>,
     time_source: &'a dyn SystemTimeSource,
 }
 
@@ -70,12 +73,14 @@ where
         generic_resource_query_service: &'a dyn GenericResourceQueryService,
         typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
         event_store: &'a ResourceEventStore<R::ResourceState>,
+        resource_spec_sanitizer: Option<&'a dyn ResourceSpecSanitizer<R>>,
         time_source: &'a dyn SystemTimeSource,
     ) -> Self {
         Self {
             generic_resource_query_service,
             typed_resource_query_service,
             event_store,
+            resource_spec_sanitizer,
             time_source,
         }
     }
@@ -104,11 +109,21 @@ where
     ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
         let now = self.time_source.now();
 
-        let maybe_existing_id = self
-            .resolve_existing_resource_id(params.id, &params.headers)
+        let maybe_resource = self
+            .find_existing_resource(params.id, &params.headers)
             .await?;
 
-        let Some(id) = maybe_existing_id else {
+        let params = match self
+            .sanitize_params(params, maybe_resource.as_ref())
+            .await?
+        {
+            SanitizeParamsOutcome::Sanitized(params) => params,
+            SanitizeParamsOutcome::Rejected(rejection) => {
+                return Ok(PlannedApplyResourceDecision::Rejected(rejection));
+            }
+        };
+
+        let Some(resource) = maybe_resource else {
             return match precondition {
                 ApplyResourcePrecondition::None | ApplyResourcePrecondition::Absent => {
                     self.plan_create_resource(params, now).await
@@ -120,13 +135,6 @@ where
                 }
             };
         };
-
-        self.ensure_resource_id_matches_type(&id).await?;
-
-        let resource = R::load(&id, self.event_store)
-            .await
-            .map_err(ResourceLoadError)
-            .map_err(ApplyResourceUseCaseError::LoadFailed)?;
 
         let precondition_holds = match precondition {
             ApplyResourcePrecondition::None => true,
@@ -144,23 +152,67 @@ where
         self.plan_update_resource(resource, params, now)
     }
 
-    pub(crate) async fn resolve_existing_resource_id(
+    /// The stored resource that an apply of `id`, or of the name in `headers`
+    /// when there is no `id`, updates; `None` when the apply creates one
+    pub(crate) async fn find_existing_resource(
         &self,
         id: Option<ResourceID>,
         headers: &ResourceHeadersInput,
-    ) -> Result<Option<ResourceID>, ApplyResourceUseCaseError<R>> {
-        match id {
-            Some(id) => Ok(Some(id)),
-            None => self
-                .generic_resource_query_service
-                .find_resource_id_by_name(
-                    Self::resolved_account_id(headers),
-                    R::type_uri(),
-                    &headers.name,
-                )
-                .await
-                .map_err(ApplyResourceUseCaseError::Internal),
-        }
+    ) -> Result<Option<R>, ApplyResourceUseCaseError<R>> {
+        let id = match id {
+            Some(id) => id,
+            None => {
+                let maybe_id = self
+                    .generic_resource_query_service
+                    .find_resource_id_by_name(
+                        Self::resolved_account_id(headers),
+                        R::type_uri(),
+                        &headers.name,
+                    )
+                    .await
+                    .map_err(ApplyResourceUseCaseError::Internal)?;
+                let Some(id) = maybe_id else {
+                    return Ok(None);
+                };
+                id
+            }
+        };
+
+        self.typed_resource_query_service
+            .ensure_resource_id_matches_type(&id)
+            .await
+            .map_err(ApplyResourceUseCaseError::from)?;
+
+        let resource = R::load(&id, self.event_store)
+            .await
+            .map_err(ResourceLoadError)
+            .map_err(ApplyResourceUseCaseError::LoadFailed)?;
+
+        Ok(Some(resource))
+    }
+
+    /// Runs the type's sanitizer, if it has one, over the new spec; it
+    /// compares the new spec with the stored one
+    async fn sanitize_params(
+        &self,
+        params: ApplyResourceParams<R>,
+        maybe_resource: Option<&R>,
+    ) -> Result<SanitizeParamsOutcome<R>, ApplyResourceUseCaseError<R>> {
+        let Some(sanitizer) = self.resource_spec_sanitizer else {
+            return Ok(SanitizeParamsOutcome::Sanitized(params));
+        };
+
+        let outcome = sanitizer
+            .sanitize_new_spec(params.spec, maybe_resource.map(R::spec))
+            .await
+            .map_err(ApplyResourceUseCaseError::Internal)?;
+
+        Ok(match outcome {
+            SanitizeSpecOutcome::Sanitized(spec) => {
+                SanitizeParamsOutcome::Sanitized(ApplyResourceParams { spec, ..params })
+            }
+            SanitizeSpecOutcome::Rejected(rejection) => SanitizeParamsOutcome::Rejected(rejection),
+        })
     }
 
     /// Account resolution (id + did + name lookup) already happened upstream,
@@ -172,16 +224,6 @@ where
             .as_ref()
             .and_then(|a| a.did.as_ref())
             .expect("resource headers must carry a resolved account by apply time")
-    }
-
-    pub(crate) async fn ensure_resource_id_matches_type(
-        &self,
-        id: &ResourceID,
-    ) -> Result<(), ApplyResourceUseCaseError<R>> {
-        self.typed_resource_query_service
-            .ensure_resource_id_matches_type(id)
-            .await
-            .map_err(ApplyResourceUseCaseError::from)
     }
 
     async fn plan_create_resource(
@@ -308,6 +350,14 @@ where
             }
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Outcome of running a resource's sanitizer over `ApplyResourceParams`
+enum SanitizeParamsOutcome<R: DeclarativeResource> {
+    Sanitized(ApplyResourceParams<R>),
+    Rejected(ApplyResourceRejection),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

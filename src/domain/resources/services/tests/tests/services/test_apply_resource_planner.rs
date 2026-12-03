@@ -226,6 +226,7 @@ impl ApplyResourcePlannerHarness {
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
             self.event_store.as_ref(),
+            None,
             self.time_source(),
         )
     }
