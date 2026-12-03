@@ -16,7 +16,6 @@ use crate::{
     ResourceID,
     ResourceIDNotFoundError,
     ResourceLoadError,
-    ResourcePersistenceError,
     ResourceSnapshot,
     ResourceTypeMismatchError,
     ResourceWarning,
@@ -260,24 +259,6 @@ where
         Self::ResourceTypeMismatch(ResourceTypeMismatchError::from_expected_and_actual(
             id, expected, actual,
         ))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl<R> From<ResourcePersistenceError> for ApplyResourceUseCaseError<R>
-where
-    R: EventSourcedResource,
-{
-    fn from(err: ResourcePersistenceError) -> Self {
-        match err {
-            ResourcePersistenceError::ConcurrentModification(err) => {
-                Self::ConcurrentModification(err)
-            }
-            ResourcePersistenceError::Duplicate(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::InvalidDurableState(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::Internal(err) => Self::Internal(err),
-        }
     }
 }
 

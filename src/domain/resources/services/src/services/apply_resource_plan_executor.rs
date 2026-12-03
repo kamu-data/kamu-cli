@@ -30,13 +30,17 @@ use crate::domain::{
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
     ResourceLinterSpec,
-    ResourcePersistenceError,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceValidateSpec,
 };
-use crate::services::ResourcePersistenceService;
-use crate::{ApplyResourcePlanner, PlannedApplyResource, PlannedApplyResourceDecision};
+use crate::{
+    ApplyResourcePlanner,
+    PlannedApplyResource,
+    PlannedApplyResourceDecision,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

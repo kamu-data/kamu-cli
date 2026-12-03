@@ -10,14 +10,14 @@
 use event_sourcing::ConcurrentModificationError;
 use internal_error::{ErrorIntoInternal, InternalError};
 
-use crate::{EventSourcedResource, ResourceLifecycleTransitionError, ResourceLoadError};
+use crate::domain::{EventSourcedResource, ResourceLifecycleTransitionError, ResourceLoadError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Why completing deletions failed. A failed cleanup is an outcome, recorded
 /// in the status, not this error
 #[derive(thiserror::Error, Debug)]
-pub enum SimpleResourceDeletionError<R: EventSourcedResource> {
+pub(crate) enum SimpleResourceDeletionError<R: EventSourcedResource> {
     #[error(transparent)]
     LoadFailed(#[from] ResourceLoadError<R::ResourceState>),
 

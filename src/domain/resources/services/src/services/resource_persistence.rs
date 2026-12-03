@@ -21,7 +21,6 @@ use crate::domain::{
     ResourceControllerStateRepository,
     ResourceID,
     ResourceLabelProjectionRepository,
-    ResourcePersistenceError,
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSnapshotUpdate,
@@ -32,6 +31,7 @@ use crate::{
     ResourceDurableStateValidator,
     ResourceExtensionSchemaRegistry,
     ResourceExtensionState,
+    ResourcePersistenceError,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

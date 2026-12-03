@@ -8,13 +8,12 @@
 // by the Apache License, Version 2.0.
 
 use event_sourcing::ConcurrentModificationError;
-use internal_error::{ErrorIntoInternal, InternalError};
+use internal_error::InternalError;
 
 use crate::{
     EventSourcedResource,
     ResourceExtensionResolutionError,
     ResourceLoadError,
-    ResourcePersistenceError,
     ResourceStatusConflictError,
     StatusConflictOf,
     TypeUri,
@@ -55,22 +54,6 @@ impl<R: EventSourcedResource> ResourceConditionUpdateError<R> {
         match err.as_status_conflict() {
             Some(conflict) => Self::StatusGenerationChanged(*conflict),
             None => Self::Lifecycle(err),
-        }
-    }
-}
-
-impl<R: EventSourcedResource> From<ResourcePersistenceError> for ResourceConditionUpdateError<R> {
-    fn from(err: ResourcePersistenceError) -> Self {
-        match err {
-            ResourcePersistenceError::Duplicate(err) => Self::Internal(
-                err.int_err()
-                    .with_context("Unexpected duplicate resource state in a condition update"),
-            ),
-            ResourcePersistenceError::ConcurrentModification(err) => {
-                Self::ConcurrentModification(err)
-            }
-            ResourcePersistenceError::InvalidDurableState(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::Internal(err) => Self::Internal(err),
         }
     }
 }

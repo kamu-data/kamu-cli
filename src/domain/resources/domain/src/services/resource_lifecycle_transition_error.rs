@@ -8,14 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use event_sourcing::ConcurrentModificationError;
-use internal_error::{ErrorIntoInternal, InternalError};
+use internal_error::InternalError;
 
 use crate::{
     EventSourcedResource,
     ResourceDeletionInProgressError,
     ResourceGenerationConflictError,
     ResourceLoadError,
-    ResourcePersistenceError,
     ResourceStatusConflictError,
     StatusConflictOf,
 };
@@ -51,24 +50,6 @@ impl<R: EventSourcedResource> ResourceLifecycleTransitionError<R> {
                 ResourceStaleExpectationError::StatusGenerationChanged(*conflict).into()
             }
             None => Self::Lifecycle(err),
-        }
-    }
-}
-
-impl<R: EventSourcedResource> From<ResourcePersistenceError>
-    for ResourceLifecycleTransitionError<R>
-{
-    fn from(err: ResourcePersistenceError) -> Self {
-        match err {
-            ResourcePersistenceError::Duplicate(err) => Self::Internal(
-                err.int_err()
-                    .with_context("Unexpected duplicate resource state in a lifecycle transition"),
-            ),
-            ResourcePersistenceError::ConcurrentModification(err) => {
-                Self::ConcurrentModification(err)
-            }
-            ResourcePersistenceError::InvalidDurableState(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::Internal(err) => Self::Internal(err),
         }
     }
 }

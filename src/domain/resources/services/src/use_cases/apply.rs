@@ -34,8 +34,12 @@ use crate::domain::{
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
-use crate::services::ResourcePersistenceService;
-use crate::{ApplyResourcePlanExecutor, ApplyResourcePlanner, PlannedApplyResourceDecision};
+use crate::{
+    ApplyResourcePlanExecutor,
+    ApplyResourcePlanner,
+    PlannedApplyResourceDecision,
+    ResourcePersistenceService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

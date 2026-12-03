@@ -17,7 +17,6 @@ use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
 use time_source::SystemTimeSource;
 
-use crate::ResourceExtensionSchemaRegistry;
 use crate::domain::{
     DeclarativeResource,
     EventSourcedResource,
@@ -42,7 +41,6 @@ use crate::domain::{
     ResourceLifecycleService,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
-    ResourcePersistenceError,
     ResourceSchemaId,
     ResourceSchemaProvider,
     ResourceStaleExpectationError,
@@ -54,7 +52,11 @@ use crate::domain::{
     TypeRef,
     TypeUri,
 };
-use crate::services::ResourcePersistenceService;
+use crate::{
+    ResourceExtensionSchemaRegistry,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
