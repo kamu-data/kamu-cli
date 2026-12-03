@@ -16,6 +16,7 @@ use kamu_resources::{
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourceUseCase,
+    DeclarativeResource,
     RequestAccountResourcesDeletionUseCase,
     RequestResourcesDeletionUseCase,
     ResourceController,
@@ -23,6 +24,7 @@ use kamu_resources::{
     ResourceControllerState,
     ResourceControllerStateRepository,
     ResourceID,
+    ResourcePhase,
     ResourceProcessOutcome,
     ResourceSpecSanitizer,
 };
@@ -45,6 +47,7 @@ use crate::tests::utils::{
     TestResourceSpec,
     TestResourceSpecClearingSanitizer,
     TestResourceSpecSanitizer,
+    make_resource_params,
     register_test_condition_schema_dispatchers,
 };
 
@@ -60,7 +63,7 @@ pub enum SanitizerKind {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct ServiceLayerTestHarnessOpts {
+pub struct ResourceServiceLayerTestHarnessOpts {
     pub base_opts: BaseResourceServiceHarnessOpts,
     pub reconciler_provider: TestResourceReconcilerProvider,
     pub sanitizer: SanitizerKind,
@@ -70,7 +73,7 @@ pub struct ServiceLayerTestHarnessOpts {
     pub simple_controller: bool,
 }
 
-impl Default for ServiceLayerTestHarnessOpts {
+impl Default for ResourceServiceLayerTestHarnessOpts {
     fn default() -> Self {
         Self {
             base_opts: BaseResourceServiceHarnessOpts {
@@ -89,18 +92,18 @@ impl Default for ServiceLayerTestHarnessOpts {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[oop::extend(BaseResourceServiceHarness, base)]
-pub struct ServiceLayerTestHarness {
+pub struct ResourceServiceLayerTestHarness {
     base: BaseResourceServiceHarness,
     catalog: dill::Catalog,
 }
 
-impl ServiceLayerTestHarness {
+impl ResourceServiceLayerTestHarness {
     pub fn new() -> Self {
-        Self::new_with_opts(ServiceLayerTestHarnessOpts::default())
+        Self::new_with_opts(ResourceServiceLayerTestHarnessOpts::default())
     }
 
     pub fn new_with_mock_outbox(mock_outbox: MockOutbox) -> Self {
-        Self::new_with_opts(ServiceLayerTestHarnessOpts {
+        Self::new_with_opts(ResourceServiceLayerTestHarnessOpts {
             base_opts: BaseResourceServiceHarnessOpts {
                 outbox_provider: OutboxProvider::Mock(mock_outbox),
                 ..Default::default()
@@ -113,7 +116,7 @@ impl ServiceLayerTestHarness {
         mock_outbox: MockOutbox,
         reconciler_provider: TestResourceReconcilerProvider,
     ) -> Self {
-        Self::new_with_opts(ServiceLayerTestHarnessOpts {
+        Self::new_with_opts(ResourceServiceLayerTestHarnessOpts {
             base_opts: BaseResourceServiceHarnessOpts {
                 outbox_provider: OutboxProvider::Mock(mock_outbox),
                 ..Default::default()
@@ -123,7 +126,42 @@ impl ServiceLayerTestHarness {
         })
     }
 
-    pub fn new_with_opts(opts: ServiceLayerTestHarnessOpts) -> Self {
+    /// Messages wait in the outbox, so each step runs only when a test calls
+    /// it
+    pub fn dispatching(reconciler_provider: TestResourceReconcilerProvider) -> Self {
+        Self::new_dispatching(reconciler_provider, false, false)
+    }
+
+    /// Like [`Self::dispatching`]; writes roll back with the transaction they
+    /// ran in
+    pub fn dispatching_transactional(reconciler_provider: TestResourceReconcilerProvider) -> Self {
+        Self::new_dispatching(reconciler_provider, true, false)
+    }
+
+    /// Like [`Self::dispatching`]; time stands still until `advance_time`, so
+    /// backoffs end only then
+    pub fn dispatching_with_fake_time(reconciler_provider: TestResourceReconcilerProvider) -> Self {
+        Self::new_dispatching(reconciler_provider, false, true)
+    }
+
+    fn new_dispatching(
+        reconciler_provider: TestResourceReconcilerProvider,
+        transactional: bool,
+        fake_time: bool,
+    ) -> Self {
+        Self::new_with_opts(ResourceServiceLayerTestHarnessOpts {
+            base_opts: BaseResourceServiceHarnessOpts {
+                outbox_provider: OutboxProvider::Dispatching,
+                transactional,
+                fake_time,
+                ..Default::default()
+            },
+            reconciler_provider,
+            ..Default::default()
+        })
+    }
+
+    pub fn new_with_opts(opts: ResourceServiceLayerTestHarnessOpts) -> Self {
         // The runtime drives the controllers of its own catalog, so it is
         // registered here, next to the adapter
         let base = BaseResourceServiceHarness::new_with_opts(BaseResourceServiceHarnessOpts {
@@ -292,6 +330,28 @@ impl ServiceLayerTestHarness {
         ids
     }
 
+    /// Applies one resource per name, all of one owner, and requests their
+    /// deletion
+    pub async fn apply_and_request_deletion<const N: usize>(
+        &self,
+        names: [&str; N],
+    ) -> [ResourceID; N] {
+        let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+        let ids = self.apply_all(&account_handle, &names).await;
+        self.request_resources_deletion(account_handle.did, ids.clone())
+            .await;
+        ids.try_into().unwrap()
+    }
+
+    pub async fn assert_cleanup_failed(&self, id: &ResourceID) {
+        let resource = self.load(id).await;
+        assert_eq!(resource.status().phase, ResourcePhase::Deleting);
+        BaseResourceServiceHarness::assert_reconciliation_error(
+            resource.status(),
+            Some("cleanup-failed"),
+        );
+    }
+
     pub async fn assert_gone(&self, ids: &[ResourceID]) {
         for id in ids {
             assert!(
@@ -313,14 +373,7 @@ impl ServiceLayerTestHarness {
         account_handle: &odf::ResourceOwnerHandle,
         name: &str,
     ) -> ResourceID {
-        let params = ApplyResourceParams {
-            id: None,
-            headers: BaseResourceServiceHarness::make_headers_input(account_handle.clone(), name),
-            spec: TestResourceSpec {
-                value: name.to_string(),
-            },
-        };
-
+        let params = make_resource_params(account_handle.clone(), name);
         let decision = self.apply_test_uc().apply(params).await.unwrap();
 
         match decision {

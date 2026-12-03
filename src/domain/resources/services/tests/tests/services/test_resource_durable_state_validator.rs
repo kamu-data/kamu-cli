@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use dill::CatalogBuilder;
 use event_sourcing::Aggregate;
 use internal_error::InternalError;
 use kamu_resources::{
@@ -24,11 +23,9 @@ use kamu_resources::{
     ResourceDurableStateValidationError,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
-    ResourceID,
     ResourceLabels,
     TypeRef,
 };
-use kamu_resources_services::register_resource_service_layer;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     ResourcePersistenceError,
@@ -37,10 +34,9 @@ use kamu_resources_services::testing::{
 use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestResource,
-    TestResourceControllerSpec,
     TestResourceReconcileError,
-    TestResourceReconciler,
     TestResourceSpec,
     TestResourceState,
     make_fresh_aggregate,
@@ -384,34 +380,22 @@ impl odf::metadata::resources::ResourceLabelType for OtherStringLabel {}
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ResourceDurableStateValidatorHarness {
-    base: BaseResourceServiceHarness,
-    catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
     account_handle: odf::ResourceOwnerHandle,
 }
 
 impl ResourceDurableStateValidatorHarness {
     fn new() -> Self {
-        let base = BaseResourceServiceHarness::new();
-
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
-        b.add::<TestResourceReconciler>();
-
         Self {
-            base,
-            catalog: b.build(),
+            base: ResourceServiceLayerTestHarness::new(),
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
     }
 
     fn persistence_svc(&self) -> Arc<dyn ResourcePersistenceService<TestResource>> {
-        self.catalog.get_one().unwrap()
-    }
-
-    async fn load(&self, id: &ResourceID) -> TestResource {
-        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
+        self.catalog().get_one().unwrap()
     }
 
     fn assert_durable_state_error(

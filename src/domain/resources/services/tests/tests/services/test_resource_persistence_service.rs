@@ -11,7 +11,6 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use dill::CatalogBuilder;
 use kamu_resources::{
     DeclarativeResource,
     ManagedResource,
@@ -22,17 +21,11 @@ use kamu_resources::{
     ResourceSchemaProvider,
     ResourceSnapshot,
 };
-use kamu_resources_services::register_resource_service_layer;
-use kamu_resources_services::testing::{
-    BaseResourceServiceHarness,
-    ResourcePersistenceError,
-    ResourcePersistenceService,
-};
+use kamu_resources_services::testing::{ResourcePersistenceError, ResourcePersistenceService};
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestResource,
-    TestResourceControllerSpec,
-    TestResourceReconciler,
     TestResourceSpec,
     make_fresh_aggregate,
 };
@@ -374,30 +367,22 @@ async fn test_concurrent_modification_detected() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ResourcePersistenceServiceHarness {
-    base: BaseResourceServiceHarness,
-    catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
     account_handle: odf::ResourceOwnerHandle,
 }
 
 impl ResourcePersistenceServiceHarness {
     fn new() -> Self {
-        let base = BaseResourceServiceHarness::new();
-
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
-        b.add::<TestResourceReconciler>();
-
         Self {
-            base,
-            catalog: b.build(),
+            base: ResourceServiceLayerTestHarness::new(),
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
     }
 
     fn persistence_svc(&self) -> Arc<dyn ResourcePersistenceService<TestResource>> {
-        self.catalog.get_one().unwrap()
+        self.catalog().get_one().unwrap()
     }
 
     async fn save_deletion_requested(&self, resource: &mut TestResource, now: DateTime<Utc>) {
@@ -408,10 +393,6 @@ impl ResourcePersistenceServiceHarness {
     async fn save_deletion_completed(&self, resource: &mut TestResource, now: DateTime<Utc>) {
         resource.try_complete_deletion(now).unwrap();
         self.persistence_svc().save(resource).await.unwrap();
-    }
-
-    async fn load(&self, id: &ResourceID) -> TestResource {
-        BaseResourceServiceHarness::load_resource(&self.catalog, id).await
     }
 
     async fn find_snapshot(&self, id: &ResourceID) -> ResourceSnapshot {
@@ -437,7 +418,7 @@ impl ResourcePersistenceServiceHarness {
     }
 
     async fn label_projection_entries(&self, id: &ResourceID) -> Vec<(String, String)> {
-        self.catalog
+        self.catalog()
             .get_one::<dyn ResourceLabelProjectionRepository>()
             .unwrap()
             .find_entries(id)

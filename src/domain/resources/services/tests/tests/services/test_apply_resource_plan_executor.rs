@@ -10,7 +10,6 @@
 use std::assert_matches;
 use std::sync::Arc;
 
-use dill::CatalogBuilder;
 use event_sourcing::EventStore;
 use kamu_resources::{
     ApplyResourceOutcome,
@@ -20,24 +19,18 @@ use kamu_resources::{
     ResourceLifecycleMessageOutcome,
     TypedResourceQueryService,
 };
-use kamu_resources_services::testing::{
-    BaseResourceServiceHarness,
-    BaseResourceServiceHarnessOpts,
-    ResourcePersistenceService,
-};
+use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 use kamu_resources_services::{
     ApplyResourcePlanExecutor,
     ApplyResourcePlanner,
     PlannedApplyResource,
     PlannedApplyResourceDecision,
-    register_resource_service_layer,
 };
-use messaging_outbox::{MockOutbox, OutboxProvider};
+use messaging_outbox::MockOutbox;
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestResource,
-    TestResourceControllerSpec,
-    TestResourceReconciler,
     TestResourceSpec,
     TestResourceState,
     make_fresh_aggregate,
@@ -280,10 +273,9 @@ async fn test_execute_create_duplicate_fails_when_absence_required() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ApplyResourcePlanExecutorHarness {
-    base: BaseResourceServiceHarness,
-    _catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
     typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
     event_store: Arc<dyn EventStore<TestResourceState>>,
     persistence_svc: Arc<dyn ResourcePersistenceService<TestResource>>,
@@ -291,24 +283,14 @@ struct ApplyResourcePlanExecutorHarness {
 
 impl ApplyResourcePlanExecutorHarness {
     fn new(mock_outbox: MockOutbox) -> Self {
-        let base = BaseResourceServiceHarness::new_with_opts(BaseResourceServiceHarnessOpts {
-            outbox_provider: OutboxProvider::Mock(mock_outbox),
-            ..Default::default()
-        });
+        let base = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
 
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
-        b.add::<TestResourceReconciler>();
-
-        let catalog = b.build();
-
-        let typed_query_svc = catalog.get_one().unwrap();
-        let event_store = catalog.get_one().unwrap();
-        let persistence_svc = catalog.get_one().unwrap();
+        let typed_query_svc = base.catalog().get_one().unwrap();
+        let event_store = base.catalog().get_one().unwrap();
+        let persistence_svc = base.catalog().get_one().unwrap();
 
         Self {
             base,
-            _catalog: catalog,
             typed_query_svc,
             event_store,
             persistence_svc,

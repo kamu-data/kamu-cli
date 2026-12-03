@@ -12,9 +12,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use database_common::PaginationOpts;
-use dill::CatalogBuilder;
 use kamu_resources::{
-    ApplyResourceUseCase,
     DeclarativeResourceState,
     ResolvedResourceLabelFilter,
     ResourceHeaders,
@@ -25,15 +23,8 @@ use kamu_resources::{
     TypedResourceQueryError,
     TypedResourceQueryService,
 };
-use kamu_resources_services::register_resource_service_layer;
-use kamu_resources_services::testing::BaseResourceServiceHarness;
 
-use crate::tests::utils::{
-    TestResource,
-    TestResourceControllerSpec,
-    TestResourceReconciler,
-    make_resource_params,
-};
+use crate::tests::utils::{ResourceServiceLayerTestHarness, TestResource};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -216,50 +207,20 @@ async fn test_ensure_id_matches_type_mismatch() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct TypedResourceQueryServiceHarness {
-    base: BaseResourceServiceHarness,
-    catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
 }
 
 impl TypedResourceQueryServiceHarness {
     fn new() -> Self {
-        let base = BaseResourceServiceHarness::new();
-
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
-        b.add::<TestResourceReconciler>();
-
         Self {
-            base,
-            catalog: b.build(),
+            base: ResourceServiceLayerTestHarness::new(),
         }
-    }
-
-    fn apply_svc(&self) -> Arc<dyn ApplyResourceUseCase<TestResource>> {
-        self.catalog.get_one().unwrap()
     }
 
     fn typed_query_svc(&self) -> Arc<dyn TypedResourceQueryService<TestResource>> {
-        self.catalog.get_one().unwrap()
-    }
-
-    async fn apply_and_get_id(
-        &self,
-        owner_handle: &odf::ResourceOwnerHandle,
-        name: &str,
-    ) -> ResourceID {
-        use kamu_resources::ApplyResourceApplicationDecision;
-
-        let params = make_resource_params(owner_handle.clone(), name);
-        let decision = self.apply_svc().apply(params).await.unwrap();
-
-        match decision {
-            ApplyResourceApplicationDecision::Applied(result) => result.id,
-            ApplyResourceApplicationDecision::Rejected(rejection) => {
-                panic!("apply rejected: {:?}", rejection.message)
-            }
-        }
+        self.catalog().get_one().unwrap()
     }
 
     async fn insert_snapshot_with_schema(
@@ -285,13 +246,7 @@ impl TypedResourceQueryServiceHarness {
     }
 
     async fn allocate_id(&self) -> ResourceID {
-        use kamu_resources::GenericResourceQueryService;
-        self.catalog
-            .get_one::<dyn GenericResourceQueryService>()
-            .unwrap()
-            .allocate_id()
-            .await
-            .unwrap()
+        self.generic_query_svc().allocate_id().await.unwrap()
     }
 }
 

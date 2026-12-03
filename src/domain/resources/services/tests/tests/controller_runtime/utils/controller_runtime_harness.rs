@@ -62,8 +62,8 @@ use crate::tests::controller_runtime::utils::{
     TestResourceStatusReactingController,
 };
 use crate::tests::utils::{
-    ServiceLayerTestHarness,
-    ServiceLayerTestHarnessOpts,
+    ResourceServiceLayerTestHarness,
+    ResourceServiceLayerTestHarnessOpts,
     TestResource,
     TestResourceSpec,
     TestStageCondition,
@@ -130,9 +130,9 @@ impl TestControllers {
 /// Storage lives in the base catalog. The runtime and the controllers live in
 /// a "process" catalog chained on it, which `restart` replaces: what survives
 /// a restart is exactly what was persisted.
-#[oop::extend(ServiceLayerTestHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 pub struct ControllerRuntimeHarness {
-    base: ServiceLayerTestHarness,
+    base: ResourceServiceLayerTestHarness,
     account: odf::ResourceOwnerHandle,
     script: TestControllerScript,
     process_catalog: dill::Catalog,
@@ -149,17 +149,18 @@ impl ControllerRuntimeHarness {
     }
 
     pub async fn new(controllers: TestControllers, behavior: TestControllerBehavior) -> Self {
-        let base = ServiceLayerTestHarness::new_with_opts(ServiceLayerTestHarnessOpts {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Dispatching,
-                transactional: true,
-                fake_time: true,
+        let base =
+            ResourceServiceLayerTestHarness::new_with_opts(ResourceServiceLayerTestHarnessOpts {
+                base_opts: BaseResourceServiceHarnessOpts {
+                    outbox_provider: OutboxProvider::Dispatching,
+                    transactional: true,
+                    fake_time: true,
+                    ..Default::default()
+                },
+                // The scripted controllers drive the resources, on a runtime of its own
+                simple_controller: false,
                 ..Default::default()
-            },
-            // The scripted controllers drive the resources, on a runtime of its own
-            simple_controller: false,
-            ..Default::default()
-        });
+            });
         // As at startup: consumers start from the latest message, so they
         // must be registered before the first one
         base.outbox_agent().run_initialization().await.unwrap();
@@ -182,7 +183,7 @@ impl ControllerRuntimeHarness {
     }
 
     fn start_process(
-        base: &ServiceLayerTestHarness,
+        base: &ResourceServiceLayerTestHarness,
         script: &TestControllerScript,
         controllers: TestControllers,
     ) -> dill::Catalog {

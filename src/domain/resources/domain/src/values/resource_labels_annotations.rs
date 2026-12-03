@@ -49,9 +49,7 @@ pub fn string_label_entries(labels: &ResourceLabels) -> Vec<(String, String)> {
     labels
         .entries
         .iter()
-        .filter_map(|(key, value)| {
-            Some((key.as_str().to_owned(), value.as_string()?.into_owned()))
-        })
+        .filter_map(|(key, value)| Some((key.as_str().to_owned(), value.as_string()?.into_owned())))
         .collect()
 }
 

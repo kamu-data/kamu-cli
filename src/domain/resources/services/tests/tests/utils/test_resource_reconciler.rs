@@ -7,8 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use internal_error::ErrorIntoInternal;
 use kamu_resources::{
@@ -37,379 +38,79 @@ use crate::tests::utils::{
 // TestResourceReconciler
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Plays the steps of its [`TestReconcilerScript`]: each call of `reconcile`
+/// or `cleanup` takes the next step of its own sequence
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceReconciler;
+pub struct TestResourceReconciler {
+    apply_use_case: Arc<dyn ApplyResourceUseCase<TestResource>>,
+    request_deletion_use_case: Arc<dyn RequestResourcesDeletionUseCase<TestResource>>,
+    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
+    script: Arc<TestReconcilerScript>,
+}
 
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceReconciler {
     async fn reconcile(
         &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Ok(())
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceFailingReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceFailingReconciler;
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Err(TestResourceReconcileError::Internal(
-            "simulated reconcile failure".int_err(),
-        ))
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Err(ResourceCleanupError::Internal(
-            "simulated cleanup failure".int_err(),
-        ))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceCountingReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-// Not a #[dill::component] — always registered via add_value() so that the
-// Arc<AtomicU32> owned by the test is shared across all catalog resolutions.
-pub struct TestResourceCountingReconciler {
-    pub call_count: Arc<AtomicU32>,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceCountingReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        self.call_count.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceSelectiveCleanupReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Fails the cleanup of the resource named `failing_name` only.
-pub struct TestResourceSelectiveCleanupReconciler {
-    pub failing_name: &'static str,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceSelectiveCleanupReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Ok(())
-    }
-
-    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        if resource.headers().name.as_str() == self.failing_name {
-            return Err(ResourceCleanupError::Internal(
-                "simulated cleanup failure".int_err(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceInterferingCleanupReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// During its first cleanup, plays another writer that updates the status of
-/// the resource being cleaned up, then fails that cleanup if asked to.
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceInterferingCleanupReconciler {
-    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
-    interference: Arc<TestCleanupInterference>,
-}
-
-pub struct TestCleanupInterference {
-    done: AtomicBool,
-    then_fails: bool,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceInterferingCleanupReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Ok(())
-    }
-
-    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        if self.interference.done.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
-
-        // Another writer's status update
-        self.lifecycle_service
-            .update_conditions(
-                resource.id(),
-                resource.headers().status_generation,
-                &ResourceConditionsPatch::new().set(TestPayloadCondition::new(
-                    serde_json::json!({ "writer": "another" }),
-                )),
-            )
-            .await
-            .unwrap();
-
-        if self.interference.then_fails {
-            return Err(ResourceCleanupError::Internal(
-                "simulated cleanup failure".int_err(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceCompletingCleanupReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// During its cleanup, plays another writer that completes the deletion of the
-/// resource being cleaned up
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceCompletingCleanupReconciler {
-    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceCompletingCleanupReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Ok(())
-    }
-
-    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        self.lifecycle_service
-            .complete_deletion(&[ResourceDeletionCompletion {
-                id: *resource.id(),
-                expected_status_generation: None,
-            }])
-            .await
-            .unwrap();
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceInterferingReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Writes to the status of the resource it reconciles, as another writer
-/// would, so the outcome recorded after it fails with a status conflict. Then
-/// fails the reconciliation, if asked to, with an error that is not transient.
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceInterferingReconciler {
-    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
-    interference: Arc<TestReconcileInterference>,
-}
-
-pub struct TestReconcileInterference {
-    then_fails: bool,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceInterferingReconciler {
-    async fn reconcile(
-        &self,
         resource: &TestResourceState,
     ) -> Result<(), TestResourceReconcileError> {
-        // Another writer's status update
-        self.lifecycle_service
-            .update_conditions(
-                resource.id(),
-                resource.headers().status_generation,
-                &ResourceConditionsPatch::new().set(TestPayloadCondition::new(
-                    serde_json::json!({ "writer": "another" }),
-                )),
-            )
-            .await
-            .unwrap();
+        self.script.reconcile_calls.fetch_add(1, Ordering::SeqCst);
+        let step = self.script.reconcile.next();
 
-        if self.interference.then_fails {
-            return Err(TestResourceReconcileError::Rejected(
+        if let Some(write) = &step.concurrent_write {
+            self.write_concurrently(write, resource).await;
+        }
+
+        match step.outcome {
+            TestReconcileOutcome::Succeed => Ok(()),
+            TestReconcileOutcome::FailTransiently => Err(TestResourceReconcileError::Internal(
+                "simulated transient reconcile failure".int_err(),
+            )),
+            TestReconcileOutcome::Reject => Err(TestResourceReconcileError::Rejected(
                 "simulated invalid spec".to_string(),
+            )),
+        }
+    }
+
+    async fn cleanup(&self, resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
+        let step = self.script.cleanup.next();
+
+        if let Some(write) = &step.concurrent_write {
+            self.write_concurrently(write, resource).await;
+        }
+
+        let fails = match step.outcome {
+            TestCleanupOutcome::Succeed => false,
+            TestCleanupOutcome::Fail => true,
+            TestCleanupOutcome::FailFor(name) => resource.headers().name.as_str() == name,
+        };
+        if fails {
+            return Err(ResourceCleanupError::Internal(
+                "simulated cleanup failure".int_err(),
             ));
         }
         Ok(())
     }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Ok(())
-    }
 }
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceFailingCleanupOnceReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Fails its first cleanup and succeeds on every later one.
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceFailingCleanupOnceReconciler {
-    failure: Arc<TestCleanupFailureOnce>,
-}
-
-#[derive(Default)]
-pub struct TestCleanupFailureOnce {
-    done: AtomicBool,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceFailingCleanupOnceReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Ok(())
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        if self.failure.done.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
-
-        Err(ResourceCleanupError::Internal(
-            "simulated cleanup failure".int_err(),
-        ))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceRejectingReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Fails every reconciliation with an error that is not transient
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceRejectingReconciler;
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceRejectingReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        Err(TestResourceReconcileError::Rejected(
-            "simulated invalid spec".to_string(),
-        ))
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceFailingReconcileOnceReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Fails its first reconciliation with a transient error and succeeds on
-/// every later one
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceFailingReconcileOnceReconciler {
-    failure: Arc<TestReconcileFailureOnce>,
-}
-
-#[derive(Default)]
-pub struct TestReconcileFailureOnce {
-    done: AtomicBool,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceFailingReconcileOnceReconciler {
-    async fn reconcile(
-        &self,
-        _resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        if self.failure.done.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
-
-        Err(TestResourceReconcileError::Internal(
-            "simulated transient reconcile failure".int_err(),
-        ))
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceConcurrentWriteReconciler
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Makes a write of another writer, committed at once, during its first
-/// reconciliation: the outcome of that reconciliation is recorded after it.
-/// Needs a harness whose writes do not wait for a commit.
-#[dill::component(pub)]
-#[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
-pub struct TestResourceConcurrentWriteReconciler {
-    apply_use_case: Arc<dyn ApplyResourceUseCase<TestResource>>,
-    request_deletion_use_case: Arc<dyn RequestResourcesDeletionUseCase<TestResource>>,
-    lifecycle_service: Arc<dyn ResourceLifecycleService<TestResource>>,
-    concurrent_write: Arc<TestConcurrentWriteOnce>,
-}
-
-pub struct TestConcurrentWriteOnce {
-    write: TestConcurrentWrite,
-    done: AtomicBool,
-}
-
-/// The write [`TestResourceConcurrentWriteReconciler`] makes
-pub enum TestConcurrentWrite {
-    /// Applies a new spec, which bumps the generation
-    UpdateSpec {
-        value: &'static str,
-    },
-    RequestDeletion,
-    /// Starts and completes another reconciliation of the same generation
-    ReconcileAgain,
-}
-
-#[async_trait::async_trait]
-impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteReconciler {
-    async fn reconcile(
-        &self,
-        resource: &TestResourceState,
-    ) -> Result<(), TestResourceReconcileError> {
-        if self.concurrent_write.done.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
-
-        match &self.concurrent_write.write {
+impl TestResourceReconciler {
+    /// Makes the write of another writer, committed before the step's
+    /// outcome is recorded
+    async fn write_concurrently(&self, write: &TestConcurrentWrite, resource: &TestResourceState) {
+        match write {
+            TestConcurrentWrite::UpdateConditions => {
+                self.lifecycle_service
+                    .update_conditions(
+                        resource.id(),
+                        resource.headers().status_generation,
+                        &ResourceConditionsPatch::new().set(TestPayloadCondition::new(
+                            serde_json::json!({ "writer": "another" }),
+                        )),
+                    )
+                    .await
+                    .unwrap();
+            }
             TestConcurrentWrite::UpdateSpec { value } => {
                 let params = ApplyResourceParams {
                     id: Some(*resource.id()),
@@ -434,13 +135,13 @@ impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteRecon
                     .unwrap();
             }
             TestConcurrentWrite::ReconcileAgain => {
-                let lifecycle_service = &self.lifecycle_service;
-                let started = lifecycle_service
+                let started = self
+                    .lifecycle_service
                     .begin_reconciliation(resource.id(), None)
                     .await
                     .unwrap()
                     .expect("resource should need reconciliation");
-                lifecycle_service
+                self.lifecycle_service
                     .complete_reconciliation(
                         resource.id(),
                         ResourceVersion::from(started.headers()),
@@ -448,89 +149,246 @@ impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteRecon
                     .await
                     .unwrap();
             }
+            TestConcurrentWrite::CompleteDeletion => {
+                self.lifecycle_service
+                    .complete_deletion(&[ResourceDeletionCompletion {
+                        id: *resource.id(),
+                        expected_status_generation: None,
+                    }])
+                    .await
+                    .unwrap();
+            }
         }
-        Ok(())
-    }
-
-    async fn cleanup(&self, _resource: &TestResourceState) -> Result<(), ResourceCleanupError> {
-        Ok(())
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Script
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// What [`TestResourceReconciler`] does on each call
+pub struct TestReconcilerScript {
+    reconcile: TestScriptedSteps<TestReconcileStep>,
+    cleanup: TestScriptedSteps<TestCleanupStep>,
+    reconcile_calls: Arc<AtomicU32>,
+}
+
+impl TestReconcilerScript {
+    fn new(
+        reconcile: TestScriptedSteps<TestReconcileStep>,
+        cleanup: TestScriptedSteps<TestCleanupStep>,
+    ) -> Self {
+        Self {
+            reconcile,
+            cleanup,
+            reconcile_calls: Arc::default(),
+        }
+    }
+
+    fn with_reconcile_calls(self, reconcile_calls: Arc<AtomicU32>) -> Self {
+        Self {
+            reconcile_calls,
+            ..self
+        }
+    }
+}
+
+/// The steps of the first calls, then one step for every later call
+struct TestScriptedSteps<T: Clone> {
+    first: Mutex<VecDeque<T>>,
+    then: T,
+}
+
+impl<T: Clone> TestScriptedSteps<T> {
+    fn always(step: T) -> Self {
+        Self::first_then(Vec::new(), step)
+    }
+
+    fn first_then(first: Vec<T>, then: T) -> Self {
+        Self {
+            first: Mutex::new(first.into()),
+            then,
+        }
+    }
+
+    fn next(&self) -> T {
+        self.first
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| self.then.clone())
+    }
+}
+
+#[derive(Clone)]
+struct TestReconcileStep {
+    concurrent_write: Option<TestConcurrentWrite>,
+    outcome: TestReconcileOutcome,
+}
+
+impl From<TestReconcileOutcome> for TestReconcileStep {
+    fn from(outcome: TestReconcileOutcome) -> Self {
+        Self {
+            concurrent_write: None,
+            outcome,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TestReconcileOutcome {
+    Succeed,
+    FailTransiently,
+    /// An error that is not transient
+    Reject,
+}
+
+#[derive(Clone)]
+struct TestCleanupStep {
+    concurrent_write: Option<TestConcurrentWrite>,
+    outcome: TestCleanupOutcome,
+}
+
+impl From<TestCleanupOutcome> for TestCleanupStep {
+    fn from(outcome: TestCleanupOutcome) -> Self {
+        Self {
+            concurrent_write: None,
+            outcome,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TestCleanupOutcome {
+    Succeed,
+    Fail,
+    /// Fails for the resource of this name only
+    FailFor(&'static str),
+}
+
+/// A write of another writer that a step makes during the call
+#[derive(Clone)]
+pub enum TestConcurrentWrite {
+    /// Updates a condition, which bumps the status generation
+    UpdateConditions,
+    /// Applies a new spec, which bumps the generation
+    UpdateSpec {
+        value: &'static str,
+    },
+    RequestDeletion,
+    /// Starts and completes another reconciliation of the same generation
+    ReconcileAgain,
+    CompleteDeletion,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// TestResourceReconcilerProvider
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The scripts tests pick from
 #[derive(Default)]
 pub enum TestResourceReconcilerProvider {
+    /// Every call succeeds
     #[default]
     Stub,
+    /// Every reconciliation fails transiently, every cleanup fails
     Failing,
+    /// Every call succeeds; reconciliations are counted
     Counting(Arc<AtomicU32>),
+    /// Fails the cleanup of the resource of this name only
     FailingCleanupOf(&'static str),
-    InterferingCleanup {
-        then_fails: bool,
-    },
+    /// The first cleanup updates the status as another writer, then fails if
+    /// asked to
+    InterferingCleanup { then_fails: bool },
+    /// Every cleanup completes the deletion as another writer
     CompletingCleanup,
+    /// The first cleanup fails
     FailingCleanupOnce,
-    InterferingReconcile {
-        then_fails: bool,
-    },
+    /// Every reconciliation updates the status as another writer, then is
+    /// rejected if asked to
+    InterferingReconcile { then_fails: bool },
+    /// Every reconciliation is rejected
     Rejecting,
+    /// The first reconciliation fails transiently
     FailingReconcileOnce,
+    /// The first reconciliation makes this write as another writer. Needs a
+    /// harness whose writes do not wait for a commit
     ConcurrentWrite(TestConcurrentWrite),
 }
 
 impl TestResourceReconcilerProvider {
     pub fn embed_into_catalog(self, b: &mut dill::CatalogBuilder) {
+        b.add_value(self.into_script());
+        b.add::<TestResourceReconciler>();
+    }
+
+    fn into_script(self) -> TestReconcilerScript {
+        use TestCleanupOutcome as C;
+        use TestReconcileOutcome as R;
+
+        let succeeding_reconcile = || TestScriptedSteps::always(R::Succeed.into());
+        let succeeding_cleanup = || TestScriptedSteps::always(C::Succeed.into());
+
         match self {
-            TestResourceReconcilerProvider::Stub => {
-                b.add::<TestResourceReconciler>();
+            Self::Stub => TestReconcilerScript::new(succeeding_reconcile(), succeeding_cleanup()),
+            Self::Failing => TestReconcilerScript::new(
+                TestScriptedSteps::always(R::FailTransiently.into()),
+                TestScriptedSteps::always(C::Fail.into()),
+            ),
+            Self::Counting(reconcile_calls) => {
+                TestReconcilerScript::new(succeeding_reconcile(), succeeding_cleanup())
+                    .with_reconcile_calls(reconcile_calls)
             }
-            TestResourceReconcilerProvider::Failing => {
-                b.add::<TestResourceFailingReconciler>();
-            }
-            TestResourceReconcilerProvider::Counting(counter) => {
-                b.add_value(TestResourceCountingReconciler {
-                    call_count: counter,
-                })
-                .bind::<dyn SimpleResourceReconciler<TestResource>, TestResourceCountingReconciler>(
-                );
-            }
-            TestResourceReconcilerProvider::FailingCleanupOf(failing_name) => {
-                b.add_value(TestResourceSelectiveCleanupReconciler { failing_name })
-                    .bind::<dyn SimpleResourceReconciler<TestResource>, TestResourceSelectiveCleanupReconciler>();
-            }
-            TestResourceReconcilerProvider::InterferingCleanup { then_fails } => {
-                b.add_value(TestCleanupInterference {
-                    done: AtomicBool::new(false),
-                    then_fails,
-                });
-                b.add::<TestResourceInterferingCleanupReconciler>();
-            }
-            TestResourceReconcilerProvider::CompletingCleanup => {
-                b.add::<TestResourceCompletingCleanupReconciler>();
-            }
-            TestResourceReconcilerProvider::FailingCleanupOnce => {
-                b.add_value(TestCleanupFailureOnce::default());
-                b.add::<TestResourceFailingCleanupOnceReconciler>();
-            }
-            TestResourceReconcilerProvider::InterferingReconcile { then_fails } => {
-                b.add_value(TestReconcileInterference { then_fails });
-                b.add::<TestResourceInterferingReconciler>();
-            }
-            TestResourceReconcilerProvider::Rejecting => {
-                b.add::<TestResourceRejectingReconciler>();
-            }
-            TestResourceReconcilerProvider::FailingReconcileOnce => {
-                b.add_value(TestReconcileFailureOnce::default());
-                b.add::<TestResourceFailingReconcileOnceReconciler>();
-            }
-            TestResourceReconcilerProvider::ConcurrentWrite(write) => {
-                b.add_value(TestConcurrentWriteOnce {
-                    write,
-                    done: AtomicBool::new(false),
-                });
-                b.add::<TestResourceConcurrentWriteReconciler>();
-            }
+            Self::FailingCleanupOf(name) => TestReconcilerScript::new(
+                succeeding_reconcile(),
+                TestScriptedSteps::always(C::FailFor(name).into()),
+            ),
+            Self::InterferingCleanup { then_fails } => TestReconcilerScript::new(
+                succeeding_reconcile(),
+                TestScriptedSteps::first_then(
+                    vec![TestCleanupStep {
+                        concurrent_write: Some(TestConcurrentWrite::UpdateConditions),
+                        outcome: if then_fails { C::Fail } else { C::Succeed },
+                    }],
+                    C::Succeed.into(),
+                ),
+            ),
+            Self::CompletingCleanup => TestReconcilerScript::new(
+                succeeding_reconcile(),
+                TestScriptedSteps::always(TestCleanupStep {
+                    concurrent_write: Some(TestConcurrentWrite::CompleteDeletion),
+                    outcome: C::Succeed,
+                }),
+            ),
+            Self::FailingCleanupOnce => TestReconcilerScript::new(
+                succeeding_reconcile(),
+                TestScriptedSteps::first_then(vec![C::Fail.into()], C::Succeed.into()),
+            ),
+            Self::InterferingReconcile { then_fails } => TestReconcilerScript::new(
+                TestScriptedSteps::always(TestReconcileStep {
+                    concurrent_write: Some(TestConcurrentWrite::UpdateConditions),
+                    outcome: if then_fails { R::Reject } else { R::Succeed },
+                }),
+                succeeding_cleanup(),
+            ),
+            Self::Rejecting => TestReconcilerScript::new(
+                TestScriptedSteps::always(R::Reject.into()),
+                succeeding_cleanup(),
+            ),
+            Self::FailingReconcileOnce => TestReconcilerScript::new(
+                TestScriptedSteps::first_then(vec![R::FailTransiently.into()], R::Succeed.into()),
+                succeeding_cleanup(),
+            ),
+            Self::ConcurrentWrite(write) => TestReconcilerScript::new(
+                TestScriptedSteps::first_then(
+                    vec![TestReconcileStep {
+                        concurrent_write: Some(write),
+                        outcome: R::Succeed,
+                    }],
+                    R::Succeed.into(),
+                ),
+                succeeding_cleanup(),
+            ),
         }
     }
 }
