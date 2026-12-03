@@ -274,7 +274,7 @@ impl BaseResourceServiceHarness {
         ResourceHeadersInput {
             id: None,
             account: Some(account.into()),
-            name: kamu_resources::ResourceName::new_unchecked(name),
+            name: Some(kamu_resources::ResourceName::new_unchecked(name)),
             labels: Some(kamu_resources::ResourceLabels {
                 entries: BTreeMap::new(),
             }),

@@ -3349,6 +3349,7 @@ pub mod datasets {
         pub id: odf::resources::ResourceID,
         pub did: odf::datasets::DatasetDid,
         pub name: odf::resources::ResourceName,
+        pub kind: datasets::DatasetKind,
     }
 
     impl IntoDto for DatasetHandle {
@@ -3365,6 +3366,7 @@ pub mod datasets {
                 id: v.id,
                 did: v.did,
                 name: v.name,
+                kind: v.kind.into(),
             }
         }
     }
@@ -3377,6 +3379,7 @@ pub mod datasets {
                 id: v.id,
                 did: v.did,
                 name: v.name,
+                kind: dtos::datasets::DatasetKind::try_from(v.kind)?,
             })
         }
     }
@@ -7960,7 +7963,9 @@ pub mod resources {
         #[serde(default)]
         #[serde(skip_serializing_if = "Option::is_none")]
         pub id: Option<odf::resources::ResourceID>,
-        pub name: odf::resources::ResourceName,
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub name: Option<odf::resources::ResourceName>,
         #[serde(default)]
         #[serde(skip_serializing_if = "Option::is_none")]
         pub account: Option<StructOrString<auth::ResourceOwnerRef>>,

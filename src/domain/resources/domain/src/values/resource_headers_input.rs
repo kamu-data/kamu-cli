@@ -50,7 +50,7 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
         let headers = Self {
             id: None,
             account,
-            name,
+            name: Some(name),
             labels: Some(odf::metadata::resources::ResourceLabels {
                 entries: entries_to_map(labels, ResourceHeaderField::Labels)?,
             }),
@@ -110,14 +110,20 @@ pub const MAX_ANNOTATIONS: usize = 128;
 impl ResourceValidateHeaders for ResourceHeadersInput {
     type ValidationError = ResourceHeadersValidationError;
 
+    /// The name is required: this node does not generate names, so an omitted
+    /// name is reported as an empty one
     fn validate(&self) -> Result<(), Self::ValidationError> {
-        if self.name.is_empty() {
+        let Some(name) = &self.name else {
+            return Err(ResourceHeadersValidationError::EmptyName);
+        };
+
+        if name.is_empty() {
             return Err(ResourceHeadersValidationError::EmptyName);
         }
 
-        if self.name.len() > MAX_NAME_LEN {
+        if name.len() > MAX_NAME_LEN {
             return Err(ResourceHeadersValidationError::NameTooLong {
-                actual: self.name.len(),
+                actual: name.len(),
                 max: MAX_NAME_LEN,
             });
         }

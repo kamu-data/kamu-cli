@@ -631,7 +631,7 @@ where
 fn headers(name: &str, account: Option<&str>) -> ResourceHeadersInput {
     ResourceHeadersInput {
         id: None,
-        name: name.parse().unwrap(),
+        name: Some(name.parse().unwrap()),
         account: account.map(|account| account.parse().unwrap()),
         labels: None,
         annotations: None,

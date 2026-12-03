@@ -1275,6 +1275,7 @@ impl<'fb> FlatbuffersSerializable<'fb> for odf::datasets::DatasetHandle {
         builder.add_id(id_offset);
         builder.add_did(did_offset);
         builder.add_name(name_offset);
+        builder.add_kind(self.kind.into());
         builder.finish()
     }
 }
@@ -1298,6 +1299,7 @@ impl<'fb> FlatbuffersDeserializable<fb::DatasetHandle<'fb>> for odf::datasets::D
                 .name()
                 .map(|v| odf::resources::ResourceName::try_from(v).unwrap())
                 .unwrap(),
+            kind: proxy.kind().into(),
         }
     }
 }
@@ -6425,7 +6427,7 @@ impl<'fb> FlatbuffersSerializable<'fb> for odf::resources::ResourceHeadersInput 
 
     fn serialize(&self, fb: &mut FlatBufferBuilder<'fb>) -> Self::OffsetT {
         let id_offset = self.id.as_ref().map(|v| fb.create_vector(&v.as_bytes()));
-        let name_offset = { fb.create_string(&self.name.to_string()) };
+        let name_offset = self.name.as_ref().map(|v| fb.create_string(&v.to_string()));
         let account_offset = self.account.as_ref().map(|v| v.serialize(fb));
         let labels_offset = self.labels.as_ref().map(|v| v.serialize(fb));
         let annotations_offset = self.annotations.as_ref().map(|v| v.serialize(fb));
@@ -6435,7 +6437,7 @@ impl<'fb> FlatbuffersSerializable<'fb> for odf::resources::ResourceHeadersInput 
         });
         let mut builder = fb::ResourceHeadersInputBuilder::new(fb);
         id_offset.map(|off| builder.add_id(off));
-        builder.add_name(name_offset);
+        name_offset.map(|off| builder.add_name(off));
         account_offset.map(|off| builder.add_account(off));
         labels_offset.map(|off| builder.add_labels(off));
         annotations_offset.map(|off| builder.add_annotations(off));
@@ -6454,8 +6456,7 @@ impl<'fb> FlatbuffersDeserializable<fb::ResourceHeadersInput<'fb>>
                 .map(|v| odf::resources::ResourceID::from_bytes(v.bytes()).unwrap()),
             name: proxy
                 .name()
-                .map(|v| odf::resources::ResourceName::try_from(v).unwrap())
-                .unwrap(),
+                .map(|v| odf::resources::ResourceName::try_from(v).unwrap()),
             account: proxy
                 .account()
                 .map(|v| odf::auth::ResourceOwnerRef::deserialize(v)),
