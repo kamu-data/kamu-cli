@@ -845,9 +845,8 @@ persists its event and posts the matching lifecycle message:
   return a `ResourceBatchTransition`: the resources they transitioned, and the skipped ones with a reason
   (`NotAwaitingCleanup`, `StatusConflict`).
 - **Completing a deletion may ignore the status.** `ResourceDeletionCompletion` takes an optional
-  expected status generation. The simple controller (`SimpleResourceDeletionRecorder`) passes
-  none, so a status written during the
-  cleanup does not hold the completion back.
+  expected status generation. `SimpleResourceController` passes none, so a status written during
+  the cleanup does not hold the completion back.
 - **One generic component**, `ResourceLifecyclePrimitivesImpl<R>`, registered with the rest of the
   type's service layer.
 

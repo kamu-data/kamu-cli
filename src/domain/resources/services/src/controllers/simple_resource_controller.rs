@@ -15,35 +15,31 @@ use database_common::transaction;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use time_source::SystemTimeSource;
 
+use crate::SimpleResourceControllerSpec;
 use crate::domain::{
     DeclarativeResource,
     EventSourcedResource,
     ManagedResource,
     ResourceAggregateLoader,
+    ResourceCleanupFailure,
     ResourceController,
     ResourceControllerMeta,
     ResourceControllerName,
+    ResourceDeletionCompletion,
     ResourceID,
     ResourceLifecyclePrimitives,
     ResourceLifecycleTransitionError,
+    ResourceLoadError,
     ResourceProcessOutcome,
     ResourceReconcileError,
     ResourceSchemaProvider,
     ResourceStaleExpectationError,
+    ResourceTransitionSkip,
+    ResourceTransitionSkipReason,
     ResourceVersion,
     SimpleResourceDeletionError,
     SimpleResourceReconciler,
     SimpleResourceReconciliationError,
-};
-use crate::{
-    ResourceCleanupTransactionError,
-    ResourceReconcileTransactionError,
-    SimpleResourceCleanupHelper,
-    SimpleResourceCleanupOutcome,
-    SimpleResourceControllerSpec,
-    SimpleResourceDeletionRecorder,
-    SimpleResourceReconciliationOutcome,
-    SimpleResourceReconciliationRecorder,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -114,11 +110,11 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         R: EventSourcedResource + 'static,
         R::LifecycleError: Error + Send + Sync + 'static,
     {
+        use ReconcileTransactionError as Reconcile;
+        use ReconciliationOutcome as Outcome;
         use ResourceLifecycleTransitionError as E;
-        use ResourceReconcileTransactionError as Reconcile;
         use ResourceStaleExpectationError as Stale;
         use SimpleResourceReconciliationError as Failure;
-        use SimpleResourceReconciliationOutcome as Outcome;
 
         // 1: Start, committed before the reconciler runs, a stable hand-off
         // point for the second phase
@@ -153,10 +149,11 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                 .reconcile(&started)
                 .await
                 .map_err(Reconcile::ReconcileFailed)?;
-            SimpleResourceReconciliationRecorder::new(primitives.as_ref())
-                .complete_reconciliation(id, started_version)
+            let completed = primitives
+                .complete_reconciliation(&id, started_version)
                 .await
-                .map_err(Reconcile::Reconciliation)
+                .map(Outcome::Reconciled);
+            Self::discard_superseded(id, completed).map_err(Reconcile::Reconciliation)
         });
         let finished = match reconciled {
             Ok(outcome) => Ok(outcome),
@@ -164,9 +161,11 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                 // 2a: Record the failure
                 transaction!(
                     |primitives: Arc<dyn ResourceLifecyclePrimitives<R>>| -> Result<_, Failure<R>> {
-                        SimpleResourceReconciliationRecorder::new(primitives.as_ref())
-                            .fail_reconciliation(id, started_version, error)
+                        let failed = primitives
+                            .fail_reconciliation(&id, started_version, &error)
                             .await
+                            .map(|recorded| Outcome::Failed { recorded, error });
+                        Self::discard_superseded(id, failed)
                     }
                 )
             }
@@ -206,20 +205,18 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         R: EventSourcedResource + 'static,
         R::LifecycleError: Error + Send + Sync + 'static,
     {
-        use ResourceCleanupTransactionError as Cleanup;
+        use CleanupTransactionError as Cleanup;
         use SimpleResourceDeletionError as E;
 
         // 1: Clean up
         let cleaned_up = transaction!(|loader: Arc<dyn ResourceAggregateLoader<R>>,
                                        reconciler: Arc<dyn SimpleResourceReconciler<R>>|
          -> Result<_, Cleanup<R>> {
-            SimpleResourceCleanupHelper::new(loader.as_ref(), reconciler.as_ref())
-                .cleanup(id)
-                .await
+            Self::cleanup(loader.as_ref(), reconciler.as_ref(), id).await
         });
         match cleaned_up {
-            Ok(SimpleResourceCleanupOutcome::CleanedUp) => {}
-            Ok(SimpleResourceCleanupOutcome::NotAwaitingCleanup) => {
+            Ok(CleanupOutcome::CleanedUp) => {}
+            Ok(CleanupOutcome::NotAwaitingCleanup) => {
                 // The deletion completed meanwhile
                 let deleted = transaction!(
                     |loader: Arc<dyn ResourceAggregateLoader<R>>| -> Result<_, InternalError> {
@@ -233,14 +230,15 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             Err(Cleanup::CleanupFailed(failure)) => {
                 let error = failure.error.clone();
 
-                // 2a: Record the failure
+                // 2a: Record the failure, skipped when another writer updated
+                // the status since the cleanup started
                 let recorded = transaction!(|primitives: Arc<
                     dyn ResourceLifecyclePrimitives<R>,
                 >|
                  -> Result<_, E<R>> {
-                    SimpleResourceDeletionRecorder::new(primitives.as_ref())
-                        .record_cleanup_failure(failure)
-                        .await
+                    let transition = primitives.record_cleanup_failure(&[failure]).await?;
+                    Self::log_skipped_outcomes(&transition.skipped);
+                    Ok(())
                 });
                 match recorded {
                     Ok(()) | Err(E::ConcurrentModification(_)) => {}
@@ -258,9 +256,14 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         // 2b: Complete the deletion
         let completed = transaction!(
             |primitives: Arc<dyn ResourceLifecyclePrimitives<R>>| -> Result<_, E<R>> {
-                SimpleResourceDeletionRecorder::new(primitives.as_ref())
-                    .complete_deletion(id)
-                    .await
+                let transition = primitives
+                    .complete_deletion(&[ResourceDeletionCompletion {
+                        id,
+                        expected_status_generation: None,
+                    }])
+                    .await?;
+                Self::log_skipped_outcomes(&transition.skipped);
+                Ok(transition.transitioned.into_iter().next())
             }
         );
         match completed {
@@ -284,8 +287,156 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         }
     }
 
+    /// Runs the cleanup of one resource. A failed cleanup is returned as an
+    /// error, so that the transaction it runs in rolls back.
+    async fn cleanup<R: EventSourcedResource>(
+        loader: &dyn ResourceAggregateLoader<R>,
+        reconciler: &dyn SimpleResourceReconciler<R>,
+        id: ResourceID,
+    ) -> Result<CleanupOutcome, CleanupTransactionError<R>> {
+        let resource = loader
+            .load(&id)
+            .await
+            .map_err(ResourceLoadError)
+            .map_err(SimpleResourceDeletionError::LoadFailed)
+            .map_err(CleanupTransactionError::Deletion)?;
+        if !resource.needs_cleanup() {
+            return Ok(CleanupOutcome::NotAwaitingCleanup);
+        }
+
+        let status_generation = resource.headers().status_generation;
+        match reconciler.cleanup(&resource).await {
+            Ok(()) => Ok(CleanupOutcome::CleanedUp),
+            Err(err) => {
+                tracing::warn!(
+                    resource_id = %id,
+                    error = %err,
+                    "Cleanup of a resource being deleted failed"
+                );
+                Err(CleanupTransactionError::CleanupFailed(
+                    ResourceCleanupFailure {
+                        id,
+                        expected_status_generation: status_generation,
+                        error: Arc::new(err),
+                    },
+                ))
+            }
+        }
+    }
+
     fn retry_now(&self) -> ResourceProcessOutcome {
         ResourceProcessOutcome::RetryAt(self.time_source.now())
+    }
+
+    /// Turns an outcome the resource no longer wants into `Superseded`: its
+    /// deletion was requested, or its generation changed, since the
+    /// reconciliation started
+    fn discard_superseded<R: EventSourcedResource>(
+        id: ResourceID,
+        recorded: Result<ReconciliationOutcome<R>, ResourceLifecycleTransitionError<R>>,
+    ) -> Result<ReconciliationOutcome<R>, SimpleResourceReconciliationError<R>> {
+        use ResourceLifecycleTransitionError as E;
+        use ResourceStaleExpectationError as Stale;
+
+        match recorded {
+            Ok(outcome) => Ok(outcome),
+            Err(E::Stale(Stale::DeletionRequested(_))) => {
+                tracing::info!(
+                    resource_id = %id,
+                    "Discarding reconciliation outcome of a resource being deleted"
+                );
+                Ok(ReconciliationOutcome::Superseded)
+            }
+            Err(E::Stale(Stale::GenerationChanged(conflict))) => {
+                tracing::info!(
+                    resource_id = %id,
+                    reconciled_generation = conflict.expected,
+                    current_generation = conflict.actual,
+                    "Discarding reconciliation outcome of a superseded generation"
+                );
+                Ok(ReconciliationOutcome::Superseded)
+            }
+            Err(
+                err @ (E::Stale(Stale::StatusGenerationChanged(_))
+                | E::LoadFailed(_)
+                | E::ConcurrentModification(_)
+                | E::Lifecycle(_)
+                | E::Internal(_)),
+            ) => Err(err.into()),
+        }
+    }
+
+    fn log_skipped_outcomes(skipped: &[ResourceTransitionSkip]) {
+        for skip in skipped {
+            match skip.reason {
+                ResourceTransitionSkipReason::NotAwaitingCleanup => {}
+                ResourceTransitionSkipReason::StatusConflict(conflict) => {
+                    tracing::info!(
+                        resource_id = %skip.id,
+                        error = %conflict,
+                        "Skipping cleanup outcome: status was updated concurrently"
+                    );
+                }
+            }
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How a reconciliation ended once its outcome was written, or not
+enum ReconciliationOutcome<R: EventSourcedResource> {
+    Reconciled(R),
+    /// The resource as the failure left it, with the error recorded
+    Failed {
+        recorded: R,
+        error: R::ReconcileError,
+    },
+    /// Nothing was recorded: the deletion of the resource was requested, or
+    /// its generation changed, after the reconciliation started
+    Superseded,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The error that rolls back the transaction of a reconciliation. A failed
+/// `reconcile` discards whatever the reconciler wrote before failing; its
+/// failure is then recorded in a transaction of its own, since the database
+/// may refuse every further statement of the one the reconciler failed in.
+enum ReconcileTransactionError<R: EventSourcedResource> {
+    ReconcileFailed(R::ReconcileError),
+    Reconciliation(SimpleResourceReconciliationError<R>),
+}
+
+impl<R: EventSourcedResource> From<InternalError> for ReconcileTransactionError<R> {
+    fn from(err: InternalError) -> Self {
+        Self::Reconciliation(SimpleResourceReconciliationError::Internal(err))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What a cleanup that did not fail did
+enum CleanupOutcome {
+    CleanedUp,
+    /// The resource does not wait for a cleanup, such as one whose deletion
+    /// completed meanwhile
+    NotAwaitingCleanup,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The error that rolls back the transaction of a cleanup. A failed cleanup
+/// discards whatever the reconciler wrote before failing; its failure is then
+/// recorded in a transaction of its own.
+enum CleanupTransactionError<R: EventSourcedResource> {
+    CleanupFailed(ResourceCleanupFailure),
+    Deletion(SimpleResourceDeletionError<R>),
+}
+
+impl<R: EventSourcedResource> From<InternalError> for CleanupTransactionError<R> {
+    fn from(err: InternalError) -> Self {
+        Self::Deletion(SimpleResourceDeletionError::Internal(err))
     }
 }
 

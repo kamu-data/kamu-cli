@@ -16,20 +16,13 @@ use kamu_resources::{
     DeclarativeResource,
     ResourceAggregateLoader,
     ResourceID,
-    ResourceLifecyclePrimitives,
     ResourcePhase,
     ResourceProcessOutcome,
-    ResourceStatusConflictError,
     ResourceVersion,
-    SimpleResourceReconciliationError,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
-};
-use kamu_resources_services::{
-    SimpleResourceReconciliationOutcome,
-    SimpleResourceReconciliationRecorder,
 };
 use messaging_outbox::{MockOutbox, OutboxProvider};
 
@@ -37,6 +30,7 @@ use crate::tests::utils::{
     ServiceLayerTestHarness,
     ServiceLayerTestHarnessOpts,
     TEST_RECONCILIATION_ERROR_CODE_REJECTED,
+    TestConcurrentWrite,
     TestResource,
     TestResourceReconcilerProvider,
 };
@@ -310,23 +304,26 @@ async fn test_non_transient_failure_posts_status_updates_to_failed() {
 
 #[test_log::test(tokio::test)]
 async fn test_completion_discards_outcome_of_superseded_generation() {
-    // A concurrent apply between the two reconcile phases bumps the generation.
-    // The outcome computed for the old generation is dropped, and the
-    // runtime reconciles the new generation.
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
-
+    // A concurrent apply during the reconciliation bumps the generation. The
+    // outcome computed for the old generation is dropped, and the runtime
+    // reconciles the new generation.
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let harness = ReconcileTestHarness::dispatching(
+        TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::UpdateSpec {
+            account_handle: account_handle.clone(),
+            name: "res-a",
+            value: "updated-concurrently",
+        }),
+    );
+
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let started = harness.start_reconciliation_phase(id).await;
+    let outcome = harness.process(&id).await.unwrap();
 
-    harness
-        .update_spec(&account_handle, id, "res-a", "updated-concurrently")
-        .await;
-
-    let outcome = harness.complete_reconciliation(started).await.unwrap();
-
-    assert_matches!(outcome, SimpleResourceReconciliationOutcome::Superseded);
+    assert_eq!(
+        outcome,
+        ResourceProcessOutcome::RetryAt(harness.time_source().now())
+    );
     let snapshot = harness.get_snapshot_by_id(&id).await.unwrap();
     let status = snapshot.basic_status().unwrap();
     assert_eq!(snapshot.headers.generation, 2);
@@ -404,27 +401,22 @@ async fn test_failed_reconcile_is_recorded_after_its_writes_roll_back() {
 
 #[test_log::test(tokio::test)]
 async fn test_overlapping_reconciliations_of_one_generation_record_one_outcome() {
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
+    // A second reconciliation runs to its end within the first one. It finds
+    // the resource `Reconciling` already, so its start writes no status, and
+    // records its outcome; the first one then finds the status changed and
+    // records nothing.
+    let harness = ReconcileTestHarness::dispatching(
+        TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::ReconcileAgain),
+    );
 
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let first = harness.start_reconciliation_phase(id).await;
-    // Already `Reconciling`, so the second start writes no status
-    let second = harness.start_reconciliation_phase(id).await;
+    let outcome = harness.process(&id).await.unwrap();
 
-    harness.complete_reconciliation(first).await.unwrap();
-    let result = harness.complete_reconciliation(second).await;
-
-    assert_matches!(
-        result,
-        Err(SimpleResourceReconciliationError::StatusConflict(
-            ResourceStatusConflictError {
-                expected: 2,
-                actual: 3,
-            }
-        )),
-        "expected StatusConflict, got: {result:?}"
+    assert_eq!(
+        outcome,
+        ResourceProcessOutcome::RetryAt(harness.time_source().now())
     );
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Ready);
@@ -460,20 +452,21 @@ async fn test_process_of_resource_being_deleted_completes_its_deletion_without_r
 
 #[test_log::test(tokio::test)]
 async fn test_completion_discards_outcome_of_resource_being_deleted() {
-    let harness = ReconcileTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
-
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let harness = ReconcileTestHarness::dispatching(
+        TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::RequestDeletion {
+            account_id: account_handle.did.clone(),
+        }),
+    );
+
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let started = harness.start_reconciliation_phase(id).await;
+    let outcome = harness.process(&id).await.unwrap();
 
-    harness
-        .request_resources_deletion(account_handle.did, vec![id])
-        .await;
-
-    let outcome = harness.complete_reconciliation(started).await.unwrap();
-
-    assert_matches!(outcome, SimpleResourceReconciliationOutcome::Superseded);
+    assert_eq!(
+        outcome,
+        ResourceProcessOutcome::RetryAt(harness.time_source().now())
+    );
     let resource = harness.load(&id).await;
     assert!(resource.headers().deletion_requested_at.is_some());
     assert_eq!(resource.status().phase, ResourcePhase::Deleting);
@@ -488,7 +481,6 @@ async fn test_completion_discards_outcome_of_resource_being_deleted() {
 struct ReconcileTestHarness {
     base: ServiceLayerTestHarness,
     loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
-    lifecycle_primitives: Arc<dyn ResourceLifecyclePrimitives<TestResource>>,
 }
 
 impl ReconcileTestHarness {
@@ -526,37 +518,12 @@ impl ReconcileTestHarness {
 
         Self {
             loader: catalog.get_one().unwrap(),
-            lifecycle_primitives: catalog.get_one().unwrap(),
             base,
         }
     }
 
     async fn load(&self, id: &ResourceID) -> TestResource {
         self.loader.load(id).await.unwrap()
-    }
-
-    /// The first phase of a reconciliation of a resource that needs one,
-    /// without the transaction of the controller
-    async fn start_reconciliation_phase(&self, id: ResourceID) -> TestResource {
-        self.lifecycle_primitives
-            .begin_reconciliation(&id, None)
-            .await
-            .unwrap()
-            .expect("resource should need reconciliation")
-    }
-
-    /// Records the success of the reconciliation `started`, without the
-    /// transaction of the controller
-    async fn complete_reconciliation(
-        &self,
-        started: TestResource,
-    ) -> Result<
-        SimpleResourceReconciliationOutcome<TestResource>,
-        SimpleResourceReconciliationError<TestResource>,
-    > {
-        SimpleResourceReconciliationRecorder::new(self.lifecycle_primitives.as_ref())
-            .complete_reconciliation(*started.id(), ResourceVersion::from(started.headers()))
-            .await
     }
 }
 
