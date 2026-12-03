@@ -11,21 +11,24 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use database_common::transaction;
-use internal_error::InternalError;
+use internal_error::{InternalError, ResultIntoInternal};
 use time_source::SystemTimeSource;
-use wakeup_listener::{WakeupListener, WakeupListenerConfig};
+use wakeup_listener::{WakeHint, WakeupListener, WakeupListenerConfig};
 
 use crate::controller_runtime::{
     ResourceControllerDrainGate,
     ResourceControllerDrainHoldBack,
-    ResourceControllerOutcomeRecorder,
     ResourceControllerPassPlanner,
     ResourceControllerRegistration,
     ResourceControllerRuntimeMetrics,
-    ResourceControllerWait,
+    ResourceProcessAttempt,
     ResourceProcessExecutor,
 };
-use crate::domain::{ResourceControllerRuntimeConfig, ResourceControllerStateRepository};
+use crate::domain::{
+    ResourceControllerRuntimeConfig,
+    ResourceControllerStateRepository,
+    ResourceID,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -110,10 +113,6 @@ impl ResourceControllerLoop {
         );
         let executor =
             ResourceProcessExecutor::new(&self.registration, self.config.process_concurrency.get());
-        let recorder = ResourceControllerOutcomeRecorder::new(
-            &self.registration,
-            &self.config.failure_backoff,
-        );
 
         let mut processed = 0;
 
@@ -154,8 +153,7 @@ impl ResourceControllerLoop {
                 // restarted, and the resource processed again
                 transaction!(
                     |repository: Arc<dyn ResourceControllerStateRepository>| -> Result<_, InternalError> {
-                        recorder
-                            .record(repository.as_ref(), candidate.id(), attempt, self.time_source.now())
+                        self.record_outcome(repository.as_ref(), candidate.id(), attempt)
                             .await
                     }
                 )?;
@@ -180,21 +178,136 @@ impl ResourceControllerLoop {
         Ok(())
     }
 
-    /// Waits until the next drain is due: see `ResourceControllerWait`
+    /// Saves the bookkeeping of a resource after an attempt to process it
+    async fn record_outcome(
+        &self,
+        repository: &dyn ResourceControllerStateRepository,
+        id: ResourceID,
+        attempt: &ResourceProcessAttempt,
+    ) -> Result<(), InternalError> {
+        let meta = self.registration.meta();
+        // The previous row carries the failure count and what the controller
+        // handled before, which a retry or failure keeps
+        let previous = repository.get_state(&meta.controller_name, &id).await?;
+        let state = attempt.next_state(
+            meta,
+            id,
+            previous.as_ref(),
+            self.time_source.now(),
+            &self.config.failure_backoff,
+        );
+        repository.upsert_state(&state).await
+    }
+
+    /// Waits until the next drain is due.
+    ///
+    /// The wait ends at whichever comes first:
+    ///
+    /// | Wakeup | Source |
+    /// | --- | --- |
+    /// | A hint for the controller's schema | the lifecycle message consumer, through `ResourceControllerHints` |
+    /// | The effective deadline | the earliest moment a resource becomes due and is no longer suppressed |
+    /// | The fallback timeout | `maxListeningTimeout`: a safety net for a missed hint |
+    ///
+    /// The effective deadline is the earliest of these moments, because no
+    /// single store knows them all:
+    ///
+    /// - the earliest `not_before` of a resource the eligibility predicates select, from the
+    ///   bookkeeping storage (a retry, or the end of a backoff);
+    /// - the controller's `next_extra_deadline` after the last listing of extra resources. One due
+    ///   by then belongs to extra resources the drain saw: processed, or left out for their
+    ///   backoff. One due after it, even if already passed by the time the wait starts, was not
+    ///   considered and makes the loop drain again at once;
+    /// - the earliest `not_before` among extra resources the last pass left out. This is what keeps
+    ///   an extra resource that keeps failing, and whose own due time passed long ago, from waking
+    ///   the loop again and again during its backoff.
+    ///
+    /// After a drain that held resources back, the loop pauses instead for the
+    /// minimum delay of the failure backoff, which no hint ends.
+    ///
+    /// The deadline is re-read after every drain, so it needs no timers: a
+    /// resource scheduled earlier than the awaited moment comes with a hint, and
+    /// one postponed is found not due when the loop wakes.
     pub async fn wait(
         &self,
         listener: &dyn WakeupListener,
         drained: &ResourceControllerDrainReport,
     ) -> Result<(), InternalError> {
-        ResourceControllerWait::new(
-            &self.registration,
-            &self.catalog,
-            &self.wakeup_config,
-            self.time_source.as_ref(),
-            self.config.failure_backoff.min_delay,
-        )
-        .wait(listener, drained)
-        .await
+        // The drain held back resources whose controller never settles, which
+        // are due again at once by definition. Pausing keeps them from
+        // spinning the loop, and no hint ends the pause: such a controller
+        // writes status on every call, which hints its own loop. A hint that
+        // arrives meanwhile is kept for the next wait.
+        if drained.held_back() {
+            let pause =
+                chrono::Duration::from_std(self.config.failure_backoff.min_delay).int_err()?;
+            self.time_source.sleep(pause).await;
+            tracing::debug!(
+                ?pause,
+                "Resource controller paused for the resources it held back"
+            );
+            return Ok(());
+        }
+
+        let deadline = self.effective_deadline(drained).await?;
+        // Read after the queries, so that their time is not slept again
+        let now = self.time_source.now();
+
+        let wait_for_hint = listener.wait_wake(
+            self.wakeup_config.max_listening_timeout,
+            self.wakeup_config.min_debounce_interval,
+        );
+
+        let Some(deadline) = deadline else {
+            let hint = wait_for_hint.await?;
+            tracing::debug!(?hint, "Resource controller woke up");
+            return Ok(());
+        };
+
+        // Passed: a resource became due after the last pass looked, so the
+        // loop drains again at once
+        let Ok(sleep_for) = (deadline - now).to_std() else {
+            return Ok(());
+        };
+        if sleep_for.is_zero() {
+            return Ok(());
+        }
+        let sleep_for = chrono::Duration::from_std(sleep_for).int_err()?;
+
+        tokio::select! {
+            hint = wait_for_hint => {
+                tracing::debug!(hint = ?hint?, "Resource controller woke up");
+            }
+            () = self.time_source.sleep(sleep_for) => {
+                tracing::debug!(hint = ?WakeHint::Timeout, %deadline, "Resource controller woke up at its deadline");
+            }
+        }
+
+        Ok(())
+    }
+
+    /// The earliest moment a resource becomes due and is no longer suppressed
+    async fn effective_deadline(
+        &self,
+        drained: &ResourceControllerDrainReport,
+    ) -> Result<Option<DateTime<Utc>>, InternalError> {
+        let query = self.registration.actionable_query();
+        let stored = transaction!(
+            |repository: Arc<dyn ResourceControllerStateRepository>| -> Result<_, InternalError> {
+                repository.find_next_deadline(query).await
+            }
+        )?;
+
+        let extra = self
+            .registration
+            .controller()
+            .next_extra_deadline(drained.extras_listed_at())
+            .await?;
+
+        Ok([stored, extra, drained.earliest_deferred_extra()]
+            .into_iter()
+            .flatten()
+            .min())
     }
 }
 
