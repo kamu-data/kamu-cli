@@ -68,10 +68,9 @@ impl<S: ResourceExtensionSchemaSpec> ResourceExtensionSchemaDispatcher
 
     fn parse_value(
         &self,
-        value: &serde_json::Value,
+        value: serde_json::Value,
     ) -> Result<odf::metadata::resources::ResourceExtensionValue, ResourceExtensionValueError> {
-        let value =
-            S::Value::from_json(value.clone()).map_err(ResourceExtensionValueError::from_error)?;
+        let value = S::Value::from_json(value).map_err(ResourceExtensionValueError::from_error)?;
         Ok(odf::metadata::resources::ResourceExtensionValue::Typed(
             Box::new(value),
         ))

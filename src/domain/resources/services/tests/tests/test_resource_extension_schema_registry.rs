@@ -396,7 +396,10 @@ impl ExtensionRegistryHarness {
             .unwrap()
             .unwrap();
 
-        registration.dispatcher().parse_value(value).unwrap();
+        registration
+            .dispatcher()
+            .parse_value(value.clone())
+            .unwrap();
     }
 
     fn assert_value_invalid(
@@ -439,7 +442,10 @@ impl ExtensionRegistryHarness {
             .unwrap()
             .unwrap();
 
-        registration.dispatcher().parse_value(value).unwrap_err()
+        registration
+            .dispatcher()
+            .parse_value(value.clone())
+            .unwrap_err()
     }
 }
 

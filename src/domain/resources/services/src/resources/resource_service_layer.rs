@@ -18,15 +18,19 @@ use crate::domain::{
     InvariantViolationOf,
     ManagedResource,
     RequestResourcesDeletionUseCase,
+    ResourceCrudDispatcher,
     ResourceLifecycleService,
-    ResourceSchemaProvider,
+    ResourcePresentation,
+    ResourcePresentationDispatcher,
 };
 use crate::{
     ApplyResourceUseCaseImpl,
     RequestResourcesDeletionUseCaseImpl,
+    ResourceCrudDispatcherImpl,
     ResourceEventStoreBridge,
     ResourceLifecycleServiceImpl,
     ResourcePersistenceServiceImpl,
+    ResourcePresentationDispatcherImpl,
     SimpleResourceController,
     SimpleResourceControllerSpec,
     TypedResourceQueryServiceImpl,
@@ -40,6 +44,7 @@ use crate::{
 pub fn register_resource_service_layer<S>(catalog_builder: &mut CatalogBuilder)
 where
     S: SimpleResourceControllerSpec,
+    S::Resource: ResourcePresentation,
     ResourceEventStoreBridge<S::Resource>:
         EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
     <S::Resource as ManagedResource>::LifecycleError:
@@ -48,6 +53,8 @@ where
     ResourceLifecycleServiceImpl<S::Resource>: ResourceLifecycleService<S::Resource>,
     ApplyResourceUseCaseImpl<S::Resource>: ApplyResourceUseCase<S::Resource>,
     RequestResourcesDeletionUseCaseImpl<S::Resource>: RequestResourcesDeletionUseCase<S::Resource>,
+    ResourceCrudDispatcherImpl<S::Resource>: ResourceCrudDispatcher,
+    ResourcePresentationDispatcherImpl<S::Resource>: ResourcePresentationDispatcher,
 {
     register_resource_service_layer_without_controller::<S::Resource>(catalog_builder);
     catalog_builder.add::<SimpleResourceController<S>>();
@@ -59,15 +66,19 @@ where
 /// `ResourceController` instead of a `SimpleResourceReconciler`
 pub fn register_resource_service_layer_without_controller<R>(catalog_builder: &mut CatalogBuilder)
 where
-    R: EventSourcedResource + ResourceSchemaProvider + 'static,
+    R: EventSourcedResource + ResourcePresentation + 'static,
     ResourceEventStoreBridge<R>: EventStore<R::ResourceState>,
     R::LifecycleError: InvariantViolationOf<R::ResourceState>,
     R::Spec: Serialize,
     ResourceLifecycleServiceImpl<R>: ResourceLifecycleService<R>,
     ApplyResourceUseCaseImpl<R>: ApplyResourceUseCase<R>,
     RequestResourcesDeletionUseCaseImpl<R>: RequestResourcesDeletionUseCase<R>,
+    ResourceCrudDispatcherImpl<R>: ResourceCrudDispatcher,
+    ResourcePresentationDispatcherImpl<R>: ResourcePresentationDispatcher,
 {
     catalog_builder.add::<ApplyResourceUseCaseImpl<R>>();
+    catalog_builder.add::<ResourceCrudDispatcherImpl<R>>();
+    catalog_builder.add::<ResourcePresentationDispatcherImpl<R>>();
     catalog_builder.add::<RequestResourcesDeletionUseCaseImpl<R>>();
     catalog_builder.add::<ResourceEventStoreBridge<R>>();
     catalog_builder.add::<ResourceLifecycleServiceImpl<R>>();

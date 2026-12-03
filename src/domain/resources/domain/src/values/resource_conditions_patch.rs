@@ -64,8 +64,12 @@ impl ResourceConditionsPatch {
                 ResourceConditionPatchChange::Set(condition) => {
                     let value =
                         odf::metadata::resources::ResourceConditionValue::Typed(condition.clone());
-                    let previous = conditions.entries.insert(entry_key, value.clone());
-                    previous == Some(value)
+                    if conditions.entries.get(&entry_key) == Some(&value) {
+                        true
+                    } else {
+                        conditions.entries.insert(entry_key, value);
+                        false
+                    }
                 }
                 ResourceConditionPatchChange::Remove => {
                     conditions.entries.remove(&entry_key).is_none()

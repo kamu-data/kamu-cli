@@ -50,8 +50,7 @@ pub fn string_label_entries(labels: &ResourceLabels) -> Vec<(String, String)> {
         .entries
         .iter()
         .filter_map(|(key, value)| {
-            let value = value.to_json().ok()?;
-            Some((key.as_str().to_owned(), value.as_str()?.to_owned()))
+            Some((key.as_str().to_owned(), value.as_string()?.into_owned()))
         })
         .collect()
 }

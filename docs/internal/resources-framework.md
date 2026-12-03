@@ -725,12 +725,12 @@ checks that no event was appended since, so the check and the write are atomic.
 **Generic components.** Every per-type service is one generic `dill` component instantiated per
 resource type: `ApplyResourceUseCaseImpl<R>`, `RequestResourcesDeletionUseCaseImpl<R>`,
 `ResourceLifecycleServiceImpl<R>`, `ResourcePersistenceServiceImpl<R>`,
-`TypedResourceQueryServiceImpl<R>` and `ResourceEventStoreBridge<R>`.
+`TypedResourceQueryServiceImpl<R>`, `ResourceEventStoreBridge<R>`, and the dispatchers below.
 `register_resource_service_layer::<S>` registers them with `SimpleResourceController<S>`;
 `register_resource_service_layer_without_controller::<R>` registers them alone.
 
-**Dispatchers + registry.** Each type registers `ResourceCrudDispatcherImpl<R>` and
-`ResourcePresentationDispatcherImpl<R>`. Lookup is by schema metadata through `dill` — the registry
+**Dispatchers + registry.** The service layer of each type registers `ResourceCrudDispatcherImpl<R>`
+and `ResourcePresentationDispatcherImpl<R>`. Lookup is by schema metadata through `dill` — the registry
 key is `ResourceDispatcherMeta`, the schema as a `&'static str` read from
 `ResourceSchemaProvider::SCHEMA_STR`. Services do **not** hold a `dill::Catalog` to do this: they inject
 **`ResourceDispatcherFactory`**, which encapsulates all catalog/builder interaction
@@ -2125,8 +2125,6 @@ impl SimpleResourceControllerSpec for VariableSetControllerSpec {
 
 // dependencies.rs
 register_resource_service_layer::<VariableSetControllerSpec>(catalog_builder);
-catalog_builder.add::<ResourceCrudDispatcherImpl<VariableSetResource>>();
-catalog_builder.add::<ResourcePresentationDispatcherImpl<VariableSetResource>>();
 catalog_builder.add::<VariableSetReconcilerImpl>();
 ```
 
@@ -2147,11 +2145,10 @@ catalog_builder.add::<VariableSetReconcilerImpl>();
 3. **Name the controller** with a `SimpleResourceControllerSpec` marker type: the resource type, a
    controller name (persisted, see [gotchas](#17-extension-points--gotchas)) and a revision.
 4. **Wire it into DI** from the crate's `dependencies.rs`: `register_resource_service_layer::<S>`
-   registers the service layer (the generic components of
+   registers the service layer (the generic components and dispatchers of
    [§9](#9-services-kamu-resources-services) and `SimpleResourceController<S>`, the type's
-   controller on the [controller runtime](#controller-runtime)); then `add` `ResourceCrudDispatcherImpl<R>`,
-   `ResourcePresentationDispatcherImpl<R>`, a spec-view dispatcher if the type has sensitive
-   fields, and the `SimpleResourceReconciler<R>` impl.
+   controller on the [controller runtime](#controller-runtime)); then `add` a spec-view
+   dispatcher if the type has sensitive fields, and the `SimpleResourceReconciler<R>` impl.
 5. **Test all three tiers** (see [§15](#15-tests)): a controller/service unit test, a facade contract
    case, and an E2E lifecycle test (apply → list → get → update → delete) plus a golden-view test.
 

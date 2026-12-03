@@ -178,7 +178,9 @@ impl<'a> ResourceDurableStateValidator<'a> {
                     )))
                 }
             }
-            ResourceExtensionValue::Unresolved(json) => dispatcher.parse_value(json).map(|_| ()),
+            ResourceExtensionValue::Unresolved(json) => {
+                dispatcher.parse_value(json.clone()).map(|_| ())
+            }
         };
 
         result.map_err(

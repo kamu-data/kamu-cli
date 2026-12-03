@@ -85,7 +85,7 @@ pub(crate) fn collect_non_indexable_label_warnings(
 ) -> Vec<ResourceWarning> {
     labels
         .iter()
-        .filter(|(_, value)| !value.to_json().is_ok_and(|value| value.is_string()))
+        .filter(|(_, value)| value.as_string().is_none())
         .map(|(key, _)| resource_label_not_indexed_warning(key))
         .collect()
 }
