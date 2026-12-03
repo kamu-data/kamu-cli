@@ -958,7 +958,7 @@ session, whose hold-back lasts across its drains, still processes a change the o
 between them. The eligibility query asks for as many more rows as are held back, so they cannot fill a batch
 and hide the resources still waiting; a pass still takes at most `batch_size` eligible resources.
 
-**The effective deadline** (`ResourceControllerWait`) is the earliest of:
+**The effective deadline** (`ResourceControllerLoop::wait`) is the earliest of:
 
 - the earliest `not_before` among the resources the predicates select (`find_next_deadline`);
 - `next_extra_deadline(after)`: the earliest extra deadline later than the last pass's listing.
