@@ -7188,7 +7188,7 @@ type ResourceHeaders {
 	"""
 	id: ResourceID!
 	"""
-	Symbolic name of a resource that identifies it within a scope of an onwing account.
+	Symbolic name of a resource that identifies it within a scope of an owning account.
 	"""
 	name: ResourceName!
 	"""

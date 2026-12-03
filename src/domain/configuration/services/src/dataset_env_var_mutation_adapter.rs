@@ -801,7 +801,7 @@ impl DatasetEnvVarMutationAdapterImpl {
                 did: Some(account_did),
                 name: Some(account_name),
             }),
-            name: resource_name,
+            name: Some(resource_name),
             labels: Some({
                 let mut labels = kamu_resources::ResourceLabels {
                     entries: BTreeMap::new(),

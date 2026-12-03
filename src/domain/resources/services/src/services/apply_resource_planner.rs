@@ -162,12 +162,17 @@ where
         let id = match id {
             Some(id) => id,
             None => {
+                // Without a name there is nothing to find; the create it
+                // plans then fails validation
+                let Some(name) = &headers.name else {
+                    return Ok(None);
+                };
                 let maybe_id = self
                     .generic_resource_query_service
                     .find_resource_id_by_name(
                         Self::resolved_account_id(headers),
                         R::type_uri(),
-                        &headers.name,
+                        name,
                     )
                     .await
                     .map_err(ApplyResourceUseCaseError::Internal)?;
@@ -269,12 +274,16 @@ where
         &self,
         headers: &ResourceHeadersInput,
     ) -> Result<Vec<ResourceWarning>, ApplyResourceUseCaseError<R>> {
+        let Some(name) = &headers.name else {
+            return Ok(Vec::new());
+        };
+
         let replaced = self
             .generic_resource_query_service
             .resolve_resource_ids_by_names(
                 Self::resolved_account_id(headers),
                 R::type_uri(),
-                std::slice::from_ref(&headers.name),
+                std::slice::from_ref(name),
                 ResourceVisibility::IncludeDeleting,
             )
             .await

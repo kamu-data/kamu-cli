@@ -169,7 +169,7 @@ where
                         "account_id={:?}, schema='{}', name='{}'",
                         headers_input.account,
                         R::type_uri(),
-                        headers_input.name
+                        headers.name
                     )),
             ));
         };
