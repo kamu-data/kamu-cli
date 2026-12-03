@@ -10,7 +10,6 @@
 mod resource_crud_dispatcher_impl;
 mod resource_dispatcher_factory;
 mod resource_presentation_dispatcher_impl;
-mod typed_resource_crud_dispatcher_impl;
 
 pub use kamu_resources::{
     ApplyManifestApplicationDecision,
@@ -27,4 +26,3 @@ pub use kamu_resources::{
 pub use resource_crud_dispatcher_impl::*;
 pub use resource_dispatcher_factory::*;
 pub use resource_presentation_dispatcher_impl::*;
-pub use typed_resource_crud_dispatcher_impl::*;

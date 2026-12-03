@@ -24,14 +24,15 @@ use crate::domain::{
     ApplyResourceParams,
     ApplyResourcePlanningDecision,
     ApplyResourcePrecondition,
+    ApplyResourceUseCase,
     DeclarativeResource,
     DeclarativeResourceState,
     EventSourcedResource,
+    RequestResourcesDeletionUseCase,
     Resource,
     ResourceDispatcherMeta,
     ResourceSchemaProvider,
     TypeUri,
-    TypedResourceCrudDispatcher,
 };
 use crate::{
     ApplyResourceCrudDispatcherError,
@@ -49,7 +50,8 @@ use crate::{
     schema: R::SCHEMA_STR,
 })]
 pub struct ResourceCrudDispatcherImpl<R: EventSourcedResource + ResourceSchemaProvider> {
-    typed_dispatcher: Arc<dyn TypedResourceCrudDispatcher<R>>,
+    apply_resource_use_case: Arc<dyn ApplyResourceUseCase<R>>,
+    request_resources_deletion_use_case: Arc<dyn RequestResourcesDeletionUseCase<R>>,
 }
 
 #[async_trait::async_trait]
@@ -72,8 +74,8 @@ where
         let spec = Self::decode_resource_spec(schema, request.spec)?;
 
         let plan = self
-            .typed_dispatcher
-            .plan_apply(ApplyResourceParams {
+            .apply_resource_use_case
+            .plan(ApplyResourceParams {
                 id: request.id,
                 headers: request.headers,
                 spec,
@@ -93,7 +95,7 @@ where
         let spec = Self::decode_resource_spec(schema, request.spec)?;
 
         let result = self
-            .typed_dispatcher
+            .apply_resource_use_case
             .apply_with_precondition(
                 ApplyResourceParams {
                     id: request.id,
@@ -112,8 +114,8 @@ where
         &self,
         request: ResourceCrudDispatcherDeletionRequest,
     ) -> Result<(), RequestResourcesDeletionCrudDispatcherError> {
-        self.typed_dispatcher
-            .request_deletion(request.account_id, request.ids)
+        self.request_resources_deletion_use_case
+            .execute(request.account_id, request.ids)
             .await
             .map_err(RequestResourcesDeletionCrudDispatcherError::from)
     }

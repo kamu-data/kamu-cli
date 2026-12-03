@@ -22,16 +22,17 @@ use kamu_resources::{
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
+    ApplyResourceUseCase,
     ApplyResourceUseCaseError,
     DeclarativeResourceState,
     EventSourcedResource,
+    RequestResourcesDeletionUseCase,
     ResourceHeadersExt,
     ResourceID,
     ResourceName,
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
-    TypedResourceCrudDispatcher,
 };
 use messaging_outbox::{
     InitialConsumerBoundary,
@@ -117,12 +118,16 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
             .into_iter()
             .partition(|state| state.headers().name == *legacy_name);
 
-        let dispatcher = target_catalog
-            .get_one::<dyn TypedResourceCrudDispatcher<R>>()
+        let request_deletion_use_case = target_catalog
+            .get_one::<dyn RequestResourcesDeletionUseCase<R>>()
+            .int_err()?;
+        let apply_use_case = target_catalog
+            .get_one::<dyn ApplyResourceUseCase<R>>()
             .int_err()?;
 
-        Self::delete_auto_managed(dispatcher.as_ref(), auto_managed, dataset_id).await?;
-        Self::strip_dangling_label(dispatcher.as_ref(), user_authored, dataset_id).await?;
+        Self::delete_auto_managed(request_deletion_use_case.as_ref(), auto_managed, dataset_id)
+            .await?;
+        Self::strip_dangling_label(apply_use_case.as_ref(), user_authored, dataset_id).await?;
 
         Ok(())
     }
@@ -133,7 +138,7 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
     /// Projection cleanup is inherited: the reconcilers' `cleanup` runs when
     /// the deletion completes.
     async fn delete_auto_managed<R>(
-        dispatcher: &dyn TypedResourceCrudDispatcher<R>,
+        request_deletion_use_case: &dyn RequestResourcesDeletionUseCase<R>,
         states: Vec<R::ResourceState>,
         dataset_id: &odf::DatasetID,
     ) -> Result<(), InternalError>
@@ -160,8 +165,8 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
         }
 
         for (account_id, ids) in ids_by_owner {
-            dispatcher
-                .request_deletion(account_id, ids)
+            request_deletion_use_case
+                .execute(account_id, ids)
                 .await
                 // A foreign-owner rejection would mean a snapshot disagrees
                 // about its own owner: integrity bug, not a user denial.
@@ -179,8 +184,11 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
     /// form, which the sanitizer upgrades to `jwe` -- a real spec change in the
     /// same apply. Only reachable here, since auto-managed sets are deleted
     /// rather than stripped.
+    ///
+    /// The apply requires the generation read here: a concurrent write fails
+    /// it, and the consumer stops at this message rather than overwrite it.
     async fn strip_dangling_label<R>(
-        dispatcher: &dyn TypedResourceCrudDispatcher<R>,
+        apply_use_case: &dyn ApplyResourceUseCase<R>,
         states: Vec<R::ResourceState>,
         dataset_id: &odf::DatasetID,
     ) -> Result<(), InternalError>
@@ -203,19 +211,20 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
                  resource: its target dataset was deleted"
             );
 
+            let precondition = ApplyResourcePrecondition::Generation(headers.generation);
             let mut headers = headers.into_input();
             if let Some(labels) = headers.labels.as_mut() {
                 labels.remove::<LegacyConfigTargetDataset>();
             }
 
-            let decision = dispatcher
+            let decision = apply_use_case
                 .apply_with_precondition(
                     ApplyResourceParams {
                         id: Some(id),
                         headers,
                         spec: spec.into_input(),
                     },
-                    ApplyResourcePrecondition::None,
+                    precondition,
                 )
                 .await
                 .int_err()?;

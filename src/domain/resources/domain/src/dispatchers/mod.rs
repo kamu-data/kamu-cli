@@ -13,7 +13,6 @@ mod resource_extension_schema;
 mod resource_extension_schema_dispatcher;
 mod resource_presentation_dispatcher;
 mod resource_spec_view_dispatcher;
-mod typed_resource_crud_dispatcher;
 
 pub use resource_crud_dispatcher::*;
 pub use resource_dispatcher::*;
@@ -21,4 +20,3 @@ pub use resource_extension_schema::*;
 pub use resource_extension_schema_dispatcher::*;
 pub use resource_presentation_dispatcher::*;
 pub use resource_spec_view_dispatcher::*;
-pub use typed_resource_crud_dispatcher::*;

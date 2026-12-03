@@ -208,7 +208,7 @@ A test macro may still declare the marker types and aliases when many instances 
 data, but the component it names is the generic one.
 
 When the caller knows the type, use the generic typed component (`TypedResourceQueryService<R>`,
-`ApplyResourceUseCaseImpl<R>`) rather than a dispatcher keyed by a schema string: the dispatcher
+`ApplyResourceUseCase<R>`) rather than a dispatcher keyed by a schema string: the dispatcher
 takes and returns JSON, so the caller serializes a value it already has typed.
 
 ## Registration
