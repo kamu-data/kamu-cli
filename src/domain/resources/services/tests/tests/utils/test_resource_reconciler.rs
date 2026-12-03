@@ -127,7 +127,8 @@ impl SimpleResourceReconciler<TestResource> for TestResourceSelectiveCleanupReco
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceInterferingCleanupReconciler {
-    catalog: dill::Catalog,
+    loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    persistence: Arc<dyn ResourcePersistenceService<TestResource>>,
     interference: Arc<TestCleanupInterference>,
 }
 
@@ -147,11 +148,15 @@ impl SimpleResourceReconciler<TestResource> for TestResourceInterferingCleanupRe
             return Ok(());
         }
 
-        AnotherStatusWriter {
-            catalog: &self.catalog,
-        }
-        .update_status(resource)
-        .await;
+        // Another writer's status update
+        let mut current = self.loader.load(resource.id()).await.unwrap();
+        let mut new_status = current.status().clone();
+        new_status.observed_at = Some(chrono::Utc::now());
+        let status_generation = current.headers().status_generation;
+        current
+            .try_update_status(chrono::Utc::now(), status_generation, new_status)
+            .unwrap();
+        self.persistence.save(&mut current).await.unwrap();
 
         if self.interference.then_fails {
             return Err(ResourceCleanupError::Internal(
@@ -202,7 +207,8 @@ impl SimpleResourceReconciler<TestResource> for TestResourceCompletingCleanupRec
 #[dill::component(pub)]
 #[dill::interface(dyn SimpleResourceReconciler<TestResource>)]
 pub struct TestResourceInterferingReconciler {
-    catalog: dill::Catalog,
+    loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    persistence: Arc<dyn ResourcePersistenceService<TestResource>>,
     interference: Arc<TestReconcileInterference>,
 }
 
@@ -213,11 +219,15 @@ pub struct TestReconcileInterference {
 #[async_trait::async_trait]
 impl SimpleResourceReconciler<TestResource> for TestResourceInterferingReconciler {
     async fn reconcile(&self, resource: &TestResource) -> Result<(), TestResourceReconcileError> {
-        AnotherStatusWriter {
-            catalog: &self.catalog,
-        }
-        .update_status(resource)
-        .await;
+        // Another writer's status update
+        let mut current = self.loader.load(resource.id()).await.unwrap();
+        let mut new_status = current.status().clone();
+        new_status.observed_at = Some(chrono::Utc::now());
+        let status_generation = current.headers().status_generation;
+        current
+            .try_update_status(chrono::Utc::now(), status_generation, new_status)
+            .unwrap();
+        self.persistence.save(&mut current).await.unwrap();
 
         if self.interference.then_fails {
             return Err(TestResourceReconcileError::Rejected(
@@ -418,36 +428,6 @@ impl SimpleResourceReconciler<TestResource> for TestResourceConcurrentWriteRecon
 
     async fn cleanup(&self, _resource: &TestResource) -> Result<(), ResourceCleanupError> {
         Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Plays a writer other than the one running: saves a status update of a
-/// resource through the services of its catalog
-struct AnotherStatusWriter<'a> {
-    catalog: &'a dill::Catalog,
-}
-
-impl AnotherStatusWriter<'_> {
-    async fn update_status(&self, resource: &TestResource) {
-        let loader = self
-            .catalog
-            .get_one::<dyn ResourceAggregateLoader<TestResource>>()
-            .unwrap();
-        let persistence = self
-            .catalog
-            .get_one::<dyn ResourcePersistenceService<TestResource>>()
-            .unwrap();
-
-        let mut current = loader.load(resource.id()).await.unwrap();
-        let mut new_status = current.status().clone();
-        new_status.observed_at = Some(chrono::Utc::now());
-        let status_generation = current.headers().status_generation;
-        current
-            .try_update_status(chrono::Utc::now(), status_generation, new_status)
-            .unwrap();
-        persistence.save(&mut current).await.unwrap();
     }
 }
 
