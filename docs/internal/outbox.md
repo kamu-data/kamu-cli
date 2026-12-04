@@ -29,6 +29,7 @@ declarative: message types are plain serde structs, consumers are dill component
 | Pick a consumption mode | [§4 Consumption modes](#4-consumption-modes) |
 | Know what ordering and delivery you can rely on | [§6 Guarantees](#6-ordering--delivery-guarantees) |
 | Understand the agent's processing loop | [§5 The outbox agent](#5-the-outbox-agent) |
+| Find why a consumer is stuck | [§5.5 Diagnosing a stuck consumer](#55-diagnosing-a-stuck-consumer) |
 | Tune batching / concurrency, read metrics | [§8 Configuration & metrics](#8-configuration--metrics) |
 | Test code that posts or consumes messages | [§9 Testing](#9-testing) |
 | Find the file for X | [§11 Reference map](#11-filecrate-reference-map) |
@@ -335,6 +336,65 @@ neither retries nor holds back other consumers of the same producer. The failed 
 and `outbox_messages_pending_total` grows. When all consumers of a producer have failed, the job
 stops processing that producer.
 
+### 5.5 Diagnosing a stuck consumer
+
+The failure is logged as `Consuming outbox message failed` with `consumer_name`, `error_msg`,
+`error` and the whole `outbox_message`, including `message_id` and `content_json`. The log line
+sits outside the `Outbox::consume_message` span, so it carries no `trace_id`: find the trace by
+that span's `consumer` and `message_id` attributes instead. An `error_msg` from `mark_consumed`
+points at the outbox bookkeeping rather than the consumer's own logic.
+
+On Postgres, this query shows, per route, the stored boundary, the next message the consumer has
+not consumed, and the backlog behind it. For a failed consumer, the next message is the one that
+failed:
+
+```sql
+SELECT
+    c.producer_name,
+    c.consumer_name,
+    c.last_tx_id,
+    c.last_consumed_message_id,
+    nxt.message_id                         AS next_message_id,
+    nxt.tx_id                              AS next_tx_id,
+    nxt.occurred_on                        AS next_occurred_on,
+    now() - nxt.occurred_on                AS stuck_for,
+    nxt.version                            AS next_version,
+    nxt.tx_id < pg_snapshot_xmin(pg_current_snapshot()) AS next_visible_to_agent,
+    pend.pending_count,
+    nxt.content_json                       AS next_content
+FROM outbox_message_consumptions AS c
+LEFT JOIN LATERAL (
+    SELECT m.message_id, m.tx_id, m.occurred_on, m.version, m.content_json
+    FROM outbox_messages AS m
+    WHERE m.producer_name = c.producer_name
+      AND (m.tx_id, m.message_id) > (c.last_tx_id, c.last_consumed_message_id)
+    ORDER BY m.tx_id, m.message_id
+    LIMIT 1
+) AS nxt ON TRUE
+LEFT JOIN LATERAL (
+    SELECT count(*) AS pending_count
+    FROM outbox_messages AS m
+    WHERE m.producer_name = c.producer_name
+      AND (m.tx_id, m.message_id) > (c.last_tx_id, c.last_consumed_message_id)
+) AS pend ON TRUE
+-- WHERE c.producer_name = '<producer label>'
+--   AND c.consumer_name = '<consumer label>'
+ORDER BY pend.pending_count DESC, c.producer_name, c.consumer_name;
+```
+
+| Observation | Meaning |
+| --- | --- |
+| `next_message_id` equals the `message_id` of the failure log | The boundary has not moved since the failure; `next_content` reproduces it |
+| Filtered by producer only, one consumer has a growing `pending_count` and `stuck_for` | That consumer is failed; its siblings keep consuming |
+| `next_visible_to_agent` is `false` | Not a failure: an older running transaction holds the message back ([§6](#reading-below-the-oldest-running-transaction)); look for it in `pg_stat_activity` |
+| `next_version` differs from the message type's `version()` | The consumer skips the message rather than failing on it ([§3.3](#33-evolving-messages-and-consumers)) |
+| The same message fails again right after a restart | The failure is deterministic; a restart does not cure it |
+
+The query compares boundaries as `(tx_id, message_id)` tuples, as the agent does
+([§6](#why-boundaries-carry-tx_id)). A route without a consumption record does not appear in the
+result. `pending_count` is exact, so it can differ from `outbox_messages_pending_total`; on a large
+outbox, drop the `pend` join if only the stuck message matters.
+
 ---
 
 ## 6. Ordering & delivery guarantees
@@ -500,7 +560,7 @@ boundaries, failure isolation, self-managed consumers, batching and concurrency 
 - **Two message types under one producer** — not supported: a producer has one dispatcher, hence
   one type. Use an enum.
 - **A failing consumer stalls only itself**, silently until restart — watch
-  `outbox_failed_consumers_total`.
+  `outbox_failed_consumers_total`, then see [§5.5](#55-diagnosing-a-stuck-consumer).
 - **Version bumps drop history** for consumers that have not consumed it yet ([§3.3](#33-evolving-messages-and-consumers)).
 - **Immediate consumers across domains** couple the producer's transaction to foreign code: a bug
   there fails the producer's operation. Prefer durable modes across domains.
