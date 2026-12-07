@@ -481,7 +481,7 @@
           "$ref": "#/$defs/EngineImagesConfig",
           "default": {
             "datafusion": "ghcr.io/kamu-data/engine-datafusion:0.9.0",
-            "flink": "ghcr.io/kamu-data/engine-flink:0.18.2-flink_1.16.0-scala_2.12-java8",
+            "flink": "ghcr.io/kamu-data/engine-flink:0.18.3-flink_1.16.0-scala_2.12-java8",
             "risingwave": "ghcr.io/kamu-data/engine-risingwave:0.3.0",
             "spark": "ghcr.io/kamu-data/engine-spark:0.23.1-spark_3.5.0"
           },
@@ -584,7 +584,7 @@
           "type": "string"
         },
         "flink": {
-          "default": "ghcr.io/kamu-data/engine-flink:0.18.2-flink_1.16.0-scala_2.12-java8",
+          "default": "ghcr.io/kamu-data/engine-flink:0.18.3-flink_1.16.0-scala_2.12-java8",
           "description": "UNSTABLE: `Flink` engine image",
           "type": "string"
         },
@@ -1285,7 +1285,7 @@
         },
         "images": {
           "datafusion": "ghcr.io/kamu-data/engine-datafusion:0.9.0",
-          "flink": "ghcr.io/kamu-data/engine-flink:0.18.2-flink_1.16.0-scala_2.12-java8",
+          "flink": "ghcr.io/kamu-data/engine-flink:0.18.3-flink_1.16.0-scala_2.12-java8",
           "risingwave": "ghcr.io/kamu-data/engine-risingwave:0.3.0",
           "spark": "ghcr.io/kamu-data/engine-spark:0.23.1-spark_3.5.0"
         },
