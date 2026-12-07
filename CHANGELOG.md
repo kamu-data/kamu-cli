@@ -13,14 +13,12 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
-## [Unreleased]
+## [0.273.1] - 2026-12-07
 ### Changed
 - Dependency updates:
   - dill 0.17 -> 0.18
 ### Fixed
-- Flink transforms over large inputs (e.g. a temporal join against a long price history) no longer
-  fail with "Heartbeat of TaskManager timed out": the default Flink engine image now gives the
-  engine twice the memory for state at the same container size
+- Flink transforms over large inputs no longer fail with "Heartbeat of TaskManager timed out" (Flink engine v0.18.3)
 
 ## [0.273.0] - 2026-11-23
 ### Added
