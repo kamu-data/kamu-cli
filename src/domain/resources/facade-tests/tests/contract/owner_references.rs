@@ -56,7 +56,7 @@ use crate::helpers::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-191
+// RF-192
 contract_test!(
     owners_are_stored_and_rendered,
     super::test_owners_are_stored_and_rendered
@@ -107,7 +107,7 @@ pub async fn test_owners_are_stored_and_rendered(h: &impl FacadeContractHarness)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-211
+// RF-212
 contract_test!(
     owners_of_one_name_in_several_types_are_told_apart,
     super::test_owners_of_one_name_in_several_types_are_told_apart
@@ -152,7 +152,7 @@ pub async fn test_owners_of_one_name_in_several_types_are_told_apart(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-192
+// RF-193
 contract_test!(
     wrong_owners_are_rejected,
     super::test_wrong_owners_are_rejected
@@ -216,7 +216,7 @@ pub async fn test_wrong_owners_are_rejected(h: &impl FacadeContractHarness) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-193
+// RF-194
 contract_test!(
     unresolvable_owners_are_invalid_headers,
     super::test_unresolvable_owners_are_invalid_headers
@@ -267,7 +267,7 @@ pub async fn test_unresolvable_owners_are_invalid_headers(h: &impl FacadeContrac
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-194
+// RF-195
 contract_test!(
     owner_is_kept_after_its_deletion,
     super::test_owner_is_kept_after_its_deletion
@@ -316,7 +316,7 @@ pub async fn test_owner_is_kept_after_its_deletion(h: &impl FacadeContractHarnes
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-197
+// RF-198
 contract_test!(
     owners_follow_the_renamed_account,
     super::test_owners_follow_the_renamed_account
@@ -370,7 +370,7 @@ pub async fn test_owners_follow_the_renamed_account(h: &impl FacadeContractHarne
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-195
+// RF-196
 contract_test!(search_by_owner, super::test_search_by_owner);
 
 pub async fn test_search_by_owner(h: &impl FacadeContractHarness) {
@@ -457,7 +457,7 @@ pub async fn test_search_by_owner(h: &impl FacadeContractHarness) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-196
+// RF-197
 contract_test!(
     owner_to_search_by_is_resolved,
     super::test_owner_to_search_by_is_resolved

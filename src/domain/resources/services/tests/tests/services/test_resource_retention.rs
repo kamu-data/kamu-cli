@@ -27,14 +27,13 @@ use internal_error::InternalError;
 use kamu_resources::{
     ApplyResourceUseCase,
     DeclarativeResource,
-    ResourceAggregateLoader,
     ResourceControllerName,
     ResourceControllerState,
     ResourceControllerStateRepository,
     ResourceDeletionCompletion,
     ResourceID,
     ResourceLifecycleMessage,
-    ResourceLifecyclePrimitives,
+    ResourceLifecycleService,
     ResourceRawEventQuery,
     ResourceRawEventStore,
     ResourceRemovalListener,
@@ -45,22 +44,22 @@ use kamu_resources::{
     TypeUri,
     resource_type_name,
 };
-use kamu_resources_services::ResourceRetentionJob;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
     ImmutableTestResource,
     ImmutableTestResourceSpec,
-    TEST_RESOURCE_SIMPLE_CONTROLLER_NAME,
     TestResource,
+    TestResourceControllerSpec,
     TestTargetRef,
     TestTargets,
     register_immutable_test_resource,
 };
+use kamu_resources_services::{ResourceRetentionJob, SimpleResourceControllerSpec};
 use messaging_outbox::OutboxProvider;
 use pretty_assertions::assert_eq;
 
-use crate::tests::utils::{ServiceLayerTestHarness, ServiceLayerTestHarnessOpts};
+use crate::tests::utils::{ResourceServiceLayerTestHarness, ResourceServiceLayerTestHarnessOpts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -373,9 +372,9 @@ fn type_name_of(schema: &TypeUri) -> String {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ServiceLayerTestHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct RetentionHarness {
-    base: ServiceLayerTestHarness,
+    base: ResourceServiceLayerTestHarness,
     account: odf::ResourceOwnerHandle,
     /// Serves [`ImmutableTestResource`] beside the harness types
     immutable_catalog: Catalog,
@@ -401,16 +400,17 @@ impl RetentionHarness {
     }
 
     async fn new_with(retention: Option<ResourceRetentionConfig>) -> Self {
-        let base = ServiceLayerTestHarness::new_with_opts(ServiceLayerTestHarnessOpts {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Dispatching,
-                transactional: true,
-                fake_time: true,
-                retention,
+        let base =
+            ResourceServiceLayerTestHarness::new_with_opts(ResourceServiceLayerTestHarnessOpts {
+                base_opts: BaseResourceServiceHarnessOpts {
+                    outbox_provider: OutboxProvider::Dispatching,
+                    transactional: true,
+                    fake_time: true,
+                    retention,
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
-            ..Default::default()
-        });
+            });
         let account = base.ensure_test_account("test-owner").await;
         let mut b = CatalogBuilder::new_chained(base.catalog());
         register_immutable_test_resource(&mut b);
@@ -460,15 +460,7 @@ impl RetentionHarness {
     }
 
     async fn deleted_at(&self, id: &ResourceID) -> DateTime<Utc> {
-        self.catalog()
-            .get_one::<dyn ResourceAggregateLoader<TestResource>>()
-            .unwrap()
-            .load(id)
-            .await
-            .unwrap()
-            .headers()
-            .deleted_at
-            .unwrap()
+        self.load(id).await.headers().deleted_at.unwrap()
     }
 
     async fn purge_at(&self, id: &ResourceID) -> Option<DateTime<Utc>> {
@@ -526,7 +518,7 @@ impl RetentionHarness {
             .id;
         in_committed_transaction(catalog, |catalog| async move {
             let primitives = catalog
-                .get_one::<dyn ResourceLifecyclePrimitives<ImmutableTestResource>>()
+                .get_one::<dyn ResourceLifecycleService<ImmutableTestResource>>()
                 .unwrap();
             primitives.request_deletion(&[id]).await?;
             primitives
@@ -578,7 +570,7 @@ impl RetentionHarness {
     }
 
     fn controller_name() -> ResourceControllerName {
-        ResourceControllerName::new(TEST_RESOURCE_SIMPLE_CONTROLLER_NAME)
+        ResourceControllerName::new(TestResourceControllerSpec::NAME)
     }
 
     /// One batch of the retention job, working on `catalog`
@@ -676,7 +668,7 @@ impl RetentionHarness {
             .collect()
     }
 
-    fn primitives_in(catalog: &Catalog) -> Arc<dyn ResourceLifecyclePrimitives<TestResource>> {
+    fn primitives_in(catalog: &Catalog) -> Arc<dyn ResourceLifecycleService<TestResource>> {
         catalog.get_one().unwrap()
     }
 }

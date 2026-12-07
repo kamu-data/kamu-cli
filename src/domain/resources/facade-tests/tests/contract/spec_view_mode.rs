@@ -410,7 +410,7 @@ pub async fn test_spec_view_mode_applies_per_schema_in_a_mixed_batch(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-186
+// RF-187
 contract_test!(
     deleted_spec_is_not_revealed,
     super::test_deleted_spec_is_not_revealed,

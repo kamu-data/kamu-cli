@@ -183,7 +183,7 @@ impl ImmutableResourceHarness {
             .as_mut()
             .unwrap()
             .entries
-            .insert("env".parse().unwrap(), "prod".into());
+            .insert("env".parse().unwrap(), serde_json::json!("prod").into());
     }
 
     async fn apply(

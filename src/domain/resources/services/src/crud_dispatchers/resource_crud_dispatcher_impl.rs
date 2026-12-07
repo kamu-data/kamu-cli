@@ -161,6 +161,7 @@ where
         let requests = loaded
             .iter()
             .filter_map(|result| result.as_ref().ok())
+            .map(|resource| resource.aggregate().as_state())
             .map(|resource| ResourceOperationRequest {
                 account,
                 operation: match operation {

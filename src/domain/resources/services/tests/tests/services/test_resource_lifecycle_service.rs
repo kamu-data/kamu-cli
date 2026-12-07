@@ -19,7 +19,6 @@ use kamu_resources::{
     ApplyResourceParams,
     DeclarativeResource,
     DeclarativeResourceState,
-    MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
@@ -52,17 +51,9 @@ use kamu_resources_services::RESOURCE_STATUS_EVENT_MAX_SIZE;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
-    ResourcePersistenceService,
-};
-use messaging_outbox::OutboxProvider;
-
-use crate::tests::utils::{
     LabelUri,
     OtherTypeConditionUri,
-    ResourceServiceLayerTestHarness,
-    ResourceServiceLayerTestHarnessOpts,
-    ServiceLayerTestHarness,
-    ServiceLayerTestHarnessOpts,
+    ResourcePersistenceService,
     TEST_OTHER_TYPE_CONDITION_URI,
     TEST_PAYLOAD_CONDITION_URI,
     TEST_STAGE_CONDITION_URI,
@@ -76,6 +67,9 @@ use crate::tests::utils::{
     TestStageCondition,
     UnknownConditionUri,
 };
+use messaging_outbox::OutboxProvider;
+
+use crate::tests::utils::{ResourceServiceLayerTestHarness, ResourceServiceLayerTestHarnessOpts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -401,7 +395,10 @@ async fn test_writers_patching_different_conditions_keep_both() {
                 condition_key(TEST_PAYLOAD_CONDITION_URI),
                 serde_json::json!({ "step": 1 })
             ),
-            BaseResourceServiceHarness::make_provenance_entry(),
+            (
+                condition_key(RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI),
+                serde_json::to_value(BaseResourceServiceHarness::make_provenance()).unwrap()
+            ),
         ]
         .into()
     );
@@ -472,10 +469,7 @@ async fn test_invalid_condition_patch_changes_nothing() {
             },
         ),
         (
-            ResourceConditionsPatch::new().set(
-                uri(RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI),
-                serde_json::to_value(BaseResourceServiceHarness::make_provenance()).unwrap(),
-            ),
+            ResourceConditionsPatch::new().set(BaseResourceServiceHarness::make_provenance()),
             ResourceConditionPatchError::FrameworkOwned {
                 key: uri(RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI),
             },

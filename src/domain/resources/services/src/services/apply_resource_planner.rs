@@ -428,7 +428,7 @@ where
     }
 
     fn make_name(prefix: &str, suffix: &str) -> Result<ResourceName, ApplyResourceUseCaseError<R>> {
-        Ok(ApplyResourceHeaders::parse_name(&format!(
+        Ok(ResourceHeadersInput::parse_name(&format!(
             "{prefix}-{suffix}"
         ))?)
     }

@@ -17,7 +17,7 @@ use crate::helpers::{apply_variable_set, get_resource, variable_set_ref_by_name}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-198
+// RF-199
 contract_test!(
     created_resource_records_its_creator,
     super::test_created_resource_records_its_creator

@@ -207,7 +207,7 @@ where
                 let account = prepared.headers.resolved_account_handle();
                 let operation = match &existing {
                     ExistingResource::Found(current) => ResourceOperation::Update {
-                        current,
+                        current: current.aggregate().as_state(),
                         new_spec: &prepared.spec,
                     },
                     ExistingResource::Absent | ExistingResource::Unavailable(_) => {

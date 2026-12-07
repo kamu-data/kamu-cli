@@ -22,7 +22,7 @@ use kamu_resources_services::request_creation_provenance;
 use kamu_resources_services::testing::TestResource;
 use pretty_assertions::assert_eq;
 
-use crate::tests::utils::{ServiceLayerTestHarness, make_resource_params};
+use crate::tests::utils::{ResourceServiceLayerTestHarness, make_resource_params};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -104,15 +104,15 @@ async fn test_update_keeps_provenance_of_creation() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ServiceLayerTestHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct CreationProvenanceHarness {
-    base: ServiceLayerTestHarness,
+    base: ResourceServiceLayerTestHarness,
     apply_svc: Arc<dyn ApplyResourceUseCase<TestResource>>,
 }
 
 impl CreationProvenanceHarness {
     fn new() -> Self {
-        let base = ServiceLayerTestHarness::new();
+        let base = ResourceServiceLayerTestHarness::new();
 
         Self {
             apply_svc: base.apply_test_uc(),

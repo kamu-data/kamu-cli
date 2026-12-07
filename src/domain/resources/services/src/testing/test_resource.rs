@@ -15,7 +15,7 @@ use kamu_resources::*;
 use serde::{Deserialize, Serialize};
 
 use crate::testing::{
-    TestResourceReconciler,
+    TestResourceReconcilerProvider,
     TestStageCondition,
     register_test_condition_schema_dispatchers,
 };
@@ -162,9 +162,7 @@ impl ResourceReconcileError for TestResourceReconcileError {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Aggregate, Debug)]
-pub struct TestResource(
-    pub(crate) Aggregate<TestResourceState, ResourceEventStore<TestResourceState>>,
-);
+pub struct TestResource(pub Aggregate<TestResourceState, ResourceEventStore<TestResourceState>>);
 
 impl TestResource {
     /// A spec value `staged:<stage>` starts the resource with that
@@ -313,7 +311,7 @@ impl SimpleResourceControllerSpec for TestResourceControllerSpec {
 pub fn register_test_resource(catalog_builder: &mut dill::CatalogBuilder) {
     register_resource_service_layer::<TestResourceControllerSpec>(catalog_builder);
     register_test_condition_schema_dispatchers(catalog_builder);
-    catalog_builder.add::<TestResourceReconciler>();
+    TestResourceReconcilerProvider::Stub.embed_into_catalog(catalog_builder);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

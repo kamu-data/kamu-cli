@@ -613,7 +613,7 @@ pub async fn test_empty_account_selector_is_rejected(h: &impl FacadeContractHarn
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-207
+// RF-208
 contract_test!(
     apply_by_id_finds_resources_of_its_own_account_only,
     super::test_apply_by_id_finds_resources_of_its_own_account_only
@@ -666,7 +666,7 @@ pub async fn test_apply_by_id_finds_resources_of_its_own_account_only(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-208
+// RF-209
 contract_test!(
     batch_refs_to_another_account_are_denied_as_a_whole,
     super::test_batch_refs_to_another_account_are_denied_as_a_whole
@@ -735,7 +735,7 @@ pub async fn test_batch_refs_to_another_account_are_denied_as_a_whole(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-208B
+// RF-209B
 #[test_log::test(tokio::test)]
 async fn test_admin_may_use_batch_refs_to_another_account() {
     let h = LocalFacadeHarness::new().await;

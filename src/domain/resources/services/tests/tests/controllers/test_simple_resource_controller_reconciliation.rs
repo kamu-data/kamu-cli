@@ -12,16 +12,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kamu_resources::{DeclarativeResource, ResourcePhase};
-use kamu_resources_services::testing::BaseResourceServiceHarness;
-use messaging_outbox::MockOutbox;
-
-use crate::tests::utils::{
-    ResourceServiceLayerTestHarness,
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
     TEST_RECONCILIATION_ERROR_CODE_REJECTED,
     TestConcurrentWrite,
     TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
+use messaging_outbox::MockOutbox;
+
+use crate::tests::utils::ResourceServiceLayerTestHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests: error cases

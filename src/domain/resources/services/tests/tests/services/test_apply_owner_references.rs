@@ -28,7 +28,7 @@ use kamu_resources::{
     FindOwnedSnapshotsOutcome,
     GenericResourceQueryService,
     InvalidOwnerReferenceError,
-    ResourceAggregateLoader,
+    ResourceEventStore,
     ResourceHandle,
     ResourceHandleRow,
     ResourceHeaders,
@@ -47,12 +47,12 @@ use kamu_resources::{
     TypedResourceQueryService,
     owner_ids,
 };
-use kamu_resources_services::testing::TestResource;
+use kamu_resources_services::testing::{TestResource, TestResourceState};
 use kamu_resources_services::{ApplyResourcePlanner, ResourceDispatcherFactory};
 use odf::metadata::auth::ResourceOwnerRef;
 use pretty_assertions::assert_eq;
 
-use crate::tests::utils::{ServiceLayerTestHarness, make_id, make_resource_params};
+use crate::tests::utils::{ResourceServiceLayerTestHarness, make_id, make_resource_params};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -405,16 +405,16 @@ async fn test_apply_touches_only_its_new_owners_and_a_plan_touches_none() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ServiceLayerTestHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct OwnerReferencesHarness {
-    base: ServiceLayerTestHarness,
+    base: ResourceServiceLayerTestHarness,
     apply_svc: Arc<dyn ApplyResourceUseCase<TestResource>>,
     account_handle: odf::ResourceOwnerHandle,
 }
 
 impl OwnerReferencesHarness {
     fn new() -> Self {
-        let base = ServiceLayerTestHarness::new();
+        let base = ResourceServiceLayerTestHarness::new();
 
         Self {
             apply_svc: base.apply_test_uc(),
@@ -510,7 +510,7 @@ impl OwnerReferencesHarness {
 
     /// Headers replayed from the events
     async fn stored_headers(&self, id: ResourceID) -> ResourceHeaders {
-        let headers = self.load(id).await.headers().clone();
+        let headers = self.load(&id).await.headers().clone();
         let snapshot = self.get_snapshot_by_id(&id).await.unwrap();
         assert_eq!(
             owner_ids(snapshot.headers.owner_references.as_ref()),
@@ -546,7 +546,7 @@ impl OwnerReferencesHarness {
         };
         let typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>> =
             self.catalog().get_one().unwrap();
-        let aggregate_loader: Arc<dyn ResourceAggregateLoader<TestResource>> =
+        let event_store: Arc<ResourceEventStore<TestResourceState>> =
             self.catalog().get_one().unwrap();
         let dispatcher_factory: Arc<ResourceDispatcherFactory> = self.catalog().get_one().unwrap();
         let name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator> =
@@ -554,7 +554,7 @@ impl OwnerReferencesHarness {
         let planner = ApplyResourcePlanner::new(
             &query_svc,
             typed_query_svc.as_ref(),
-            aggregate_loader.as_ref(),
+            event_store.as_ref(),
             dispatcher_factory.as_ref(),
             name_suffix_generator.as_ref(),
             self.time_source(),

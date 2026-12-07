@@ -159,7 +159,10 @@ impl OutboxAgentHarness {
         self.catalog
             .get_one::<TestMessageConsumer>()
             .unwrap()
-            .consumed_seq()
+            .get_messages()
+            .iter()
+            .map(|message| message.seq)
+            .collect()
     }
 
     /// The boundary the recording consumer has consumed up to

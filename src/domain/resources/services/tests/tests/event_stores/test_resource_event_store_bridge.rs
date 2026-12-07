@@ -24,15 +24,17 @@ use kamu_resources::{
     TypeRef,
     TypeUri,
 };
+use kamu_resources_services::testing::{
+    TEST_STAGE_CONDITION_URI,
+    TestResourceSpec,
+    TestResourceState,
+};
 use serde_json::json;
 use tokio_stream::StreamExt;
 
 use crate::tests::utils::{
     ResourceServiceLayerTestHarness,
-    TEST_STAGE_CONDITION_URI,
     TestEvent,
-    TestResourceSpec,
-    TestResourceState,
     make_created_event,
     make_id,
     make_spec_updated_event,
