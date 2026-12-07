@@ -50,11 +50,11 @@ impl DatasetNameGenerator {
             }
         }
 
+        s.truncate(odf::DatasetName::MAX_LEN);
+
         while s.ends_with('-') {
             s.pop();
         }
-
-        s.truncate(odf::DatasetName::MAX_LEN);
 
         odf::DatasetName::new_unchecked(&s)
     }

@@ -51,6 +51,11 @@ use pretty_assertions::assert_eq;
      file-name.txt",
     "00000000-1111-2222-3333-444444444444-a-very-very-very-very-very-very-very-very-very-very-very-very-v"
 )]
+// Truncate hits the dash
+#[case(
+    "/a-very-very-very-very-very-very-very-very-very-very-very-super-long-file-name.txt",
+    "00000000-1111-2222-3333-444444444444-a-very-very-very-very-very-very-very-very-very-very-very-super"
+)]
 // "/юникод.txt"
 #[case(
     "/%D1%8E%D0%BD%D0%B8%D0%BA%D0%BE%D0%B4.txt",
@@ -66,6 +71,9 @@ fn test_dataset_name_generator(#[case] input: &str, #[case] expected: &str) {
 
     // TODO: This likely needs to be ensured by `DatasetName` type itself
     assert!(name.len() <= odf::DatasetName::MAX_LEN);
+
+    // Validate grammar
+    odf::DatasetName::try_from(name.as_str()).unwrap();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
