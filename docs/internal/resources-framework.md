@@ -371,7 +371,7 @@ and an aggregate. This is the bound that all generic use cases require.
 
 A type may have one `ResourceSpecPreApply`
 ([`use_cases/resource_spec_pre_apply.rs`](/src/domain/resources/domain/src/use_cases/resource_spec_pre_apply.rs)),
-a DI component that runs first in both plan and apply, before validation and the planner. It may use
+a DI component that the apply planner runs first in both plan and apply, before validation. It may use
 other services, so it fills defaults, resolves references to identities, and encrypts secrets. It
 gets the account and the current spec, and it may reject.
 
@@ -830,11 +830,11 @@ Where each operation is decided:
 
 | Operation | Decided | A denial |
 | --- | --- | --- |
-| Apply (plan alike) | In the apply runner, after placement: `Create`, or `Update` with the current resource | `AccountAccess`, the whole call |
+| Apply (plan alike) | In the apply use case, after placement: `Create`, or `Update` with the current resource | `AccountAccess`, the whole call |
 | Get, render, handles, delete | First `check_account` before the query: allowed, denied, or per resource. Per resource, each loaded resource after | On the account, the whole call. Per resource, an unreadable one is not found and a readable one is an `Access` problem of its item |
 | Search | One `List` per selector naming an account, on what it filters by (`ResourceListScope`) | The whole call |
 
-- **Placement runs after preparation.** The runner prepares the spec in the account the manifest
+- **Placement runs after preparation.** The use case prepares the spec in the account the manifest
   names, or the caller's own, then places it. A manifest naming another account than the placement
   is rejected. One naming none moves there, so the current spec is looked up in the placed account
   and the spec is prepared again. Placing it again must give the same account.
@@ -983,12 +983,13 @@ resource type: `ApplyResourceUseCaseImpl<R>`, `RequestResourcesDeletionUseCaseIm
 `TypedResourceQueryServiceImpl<R>`, `ResourceEventStoreBridge<R>`, and the dispatchers below.
 `register_resource_service_layer::<S>` registers them with `SimpleResourceController<S>`;
 `register_resource_service_layer_without_controller::<R>` registers them alone.
-`ApplyResourceRunner`
-([`services/apply_resource_runner.rs`](/src/domain/resources/services/src/services/apply_resource_runner.rs))
-strings the steps together: find the existing resource, [prepare the spec](#preparing-a-spec), plan,
-execute. The resource is loaded once for all of them: a resource updated or deleted by another writer
-since then fails the save with `ConcurrentModification`, so a spec is never saved over one it was not
-prepared against. A create that loses its given name to another writer runs all of them once more, as
+`ApplyResourceUseCaseImpl<R>`
+([`use_cases/apply.rs`](/src/domain/resources/services/src/use_cases/apply.rs)) strings the steps
+together: `ApplyResourcePlanner` finds the existing resource and
+[prepares the spec](#preparing-a-spec), the use case places it and checks access, the planner plans
+and `ApplyResourcePlanExecutor` executes. The resource is loaded once for all of them: a resource
+updated or deleted by another writer since then fails the save with `ConcurrentModification`, so a
+spec is never saved over one it was not prepared against. A create that loses its given name to another writer runs all of them once more, as
 the spec was prepared without the one that writer stored; losing again is an internal error. A
 [generated name](#generated-names) is replaced within the execution instead.
 

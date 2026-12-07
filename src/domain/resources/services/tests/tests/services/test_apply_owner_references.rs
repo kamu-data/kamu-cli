@@ -556,6 +556,7 @@ impl OwnerReferencesHarness {
             typed_query_svc.as_ref(),
             event_store.as_ref(),
             dispatcher_factory.as_ref(),
+            None,
             name_suffix_generator.as_ref(),
             self.time_source(),
         );

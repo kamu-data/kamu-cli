@@ -80,6 +80,7 @@ impl ApplyResourcePlanningHarness {
             self.typed_query_svc.as_ref(),
             self.event_store.as_ref(),
             self.dispatcher_factory.as_ref(),
+            None,
             &self.name_suffix_generator,
             self.time_source(),
         )

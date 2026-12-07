@@ -38,6 +38,7 @@ use crate::domain::{
     ResourceHeadersInputExt,
     ResourceHeadersValidationError,
     ResourceID,
+    ResourceIDNotFoundError,
     ResourceLinterSpec,
     ResourceLoadError,
     ResourceName,
@@ -45,6 +46,9 @@ use crate::domain::{
     ResourceRef,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
+    ResourceSpecPreApply,
+    ResourceSpecPreApplyContext,
+    ResourceSpecPreApplyOutcome,
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
@@ -74,6 +78,7 @@ where
     typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
     event_store: &'a ResourceEventStore<R::ResourceState>,
     resource_dispatcher_factory: &'a ResourceDispatcherFactory,
+    maybe_resource_spec_pre_apply: Option<&'a dyn ResourceSpecPreApply<R>>,
     name_suffix_generator: &'a dyn ResourceNameSuffixGenerator,
     time_source: &'a dyn SystemTimeSource,
 }
@@ -93,6 +98,7 @@ where
         typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
         event_store: &'a ResourceEventStore<R::ResourceState>,
         resource_dispatcher_factory: &'a ResourceDispatcherFactory,
+        maybe_resource_spec_pre_apply: Option<&'a dyn ResourceSpecPreApply<R>>,
         name_suffix_generator: &'a dyn ResourceNameSuffixGenerator,
         time_source: &'a dyn SystemTimeSource,
     ) -> Self {
@@ -101,9 +107,98 @@ where
             typed_resource_query_service,
             event_store,
             resource_dispatcher_factory,
+            maybe_resource_spec_pre_apply,
             name_suffix_generator,
             time_source,
         }
+    }
+
+    /// Finds the resource the apply addresses, and prepares the spec against
+    /// it with the type's [`ResourceSpecPreApply`]. Preparation and planning
+    /// must see the same resource, so the one returned is planned against
+    pub(crate) async fn find_and_prepare(
+        &self,
+        params: &ApplyResourceParams<R>,
+    ) -> Result<
+        Result<(ApplyResourceParams<R>, ExistingResource<R>), ApplyResourceRejection>,
+        ApplyResourceUseCaseError<R>,
+    > {
+        let existing = self.find_existing(params).await?;
+        match self.prepare(params, existing.resource()).await? {
+            Some(Ok(prepared)) => Ok(Ok((prepared, existing))),
+            Some(Err(rejection)) => Ok(Err(rejection)),
+            None => Ok(Ok((params.clone(), existing))),
+        }
+    }
+
+    /// The resource the apply addresses in its account. One addressed by an ID
+    /// is looked for there only
+    async fn find_existing(
+        &self,
+        params: &ApplyResourceParams<R>,
+    ) -> Result<ExistingResource<R>, ApplyResourceUseCaseError<R>> {
+        if let Some(id) = params.id {
+            let in_account = self
+                .generic_resource_query_service
+                .find_resource_handles_by_ids(params.headers.resolved_account_id(), &[id])
+                .await?
+                .into_iter()
+                .any(|row| row.deleted_at.is_none());
+            if !in_account {
+                return Ok(ExistingResource::Unavailable(
+                    ResourceIDNotFoundError(id).into(),
+                ));
+            }
+        }
+
+        match self.find_existing_resource(params).await {
+            Ok(Some(resource)) => Ok(ExistingResource::Found(resource)),
+            Ok(None) => Ok(ExistingResource::Absent),
+            Err(err @ ApplyResourceUseCaseError::ResourceTypeMismatch(_)) => {
+                Ok(ExistingResource::Unavailable(err))
+            }
+            Err(
+                err @ (ApplyResourceUseCaseError::InvalidHeaders(_)
+                | ApplyResourceUseCaseError::LoadFailed(_)
+                | ApplyResourceUseCaseError::ResourceIDNotFound(_)
+                | ApplyResourceUseCaseError::ConcurrentModification(_)
+                | ApplyResourceUseCaseError::Access(_)
+                | ApplyResourceUseCaseError::Internal(_)),
+            ) => Err(err),
+        }
+    }
+
+    /// Runs the type's [`ResourceSpecPreApply`]; `None` without one
+    async fn prepare(
+        &self,
+        params: &ApplyResourceParams<R>,
+        maybe_existing: Option<&R>,
+    ) -> Result<
+        Option<Result<ApplyResourceParams<R>, ApplyResourceRejection>>,
+        ApplyResourceUseCaseError<R>,
+    > {
+        let Some(pre_apply) = self.maybe_resource_spec_pre_apply else {
+            return Ok(None);
+        };
+
+        let outcome = pre_apply
+            .pre_apply(
+                params.spec.clone(),
+                ResourceSpecPreApplyContext {
+                    account_id: params.headers.resolved_account_id(),
+                    maybe_current_spec: maybe_existing.map(R::spec),
+                },
+            )
+            .await
+            .map_err(ApplyResourceUseCaseError::Internal)?;
+
+        Ok(Some(match outcome {
+            ResourceSpecPreApplyOutcome::Prepared(spec) => Ok(ApplyResourceParams {
+                spec,
+                ..params.clone()
+            }),
+            ResourceSpecPreApplyOutcome::Rejected(rejection) => Err(rejection),
+        }))
     }
 
     /// `maybe_existing` is the result of [`Self::find_existing_resource`]
@@ -632,6 +727,26 @@ where
             warnings: self.warnings,
             previous_state: self.previous_state,
             name_pending: self.naming == ResourceNaming::Pending,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The resource an apply addresses, as found before it is prepared
+pub(crate) enum ExistingResource<R: EventSourcedResource> {
+    Absent,
+    Found(R),
+    /// The ID names no resource of the type in the account; reported once
+    /// the principal may apply there
+    Unavailable(ApplyResourceUseCaseError<R>),
+}
+
+impl<R: EventSourcedResource> ExistingResource<R> {
+    fn resource(&self) -> Option<&R> {
+        match self {
+            Self::Found(resource) => Some(resource),
+            Self::Absent | Self::Unavailable(_) => None,
         }
     }
 }
