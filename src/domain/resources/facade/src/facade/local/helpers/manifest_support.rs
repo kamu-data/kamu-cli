@@ -53,7 +53,7 @@ pub(crate) fn make_apply_headers(
     annotations: Vec<(TypeRef, ResourceExtensionValue)>,
     owner_references: Vec<ResourceRef>,
 ) -> Result<ResourceHeadersInput, ApplyManifestError> {
-    ResourceHeadersInputExt::try_new(
+    ResourceHeadersInput::try_new(
         Some(target_account.clone().into()),
         name,
         labels,

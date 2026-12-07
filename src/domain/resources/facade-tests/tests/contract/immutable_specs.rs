@@ -7,7 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_resources::{ApplyResourceOutcome, ApplyResourceRejectionCategory};
+use kamu_resources::{
+    ApplyResourceOutcome,
+    ApplyResourceRejectionCategory,
+    ResourceSchemaProvider,
+};
 use kamu_resources_facade::{ApplyManifestRequest, ResourceFacade, ResourceManifestFormat};
 use kamu_resources_services::testing::{ImmutableTestResource, TestTargets};
 use pretty_assertions::assert_eq;

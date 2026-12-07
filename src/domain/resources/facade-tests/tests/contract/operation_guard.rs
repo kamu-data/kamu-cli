@@ -14,7 +14,9 @@ use kamu_resources::{
     ApplyResourceRejectionCategory,
     Resource,
     ResourceID,
+    ResourcePresentation,
     ResourceRef,
+    ResourceSchemaProvider,
     ResourceSelector,
     ResourceVisibility,
     TypeName,
@@ -47,7 +49,7 @@ use crate::helpers::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-199
+// RF-200
 contract_test!(
     placement_puts_a_non_owners_resource_in_the_placed_account,
     super::test_placement_puts_a_non_owners_resource_in_the_placed_account,
@@ -96,7 +98,7 @@ pub async fn test_placement_puts_a_non_owners_resource_in_the_placed_account(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-200
+// RF-201
 contract_test!(
     manifest_naming_another_account_than_the_placement_is_rejected,
     super::test_manifest_naming_another_account_than_the_placement_is_rejected,
@@ -122,7 +124,7 @@ pub async fn test_manifest_naming_another_account_than_the_placement_is_rejected
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-201
+// RF-202
 contract_test!(
     guard_decides_create_in_another_account,
     super::test_guard_decides_create_in_another_account,
@@ -157,7 +159,7 @@ pub async fn test_guard_decides_create_in_another_account(h: &impl FacadeContrac
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-212
+// RF-213
 contract_test!(
     guard_hiding_a_create_denies_it_as_another_account,
     super::test_guard_hiding_a_create_denies_it_as_another_account,
@@ -184,7 +186,7 @@ pub async fn test_guard_hiding_a_create_denies_it_as_another_account(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-209
+// RF-210
 contract_test!(
     guard_decides_update_by_the_current_resource,
     super::test_guard_decides_update_by_the_current_resource,
@@ -221,7 +223,7 @@ pub async fn test_guard_decides_update_by_the_current_resource(h: &impl FacadeCo
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-210
+// RF-211
 contract_test!(
     placement_rejection_rejects_plan_and_apply,
     super::test_placement_rejection_rejects_plan_and_apply,
@@ -247,7 +249,7 @@ pub async fn test_placement_rejection_rejects_plan_and_apply(h: &impl FacadeCont
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-202
+// RF-203
 contract_test!(
     get_in_another_account_is_decided_per_resource,
     super::test_get_in_another_account_is_decided_per_resource,
@@ -345,7 +347,7 @@ pub async fn test_get_in_another_account_is_decided_per_resource(h: &impl Facade
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-203
+// RF-204
 contract_test!(
     delete_in_another_account_is_decided_per_resource,
     super::test_delete_in_another_account_is_decided_per_resource,
@@ -419,7 +421,7 @@ pub async fn test_delete_in_another_account_is_decided_per_resource(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-204
+// RF-205
 contract_test!(
     listing_another_account_needs_the_guards_filter,
     super::test_listing_another_account_needs_the_guards_filter,
@@ -475,7 +477,7 @@ pub async fn test_listing_another_account_needs_the_guards_filter(h: &impl Facad
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-205
+// RF-206
 contract_test!(
     name_matching_hidden_resources_answers_only_with_readable_ones,
     super::test_name_matching_hidden_resources_answers_only_with_readable_ones,
@@ -541,7 +543,7 @@ pub async fn test_name_matching_hidden_resources_answers_only_with_readable_ones
     }
 }
 
-// RF-206
+// RF-207
 contract_test!(
     owners_the_caller_may_not_read_are_not_found,
     super::test_owners_the_caller_may_not_read_are_not_found,
@@ -565,7 +567,7 @@ pub async fn test_owners_the_caller_may_not_read_are_not_found(h: &impl FacadeCo
         )
     };
     let by_short_name =
-        |name: &str| format!("{}:{name}", TestResource::CANONICAL_SELECTOR_NAME_STR);
+        |name: &str| format!("{}:{name}", TestResource::PRESENTATION.canonical_selector);
 
     // A readable owner is accepted, and checked against the reference
     assert_plan_and_apply_rejected(
@@ -656,7 +658,9 @@ fn assert_apply_access_denied(err: &ApplyManifestError) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 fn test_resource_type() -> TypeRef {
-    TestResource::CANONICAL_SELECTOR_NAME_STR
+    TestResource::PRESENTATION
+        .canonical_selector
+        .as_str()
         .parse::<TypeName>()
         .unwrap()
         .into()

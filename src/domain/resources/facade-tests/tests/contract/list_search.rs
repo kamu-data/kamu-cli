@@ -1440,6 +1440,7 @@ pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl Faca
     let items = facade
         .search(SearchResourcesRequest {
             visibility: ResourceVisibility::Active,
+            owner: None,
             selectors: vec![ResourceSelector {
                 labels: Some(label_filter(&[(
                     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
@@ -1465,6 +1466,7 @@ pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl Faca
     let items = facade
         .search(SearchResourcesRequest {
             visibility: ResourceVisibility::Active,
+            owner: None,
             selectors: vec![ResourceSelector {
                 labels: Some(label_filter(&[(
                     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,

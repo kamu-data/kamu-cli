@@ -277,8 +277,7 @@ impl BaseConfigurationServiceHarness {
         let decision = self
             .apply_variable_use_case()
             .apply(BaseResourceServiceHarness::make_apply_params_with_headers(
-                headers.into(),
-                spec,
+                headers, spec,
             ))
             .await
             .unwrap();
@@ -312,8 +311,7 @@ impl BaseConfigurationServiceHarness {
         let decision = self
             .apply_secret_use_case()
             .apply(BaseResourceServiceHarness::make_apply_params_with_headers(
-                headers.into(),
-                spec,
+                headers, spec,
             ))
             .await
             .unwrap();

@@ -72,6 +72,7 @@ impl DatasetEntry {
             id: self.resource_id,
             did: self.id.clone(),
             name: odf::metadata::resources::ResourceName::new_unchecked(self.name.as_str()),
+            kind: self.kind,
         }
     }
 }

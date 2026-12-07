@@ -117,7 +117,6 @@ impl ResourceHeadersExt for ResourceHeaders {
 
         Self {
             id,
-            account,
             name: input.name.expect("validated resource headers carry a name"),
             labels: input
                 .labels

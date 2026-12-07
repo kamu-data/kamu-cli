@@ -16,6 +16,7 @@ use kamu_resources::{
     ApplyResourceParams,
     ApplyResourcePlan,
     ApplyResourcePlanningDecision,
+    ApplyResourceUseCase,
     ApplyResourceUseCaseError,
     ResourceHeaders,
     ResourceHeadersExt,
@@ -311,7 +312,7 @@ impl ApplyResourcePlannerHarness {
 
     async fn apply_and_get_id(&self, name: &str) -> ResourceID {
         let params = make_resource_params(self.account_handle.clone(), name);
-        match self.apply_test_uc().apply(params).await.unwrap() {
+        match self.apply_svc.apply(params).await.unwrap() {
             ApplyResourceApplicationDecision::Applied(result) => result.id,
             ApplyResourceApplicationDecision::Rejected(r) => {
                 panic!("apply rejected: {:?}", r.message)

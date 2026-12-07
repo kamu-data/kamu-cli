@@ -28,12 +28,10 @@ use kamu_resources::{
     IntoApplyResourceRejection,
     InvariantViolationOf,
     ManagedResource,
-    ResourceAggregateLoader,
+    ResourceEventStore,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
     ResourceNameSuffixGenerator,
-    ResourcePersistenceError,
-    ResourcePersistenceService,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecPreApply,
@@ -46,6 +44,8 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     ImmutableTestResource,
     ImmutableTestResourceSpec,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
     TestResource,
     TestResourceSpec,
     TestTargetRef,
@@ -144,7 +144,9 @@ async fn test_lost_create_race_fails_when_absence_is_required() {
         Err(ApplyResourceUseCaseError::ConcurrentModification(_))
     );
 
-    let stored = harness.aggregate_loader.load(&winner_id).await.unwrap();
+    let stored = TestResource::load(&winner_id, harness.event_store.as_ref())
+        .await
+        .unwrap();
     assert_eq!(*stored.spec(), spec("theirs"));
     assert_eq!(stored.headers().generation, 1);
 }
@@ -293,7 +295,7 @@ async fn test_apply_in_an_account_the_principal_may_not_use_prepares_nothing() {
 struct ApplyResourceRunnerHarness<R: EventSourcedResource> {
     base: BaseResourceServiceHarness,
     typed_query_svc: Arc<dyn TypedResourceQueryService<R>>,
-    aggregate_loader: Arc<dyn ResourceAggregateLoader<R>>,
+    event_store: Arc<ResourceEventStore<R::ResourceState>>,
     persistence_svc: Arc<dyn ResourcePersistenceService<R>>,
     dispatcher_factory: Arc<ResourceDispatcherFactory>,
     name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator>,
@@ -317,7 +319,7 @@ where
 
         Self {
             typed_query_svc: catalog.get_one().unwrap(),
-            aggregate_loader: catalog.get_one().unwrap(),
+            event_store: catalog.get_one().unwrap(),
             persistence_svc: catalog.get_one().unwrap(),
             dispatcher_factory: catalog.get_one().unwrap(),
             name_suffix_generator: catalog.get_one().unwrap(),
@@ -435,7 +437,7 @@ where
         let runner = ApplyResourceRunner {
             generic_resource_query_service: self.base.generic_query_svc(),
             typed_resource_query_service: self.typed_query_svc.as_ref(),
-            resource_aggregate_loader: self.aggregate_loader.as_ref(),
+            event_store: self.event_store.as_ref(),
             resource_persistence_service: persistence_svc,
             resource_dispatcher_factory: self.dispatcher_factory.as_ref(),
             maybe_resource_spec_pre_apply: Some(pre_apply),

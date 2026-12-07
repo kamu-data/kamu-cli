@@ -22,7 +22,7 @@ use kamu_resources::{
 };
 use kamu_resources_services::testing::{BaseResourceServiceHarness, TestResource};
 
-use crate::tests::utils::{ResourceServiceLayerTestHarness, TestResource};
+use crate::tests::utils::ResourceServiceLayerTestHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests — spec decoding / validation
@@ -206,7 +206,7 @@ async fn test_apply_update_returns_applied_updated() {
         account_source: ApplyResourceAccountSource::Manifest,
         access_check: ApplyResourceAccessCheck::ByGuard,
         id: Some(id),
-        headers: BaseResourceServiceHarness::make_headers_input(account, "res-a").into(),
+        headers: BaseResourceServiceHarness::make_headers_input(account, "res-a"),
         spec: serde_json::json!({ "value": "value-v2" }),
         provenance: BaseResourceServiceHarness::make_provenance(),
     };
@@ -237,7 +237,7 @@ async fn test_apply_untouched_returns_applied_untouched() {
         account_source: ApplyResourceAccountSource::Manifest,
         access_check: ApplyResourceAccessCheck::ByGuard,
         id: Some(id),
-        headers: BaseResourceServiceHarness::make_headers_input(account, "res-a").into(),
+        headers: BaseResourceServiceHarness::make_headers_input(account, "res-a"),
         spec: serde_json::json!({ "value": "same-value" }),
         provenance: BaseResourceServiceHarness::make_provenance(),
     };
@@ -274,8 +274,7 @@ impl ResourceCrudDispatcherHarness {
             headers: BaseResourceServiceHarness::make_headers_input(
                 odf::ResourceOwnerHandle::new_test("test"),
                 name,
-            )
-            .into(),
+            ),
             spec: serde_json::json!({ "value": value }),
             provenance: BaseResourceServiceHarness::make_provenance(),
         }
@@ -292,8 +291,7 @@ impl ResourceCrudDispatcherHarness {
             headers: BaseResourceServiceHarness::make_headers_input(
                 odf::ResourceOwnerHandle::new_test("test"),
                 name,
-            )
-            .into(),
+            ),
             spec,
             provenance: BaseResourceServiceHarness::make_provenance(),
         }

@@ -284,8 +284,7 @@ impl DatasetEnvVarServiceHarness {
         R::ResourceState: std::fmt::Debug,
         R::LifecycleError: std::fmt::Debug,
     {
-        let loader: Arc<dyn ResourceAggregateLoader<R>> = self.catalog.get_one().unwrap();
-        let resource = loader.load(id).await.unwrap();
+        let resource: R = BaseResourceServiceHarness::load_resource(&self.catalog, id).await;
         CreationProvenance::from_conditions(&resource.status().conditions)
             .unwrap()
             .expect("the resource must record its creation provenance")

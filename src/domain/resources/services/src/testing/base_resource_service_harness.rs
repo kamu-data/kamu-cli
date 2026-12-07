@@ -26,6 +26,7 @@ use kamu_resources::{
     EventSourcedResource,
     GenericResourceQueryService,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     ReconciliationError,
     ResourceHeadersExt,
     ResourceHeadersInput,
@@ -41,6 +42,7 @@ use kamu_resources::{
     TypeUri,
 };
 use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxAgent, OutboxProvider};
+use odf::metadata::resources::ResourceExtensionValue;
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 

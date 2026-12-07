@@ -114,13 +114,13 @@ impl TestResourceReconciler {
             TestConcurrentWrite::UpdateSpec { value } => {
                 let params = ApplyResourceParams {
                     id: Some(*resource.id()),
-                    headers: BaseResourceServiceHarness::make_headers_input(
+                    ..BaseResourceServiceHarness::make_apply_params(
                         resource.headers().account.clone(),
-                        resource.headers().name.as_str(),
-                    ),
-                    spec: TestResourceSpec {
-                        value: (*value).to_string(),
-                    },
+                        Some(resource.headers().name.as_str()),
+                        TestResourceSpec {
+                            value: (*value).to_string(),
+                        },
+                    )
                 };
                 self.apply_use_case
                     .apply(params)

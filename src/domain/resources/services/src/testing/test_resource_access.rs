@@ -14,7 +14,7 @@ use kamu_accounts::{AccountHandle, AccountService, GetAccountByNameError};
 use kamu_resources::{
     ApplyResourceRejection,
     ApplyResourceRejectionCategory,
-    DeclarativeResource,
+    DeclarativeResourceState,
     ResourceAccountAccess,
     ResourceAccountOperation,
     ResourceID,
@@ -29,7 +29,7 @@ use kamu_resources::{
 use uuid::Uuid;
 
 use crate::DefaultResourceOperationGuard;
-use crate::testing::{TestResource, TestResourceSpec};
+use crate::testing::{TestResource, TestResourceSpec, TestResourceState};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -103,7 +103,7 @@ impl TestResourceOperationGuard {
 
     fn is_granted(
         principal: &odf::metadata::auth::PrincipalHandle,
-        resource: &TestResource,
+        resource: &TestResourceState,
         tokens: &[&str],
     ) -> bool {
         tokens.iter().any(|token| {
@@ -111,7 +111,7 @@ impl TestResourceOperationGuard {
         })
     }
 
-    fn is_public(resource: &TestResource) -> bool {
+    fn is_public(resource: &TestResourceState) -> bool {
         resource
             .headers()
             .name
@@ -158,7 +158,7 @@ impl ResourceOperationGuard<TestResource> for TestResourceOperationGuard {
             ) => err,
         };
 
-        let hidden = |resource: &TestResource| {
+        let hidden = |resource: &TestResourceState| {
             ResourceOperationError::NotFound(ResourceIDNotFoundError(resource.headers().id))
         };
 

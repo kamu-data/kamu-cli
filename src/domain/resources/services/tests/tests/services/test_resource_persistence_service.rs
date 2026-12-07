@@ -14,22 +14,25 @@ use chrono::{DateTime, Utc};
 use kamu_resources::{
     DeclarativeResource,
     ManagedResource,
+    ResourceHeadersInput,
     ResourceID,
     ResourceLabelProjectionRepository,
+    ResourceLabels,
     ResourcePhase,
     ResourceRawEventQuery,
     ResourceSchemaProvider,
     ResourceSnapshot,
     TypeRef,
 };
-use kamu_resources_services::testing::{ResourcePersistenceError, ResourcePersistenceService};
-
-use crate::tests::utils::{
-    ResourceServiceLayerTestHarness,
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
     TestResource,
     TestResourceSpec,
-    make_fresh_aggregate,
 };
+
+use crate::tests::utils::{ResourceServiceLayerTestHarness, make_fresh_aggregate};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -65,13 +68,13 @@ async fn test_create_resource_populates_label_projection() {
     let harness = ResourcePersistenceServiceHarness::new();
 
     let headers = harness.make_labeled_headers(
-        Some("res-a"),
+        "res-a",
         vec![
-            ("env".parse().unwrap(), serde_json::json!("prod").into()),
+            ("env".parse().unwrap(), serde_json::json!("prod")),
             // Structured values are not indexed.
             (
                 "coordinates".parse().unwrap(),
-                serde_json::json!({"lat": 1}).into(),
+                serde_json::json!({"lat": 1}),
             ),
         ],
     );
@@ -384,7 +387,10 @@ impl ResourcePersistenceServiceHarness {
         let mut headers =
             BaseResourceServiceHarness::make_headers_input(self.account_handle.clone(), name);
         headers.labels = Some(ResourceLabels {
-            entries: labels.into_iter().collect(),
+            entries: labels
+                .into_iter()
+                .map(|(key, value)| (key, value.into()))
+                .collect(),
         });
         headers
     }

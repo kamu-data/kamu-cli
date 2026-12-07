@@ -26,10 +26,11 @@ database-common = { workspace = true, features = [
     "testing",
 ] }
 internal-error = { workspace = true }
-messaging-outbox = { workspace = true }
+messaging-outbox = { workspace = true, features = [
+    "testing",
+] }
 wakeup-listener = { workspace = true }
 
-async-trait = "0.1"
 chrono = { version = "0.4", default-features = false }
 dill = { version = "0.18", default-features = false }
 futures = "0.3"

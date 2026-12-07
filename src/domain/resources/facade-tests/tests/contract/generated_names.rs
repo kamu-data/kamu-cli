@@ -37,7 +37,7 @@ use crate::helpers::{VARIABLE_SET_SCHEMA_STR, assert_single_batch_success, creat
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-187
+// RF-188
 contract_test!(
     apply_without_name_creates_each_time,
     super::test_apply_without_name_creates_each_time,
@@ -87,7 +87,7 @@ pub async fn test_apply_without_name_creates_each_time(h: &impl FacadeContractHa
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-188
+// RF-189
 contract_test!(
     plan_without_name_leaves_it_pending,
     super::test_plan_without_name_leaves_it_pending,
@@ -115,7 +115,7 @@ pub async fn test_plan_without_name_leaves_it_pending(h: &impl FacadeContractHar
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-189
+// RF-190
 contract_test!(
     id_without_name_keeps_the_name,
     super::test_id_without_name_keeps_the_name,
@@ -139,7 +139,7 @@ pub async fn test_id_without_name_keeps_the_name(h: &impl FacadeContractHarness)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-190
+// RF-191
 contract_test!(
     name_is_required_where_the_type_does_not_generate_it,
     super::test_name_is_required_where_the_type_does_not_generate_it

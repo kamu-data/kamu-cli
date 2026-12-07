@@ -17,6 +17,7 @@ use kamu_resources::{
     ApplyResourceParams,
     ApplyResourceUseCase,
     DeclarativeResource,
+    ManagedResource,
     RequestAccountResourcesDeletionUseCase,
     RequestResourcesDeletionUseCase,
     ResourceController,
@@ -32,22 +33,20 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
     ResourcePersistenceService,
-    TestResourceState,
-};
-use kamu_resources_services::{SimpleResourceController, register_resource_service_layer};
-use messaging_outbox::{Message, MockOutbox, OutboxMessageBoundary, OutboxMessageBridge, OutboxProvider};
-use tokio_stream::StreamExt;
-
-use crate::tests::utils::{
     TestResource,
     TestResourceAppendingPreApply,
     TestResourceClearingPreApply,
     TestResourceControllerSpec,
     TestResourceReconcilerProvider,
     TestResourceSpec,
-    make_resource_params,
+    TestResourceState,
     register_test_condition_schema_dispatchers,
 };
+use kamu_resources_services::{SimpleResourceController, register_resource_service_layer};
+use messaging_outbox::{Message, MockOutbox, OutboxMessageBoundary, OutboxMessageBridge, OutboxProvider};
+use tokio_stream::StreamExt;
+
+use crate::tests::utils::make_resource_params;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

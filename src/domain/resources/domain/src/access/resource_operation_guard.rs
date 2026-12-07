@@ -92,14 +92,14 @@ pub enum ResourceOperation<'a, R: DeclarativeResource> {
     },
     /// An apply that changes an existing resource, with the prepared spec
     Update {
-        current: &'a R,
+        current: &'a R::ResourceState,
         new_spec: &'a R::SpecInput,
     },
     Read {
-        resource: &'a R,
+        resource: &'a R::ResourceState,
     },
     Delete {
-        resource: &'a R,
+        resource: &'a R::ResourceState,
     },
     /// A search of the account by one selector of this type
     List {

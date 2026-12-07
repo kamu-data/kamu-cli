@@ -631,7 +631,7 @@ pub async fn test_apply_by_id_of_resource_being_deleted_is_rejected(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-183
+// RF-184
 contract_test!(
     apply_by_id_of_deleted_resource_is_not_found,
     super::test_apply_by_id_of_deleted_resource_is_not_found,
@@ -664,7 +664,7 @@ pub async fn test_apply_by_id_of_deleted_resource_is_not_found(h: &impl FacadeCo
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-184
+// RF-185
 contract_test!(
     deleted_only_hides_live_resources,
     super::test_deleted_only_hides_live_resources,
@@ -755,7 +755,7 @@ fn assert_not_found(problem: &ResourceLookupProblem) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// RF-185
+// RF-186
 contract_test!(
     label_selectors_find_deleted_resources,
     super::test_label_selectors_find_deleted_resources,
