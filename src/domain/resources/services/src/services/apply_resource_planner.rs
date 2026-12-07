@@ -367,11 +367,9 @@ where
         }
     }
 
-    /// The resource to update, `None` for one to create.
-    ///
-    /// An apply calls it once: whatever depends on the current state, the
-    /// prepared spec included, is based on the returned resource, so that
-    /// saving detects any change made since.
+    /// The resource to update, `None` for one to create. An apply plans
+    /// against the one [`Self::find_and_prepare`] returns, so that saving
+    /// detects any change made since.
     pub async fn find_existing_resource(
         &self,
         params: &ApplyResourceParams<R>,
