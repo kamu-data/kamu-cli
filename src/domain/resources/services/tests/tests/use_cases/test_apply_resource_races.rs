@@ -9,10 +9,11 @@
 
 use std::assert_matches;
 use std::collections::VecDeque;
+use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use dill::CatalogBuilder;
+use dill::{CatalogBuilder, Component, TypedBuilder};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::{Principal, RequestOrigin};
 use kamu_resources::{
@@ -22,6 +23,7 @@ use kamu_resources::{
     ApplyResourcePrecondition,
     ApplyResourceRejection,
     ApplyResourceRejectionCategory,
+    ApplyResourceUseCase,
     ApplyResourceUseCaseError,
     DeclarativeResource,
     EventSourcedResource,
@@ -31,14 +33,12 @@ use kamu_resources::{
     ResourceEventStore,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
-    ResourceNameSuffixGenerator,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceSpecPreApply,
     ResourceSpecPreApplyContext,
     ResourceSpecPreApplyOutcome,
     ResourceValidateSpec,
-    TypedResourceQueryService,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
@@ -53,12 +53,7 @@ use kamu_resources_services::testing::{
     register_immutable_test_resource,
     register_test_resource,
 };
-use kamu_resources_services::{
-    ApplyResourceRunner,
-    DefaultResourceOperationGuard,
-    ResourceDispatcherFactory,
-    request_creation_provenance,
-};
+use kamu_resources_services::{ApplyResourceUseCaseImpl, request_creation_provenance};
 use serde::Serialize;
 
 use crate::tests::utils::make_id;
@@ -69,8 +64,8 @@ use crate::tests::utils::make_id;
 
 #[test_log::test(tokio::test)]
 async fn test_lost_create_race_is_applied_as_an_update() {
-    let harness = ApplyResourceRunnerHarness::<TestResource>::new(register_test_resource);
-    let pre_apply = RecordingPreApply::default();
+    let harness = ApplyResourceRacesHarness::<TestResource>::new(register_test_resource);
+    let pre_apply = Arc::new(RecordingPreApply::default());
     let winner = harness.make_resource(spec("theirs"));
     let winner_id = *winner.id();
 
@@ -78,7 +73,7 @@ async fn test_lost_create_race_is_applied_as_an_update() {
         .apply_losing_to(
             [winner],
             spec("mine"),
-            &pre_apply,
+            pre_apply.clone(),
             ApplyResourcePrecondition::None,
         )
         .await
@@ -105,7 +100,7 @@ async fn test_lost_create_race_is_applied_as_an_update() {
 
 #[test_log::test(tokio::test)]
 async fn test_lost_create_race_with_the_same_spec_changes_nothing() {
-    let harness = ApplyResourceRunnerHarness::<TestResource>::new(register_test_resource);
+    let harness = ApplyResourceRacesHarness::<TestResource>::new(register_test_resource);
     let winner = harness.make_resource(spec("same"));
     let winner_id = *winner.id();
 
@@ -113,7 +108,7 @@ async fn test_lost_create_race_with_the_same_spec_changes_nothing() {
         .apply_losing_to(
             [winner],
             spec("same"),
-            &RecordingPreApply::default(),
+            Arc::new(RecordingPreApply::default()),
             ApplyResourcePrecondition::None,
         )
         .await
@@ -128,7 +123,7 @@ async fn test_lost_create_race_with_the_same_spec_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn test_lost_create_race_fails_when_absence_is_required() {
-    let harness = ApplyResourceRunnerHarness::<TestResource>::new(register_test_resource);
+    let harness = ApplyResourceRacesHarness::<TestResource>::new(register_test_resource);
     let winner = harness.make_resource(spec("theirs"));
     let winner_id = *winner.id();
 
@@ -137,7 +132,7 @@ async fn test_lost_create_race_fails_when_absence_is_required() {
             .apply_losing_to(
                 [winner],
                 spec("mine"),
-                &RecordingPreApply::default(),
+                Arc::new(RecordingPreApply::default()),
                 ApplyResourcePrecondition::Absent,
             )
             .await,
@@ -155,7 +150,7 @@ async fn test_lost_create_race_fails_when_absence_is_required() {
 
 #[test_log::test(tokio::test)]
 async fn test_create_race_lost_twice_fails() {
-    let harness = ApplyResourceRunnerHarness::<TestResource>::new(register_test_resource);
+    let harness = ApplyResourceRacesHarness::<TestResource>::new(register_test_resource);
     let winners = [
         harness.make_resource(spec("theirs")),
         harness.make_resource(spec("theirs")),
@@ -166,7 +161,7 @@ async fn test_create_race_lost_twice_fails() {
             .apply_losing_to(
                 winners,
                 spec("mine"),
-                &RecordingPreApply::default(),
+                Arc::new(RecordingPreApply::default()),
                 ApplyResourcePrecondition::None,
             )
             .await,
@@ -196,7 +191,7 @@ async fn test_lost_create_race_of_an_immutable_spec() {
 
     for moment in [RaceMoment::Preparation, RaceMoment::Create] {
         let apply = async |lost_spec| {
-            let harness = ApplyResourceRunnerHarness::<ImmutableTestResource>::new(
+            let harness = ApplyResourceRacesHarness::<ImmutableTestResource>::new(
                 register_immutable_test_resource,
             );
             let pre_apply = harness.registered_pre_apply();
@@ -205,7 +200,7 @@ async fn test_lost_create_race_of_an_immutable_spec() {
                     moment,
                     harness.make_resource(winner_spec.clone()),
                     lost_spec,
-                    pre_apply.as_ref(),
+                    pre_apply,
                 )
                 .await
                 .unwrap()
@@ -243,15 +238,20 @@ async fn test_resource_changed_during_preparation_fails() {
         },
         |resource: &mut TestResource| resource.try_request_deletion(Utc::now()).unwrap(),
     ] {
-        let harness = ApplyResourceRunnerHarness::<TestResource>::new(register_test_resource);
+        let harness = ApplyResourceRacesHarness::<TestResource>::new(register_test_resource);
         let mut resource = harness.make_resource(spec("original"));
         harness.persistence_svc.create(&mut resource).await.unwrap();
         change(&mut resource);
 
-        let pre_apply = RecordingPreApply::default();
+        let pre_apply = Arc::new(RecordingPreApply::default());
         assert_matches!(
             harness
-                .apply_losing_at(RaceMoment::Preparation, resource, spec("mine"), &pre_apply,)
+                .apply_losing_at(
+                    RaceMoment::Preparation,
+                    resource,
+                    spec("mine"),
+                    pre_apply.clone()
+                )
                 .await,
             Err(ApplyResourceUseCaseError::ConcurrentModification(_))
         );
@@ -266,17 +266,17 @@ async fn test_resource_changed_during_preparation_fails() {
 
 #[test_log::test(tokio::test)]
 async fn test_apply_in_an_account_the_principal_may_not_use_prepares_nothing() {
-    let harness = ApplyResourceRunnerHarness::<TestResource>::new(register_test_resource);
+    let harness = ApplyResourceRacesHarness::<TestResource>::new(register_test_resource);
     let mut resource = harness.make_resource(spec("theirs"));
     harness.persistence_svc.create(&mut resource).await.unwrap();
 
-    let pre_apply = RecordingPreApply::default();
+    let pre_apply = Arc::new(RecordingPreApply::default());
     assert_matches!(
         harness
             .apply_as(
                 &Principal::new_test_with(&"alice"),
                 spec("mine"),
-                &pre_apply
+                pre_apply.clone()
             )
             .await,
         Err(ApplyResourceUseCaseError::Access(
@@ -292,38 +292,30 @@ async fn test_apply_in_an_account_the_principal_may_not_use_prepares_nothing() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-struct ApplyResourceRunnerHarness<R: EventSourcedResource> {
+struct ApplyResourceRacesHarness<R: EventSourcedResource> {
     base: BaseResourceServiceHarness,
-    typed_query_svc: Arc<dyn TypedResourceQueryService<R>>,
     event_store: Arc<ResourceEventStore<R::ResourceState>>,
     persistence_svc: Arc<dyn ResourcePersistenceService<R>>,
-    dispatcher_factory: Arc<ResourceDispatcherFactory>,
-    name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator>,
-    default_operation_guard: Arc<DefaultResourceOperationGuard>,
 }
 
-impl<R> ApplyResourceRunnerHarness<R>
+impl<R> ApplyResourceRacesHarness<R>
 where
     R: EventSourcedResource + ResourceSchemaProvider + 'static,
     R::Spec: Serialize + PartialEq + Clone + ResourceSpecFromInput<R::SpecInput>,
-    R::SpecInput: ResourceValidateSpec + ResourceLinterSpec + Clone,
+    R::SpecInput: Serialize + ResourceValidateSpec + ResourceLinterSpec + Clone,
     R::LifecycleError: InvariantViolationOf<R::ResourceState>
         + From<ResourceHeadersValidationError>
         + From<<R::SpecInput as ResourceValidateSpec>::ValidationError>
         + IntoApplyResourceRejection
-        + std::fmt::Debug,
+        + Debug,
 {
     fn new(register_resource: impl FnOnce(&mut CatalogBuilder)) -> Self {
         let base = BaseResourceServiceHarness::new_with_additional_dependencies(register_resource);
         let catalog = base.catalog();
 
         Self {
-            typed_query_svc: catalog.get_one().unwrap(),
             event_store: catalog.get_one().unwrap(),
             persistence_svc: catalog.get_one().unwrap(),
-            dispatcher_factory: catalog.get_one().unwrap(),
-            name_suffix_generator: catalog.get_one().unwrap(),
-            default_operation_guard: catalog.get_one().unwrap(),
             base,
         }
     }
@@ -350,14 +342,14 @@ where
         &self,
         winners: impl IntoIterator<Item = R>,
         spec: R::SpecInput,
-        pre_apply: &dyn ResourceSpecPreApply<R>,
+        pre_apply: Arc<dyn ResourceSpecPreApply<R>>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        let persistence_svc = RacingPersistenceService {
-            inner: self.persistence_svc.as_ref(),
+        let persistence_svc = Arc::new(RacingPersistenceService {
+            inner: self.persistence_svc.clone(),
             winners: Mutex::new(winners.into_iter().collect()),
-        };
-        self.apply(spec, pre_apply, &persistence_svc, precondition)
+        });
+        self.apply(spec, pre_apply, persistence_svc, precondition)
             .await
     }
 
@@ -367,19 +359,19 @@ where
         moment: RaceMoment,
         winner: R,
         spec: R::SpecInput,
-        pre_apply: &dyn ResourceSpecPreApply<R>,
+        pre_apply: Arc<dyn ResourceSpecPreApply<R>>,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
         match moment {
             RaceMoment::Preparation => {
-                let pre_apply = RacingPreApply {
+                let pre_apply = Arc::new(RacingPreApply {
                     inner: pre_apply,
-                    persistence_svc: self.persistence_svc.as_ref(),
+                    persistence_svc: self.persistence_svc.clone(),
                     maybe_winner: Mutex::new(Some(winner)),
-                };
+                });
                 self.apply(
                     spec,
-                    &pre_apply,
-                    self.persistence_svc.as_ref(),
+                    pre_apply,
+                    self.persistence_svc.clone(),
                     ApplyResourcePrecondition::None,
                 )
                 .await
@@ -396,7 +388,7 @@ where
         &self,
         principal: &Principal,
         spec: R::SpecInput,
-        pre_apply: &dyn ResourceSpecPreApply<R>,
+        pre_apply: Arc<dyn ResourceSpecPreApply<R>>,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
         let params = ApplyResourceParams {
             provenance: request_creation_provenance(principal, &RequestOrigin::Cli).unwrap(),
@@ -405,7 +397,7 @@ where
         Box::pin(self.run(
             params,
             pre_apply,
-            self.persistence_svc.as_ref(),
+            self.persistence_svc.clone(),
             ApplyResourcePrecondition::None,
         ))
         .await
@@ -414,8 +406,8 @@ where
     async fn apply(
         &self,
         spec: R::SpecInput,
-        pre_apply: &dyn ResourceSpecPreApply<R>,
-        persistence_svc: &dyn ResourcePersistenceService<R>,
+        pre_apply: Arc<dyn ResourceSpecPreApply<R>>,
+        persistence_svc: Arc<dyn ResourcePersistenceService<R>>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
         Box::pin(self.run(
@@ -430,26 +422,19 @@ where
     async fn run(
         &self,
         params: ApplyResourceParams<R>,
-        pre_apply: &dyn ResourceSpecPreApply<R>,
-        persistence_svc: &dyn ResourcePersistenceService<R>,
+        pre_apply: Arc<dyn ResourceSpecPreApply<R>>,
+        persistence_svc: Arc<dyn ResourcePersistenceService<R>>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        let runner = ApplyResourceRunner {
-            generic_resource_query_service: self.base.generic_query_svc(),
-            typed_resource_query_service: self.typed_query_svc.as_ref(),
-            event_store: self.event_store.as_ref(),
-            resource_persistence_service: persistence_svc,
-            resource_dispatcher_factory: self.dispatcher_factory.as_ref(),
-            maybe_resource_spec_pre_apply: Some(pre_apply),
-            maybe_resource_placement: None,
-            maybe_resource_operation_guard: None,
-            default_resource_operation_guard: self.default_operation_guard.as_ref(),
-            name_suffix_generator: self.name_suffix_generator.as_ref(),
-            outbox: self.base.outbox(),
-            time_source: self.base.time_source(),
-        };
+        let use_case = ApplyResourceUseCaseImpl::<R>::builder()
+            .with_resource_persistence_service(persistence_svc)
+            .with_maybe_resource_spec_pre_apply(Some(pre_apply))
+            .with_maybe_resource_placement(None)
+            .with_maybe_resource_operation_guard(None)
+            .get(self.base.catalog())
+            .unwrap();
 
-        runner.apply(params, precondition).await
+        use_case.apply_with_precondition(params, precondition).await
     }
 }
 
@@ -504,14 +489,14 @@ impl ResourceSpecPreApply<TestResource> for RecordingPreApply {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Plays another writer, writing its resource during the first preparation
-struct RacingPreApply<'a, R: EventSourcedResource> {
-    inner: &'a dyn ResourceSpecPreApply<R>,
-    persistence_svc: &'a dyn ResourcePersistenceService<R>,
+struct RacingPreApply<R: EventSourcedResource> {
+    inner: Arc<dyn ResourceSpecPreApply<R>>,
+    persistence_svc: Arc<dyn ResourcePersistenceService<R>>,
     maybe_winner: Mutex<Option<R>>,
 }
 
 #[async_trait::async_trait]
-impl<R: EventSourcedResource> ResourceSpecPreApply<R> for RacingPreApply<'_, R> {
+impl<R: EventSourcedResource> ResourceSpecPreApply<R> for RacingPreApply<R> {
     async fn pre_apply(
         &self,
         new_spec: R::SpecInput,
@@ -536,16 +521,16 @@ impl<R: EventSourcedResource> ResourceSpecPreApply<R> for RacingPreApply<'_, R> 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Plays other writers, each creating its resource just before a create
-struct RacingPersistenceService<'a, R: EventSourcedResource> {
-    inner: &'a dyn ResourcePersistenceService<R>,
+struct RacingPersistenceService<R: EventSourcedResource> {
+    inner: Arc<dyn ResourcePersistenceService<R>>,
     winners: Mutex<VecDeque<R>>,
 }
 
 #[async_trait::async_trait]
-impl<R> ResourcePersistenceService<R> for RacingPersistenceService<'_, R>
+impl<R> ResourcePersistenceService<R> for RacingPersistenceService<R>
 where
     R: EventSourcedResource,
-    R::LifecycleError: std::fmt::Debug,
+    R::LifecycleError: Debug,
 {
     async fn create(&self, resource: &mut R) -> Result<(), ResourcePersistenceError> {
         let (maybe_winner, is_last) = {
