@@ -48,8 +48,6 @@ Recommendation: for ease of reading, use the following format:
 - On Postgres, a resource whose reconciliation fails on a database error now shows `Failed` (or
   `Degraded`) with that error in its status. Before, it stayed `Reconciling`, and the log showed
   only "current transaction is aborted" instead of the real cause
-  default) to finish their current step before they are stopped. Before, the process was killed at
-  once
 
 ## [0.273.1] - 2026-12-07
 ### Changed
