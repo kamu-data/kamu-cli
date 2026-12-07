@@ -125,8 +125,7 @@ where
     }
 
     /// Places and prepares the resource, then checks that the principal may
-    /// apply it there. Preparation and planning must see the same resource,
-    /// so the one found here is planned against.
+    /// apply it there.
     ///
     /// A type with neither a placement nor a guard of its own is applied in
     /// the account the params name under the default rule, which needs no
