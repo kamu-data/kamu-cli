@@ -15,26 +15,14 @@ Recommendation: for ease of reading, use the following format:
 
 ## [Unreleased]
 ### Added
-- Prometheus metrics of `kamu system api-server`'s background work: per agent
-  `background_agent_running`, `background_agent_restarts_total` by reason and
-  `background_agent_last_failure_timestamp_seconds`; per resource controller
-  `resource_controller_processed_total`, `resource_controller_failing_resources` and
-  `resource_controller_loop_restarts_total`
-- Config: `backgroundAgents.resourceControllers.failureBackoff` (from 1s, doubling, up to 5m by
-  default) sets how long a resource whose reconciliation or cleanup failed waits before it is
-  retried, `backgroundAgents.resourceControllers.loopRestartBackoff` how long a failing controller
-  loop waits before it restarts, and `backgroundAgents.batching.resourceControllers` and
-  `backgroundAgents.concurrency.resourceControllers` how many resources a controller selects and
-  processes at once
+- Prometheus metrics of `kamu system api-server`'s background agents: `background_agent_running`,
+  `background_agent_restarts_total` by reason and `background_agent_last_failure_timestamp_seconds`
 ### Changed
-- Resources (`VariableSet`, `SecretSet`, `Storage`) are reconciled by a background controller
-  that keeps trying, instead of once per change:
-  - a resource left `Reconciling` or `Deleting` by a crash is completed after a restart instead of
-    staying stuck
-  - a transient reconciliation failure is retried with a growing backoff instead of leaving the
-    resource `Failed` until the next apply, and a failed cleanup during deletion is retried the
-    same way
-  - a resource that keeps failing no longer delays the processing of other resources
+- Resources (`VariableSet`, `SecretSet`, `Storage`) whose reconciliation or deletion is unfinished
+  are processed again each time `kamu` starts:
+  - a resource left `Reconciling` or `Deleting` by a crash is completed instead of staying stuck
+  - a transient reconciliation failure or a failed cleanup is retried then, instead of waiting for
+    the next apply or delete
 - `kamu system api-server` keeps running when a background agent fails, panics or stops: the
   agent is logged and restarted after a delay that grows with each consecutive failure, while the
   API and the other agents keep working. Before, the whole server shut down. The delay is
