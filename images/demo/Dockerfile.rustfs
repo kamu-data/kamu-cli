@@ -1,4 +1,5 @@
 FROM rustfs/rustfs:1.0.0-alpha.90
+ARG TARGETARCH
 
 COPY data /data.tmp
 
@@ -6,18 +7,23 @@ COPY data /data.tmp
 # Credentials must match RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY in docker-compose.yml.
 # The CLI needs a region to sign requests; RustFS accepts any, and us-east-1 (the S3 default)
 # also spares `aws s3 mb` a LocationConstraint.
-# Random sleep is needed when building multi-arch images as they will race for the same port.
+# Multi-arch builds run this step for each platform in parallel in a shared network namespace,
+# so each platform's server gets its own port.
 # RustFS may not exit on SIGTERM after serving writes, so it is killed after a grace period.
 USER root
-RUN export RUSTFS_ACCESS_KEY=demo RUSTFS_SECRET_KEY=demo123 && \
+RUN case "$TARGETARCH" in \
+        amd64) port=9000 ;; \
+        arm64) port=9001 ;; \
+        *) port=9002 ;; \
+    esac && \
+    export RUSTFS_ACCESS_KEY=demo RUSTFS_SECRET_KEY=demo123 && \
     export AWS_ACCESS_KEY_ID=demo \
         AWS_SECRET_ACCESS_KEY=demo123 \
         AWS_DEFAULT_REGION=us-east-1 \
-        AWS_ENDPOINT_URL=http://127.0.0.1:9000 && \
+        AWS_ENDPOINT_URL=http://127.0.0.1:$port && \
     apk add --no-cache --virtual .s3-upload aws-cli && \
-    mkdir -p /data /logs && \
-    sleep $((RANDOM % 10)); \
-    rustfs server --address 127.0.0.1:9000 /data & \
+    mkdir -p /data /logs || exit 1; \
+    rustfs server --address 127.0.0.1:$port /data & \
     server_pid=$!; \
     tries=0; \
     until aws s3 ls >/dev/null 2>&1; do \

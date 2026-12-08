@@ -452,18 +452,27 @@ We use the homegrown [`test-group`](https://crates.io/crates/test-group) crate t
 ### Jupyter Demo Release Procedure
 Our Jupyter demo at https://demo.kamu.dev includes a special Jupyter notebook image that embeds `kamu-cli`, multiple examples, and some other tools. The tutorials also guide users to interact with `kamu-node` deployed in the demo environment. Because of this - it's important to update Jupyter whenever we break any protocol compatibility.
 
-1. Increment `DEMO_VERSION` version in the [Makefile](https://github.com/kamu-data/kamu-cli/blob/master/images/demo/Makefile)
+The Jupyter image installs the **released** `kamu-cli` whose version is in the workspace `Cargo.toml` (read via `cargo metadata`), so that version must already be published on GitHub. A `kamu-cli` release is also how engine image updates (e.g. a new default Flink image) reach the demo. All commands below run in `images/demo`.
+
+1. Increment `DEMO_VERSION` version in the [Makefile](https://github.com/kamu-data/kamu-cli/blob/master/images/demo/Makefile). Bump it only as part of a release that publishes the images: `docker-compose.yml` on `master` points at these tags, and an unpublished tag breaks `docker compose up` for everyone following the README
 2. Set the same version for `jupyter` and `rustfs` images in [`docker-compose.yml`](https://github.com/kamu-data/kamu-cli/blob/master/images/demo/docker-compose.yml) (`rustfs` image that we will build is used to run the demo environment locally)
 3. Run `make clean`
-4. Run `make data` - this will prepare example datasets to be included into `rustfs` image
-5. Prepare your `docker buildx` to build multi-platform images (see [instructions below](#building-multi-platform-images))
-6. Run `make rustfs-multi-arch` to build **and push** multi-arch `rustfs` image
-7. Setup GitHub access token:
-  7.1. Go to [GitHub access token page](https://github.com/settings/tokens/new?description=Upload%20Kamu%20packages&scopes=write%3Apackages) and generate 
-    access token with `write:packages` permissions.
-  7.2 Run `export CR_PAT=<your_token>`. To check everything is fine run `echo $CR_PAT | docker login ghcr.io -u <your_username>> --password-stdin`
-8. Run `make jupyter-multi-arch` to build **and push** multi-arch `jupyter` image
-9. You can now proceed to deploy the new image to kubernetes environment
+4. Run `make data` - this will prepare example datasets to be included into `rustfs` image. The COVID example fetches data from `bccdc.ca`, which is not reachable from every region; use a VPN if the pull times out
+5. Test locally before publishing anything:
+   1. Run `make rustfs` and `make jupyter-local` to build single-platform images
+   2. Run `docker compose up`, open Jupyter, and go through the notebooks of every chapter, including the terminal steps they describe
+6. Prepare your `docker buildx` to build multi-platform images (see [instructions below](#building-multi-platform-images))
+7. Run `make rustfs-multi-arch` to build **and push** multi-arch `rustfs` image
+8. Setup GitHub access token:
+   1. Go to [GitHub access token page](https://github.com/settings/tokens/new?description=Upload%20Kamu%20packages&scopes=write%3Apackages) and generate access token with `write:packages` permissions.
+   2. Run `export CR_PAT=<your_token>`. To check everything is fine run `echo $CR_PAT | docker login ghcr.io -u <your_username> --password-stdin`
+9. Run `make jupyter-multi-arch` to build **and push** multi-arch `jupyter` image
+10. Check that both tags list `linux/amd64` and `linux/arm64`:
+    ```shell
+    docker buildx imagetools inspect ghcr.io/kamu-data/kamu-cli-demo-rustfs:<version> | grep Platform
+    docker buildx imagetools inspect ghcr.io/kamu-data/kamu-cli-demo-jupyter:<version> | grep Platform
+    ```
+11. You can now proceed to deploy the new image to kubernetes environment
 
 ### Minor Dependencies Update
 1. Run `cargo update` to pull in any minor updates
@@ -494,14 +503,19 @@ We release multi-platform images to provide our users with native performance wi
 
 To build multi-platform image on a local machine we use `docker buildx`. It has ability to create virtual builders that run QEMU for emulation.
 
-This command is usually enough to get started:
-```sh
-docker buildx create --use --name multi-arch-builder
-```
+1. Register QEMU emulators on Linux (needed again after a reboot); the same command also lets you run images of a different architecture:
+   ```sh
+   docker run --privileged --rm tonistiigi/binfmt --install all
+   ```
+2. Create and select a multi-platform builder. For the demo images use `make prepare-multi-arch-build` in `images/demo`; elsewhere:
+   ```sh
+   docker buildx create --use --name multi-arch-builder
+   ```
 
-If in some situation you want to run an image from different architecture on Linux under emulation - use this command to bootstrap QEMU ([source](https://wiki.archlinux.org/title/docker#Using_buildx_for_cross-compiling)):
+If a build under emulation fails with `libc-bin segfaults (script subprocess returned error exit status 139)`, reinstall the emulators ([source](https://github.com/docker/buildx/issues/314)):
 ```sh
-docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
+docker run --privileged --rm tonistiigi/binfmt --uninstall qemu-*
+docker run --privileged --rm tonistiigi/binfmt --install all
 ```
 
 

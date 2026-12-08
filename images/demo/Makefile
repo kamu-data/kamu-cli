@@ -7,7 +7,7 @@ DEMO_VERSION = 0.18.1
 
 #########################################################################################
 
-.PHONY: prepare-multi-arch
+.PHONY: prepare-multi-arch-build
 prepare-multi-arch-build:
 	docker buildx \
 		create \
