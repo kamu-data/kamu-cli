@@ -13,35 +13,20 @@ use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
 
 use crate::domain::{
-    ApplyResourceAccessCheck,
-    ApplyResourceAccountSource,
     ApplyResourceAction,
     ApplyResourceApplicationDecision,
-    ApplyResourceParams,
     ApplyResourceRejection,
     ApplyResourceResult,
     ApplyResourceUseCaseError,
-    CreationProvenance,
     DeclarativeResource,
     EventSourcedResource,
-    IntoApplyResourceRejection,
-    InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-    ResourceHeadersExt,
-    ResourceHeadersInput,
-    ResourceHeadersValidationError,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
-    ResourceLinterSpec,
     ResourceSchemaProvider,
-    ResourceSpecFromInput,
-    ResourceValidateSpec,
 };
 use crate::{
-    ApplyResourcePlanner,
-    OmittedNameHandling,
     PlannedApplyResource,
-    PlannedApplyResourceDecision,
     ResourceNaming,
     ResourcePersistenceError,
     ResourcePersistenceService,
@@ -53,8 +38,6 @@ pub struct ApplyResourcePlanExecutor<'a, R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
 {
-    /// Renames a resource whose generated name got taken meanwhile
-    planner: ApplyResourcePlanner<'a, R>,
     resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
     outbox: &'a dyn Outbox,
 }
@@ -62,20 +45,13 @@ where
 impl<'a, R> ApplyResourcePlanExecutor<'a, R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
-    R::Spec: Serialize + PartialEq + Clone + ResourceSpecFromInput<R::SpecInput>,
-    R::SpecInput: ResourceValidateSpec + ResourceLinterSpec + Clone,
-    R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>
-        + From<ResourceHeadersValidationError>
-        + From<<R::SpecInput as ResourceValidateSpec>::ValidationError>
-        + IntoApplyResourceRejection,
+    R::Spec: Serialize,
 {
     pub fn new(
-        planner: ApplyResourcePlanner<'a, R>,
         resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
         outbox: &'a dyn Outbox,
     ) -> Self {
         Self {
-            planner,
             resource_persistence_service,
             outbox,
         }
@@ -98,7 +74,7 @@ where
         &self,
         mut plan: PlannedApplyResource<R>,
     ) -> Result<ApplyResourceExecution<R>, ApplyResourceUseCaseError<R>> {
-        while let Err(err) = self
+        if let Err(err) = self
             .resource_persistence_service
             .create(&mut plan.resource)
             .await
@@ -113,15 +89,15 @@ where
             }
 
             match plan.naming {
-                // Nobody asked for this name, so whoever holds it is not the
-                // resource to update
-                ResourceNaming::Generated { attempts_left } => {
-                    match self.replan_under_another_name(plan, attempts_left).await? {
-                        PlannedApplyResourceDecision::Planned(replanned) => plan = replanned,
-                        PlannedApplyResourceDecision::Rejected(rejection) => {
-                            return Ok(ApplyResourceExecution::rejected(rejection));
-                        }
-                    }
+                // Named after its new ID: only a manifest giving that name
+                // explicitly holds it
+                ResourceNaming::Generated => {
+                    return Err(ApplyResourceUseCaseError::Internal(InternalError::new(
+                        format!(
+                            "Generated resource name '{}' is taken",
+                            plan.resource.headers().name
+                        ),
+                    )));
                 }
                 // The plan's spec was prepared without that of the resource
                 // holding the name, so it can't become an update here
@@ -163,40 +139,6 @@ where
         Ok(ApplyResourceExecution::applied(
             self.make_apply_result(plan),
         ))
-    }
-
-    async fn replan_under_another_name(
-        &self,
-        plan: PlannedApplyResource<R>,
-        attempts_left: usize,
-    ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
-        let headers = ResourceHeadersInput {
-            id: None,
-            name: None,
-            ..plan.resource.headers().to_input()
-        };
-        let provenance = CreationProvenance::from_conditions(&plan.resource.status().conditions)?
-            .ok_or_else(|| {
-            InternalError::new("A resource planned for creation has no creation provenance")
-        })?;
-
-        self.planner
-            .plan_create_resource(
-                ApplyResourceParams {
-                    id: None,
-                    headers,
-                    // Placed already
-                    account_source: ApplyResourceAccountSource::Manifest,
-                    access_check: ApplyResourceAccessCheck::ByGuard,
-                    spec: plan.resource.spec().clone().into_input(),
-                    provenance,
-                },
-                plan.planned_at,
-                OmittedNameHandling::Generate {
-                    max_attempts: attempts_left,
-                },
-            )
-            .await
     }
 
     fn make_apply_result(&self, plan: PlannedApplyResource<R>) -> ApplyResourceResult<R> {

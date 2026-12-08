@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use background_agent_host::BackgroundWorkFinalizer;
 use chrono::Utc;
 use database_common::{InMemoryTransactionManager, NoOpDatabasePlugin};
 use dill::CatalogBuilder;
@@ -46,11 +47,7 @@ use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 
 use crate::testing::OwnAccountResourceAccess;
-use crate::{
-    BackgroundWorkFinalizer,
-    CanonicalResourceExtensionEntries,
-    request_creation_provenance,
-};
+use crate::{CanonicalResourceExtensionEntries, request_creation_provenance};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

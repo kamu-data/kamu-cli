@@ -31,12 +31,7 @@ use kamu_resources_services::testing::{
 };
 use odf::metadata::resources::TypeUri;
 
-use crate::tests::utils::{
-    ApplyResourcePlanningHarness,
-    ScriptedNameSuffixGenerator,
-    make_id,
-    make_resource_params,
-};
+use crate::tests::utils::{ApplyResourcePlanningHarness, make_id, make_resource_params};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -188,16 +183,14 @@ async fn test_plan_type_mismatch_rejects() {
 async fn test_plan_without_name_leaves_it_pending() {
     let harness = ApplyResourcePlannerHarness::new();
 
-    for (value, placeholder) in [
-        ("something", "plain-xxxxxx"),
-        ("staged:initial", "staged-xxxxxx"),
-    ] {
-        let plan = harness.plan_nameless(None, value).await;
+    let plan = harness.plan_nameless(None, "something").await;
 
-        assert_eq!(plan.action, ApplyResourceAction::Create);
-        assert!(plan.name_pending);
-        assert_eq!(plan.state.headers.name.as_str(), placeholder);
-    }
+    assert_eq!(plan.action, ApplyResourceAction::Create);
+    assert!(plan.name_pending);
+    assert_eq!(
+        plan.state.headers.name.as_str(),
+        format!("testresource-{}", plan.id)
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -233,11 +226,7 @@ struct ApplyResourcePlannerHarness {
 
 impl ApplyResourcePlannerHarness {
     fn new() -> Self {
-        let base = ApplyResourcePlanningHarness::new(
-            BaseResourceServiceHarnessOpts::default(),
-            // Planning without applying generates no names
-            ScriptedNameSuffixGenerator::default(),
-        );
+        let base = ApplyResourcePlanningHarness::new(BaseResourceServiceHarnessOpts::default());
         let apply_svc = base.catalog().get_one().unwrap();
 
         Self {

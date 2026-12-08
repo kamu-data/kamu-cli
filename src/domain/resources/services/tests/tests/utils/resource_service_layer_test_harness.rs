@@ -236,7 +236,7 @@ impl ResourceServiceLayerTestHarness {
     }
 
     /// Completes the background work the test left behind, housekeeping aside
-    /// ([`kamu_resources_services::BackgroundWorkFinalizer`])
+    /// ([`background_agent_host::BackgroundWorkFinalizer`])
     pub async fn settle(&self) {
         self.base.settle().await;
     }

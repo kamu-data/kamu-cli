@@ -94,6 +94,10 @@ pub trait ResourceStatusExt {
 
     /// Indicates that cleaning up a resource being deleted failed
     fn mark_cleanup_failed(&mut self, message: impl Into<String>);
+
+    /// Removes the error of an earlier reconciliation or cleanup, which no
+    /// longer applies once the deletion has completed
+    fn mark_deleted(&mut self);
 }
 
 impl ResourceStatusExt for ResourceStatus {
@@ -185,6 +189,10 @@ impl ResourceStatusExt for ResourceStatus {
             code: RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
             message: message.into(),
         });
+    }
+
+    fn mark_deleted(&mut self) {
+        self.conditions.remove::<ReconciliationError>();
     }
 }
 

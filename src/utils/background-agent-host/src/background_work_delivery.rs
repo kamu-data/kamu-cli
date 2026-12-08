@@ -7,23 +7,17 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_resources::ResourceNameSuffixGenerator;
-use random_strings::get_random_name;
+use internal_error::InternalError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub(crate) const GENERATED_NAME_SUFFIX_LENGTH: usize = 6;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[dill::component]
-#[dill::interface(dyn ResourceNameSuffixGenerator)]
-pub(crate) struct ResourceNameSuffixGeneratorImpl;
-
-impl ResourceNameSuffixGenerator for ResourceNameSuffixGeneratorImpl {
-    fn generate_suffix(&self) -> String {
-        get_random_name(None, GENERATED_NAME_SUFFIX_LENGTH).to_ascii_lowercase()
-    }
+/// Delivers the work an agent has pending, for the
+/// [`BackgroundWorkFinalizer`](crate::BackgroundWorkFinalizer) of a process
+/// that does not run that agent or does not wait for it
+#[async_trait::async_trait]
+pub trait BackgroundWorkDelivery: Send + Sync {
+    /// Returns once no pending work is left. A failure leaves the rest pending.
+    async fn deliver_pending_work(&self) -> Result<(), InternalError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

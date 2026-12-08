@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use background_agent_host::{
+    BackgroundWorkFinalizer,
     HousekeepingBatchReport,
     HousekeepingConfig,
     HousekeepingJob,
@@ -40,6 +41,7 @@ use kamu_resources::{
     TypeUri,
     resource_type_name,
 };
+use kamu_resources_services::ResourceRetentionJob;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
@@ -50,7 +52,6 @@ use kamu_resources_services::testing::{
     TestTargets,
     register_immutable_test_resource,
 };
-use kamu_resources_services::{BackgroundWorkFinalizer, ResourceRetentionJob};
 use messaging_outbox::OutboxProvider;
 use pretty_assertions::assert_eq;
 

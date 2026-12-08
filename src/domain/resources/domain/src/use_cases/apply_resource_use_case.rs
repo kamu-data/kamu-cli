@@ -71,8 +71,9 @@ pub enum ApplyResourcePrecondition {
 pub struct ApplyResourceParams<R: DeclarativeResource> {
     pub id: Option<ResourceID>,
     /// `headers.account` must be a fully resolved `ResourceOwnerRef` — see
-    /// [`ApplyResourceUseCase`]. `headers.name` may be omitted if the type has
-    /// a [`DeclarativeResource::GENERATED_NAME_PREFIX`].
+    /// [`ApplyResourceUseCase`]. `headers.name` may be omitted to keep the
+    /// name of an existing resource, or for a new one of a type that
+    /// [generates names](DeclarativeResource::GENERATES_NAMES).
     pub headers: crate::ResourceHeadersInput,
     pub account_source: ApplyResourceAccountSource,
     pub access_check: ApplyResourceAccessCheck,

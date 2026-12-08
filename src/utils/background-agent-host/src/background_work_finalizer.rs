@@ -7,9 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use background_agent_host::HousekeepingAgent;
 use internal_error::{InternalError, ResultIntoInternal};
-use messaging_outbox::OutboxAgent;
+
+use crate::{BackgroundWorkDelivery, HousekeepingAgent};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -17,16 +17,17 @@ use messaging_outbox::OutboxAgent;
 /// server, or a test write left behind, for a caller that does not run the
 /// agents, or does not wait for them.
 ///
-/// 1. **Delivery.** Delivers the Outbox messages, which runs the resource controllers on them,
-///    until none is left. A failure is returned, as the caller's effects are then incomplete.
+/// 1. **Delivery.** Runs the catalog's [`BackgroundWorkDelivery`], the Outbox agent, until no
+///    message is left; delivering a message runs its consumers, the resource controllers among
+///    them. A failure is returned, as the caller's effects are then incomplete.
 /// 2. **Housekeeping**, when enabled: one batch of each enabled housekeeping job, then a delivery
 ///    of the messages the batches posted. A failing job is logged and skipped: the next
 ///    finalization retries it.
 ///
-/// The outbox agent finds the consumers of the catalog it is registered in, so
-/// the catalog passed to `finalize` is that one, with the housekeeping jobs.
+/// The catalog passed to `finalize` is the one the delivery and the
+/// housekeeping jobs are registered in.
 pub struct BackgroundWorkFinalizer {
-    delivers_outbox: bool,
+    delivers: bool,
     runs_housekeeping: bool,
 }
 
@@ -34,7 +35,7 @@ impl BackgroundWorkFinalizer {
     /// For a dispatching outbox, whose messages wait for its agent
     pub fn for_dispatching_outbox() -> Self {
         Self {
-            delivers_outbox: true,
+            delivers: true,
             runs_housekeeping: false,
         }
     }
@@ -42,7 +43,7 @@ impl BackgroundWorkFinalizer {
     /// For an immediate outbox, which delivered every message already
     pub fn for_immediate_outbox() -> Self {
         Self {
-            delivers_outbox: false,
+            delivers: false,
             runs_housekeeping: false,
         }
     }
@@ -68,11 +69,11 @@ impl BackgroundWorkFinalizer {
     }
 
     async fn deliver(&self, catalog: &dill::Catalog) -> Result<(), InternalError> {
-        if self.delivers_outbox {
+        if self.delivers {
             catalog
-                .get_one::<dyn OutboxAgent>()
+                .get_one::<dyn BackgroundWorkDelivery>()
                 .int_err()?
-                .run_while_has_tasks()
+                .deliver_pending_work()
                 .await?;
         }
         Ok(())

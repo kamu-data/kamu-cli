@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use background_agent_host::{BackgroundAgent, CancellationToken};
+use background_agent_host::{BackgroundAgent, BackgroundWorkDelivery, CancellationToken};
 use database_common_macros::transactional_method;
 use dill::*;
 use init_on_startup::{InitOnStartup, InitOnStartupMeta};
@@ -44,6 +44,7 @@ pub struct OutboxAgentImpl {
 #[scope(Singleton)]
 #[interface(dyn InitOnStartup)]
 #[interface(dyn BackgroundAgent)]
+#[interface(dyn BackgroundWorkDelivery)]
 #[interface(dyn OutboxAgent)]
 #[meta(InitOnStartupMeta {
     job_name: JOB_MESSAGING_OUTBOX_STARTUP,
@@ -429,6 +430,15 @@ impl BackgroundAgent for OutboxAgentImpl {
 
     async fn run(&self, shutdown: CancellationToken) -> Result<(), InternalError> {
         self.run_main_relay_loop(shutdown).await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[async_trait::async_trait]
+impl BackgroundWorkDelivery for OutboxAgentImpl {
+    async fn deliver_pending_work(&self) -> Result<(), InternalError> {
+        self.run_while_has_tasks().await
     }
 }
 

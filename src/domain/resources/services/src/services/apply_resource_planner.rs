@@ -9,11 +9,12 @@
 
 use chrono::{DateTime, Utc};
 use event_sourcing::ConcurrentModificationError;
-use internal_error::ErrorIntoInternal;
+use internal_error::ResultIntoInternal;
 use kamu_resources::{
     ResourceVisibility,
     ResourceWarning,
     resource_replaces_resource_being_deleted_warning,
+    resource_type_name,
 };
 use serde::Serialize;
 use time_source::SystemTimeSource;
@@ -42,7 +43,6 @@ use crate::domain::{
     ResourceLinterSpec,
     ResourceLoadError,
     ResourceName,
-    ResourceNameSuffixGenerator,
     ResourceRef,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
@@ -53,20 +53,11 @@ use crate::domain::{
     TypedResourceQueryService,
 };
 use crate::{
-    GENERATED_NAME_SUFFIX_LENGTH,
     NewOwnerCheck,
     OwnerReferenceResolver,
     ResolveOwnerReferencesError,
     ResourceDispatcherFactory,
 };
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// How many names are tried for a resource applied without one
-pub(crate) const MAX_GENERATED_NAME_ATTEMPTS: usize = 5;
-
-/// Fills the place of the random suffix in a plan
-const PENDING_NAME_SUFFIX_CHAR: &str = "x";
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -79,7 +70,6 @@ where
     event_store: &'a ResourceEventStore<R::ResourceState>,
     resource_dispatcher_factory: &'a ResourceDispatcherFactory,
     maybe_resource_spec_pre_apply: Option<&'a dyn ResourceSpecPreApply<R>>,
-    name_suffix_generator: &'a dyn ResourceNameSuffixGenerator,
     time_source: &'a dyn SystemTimeSource,
 }
 
@@ -99,7 +89,6 @@ where
         event_store: &'a ResourceEventStore<R::ResourceState>,
         resource_dispatcher_factory: &'a ResourceDispatcherFactory,
         maybe_resource_spec_pre_apply: Option<&'a dyn ResourceSpecPreApply<R>>,
-        name_suffix_generator: &'a dyn ResourceNameSuffixGenerator,
         time_source: &'a dyn SystemTimeSource,
     ) -> Self {
         Self {
@@ -108,7 +97,6 @@ where
             event_store,
             resource_dispatcher_factory,
             maybe_resource_spec_pre_apply,
-            name_suffix_generator,
             time_source,
         }
     }
@@ -237,9 +225,7 @@ where
             params,
             maybe_existing,
             precondition,
-            OmittedNameHandling::Generate {
-                max_attempts: MAX_GENERATED_NAME_ATTEMPTS,
-            },
+            OmittedNameHandling::Generate,
             NewOwnerCheck::Touch,
         )
         .await
@@ -255,8 +241,6 @@ where
         omitted_name_handling: OmittedNameHandling,
         new_owner_check: NewOwnerCheck,
     ) -> Result<PlannedApplyResourceDecision<R>, ApplyResourceUseCaseError<R>> {
-        Self::ensure_name_given_or_generated(&params.headers)?;
-
         let now = self.time_source.now();
 
         let Some(resource) = maybe_existing else {
@@ -351,16 +335,6 @@ where
         }
     }
 
-    /// Fails for an omitted name that the type does not generate
-    fn ensure_name_given_or_generated(
-        headers: &ResourceHeadersInput,
-    ) -> Result<(), ResourceHeadersValidationError> {
-        if headers.name.is_none() && R::GENERATED_NAME_PREFIX.is_none() {
-            return Err(Self::missing_name_error());
-        }
-        Ok(())
-    }
-
     fn missing_name_error() -> ResourceHeadersValidationError {
         ResourceHeadersValidationError::MissingName {
             schema: R::type_uri().cheap_clone(),
@@ -422,7 +396,7 @@ where
             .map_err(ApplyResourceUseCaseError::from)
     }
 
-    pub(crate) async fn plan_create_resource(
+    async fn plan_create_resource(
         &self,
         params: ApplyResourceParams<R>,
         now: DateTime<Utc>,
@@ -444,10 +418,7 @@ where
                 );
                 (params.headers, ResourceNaming::Given)
             }
-            None => {
-                self.name_resource(params.headers, &params.spec, omitted_name_handling)
-                    .await?
-            }
+            None => Self::name_resource(params.headers, &id, omitted_name_handling)?,
         };
 
         let resource = match <R as ManagedResource>::try_create(
@@ -480,64 +451,31 @@ where
     }
 
     /// Names a resource to create that was applied without a name
-    async fn name_resource(
-        &self,
+    /// `<type>-<id>`. The new ID makes it unique, unless a manifest gave that
+    /// name explicitly. A plan marks it pending: the apply creates the
+    /// resource under another ID.
+    fn name_resource(
         headers: ResourceHeadersInput,
-        spec: &R::SpecInput,
+        id: &ResourceID,
         omitted_name_handling: OmittedNameHandling,
     ) -> Result<(ResourceHeadersInput, ResourceNaming), ApplyResourceUseCaseError<R>> {
-        let Some(make_prefix) = R::GENERATED_NAME_PREFIX else {
+        if !R::GENERATES_NAMES {
             return Err(Self::missing_name_error().into());
-        };
-        let prefix = make_prefix(spec);
-
-        match omitted_name_handling {
-            OmittedNameHandling::LeavePending => {
-                let placeholder = PENDING_NAME_SUFFIX_CHAR.repeat(GENERATED_NAME_SUFFIX_LENGTH);
-                let name = Self::make_name(&prefix, &placeholder)?;
-                Ok((headers.with_name(name), ResourceNaming::Pending))
-            }
-            OmittedNameHandling::Generate { max_attempts } => {
-                for attempt in 1..=max_attempts {
-                    let name =
-                        Self::make_name(&prefix, &self.name_suffix_generator.generate_suffix())?;
-                    if self.is_name_unused(&headers, &name).await? {
-                        return Ok((
-                            headers.with_name(name),
-                            ResourceNaming::Generated {
-                                attempts_left: max_attempts - attempt,
-                            },
-                        ));
-                    }
-                }
-
-                Err(ApplyResourceUseCaseError::Internal(
-                    "Every generated resource name is taken"
-                        .int_err()
-                        .with_context(format!("schema='{}', prefix='{prefix}'", R::type_uri())),
-                ))
-            }
         }
-    }
 
-    fn make_name(prefix: &str, suffix: &str) -> Result<ResourceName, ApplyResourceUseCaseError<R>> {
-        Ok(ResourceHeadersInput::parse_name(&format!(
-            "{prefix}-{suffix}"
-        ))?)
-    }
+        let type_name = resource_type_name(R::type_uri())?;
+        let name = ResourceHeadersInput::parse_name(&format!(
+            "{}-{id}",
+            type_name.as_str().to_ascii_lowercase()
+        ))
+        .int_err()
+        .map_err(|err| err.with_context(format!("schema='{}'", R::type_uri())))?;
 
-    /// Counts deleted resources as well, which keep their names, so that a
-    /// generated name finds one resource in the history too
-    async fn is_name_unused(
-        &self,
-        headers: &ResourceHeadersInput,
-        name: &ResourceName,
-    ) -> Result<bool, ApplyResourceUseCaseError<R>> {
-        let holders = self
-            .name_holders(headers, name, ResourceVisibility::IncludeDeleted)
-            .await?;
-
-        Ok(holders.is_empty())
+        let naming = match omitted_name_handling {
+            OmittedNameHandling::LeavePending => ResourceNaming::Pending,
+            OmittedNameHandling::Generate => ResourceNaming::Generated,
+        };
+        Ok((headers.with_name(name), naming))
     }
 
     /// The resources of the type holding `name` in the account of `headers`
@@ -659,12 +597,10 @@ enum OwnerReferencesResolution<R: DeclarativeResource> {
 
 /// What planning does about the name of a new resource applied without one
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum OmittedNameHandling {
-    /// Puts a placeholder in its place
+enum OmittedNameHandling {
+    /// Names it after the plan's ID, which the apply does not keep
     LeavePending,
-    Generate {
-        max_attempts: usize,
-    },
+    Generate,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -676,10 +612,7 @@ pub(crate) enum ResourceNaming {
     Given,
     /// A placeholder, as the apply generates the name
     Pending,
-    Generated {
-        /// How many more names may be tried if this one gets taken
-        attempts_left: usize,
-    },
+    Generated,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -745,28 +678,6 @@ impl<R: EventSourcedResource> ExistingResource<R> {
         match self {
             Self::Found(resource) => Some(resource),
             Self::Absent | Self::Unavailable(_) => None,
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[cfg(test)]
-mod tests {
-    use std::assert_matches;
-
-    use super::*;
-    use crate::domain::MAX_NAME_LEN;
-    use crate::testing::TestResource;
-
-    #[test]
-    fn test_generated_name_that_is_not_valid_is_invalid_headers() {
-        let too_long = "a".repeat(MAX_NAME_LEN);
-        for prefix in ["Not A Name", too_long.as_str()] {
-            assert_matches!(
-                ApplyResourcePlanner::<TestResource>::make_name(prefix, "abc123"),
-                Err(ApplyResourceUseCaseError::InvalidHeaders(_))
-            );
         }
     }
 }

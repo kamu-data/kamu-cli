@@ -35,14 +35,11 @@ pub trait DeclarativeResource:
         + TryFrom<ResourceSnapshot, Error = InternalError>
         + From<Self>;
 
-    /// Given by a type whose resources may be applied without a name: the
-    /// prefix of the generated name `<prefix>-<random suffix>`. The prefix
-    /// starts a valid resource name and leaves room for the suffix within
-    /// [`MAX_NAME_LEN`](crate::MAX_NAME_LEN); a generated name that is not
-    /// valid rejects the apply as invalid headers.
-    ///
-    /// Deviates from ODF, whose `ResourceHeadersInput` requires a name.
-    const GENERATED_NAME_PREFIX: Option<fn(&Self::SpecInput) -> String> = None;
+    /// Whether a resource of the type may be created without a name. It is
+    /// then named `<type>-<id>`, as ODF recommends, where `<type>` is the
+    /// short name of the type in lowercase. An update by ID without a name
+    /// keeps the stored one for every type.
+    const GENERATES_NAMES: bool = false;
 
     /// The type's retention policy, which the node's configuration may
     /// override; `None` takes the node's default

@@ -722,7 +722,11 @@ time. It never runs controller logic. Each batch is one transaction:
    `ResourceRemovalListener` with the IDs, then deletes the rows, which take their labels, owners
    and configuration projections with them by cascade.
 5. Post one `Purged` lifecycle message per type of the batch, and report the removed counts by
-   type and whether more is due.
+   type and whether more is due. No consumer acts on `Purged` yet: it is the only way for a later
+   one, such as a cascade to owned resources or a cache outside the node, to learn that a resource
+   is gone for good. The
+   [finalizer](background-agents.md#finalizing-background-work-without-agents) delivers it after
+   the batch, so a CLI command leaves no message behind.
 
 A failed batch rolls back whole, so a crash loses nothing and the next batch purges the same
 resources. The purge never touches the outbox: messages already posted about a resource, such as a
@@ -873,7 +877,7 @@ Concrete conflict cases:
 | `id` resolving to a resource in a different account | **Not found** — `ResourceIDNotFoundError` (account-scoped lookup; existence not leaked). |
 | `headers.account` targeting an account the caller may not use | **Reject** — `AccessError::Unauthorized` ([§7](#7-account-resolution--authorization)). |
 | Rename target name already taken (same account+schema) | **Reject** — the unique index fails the update, reported as an internal error. |
-| Create whose name another writer takes first | **Update** of the resource that writer created: the apply runs once more ([§9](#9-services-kamu-resources-services)). With a generated name: **Create** under another name. |
+| Create whose name another writer takes first | **Update** of the resource that writer created: the apply runs once more ([§9](#9-services-kamu-resources-services)). A [generated name](#generated-names) contains the new ID, so no other writer holds it. |
 | Update by name where another account has the same name | **No conflict** — the account disambiguates; each `(account, schema, name)` is independent. |
 | Apply re-using the name of a resource being deleted | **Create** — the resource being deleted gave up its name. The outcome carries a `replaces_resource_being_deleted` warning naming its id. |
 | Apply re-using the name of a deleted resource | **Create** — the deleted resource gave up its name when its deletion was requested. No warning, unlike one still being deleted. |
@@ -886,30 +890,22 @@ Note names are normalized to lowercase on write, so case-only differences are no
 
 ### Generated names
 
-A type whose resources may be applied without a name gives a
-`DeclarativeResource::GENERATED_NAME_PREFIX`, which derives a prefix from the spec. Every other type
-requires `headers.name`: a manifest without it is refused as `InvalidHeaders`
-(`ResourceHeadersValidationProblemCode::MissingName`). `name: null` counts as omitted; an empty name
-is invalid for every type. `ApplyResourceHeaders` carries the optional name up to the planner, and
-events and stored headers always have one.
+A manifest may omit `headers.name` (`name: null` counts as omitted; an empty name is invalid for
+every type). The name of `ResourceHeadersInput` stays optional up to the planner, and events and
+stored headers always have one.
 
-| Manifest of a type that generates names | Outcome |
+| Manifest | Outcome |
 | --- | --- |
-| Neither `id` nor `name`, applied | **Create** as `<prefix>-<6 random lowercase letters and digits>`. |
-| Neither `id` nor `name`, planned | **Create** with the placeholder `<prefix>-xxxxxx`, `name_pending` set, and no name in the `after` document. |
-| `id`, no `name` | The resource keeps its name. |
+| `id`, no `name`, any type | The resource keeps its name. |
+| Neither `id` nor `name`, of a type with `DeclarativeResource::GENERATES_NAMES` | **Create** as `<type>-<id>`, the short name of the type in lowercase and the new ID, as ODF recommends. |
+| The same, planned | **Create** named after the plan's ID, with `name_pending` set and no name in the `after` document: the apply allocates another ID. |
+| Neither `id` nor `name`, of any other type | **Reject** — `InvalidHeaders` (`ResourceHeadersValidationProblemCode::MissingName`). ODF lets the node generate it; these types do not. |
 
-- A name that a resource of the same type and account carries is not used, deleted resources
-  included, so that a generated name normally finds one resource in the history too. Only names of
-  live resources are unique by index.
-- A taken name is replaced by another, up to 5 names in one apply, whether it was taken before the
-  insert or by it. Then the apply fails with an internal error.
+- **A generated name is unique,** as the ID is: no other resource, live or deleted, holds it. A
+  manifest giving a name of that form takes it like any other, so an apply that finds its
+  generated name taken fails with an internal error.
 - **Applying without a name is not idempotent.** A repeated apply, such as after a lost response,
   creates another resource.
-- **Omitting the name deviates from ODF,** whose `ResourceHeadersInput` schema requires it; such a
-  manifest does not validate against the published schema. The canonical form always has a name and
-  conforms. Whether input may omit it is asked in
-  [open-data-fabric#140](https://github.com/open-data-fabric/open-data-fabric/issues/140).
 
 ---
 
@@ -928,8 +924,6 @@ This crate turns the domain traits into running code. Module layout: `services/`
 - **`GenericResourceQueryService`** (impl `GenericResourceQueryServiceImpl`) — descriptor-agnostic
   queries (allocate UID, find by name, search identities) delegating to `ResourceRepository`.
 - **`TypedResourceQueryService<R>`** — type-safe queries for a single type.
-- **`ResourceNameSuffixGenerator`** — the random part of a [generated name](#generated-names); tests
-  script it to force collisions.
 - **`SimpleResourceReconciler<R>`** — the per-type callbacks of a type whose reconciliation and
   cleanup each fit in one step (implemented in the type's crate): `reconcile` drives the resource
   toward its spec, and `cleanup` removes what it built before the deletion completes
@@ -990,9 +984,9 @@ together: `ApplyResourcePlanner` finds the existing resource and
 [prepares the spec](#preparing-a-spec), the use case places it and checks access, the planner plans
 and `ApplyResourcePlanExecutor` executes. The resource is loaded once for all of them: a resource
 updated or deleted by another writer since then fails the save with `ConcurrentModification`, so a
-spec is never saved over one it was not prepared against. A create that loses its given name to another writer runs all of them once more, as
-the spec was prepared without the one that writer stored; losing again is an internal error. A
-[generated name](#generated-names) is replaced within the execution instead.
+spec is never saved over one it was not prepared against. A create that loses its given name to
+another writer runs all of them once more, as the spec was prepared without the one that writer
+stored; losing again is an internal error. A [generated name](#generated-names) cannot be lost.
 
 **Dispatchers + registry.** The service layer of each type registers `ResourceCrudDispatcherImpl<R>`
 and `ResourcePresentationDispatcherImpl<R>`. Lookup is by schema metadata through `dill` — the registry
@@ -1225,7 +1219,7 @@ controllers included, keep going.
 
 **Completing the work on demand.** The CLI, after a command, the e2e API server, after a mutating
 request, and the test harnesses deliver the outbox until no message is left
-([`BackgroundWorkFinalizer`](/src/domain/resources/services/src/background_work_finalizer.rs)).
+([`BackgroundWorkFinalizer`](/src/utils/background-agent-host/src/background_work_finalizer.rs)).
 That runs the controllers on every message the command posted, and on the messages their own
 writes post. With an immediate outbox there is nothing left to deliver. After a CLI command it also
 runs one batch of each [housekeeping job](#purge)
@@ -1431,7 +1425,7 @@ the normal per-item `data` is unavailable (see `GqlError::gql_extended` /
   preparation step parses the manifest, resolves the account, resolves the CRUD dispatcher,
   canonicalizes and validates labels/annotations, replaces type names in owner references by
   schemas, collects header warnings, then builds
-  `ApplyResourceHeaders`; this is why plan/apply accept, reject, and warn identically.
+  `ResourceHeadersInput`; this is why plan/apply accept, reject, and warn identically.
 - **`RemoteGraphqlResourceFacadeImpl`** — a `cynic`-based GraphQL client that issues the queries /
   mutations of a remote server (whose resolvers use a *local* facade there). It lives in the
   `kamu-adapter-resources-facade-graphql` crate: operations under
@@ -2087,7 +2081,7 @@ stateDiagram-v2
     Degraded --> Deleting: delete
     Pending --> Deleting: delete
     Reconciling --> Deleting: delete<br/>(outcome discarded)
-    Deleting --> Deleting: cleanup failed<br/>(retried with a backoff)
+    Deleting --> Deleting: cleanup failed<br/>(retried at the next start)
     Deleting --> Deleted: controller cleaned up
     Deleted --> [*]
 ```
@@ -2098,6 +2092,8 @@ stateDiagram-v2
   phase shows `Pending` while the conditions of the previous reconciliation stay visible. Starting
   the next reconciliation removes the previous `ReconciliationError`, so the phase shows
   `Reconciling`; a failure writes it again.
+- **A deleted resource shows no `ReconciliationError`.** Completing the deletion removes the error
+  of a failed reconciliation or cleanup, which no longer applies; earlier status events keep it.
 - **`Failed` and `Degraded` are the unhealthy phases**, shown while a `ReconciliationError`
   condition with the code and message is present: `Failed` when no generation was ever reconciled,
   `Degraded` when an earlier one was and is presumably still in effect.
@@ -2287,12 +2283,12 @@ Encryption happens in **two places — not (primarily) in the reconciler**, whic
 assumption:
 
 1. **Pre-apply hook — the pre-persistence boundary** ([`spec_pre_apply/secret_set.rs`](/src/domain/configuration/services/src/spec_pre_apply/secret_set.rs)).
-   `SecretSetSpecPreApply`, the type's [`ResourceSpecPreApply`](#preparing-a-spec), runs as the
-   **very first step** of both `plan` and `apply`, before the planner and before any event/snapshot
-   write. It encrypts each non-encrypted secret into a compact **JWE** token (`dir` + `A256GCM`, via
-   `crypto_utils::SecretCryptor` / `crypto_utils::jwe`) and
-   stores it as `Secret { value: <jwe>, contentEncoding: Some("jwe") }`, so the persisted `spec`
-   **already holds ciphertext.**
+   `SecretSetSpecPreApply`, the type's [`ResourceSpecPreApply`](#preparing-a-spec), runs inside
+   the planner (`ApplyResourcePlanner::find_and_prepare`) of both `plan` and `apply`, right after it
+   loads the stored resource and before any event/snapshot write. It encrypts each non-encrypted
+   secret into a compact **JWE** token (`dir` + `A256GCM`, via `crypto_utils::SecretCryptor` /
+   `crypto_utils::jwe`) and stores it as `Secret { value: <jwe>, contentEncoding: Some("jwe") }`,
+   so the persisted `spec` **already holds ciphertext.**
 
    > This ordering is what makes the apply `before`/`after` documents safe: they are built from the
    > prepared state, carry the **stored (unrevealed)** spec, and never invoke
@@ -2550,11 +2546,12 @@ Otherwise the behavior is already guaranteed for both implementations by the con
   concrete typed target. Selectors may span types; refs may not. A future reader tempted to
   "fix" the inconsistency should change neither — they are the two halves of the same rule.
 - **Extension-schema dispatch is also by schema URI.** Built-in extension dispatchers are registered
-  for `description`, `environment`, and the `ReconciliationError` status condition. Registry construction is an
-  explicit catalog-assembly step and fails on duplicate extension schema IDs, invalid `https://`
-  metadata, or same-tier short-name conflicts. Full URI keys are exact and strict; short names are
-  human-authored aliases resolved through case-insensitive `TypeName` precedence tiers. Unknown short
-  names stay free-form with warnings, while unknown full URIs reject.
+  for `description`, `environment`, and the `ReconciliationError` and `CreationProvenance` status
+  conditions. Registry construction is an explicit catalog-assembly step and fails on duplicate
+  extension schema IDs, invalid `https://` metadata, or same-tier short-name conflicts. Full URI keys
+  are exact and strict; short names are human-authored aliases resolved through case-insensitive
+  `TypeName` precedence tiers. Unknown short names stay free-form with warnings, while unknown full
+  URIs reject.
 - **A controller's name is persisted.** It names the controller's outbox consumer, so renaming it
   starts a new consumer at the newest message; the startup scan still finds every unsettled
   resource ([Resource controllers](#resource-controllers)).

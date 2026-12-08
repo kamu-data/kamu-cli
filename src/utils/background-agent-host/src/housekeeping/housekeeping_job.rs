@@ -19,10 +19,10 @@ use internal_error::InternalError;
 ///
 /// A job runs as an agent of its own on the host ([`crate::HousekeepingAgent`])
 /// and, after a CLI command, one batch at a time
-/// ([`crate::BackgroundWorkFinalizer`]). Every process may run it at once, so a
-/// batch must be idempotent and safe alongside another runner of the same job:
-/// two runners never remove an item twice, and a batch cut short by a crash
-/// loses nothing.
+/// ([`crate::HousekeepingAgent::run_one_batch_of_enabled_jobs`]). Every
+/// process may run it at once, so a batch must be idempotent and safe
+/// alongside another runner of the same job: two runners never remove an item
+/// twice, and a batch cut short by a crash loses nothing.
 #[async_trait::async_trait]
 pub trait HousekeepingJob: Send + Sync {
     /// A stable name: the agent name, the `job` label of the housekeeping

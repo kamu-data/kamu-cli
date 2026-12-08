@@ -7,11 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use background_agent_host::BackgroundWorkFinalizer;
 use kamu_accounts::AccountLifecycleMessage;
 use kamu_core::TenancyConfig;
 use kamu_datasets::SecretsEncryptionConfig;
 use kamu_resources::{ResourceLifecycleMessage, ResourceRetentionConfig};
-use kamu_resources_services::BackgroundWorkFinalizer;
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use wakeup_listener::WakeupListenerMetrics;
 

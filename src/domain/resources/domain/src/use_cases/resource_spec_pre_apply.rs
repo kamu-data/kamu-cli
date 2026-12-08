@@ -23,8 +23,8 @@ use crate::{ApplyResourceRejection, DeclarativeResource};
 ///   reference by ID or DID that matches the current one is equivalent without being resolved, even
 ///   if its object is gone; a reference by name is resolved, as the name may have another owner.
 /// - Preparing a prepared spec again changes nothing.
-/// - It has no side effects: it runs for plans too, and twice in an apply that loses a race for its
-///   name.
+/// - It has no side effects: it runs for plans too, again when placement moves the resource to
+///   another account, and again in an apply that loses a race for its name.
 /// - Defaults are filled here and not in [`ResourceSpecFromInput`](crate::ResourceSpecFromInput),
 ///   which runs on every replay: a changed default would change specs already stored.
 /// - A default of a type with an immutable spec never changes: applying again a manifest that omits
