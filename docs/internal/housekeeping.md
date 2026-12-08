@@ -216,8 +216,7 @@ rules ([kamu-renaming-a-concept](../../.claude/skills/kamu-renaming-a-concept/SK
 
 | What | Where |
 | --- | --- |
-| The agent: bounded batches, the pause, the capped sleep, shutdown between batches, a failed batch, one agent per enabled job | `src/utils/background-agent-host/tests/tests/test_housekeeping_agent.rs` |
-| The finalizer: settling until a full pass is idle, one batch per enabled job, settling again, a failing job | `src/utils/background-agent-host/tests/tests/test_background_work_finalizer.rs` |
+| The agent: bounded batches, the pause, the capped sleep, shutdown between batches, a failed batch, one agent per enabled job; one batch of each enabled job for the finalizer, skipping a failing one | `src/utils/background-agent-host/tests/tests/test_housekeeping_agent.rs` |
 | Test doubles | `ScriptedHousekeepingJob` in `src/utils/background-agent-host/tests/tests/utils` |
 | Resource retention | [resources-framework.md](resources-framework.md#15-tests) |
 
@@ -245,5 +244,5 @@ rules ([kamu-renaming-a-concept](../../.claude/skills/kamu-renaming-a-concept/SK
 | `HousekeepingConfig`, `HousekeepingJobConfig` | `src/utils/background-agent-host/src/housekeeping/housekeeping_config.rs`, mapped from `backgroundAgents.housekeeping` in `src/app/cli/src/services/config/models.rs` |
 | `HousekeepingMetrics` | `src/utils/background-agent-host/src/housekeeping/housekeeping_metrics.rs` |
 | One agent per enabled job | `HousekeepingAgent::for_enabled_jobs`, called by `BackgroundAgentHost` (`background_agent_host.rs`) and the finalizer |
-| `BackgroundWorkFinalizer` | `src/domain/resources/services/src/background_work_finalizer.rs` |
+| `BackgroundWorkFinalizer` | `src/utils/background-agent-host/src/background_work_finalizer.rs` |
 | `ResourceRetentionJob` | `src/domain/resources/services/src/retention/resource_retention_job.rs` |

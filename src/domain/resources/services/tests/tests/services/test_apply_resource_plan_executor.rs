@@ -10,7 +10,6 @@
 use std::assert_matches;
 use std::sync::Arc;
 
-use chrono::Utc;
 use kamu_resources::{
     ApplyResourceOutcome,
     ApplyResourceParams,
@@ -18,11 +17,7 @@ use kamu_resources::{
     ApplyResourceResult,
     ApplyResourceUseCaseError,
     DeclarativeResource,
-    ManagedResource,
-    ResourceID,
     ResourceLifecycleMessageOutcome,
-    ResourceRef,
-    owner_ids,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
@@ -39,11 +34,7 @@ use kamu_resources_services::{
 };
 use messaging_outbox::{MockOutbox, OutboxProvider};
 
-use crate::tests::utils::{
-    ApplyResourcePlanningHarness,
-    ScriptedNameSuffixGenerator,
-    make_fresh_aggregate,
-};
+use crate::tests::utils::{ApplyResourcePlanningHarness, make_fresh_aggregate};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -200,74 +191,19 @@ async fn test_execute_create_reports_a_taken_name() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_generated_name_avoids_names_of_resources_in_any_state() {
-    let harness = ApplyResourcePlanExecutorHarness::with_name_suffixes(
+async fn test_generated_name_is_the_type_and_the_id() {
+    let harness = ApplyResourcePlanExecutorHarness::new(
         ApplyResourcePlanExecutorHarness::mock_outbox_for_create(),
-        ["live00", "dying0", "dead00", "free00"],
     );
-    harness.store("plain-live00").await;
-    harness.store_being_deleted("plain-dying0").await;
-    harness.store_deleted("plain-dead00").await;
 
     let plan = harness.make_nameless_plan().await;
     let result = harness.execute(plan).await;
 
     assert_eq!(result.outcome, ApplyResourceOutcome::Created);
-    assert_eq!(result.state.headers.name.as_str(), "plain-free00");
-    harness.name_suffix_generator().assert_all_used();
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test_log::test(tokio::test)]
-async fn test_generated_name_taken_after_planning_is_replaced() {
-    let harness = ApplyResourcePlanExecutorHarness::with_name_suffixes(
-        ApplyResourcePlanExecutorHarness::mock_outbox_for_create(),
-        ["first0", "second"],
-    );
-    let owner = harness.store("owner").await;
-    let plan = harness.make_nameless_plan_owned_by(*owner.id()).await;
-    let winner = harness.store("plain-first0").await;
-
-    let result = harness.execute(plan).await;
-
-    // A resource of its own, rather than an update of the winner
-    assert_eq!(result.outcome, ApplyResourceOutcome::Created);
-    assert_eq!(result.state.headers.name.as_str(), "plain-second");
     assert_eq!(
-        owner_ids(result.state.headers.owner_references.as_ref()),
-        [*owner.id()]
+        result.state.headers.name.as_str(),
+        format!("testresource-{}", result.id)
     );
-    harness.assert_untouched(&winner).await;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test_log::test(tokio::test)]
-async fn test_generating_a_name_gives_up_after_five_attempts() {
-    // While planning
-    let harness =
-        ApplyResourcePlanExecutorHarness::with_name_suffixes(MockOutbox::new(), ["taken0"; 5]);
-    harness.store("plain-taken0").await;
-    assert_matches!(
-        harness.plan_nameless().await.err(),
-        Some(ApplyResourceUseCaseError::Internal(_))
-    );
-    harness.name_suffix_generator().assert_all_used();
-
-    // Attempts of planning count while applying
-    let harness = ApplyResourcePlanExecutorHarness::with_name_suffixes(
-        MockOutbox::new(),
-        ["taken0", "taken0", "lost00", "taken0", "taken0"],
-    );
-    harness.store("plain-taken0").await;
-    let plan = harness.make_nameless_plan().await;
-    harness.store("plain-lost00").await;
-    assert_matches!(
-        harness.make_executor().execute(plan).await,
-        Err(ApplyResourceUseCaseError::Internal(_))
-    );
-    harness.name_suffix_generator().assert_all_used();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -282,20 +218,10 @@ struct ApplyResourcePlanExecutorHarness {
 
 impl ApplyResourcePlanExecutorHarness {
     fn new(mock_outbox: MockOutbox) -> Self {
-        Self::with_name_suffixes(mock_outbox, [])
-    }
-
-    fn with_name_suffixes(
-        mock_outbox: MockOutbox,
-        suffixes: impl IntoIterator<Item = &'static str>,
-    ) -> Self {
-        let base = ApplyResourcePlanningHarness::new(
-            BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Mock(mock_outbox),
-                ..Default::default()
-            },
-            ScriptedNameSuffixGenerator::new(suffixes),
-        );
+        let base = ApplyResourcePlanningHarness::new(BaseResourceServiceHarnessOpts {
+            outbox_provider: OutboxProvider::Mock(mock_outbox),
+            ..Default::default()
+        });
         let persistence_svc = base.catalog().get_one().unwrap();
 
         Self {
@@ -326,19 +252,6 @@ impl ApplyResourcePlanExecutorHarness {
         resource
     }
 
-    async fn store_being_deleted(&self, name: &str) -> TestResource {
-        let mut resource = self.store(name).await;
-        resource.try_request_deletion(Utc::now()).unwrap();
-        self.persistence_svc.save(&mut resource).await.unwrap();
-        resource
-    }
-
-    async fn store_deleted(&self, name: &str) {
-        let mut resource = self.store_being_deleted(name).await;
-        resource.try_complete_deletion(Utc::now()).unwrap();
-        self.persistence_svc.save(&mut resource).await.unwrap();
-    }
-
     fn make_nameless_params() -> ApplyResourceParams<TestResource> {
         BaseResourceServiceHarness::make_apply_params(
             Self::account_handle(),
@@ -347,13 +260,6 @@ impl ApplyResourcePlanExecutorHarness {
                 value: "nameless".to_string(),
             },
         )
-    }
-
-    async fn plan_nameless(
-        &self,
-    ) -> Result<PlannedApplyResourceDecision<TestResource>, ApplyResourceUseCaseError<TestResource>>
-    {
-        self.plan(Self::make_nameless_params()).await
     }
 
     async fn plan(
@@ -370,18 +276,6 @@ impl ApplyResourcePlanExecutorHarness {
 
     async fn make_nameless_plan(&self) -> PlannedApplyResource<TestResource> {
         self.make_plan_of(Self::make_nameless_params()).await
-    }
-
-    async fn make_nameless_plan_owned_by(
-        &self,
-        owner_id: ResourceID,
-    ) -> PlannedApplyResource<TestResource> {
-        let mut params = Self::make_nameless_params();
-        params.headers.owner_references = Some(vec![ResourceRef {
-            id: Some(owner_id),
-            ..ResourceRef::default()
-        }]);
-        self.make_plan_of(params).await
     }
 
     async fn make_plan_of(
@@ -413,11 +307,7 @@ impl ApplyResourcePlanExecutorHarness {
     }
 
     fn make_executor(&self) -> ApplyResourcePlanExecutor<'_, TestResource> {
-        ApplyResourcePlanExecutor::new(
-            self.make_planner(),
-            self.persistence_svc.as_ref(),
-            self.outbox(),
-        )
+        ApplyResourcePlanExecutor::new(self.persistence_svc.as_ref(), self.outbox())
     }
 
     async fn make_plan(

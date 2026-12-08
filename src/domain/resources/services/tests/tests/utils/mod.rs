@@ -11,10 +11,8 @@ mod apply_resource_planning_harness;
 mod harness_helpers;
 mod resource_lifecycle_harness;
 mod resource_service_layer_test_harness;
-mod scripted_name_suffix_generator;
 
 pub use apply_resource_planning_harness::*;
 pub use harness_helpers::*;
 pub use resource_lifecycle_harness::*;
 pub use resource_service_layer_test_harness::*;
-pub use scripted_name_suffix_generator::*;

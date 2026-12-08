@@ -35,7 +35,6 @@ use kamu_resources::{
     ResourceHeadersValidationError,
     ResourceID,
     ResourceName,
-    ResourceNameSuffixGenerator,
     ResourceOwnerProjectionRepository,
     ResourceRef,
     ResourceSchemaProvider,
@@ -549,15 +548,12 @@ impl OwnerReferencesHarness {
         let event_store: Arc<ResourceEventStore<TestResourceState>> =
             self.catalog().get_one().unwrap();
         let dispatcher_factory: Arc<ResourceDispatcherFactory> = self.catalog().get_one().unwrap();
-        let name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator> =
-            self.catalog().get_one().unwrap();
         let planner = ApplyResourcePlanner::new(
             &query_svc,
             typed_query_svc.as_ref(),
             event_store.as_ref(),
             dispatcher_factory.as_ref(),
             None,
-            name_suffix_generator.as_ref(),
             self.time_source(),
         );
 

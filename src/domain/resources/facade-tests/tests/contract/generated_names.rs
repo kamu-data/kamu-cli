@@ -66,7 +66,10 @@ pub async fn test_apply_without_name_creates_each_time(h: &impl FacadeContractHa
     for result in &results {
         assert_eq!(result.outcome, ApplyResourceOutcome::Created);
         let name = &result.resource.headers.name;
-        assert!(name.as_str().starts_with("plain-"), "{name}");
+        assert_eq!(
+            name.as_str(),
+            format!("testresource-{}", result.resource.headers.id)
+        );
         assert_eq!(
             result.documents().unwrap().after["headers"]["name"],
             name.as_str()
@@ -100,7 +103,10 @@ pub async fn test_plan_without_name_leaves_it_pending(h: &impl FacadeContractHar
     let pending = plan(facade.as_ref(), nameless_manifest(None, "value")).await;
     assert_eq!(pending.outcome, ApplyResourceOutcome::Created);
     assert!(pending.name_pending);
-    assert_eq!(pending.resource.headers.name.as_str(), "plain-xxxxxx");
+    assert_eq!(
+        pending.resource.headers.name.as_str(),
+        format!("testresource-{}", pending.resource.headers.id)
+    );
     let documents = pending.documents().unwrap();
     assert_eq!(documents.before, None);
     assert_eq!(documents.after["headers"].get("name"), None);
@@ -141,29 +147,24 @@ pub async fn test_id_without_name_keeps_the_name(h: &impl FacadeContractHarness)
 
 // RF-191
 contract_test!(
-    name_is_required_where_the_type_does_not_generate_it,
-    super::test_name_is_required_where_the_type_does_not_generate_it
+    name_is_required_to_create_where_the_type_does_not_generate_it,
+    super::test_name_is_required_to_create_where_the_type_does_not_generate_it
 );
 
-pub async fn test_name_is_required_where_the_type_does_not_generate_it(
+pub async fn test_name_is_required_to_create_where_the_type_does_not_generate_it(
     h: &impl FacadeContractHarness,
 ) {
     let facade = h.facade_for(TestAccount::Alice);
+    let variable_set = |headers: &serde_json::Value| {
+        request(&serde_json::json!({
+            "$schema": VARIABLE_SET_SCHEMA_STR,
+            "headers": headers,
+            "spec": { "variables": { "A": { "value": "1" } } },
+        }))
+    };
 
-    let id = create_variable_set(h, TestAccount::Alice, "existing").await;
-
-    for headers in [
-        serde_json::json!({}),
-        serde_json::json!({ "name": null }),
-        serde_json::json!({ "id": id.to_string() }),
-    ] {
-        let request = || {
-            request(&serde_json::json!({
-                "$schema": VARIABLE_SET_SCHEMA_STR,
-                "headers": headers,
-                "spec": { "variables": { "A": { "value": "1" } } },
-            }))
-        };
+    for headers in [serde_json::json!({}), serde_json::json!({ "name": null })] {
+        let request = || variable_set(&headers);
 
         assert_missing_name(facade.plan_apply_manifest(request()).await);
         assert_missing_name(facade.apply_manifest(request()).await);
@@ -176,6 +177,19 @@ pub async fn test_name_is_required_where_the_type_does_not_generate_it(
             .unwrap();
         assert_missing_name(batch.items.remove(0).outcome);
     }
+
+    // An update keeps the stored name, as for a type that generates names
+    let id = create_variable_set(h, TestAccount::Alice, "existing").await;
+    let headers = serde_json::json!({ "id": id.to_string() });
+
+    let planned = plan(facade.as_ref(), variable_set(&headers)).await;
+    assert_eq!(planned.outcome, ApplyResourceOutcome::Updated);
+    assert!(!planned.name_pending);
+
+    let updated = apply(facade.as_ref(), variable_set(&headers)).await;
+    assert_eq!(updated.outcome, ApplyResourceOutcome::Updated);
+    assert_eq!(updated.resource.headers.id, id);
+    assert_eq!(updated.resource.headers.name.as_str(), "existing");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

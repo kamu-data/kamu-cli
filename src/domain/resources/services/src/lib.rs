@@ -12,7 +12,6 @@ use kamu_resources as domain;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-mod background_work_finalizer;
 mod controllers;
 mod crud_dispatchers;
 mod dependencies;
@@ -24,7 +23,6 @@ mod retention;
 mod services;
 mod use_cases;
 
-pub use background_work_finalizer::*;
 pub use controllers::*;
 pub use crud_dispatchers::*;
 pub use dependencies::*;

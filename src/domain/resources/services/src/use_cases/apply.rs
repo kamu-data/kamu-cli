@@ -34,7 +34,6 @@ use crate::domain::{
     ResourceHeadersInputExt,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
-    ResourceNameSuffixGenerator,
     ResourceOperation,
     ResourceOperationError,
     ResourceOperationGuard,
@@ -77,7 +76,6 @@ pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProv
     maybe_resource_placement: Option<Arc<dyn ResourcePlacement<R>>>,
     maybe_resource_operation_guard: Option<Arc<dyn ResourceOperationGuard<R>>>,
     default_resource_operation_guard: Arc<DefaultResourceOperationGuard>,
-    name_suffix_generator: Arc<dyn ResourceNameSuffixGenerator>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
 }
@@ -104,8 +102,8 @@ where
             }
         };
 
-        let planner = self.planner();
-        let plan = match planner
+        let plan = match self
+            .planner()
             .plan_internal(prepared.params, prepared.maybe_existing, precondition)
             .await?
         {
@@ -116,7 +114,6 @@ where
         };
 
         ApplyResourcePlanExecutor::new(
-            planner,
             self.resource_persistence_service.as_ref(),
             self.outbox.as_ref(),
         )
@@ -343,7 +340,6 @@ where
             self.event_store.as_ref(),
             self.resource_dispatcher_factory.as_ref(),
             self.maybe_resource_spec_pre_apply.as_deref(),
-            self.name_suffix_generator.as_ref(),
             self.time_source.as_ref(),
         )
     }

@@ -160,10 +160,10 @@ Each `RF-*` contract scenario is listed with its status. Test code and comments 
 | RF-185 | delete.rs | Active | `DeletedOnly` hides live resources, even from their ids | Also pins the listing order: newest deletion first, and with `IncludeDeleted` the live ones before it |
 | RF-186 | delete.rs | Active | Label selectors find deleted resources | Deleted resources keep their label projection |
 | RF-187 | spec_view_mode.rs | Active | The spec of a deleted resource is not revealed | A per-item problem from `get` and `render_manifests`; a live resource sharing the name is revealed beside it |
-| RF-188 | generated_names.rs | Active | Applying a manifest without a name creates a resource each time and returns its generated name | On `TestResource`, the type that generates names; through `apply_manifest` and through an `apply_manifests` batch of two nameless manifests |
-| RF-189 | generated_names.rs | Active | Planning a manifest without a name reports the name as pending | A placeholder in `resource`, no name in the `after` document |
+| RF-188 | generated_names.rs | Active | Applying a manifest without a name creates a resource each time and returns its generated name, `<type>-<id>` | On `TestResource`, the type that generates names; through `apply_manifest` and through an `apply_manifests` batch of two nameless manifests |
+| RF-189 | generated_names.rs | Active | Planning a manifest without a name reports the name as pending | The name of the plan's ID in `resource`, no name in the `after` document |
 | RF-190 | generated_names.rs | Active | A manifest with an `id` and without a name keeps the name of the resource | Plan and apply alike |
-| RF-191 | generated_names.rs | Active | A manifest without a name is refused for a type that does not generate names | Omitted, `null`, and with an `id`; `InvalidHeaders` from plan, apply and batch apply |
+| RF-191 | generated_names.rs | Active | A manifest without a name is refused for a type that does not generate names, unless its `id` names a resource to update | Omitted and `null`: `InvalidHeaders` from plan, apply and batch apply; with an `id`, the update keeps the name |
 | RF-192 | owner_references.rs | Active | Owners are stored as handles and rendered in the manifest | Short form and id; the rendered manifest re-applies as `Untouched` |
 | RF-193 | owner_references.rs | Active | Plan and apply reject a reference that does not name an owner | Missing, in another account, being deleted, mismatching type or name, repeated, the resource itself |
 | RF-194 | owner_references.rs | Active | Owner references without a resolvable form are `InvalidHeaders` | Also too many of them |

@@ -10,6 +10,7 @@
 use dill::CatalogBuilder;
 use kamu_resources::{
     CreationProvenance,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_DOC,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     ReconciliationError,
@@ -55,7 +56,7 @@ impl ResourceExtensionSchemaSpec for CreationProvenanceConditionSchema {
 
     const SCHEMA_ID: &'static str = RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
-    const DOCUMENT: Option<&'static str> = None;
+    const DOCUMENT: Option<&'static str> = Some(RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_DOC);
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> =
         Some(ResourceConditionSchemaMeta { carried: true });

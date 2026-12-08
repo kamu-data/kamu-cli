@@ -194,6 +194,20 @@ fn test_failed_cleanup_is_recorded_while_deletion_stays_in_progress() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
+fn test_completed_deletion_removes_the_error_of_a_failed_cleanup() {
+    let mut harness = ResourceLifecycleHarness::reconciled();
+    harness.request_deletion();
+    harness.mark_cleanup_failed();
+
+    harness.complete_deletion();
+
+    assert_eq!(harness.phase(), ResourcePhase::Deleted);
+    harness.assert_reconciliation_error(None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
 fn test_failed_cleanup_of_resource_not_being_deleted_is_skipped() {
     let mut harness = ResourceLifecycleHarness::reconciled();
 

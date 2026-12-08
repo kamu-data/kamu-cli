@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use background_agent_host::BackgroundWorkFinalizer;
 use database_common::{NoOpDatabasePlugin, PaginationOpts};
 use dill::CatalogBuilder;
 use kamu_accounts::{
@@ -55,7 +56,6 @@ use kamu_resources::{
     ResourceSelector,
 };
 use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
-use kamu_resources_services::BackgroundWorkFinalizer;
 use kamu_resources_services::testing::{
     register_immutable_test_resource,
     register_test_resource,

@@ -61,7 +61,6 @@ observability = { workspace = true, features = [
 ] }
 odf = { workspace = true }
 prometheus = { version = "0.14", default-features = false }
-random-strings = { workspace = true }
 retry-backoff = { workspace = true }
 serde = { version = "1.0", features = [
     "derive",

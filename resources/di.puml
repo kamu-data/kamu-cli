@@ -29,6 +29,7 @@ interface "ApplyResourceUseCase<VariableSetResource>" <<i>>
 interface "AuthenticationProvider" <<i>>
 interface "AuthenticationService" <<i>>
 interface "BackgroundAgent" <<i>>
+interface "BackgroundWorkDelivery" <<i>>
 interface "CommitDatasetEventUseCase" <<i>>
 interface "CompactionExecutor" <<i>>
 interface "CompactionJob" <<i>>
@@ -168,7 +169,6 @@ interface "ResourceLifecycleService<VariableSetResource>" <<i>>
 interface "ResourceLoader" <<i>>
 interface "ResourceManifestDiscoveryService" <<i>>
 interface "ResourceManifestExecutionService" <<i>>
-interface "ResourceNameSuffixGenerator" <<i>>
 interface "ResourceOwnerProjectionRepository" <<i>>
 interface "ResourcePersistenceService<SecretSetResource>" <<i>>
 interface "ResourcePersistenceService<StorageResource>" <<i>>
@@ -445,7 +445,6 @@ class "ResourceLifecycleServiceImpl<VariableSetResource>"
 class "ResourceLoaderImpl"
 class "ResourceManifestDiscoveryServiceImpl"
 class "ResourceManifestExecutionServiceImpl"
-class "ResourceNameSuffixGeneratorImpl"
 class "ResourcePersistenceServiceImpl<SecretSetResource>"
 class "ResourcePersistenceServiceImpl<StorageResource>"
 class "ResourcePersistenceServiceImpl<VariableSetResource>"
@@ -1294,7 +1293,6 @@ class "WsSmartTransferProtocolClient"
 "ResourceLifecycleServiceImpl<StorageResource>"  --> "SystemTimeSource"
 "ResourceLifecycleServiceImpl<StorageResource>"  --> "ResourceRetentionConfig"
 "ResourceLifecycleServiceImpl<StorageResource>"  --> "ResourceExtensionSchemaRegistry"
-"ResourceNameSuffixGenerator" <|-- "ResourceNameSuffixGeneratorImpl"
 "ResourcePersistenceService<SecretSetResource>" <|-- "ResourcePersistenceServiceImpl<SecretSetResource>"
 "ResourcePersistenceServiceImpl<SecretSetResource>"  --> "EventStore<EventSourcedResourceState<SecretSetStateModel>>"
 "ResourcePersistenceServiceImpl<SecretSetResource>"  --> "ResourceLabelProjectionRepository"
@@ -1324,7 +1322,6 @@ class "WsSmartTransferProtocolClient"
 "ApplyResourceUseCaseImpl<SecretSetResource>" "?" --> "ResourceOperationGuard<SecretSetResource>"
 "ApplyResourceUseCaseImpl<SecretSetResource>" "?" --> "ResourcePlacement<SecretSetResource>"
 "ApplyResourceUseCaseImpl<SecretSetResource>"  --> "GenericResourceQueryService"
-"ApplyResourceUseCaseImpl<SecretSetResource>"  --> "ResourceNameSuffixGenerator"
 "ApplyResourceUseCaseImpl<SecretSetResource>"  --> "TypedResourceQueryService<SecretSetResource>"
 "ApplyResourceUseCaseImpl<SecretSetResource>" "?" --> "ResourceSpecPreApply<SecretSetResource>"
 "ApplyResourceUseCaseImpl<SecretSetResource>"  --> "ResourcePersistenceService<SecretSetResource>"
@@ -1337,7 +1334,6 @@ class "WsSmartTransferProtocolClient"
 "ApplyResourceUseCaseImpl<VariableSetResource>" "?" --> "ResourceOperationGuard<VariableSetResource>"
 "ApplyResourceUseCaseImpl<VariableSetResource>" "?" --> "ResourcePlacement<VariableSetResource>"
 "ApplyResourceUseCaseImpl<VariableSetResource>"  --> "GenericResourceQueryService"
-"ApplyResourceUseCaseImpl<VariableSetResource>"  --> "ResourceNameSuffixGenerator"
 "ApplyResourceUseCaseImpl<VariableSetResource>"  --> "TypedResourceQueryService<VariableSetResource>"
 "ApplyResourceUseCaseImpl<VariableSetResource>" "?" --> "ResourceSpecPreApply<VariableSetResource>"
 "ApplyResourceUseCaseImpl<VariableSetResource>"  --> "ResourcePersistenceService<VariableSetResource>"
@@ -1350,7 +1346,6 @@ class "WsSmartTransferProtocolClient"
 "ApplyResourceUseCaseImpl<StorageResource>" "?" --> "ResourceOperationGuard<StorageResource>"
 "ApplyResourceUseCaseImpl<StorageResource>" "?" --> "ResourcePlacement<StorageResource>"
 "ApplyResourceUseCaseImpl<StorageResource>"  --> "GenericResourceQueryService"
-"ApplyResourceUseCaseImpl<StorageResource>"  --> "ResourceNameSuffixGenerator"
 "ApplyResourceUseCaseImpl<StorageResource>"  --> "TypedResourceQueryService<StorageResource>"
 "ApplyResourceUseCaseImpl<StorageResource>" "?" --> "ResourceSpecPreApply<StorageResource>"
 "ApplyResourceUseCaseImpl<StorageResource>"  --> "ResourcePersistenceService<StorageResource>"
@@ -1413,6 +1408,7 @@ class "WsSmartTransferProtocolClient"
 "WebhookWatermarkRepository" <|-- "SqliteWebhookWatermarkRepository"
 "SqliteWebhookWatermarkRepository"  --> "TransactionRefT<Sqlite>"
 "BackgroundAgent" <|-- "OutboxAgentImpl"
+"BackgroundWorkDelivery" <|-- "OutboxAgentImpl"
 "InitOnStartup" <|-- "OutboxAgentImpl"
 "OutboxAgent" <|-- "OutboxAgentImpl"
 "OutboxAgentImpl"  --> "CatalogWeakRef"

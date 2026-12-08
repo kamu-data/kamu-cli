@@ -189,14 +189,7 @@ impl DeclarativeResource for TestResource {
     type SpecInput = TestResourceSpec;
     type ResourceState = TestResourceState;
 
-    const GENERATED_NAME_PREFIX: Option<fn(&TestResourceSpec) -> String> = Some(|spec| {
-        if spec.value.starts_with(Self::STAGED_VALUE_PREFIX) {
-            "staged"
-        } else {
-            "plain"
-        }
-        .to_string()
-    });
+    const GENERATES_NAMES: bool = true;
 }
 
 impl ResourceStatusRules for TestResource {

@@ -31,8 +31,8 @@ pub type ResourceHeadersInput = odf::metadata::resources::ResourceHeadersInput;
 
 pub trait ResourceHeadersInputExt {
     /// Headers of an apply. `name` may be omitted: an existing resource keeps
-    /// its name and a new one gets a generated name, if its type has a
-    /// [`crate::DeclarativeResource::GENERATED_NAME_PREFIX`]
+    /// its name and a new one gets a generated name, if its type
+    /// [generates names](crate::DeclarativeResource::GENERATES_NAMES)
     fn try_new(
         account: Option<odf::metadata::auth::ResourceOwnerRef>,
         name: Option<&str>,

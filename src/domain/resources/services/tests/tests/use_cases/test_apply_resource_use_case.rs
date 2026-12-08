@@ -17,7 +17,6 @@ use kamu_resources::{
     ApplyResourcePlanningDecision,
     ApplyResourcePrecondition,
     ApplyResourceUseCaseError,
-    ResourceName,
     ResourcePhase,
 };
 use kamu_resources_services::testing::{
@@ -376,7 +375,10 @@ async fn test_apply_without_name_creates_a_resource_each_time() {
             .unwrap()
             .expect_applied();
         assert_eq!(result.outcome, ApplyResourceOutcome::Created);
-        assert_generated_name(&result.state.headers.name, "plain-");
+        assert_eq!(
+            result.state.headers.name.as_str(),
+            format!("testresource-{}", result.id)
+        );
 
         let snapshot = harness.get_snapshot_by_id(&result.id).await.unwrap();
         assert_eq!(snapshot.headers.name, result.state.headers.name);
@@ -418,22 +420,6 @@ fn make_nameless_params(
             value: value.to_string(),
         },
     )
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn assert_generated_name(name: &ResourceName, prefix: &str) {
-    let suffix = name
-        .as_str()
-        .strip_prefix(prefix)
-        .unwrap_or_else(|| panic!("'{name}' must start with '{prefix}'"));
-    assert_eq!(suffix.len(), 6, "{name}");
-    assert!(
-        suffix
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
-        "{name}"
-    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

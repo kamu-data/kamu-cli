@@ -80,13 +80,14 @@ a shutdown stays within its bound; the next start picks up what is left.
 
 ### Finalizing background work without agents
 
-`BackgroundWorkFinalizer` (crate `kamu-resources-services`) does, on demand, what the agents would
-do for a caller that does not run them or does not wait for them. It has two phases with different
-contracts:
+`BackgroundWorkFinalizer` (crate `background-agent-host`) does, on demand, what the agents would do
+for a caller that does not run them or does not wait for them. It has two phases with different
+contracts. The delivery is behind the `BackgroundWorkDelivery` port, which the Outbox agent
+implements, as the Outbox crate depends on this one:
 
 | Phase | What it does | A failure |
 | --- | --- | --- |
-| **Delivery** | Delivers the Outbox messages until none is left (`OutboxAgent::run_while_has_tasks`). Resource controllers are consumers, so this also completes the reconciliations and deletions the messages bring ([resources-framework.md](resources-framework.md#resource-controllers)). Skipped for an immediate outbox, which delivered every message already | Is returned, as the caller's effects are incomplete; it fails a command that succeeded |
+| **Delivery** | Delivers the Outbox messages until none is left (`BackgroundWorkDelivery`, implemented by `OutboxAgent::run_while_has_tasks`). Resource controllers are consumers, so this also completes the reconciliations and deletions the messages bring ([resources-framework.md](resources-framework.md#resource-controllers)). Skipped for an immediate outbox, which delivered every message already | Is returned, as the caller's effects are incomplete; it fails a command that succeeded |
 | **Housekeeping** | One batch of each enabled housekeeping job ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) | A failed batch is logged as a warning ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) |
 
 | Caller | Delivery | Housekeeping |
@@ -209,6 +210,6 @@ sequenceDiagram
 | `BackgroundAgentHostConfig` | `src/utils/background-agent-host/src/background_agent_host_config.rs`, mapped from `backgroundAgents` in `src/app/cli/src/services/config/models.rs` |
 | `BackgroundAgentHostMetrics`, `BackgroundAgentRestartReason` | `src/utils/background-agent-host/src/background_agent_host_metrics.rs`, `background_agent_restart_reason.rs` |
 | Shutdown sources, HTTP server bound | `src/app/cli/src/explore/api_server.rs` |
-| `BackgroundWorkFinalizer` | `src/domain/resources/services/src/background_work_finalizer.rs`; the CLI's call in `src/app/cli/src/background_work.rs` |
+| `BackgroundWorkFinalizer`, `BackgroundWorkDelivery` | `src/utils/background-agent-host/src/background_work_finalizer.rs`, `background_work_delivery.rs`; the CLI's call in `src/app/cli/src/background_work.rs` |
 | `HousekeepingAgent` and the jobs | [housekeeping.md](housekeeping.md#12-file-reference-map) |
-| Host and finalizer tests | `src/utils/background-agent-host/tests/tests/test_background_agent_host.rs`, `test_background_work_finalizer.rs` |
+| Host tests | `src/utils/background-agent-host/tests/tests/test_background_agent_host.rs` |

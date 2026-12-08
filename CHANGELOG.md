@@ -39,8 +39,9 @@ Recommendation: for ease of reading, use the following format:
 - Breaking: the GraphQL resource queries take `visibility: ResourceVisibility` (`ACTIVE` by
   default) instead of `includeDeleting`. The CLI and the server of its remote context must both
   be on this version, or both before it
-- A resource manifest without a name is refused as `InvalidHeaders` with the code `MISSING_NAME`,
-  instead of as a parse error
+- A resource manifest with an `id` and without a name updates that resource and keeps its name. A
+  manifest without either is refused as `InvalidHeaders` with the code `MISSING_NAME`, instead of
+  as a parse error
 - While a resource is being reconciled, its previous `ReconciliationError` is no longer shown; a
   new failure shows it again
 ### Fixed

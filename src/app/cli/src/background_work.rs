@@ -7,8 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use background_agent_host::BackgroundWorkFinalizer;
 use internal_error::InternalError;
-use kamu_resources_services::BackgroundWorkFinalizer;
 use tracing::Instrument;
 
 use crate::error::CLIError;

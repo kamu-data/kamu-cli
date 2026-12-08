@@ -184,7 +184,7 @@ The behaviorally-significant consequences of adopting these shapes:
   `datasets::DatasetHandle` such specs store. It reads no caller identity (a bare name is looked up
   in an account the caller passes), checks no access, and returns `None` when no dataset matches.
 - **Account is a precondition, not resolved, at the use-case boundary.**
-  `ApplyResourceHeaders.account` is an `Option<auth::ResourceOwnerRef>` selector — `{type, id, did,
+  `ResourceHeadersInput.account` is an `Option<auth::ResourceOwnerRef>` selector — `{type, id, did,
   name}`, all optional — but by the time headers reach `ApplyResourceUseCase::plan`/`apply` it must
   already be a fully-resolved `ResourceOwnerRef` (all four fields `Some`); building
   `ResourceHeaders` from it panics otherwise. Resolution is the caller's job — via the facade's `ResourceAccountResolver` (which also
@@ -213,7 +213,7 @@ The behaviorally-significant consequences of adopting these shapes:
   unreachable; only entry *counts* (`MAX_LABELS`/`MAX_ANNOTATIONS`) are enforced.
 - **Registered label/annotation keys are canonicalized before diffing.** Facade apply preparation
   resolves `headers.labels` and `headers.annotations` with `ResourceExtensionSchemaResolver` before
-  constructing `ApplyResourceHeaders`. Short names and aliases that resolve to a registered extension
+  constructing `ResourceHeadersInput`. Short names and aliases that resolve to a registered extension
   are rewritten to the canonical schema URI, so re-applying `description` after a stored URI form (or
   vice versa) is `Untouched` rather than a headers update. Duplicate keys that only become duplicates
   after canonicalization are rejected as `InvalidHeaders`. Unknown short names remain free-form and

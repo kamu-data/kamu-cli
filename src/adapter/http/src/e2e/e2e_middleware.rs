@@ -11,9 +11,9 @@ use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
+use background_agent_host::BackgroundWorkFinalizer;
 use http::Method;
 use http_common::ApiError;
-use kamu_resources_services::BackgroundWorkFinalizer;
 use serde::Deserialize;
 
 use crate::GRAPHQL_PATH;

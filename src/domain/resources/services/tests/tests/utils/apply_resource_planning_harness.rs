@@ -20,8 +20,6 @@ use kamu_resources_services::testing::{
 };
 use kamu_resources_services::{ApplyResourcePlanner, ResourceDispatcherFactory};
 
-use crate::tests::utils::ScriptedNameSuffixGenerator;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The test resource type with an [`ApplyResourcePlanner`] built over it, for
@@ -33,14 +31,10 @@ pub struct ApplyResourcePlanningHarness {
     typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
     event_store: Arc<ResourceEventStore<TestResourceState>>,
     dispatcher_factory: Arc<ResourceDispatcherFactory>,
-    name_suffix_generator: ScriptedNameSuffixGenerator,
 }
 
 impl ApplyResourcePlanningHarness {
-    pub fn new(
-        opts: BaseResourceServiceHarnessOpts,
-        name_suffix_generator: ScriptedNameSuffixGenerator,
-    ) -> Self {
+    pub fn new(opts: BaseResourceServiceHarnessOpts) -> Self {
         let base = BaseResourceServiceHarness::new_with_opts(opts);
 
         let mut b = CatalogBuilder::new_chained(base.catalog());
@@ -58,7 +52,6 @@ impl ApplyResourcePlanningHarness {
             typed_query_svc,
             event_store,
             dispatcher_factory,
-            name_suffix_generator,
         }
     }
 
@@ -70,10 +63,6 @@ impl ApplyResourcePlanningHarness {
         self.event_store.as_ref()
     }
 
-    pub fn name_suffix_generator(&self) -> &ScriptedNameSuffixGenerator {
-        &self.name_suffix_generator
-    }
-
     pub fn make_planner(&self) -> ApplyResourcePlanner<'_, TestResource> {
         ApplyResourcePlanner::new(
             self.generic_query_svc(),
@@ -81,7 +70,6 @@ impl ApplyResourcePlanningHarness {
             self.event_store.as_ref(),
             self.dispatcher_factory.as_ref(),
             None,
-            &self.name_suffix_generator,
             self.time_source(),
         )
     }
