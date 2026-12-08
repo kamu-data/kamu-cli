@@ -24,18 +24,20 @@ use messaging_outbox::MockOutbox;
 use crate::tests::utils::ResourceServiceLayerTestHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Tests: error cases
+// Tests: missing resources
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// A message may name a resource purged since, which looks the same as one
+/// never created
 #[test_log::test(tokio::test)]
-async fn test_process_returns_error_for_non_applied_resource() {
+async fn test_process_does_nothing_for_a_resource_it_does_not_find() {
     let harness =
         ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
 
     let id = harness.allocate_resource_id().await;
-    let result = harness.process(&id).await;
 
-    assert_matches!(result, Err(_), "expected a load failure, got: {result:?}");
+    assert_matches!(harness.process(&id).await, Ok(()));
+    assert!(harness.get_snapshot_by_id(&id).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

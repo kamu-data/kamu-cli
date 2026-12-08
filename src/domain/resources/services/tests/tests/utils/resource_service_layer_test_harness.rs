@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use chrono::TimeDelta;
 use event_sourcing::GetEventsOpts;
 use init_on_startup::InitOnStartup;
 use internal_error::InternalError;
@@ -43,7 +44,14 @@ use kamu_resources_services::testing::{
     register_test_condition_schema_dispatchers,
 };
 use kamu_resources_services::{SimpleResourceController, register_resource_service_layer};
-use messaging_outbox::{Message, MockOutbox, OutboxMessageBoundary, OutboxMessageBridge, OutboxProvider};
+use messaging_outbox::{
+    Message,
+    MockOutbox,
+    OutboxMessageBoundary,
+    OutboxMessageBridge,
+    OutboxProvider,
+};
+use time_source::FakeSystemTimeSource;
 use tokio_stream::StreamExt;
 
 use crate::tests::utils::make_resource_params;
@@ -140,6 +148,7 @@ impl ResourceServiceLayerTestHarness {
                 outbox_provider: OutboxProvider::Dispatching,
                 transactional,
                 fake_time,
+                ..Default::default()
             },
             reconciler_provider,
             ..Default::default()
@@ -178,6 +187,14 @@ impl ResourceServiceLayerTestHarness {
 
     pub fn catalog(&self) -> &dill::Catalog {
         &self.catalog
+    }
+
+    /// Needs `fake_time`
+    pub fn advance_time(&self, delta: TimeDelta) {
+        self.catalog()
+            .get_one::<FakeSystemTimeSource>()
+            .unwrap()
+            .advance(delta);
     }
 
     pub async fn load(&self, id: &ResourceID) -> TestResource {
@@ -219,7 +236,7 @@ impl ResourceServiceLayerTestHarness {
     }
 
     /// Completes the background work the test left behind, housekeeping aside
-    /// ([`background_agent_host::BackgroundWorkFinalizer`])
+    /// ([`kamu_resources_services::BackgroundWorkFinalizer`])
     pub async fn settle(&self) {
         self.base.settle().await;
     }

@@ -727,7 +727,8 @@ time. It never runs controller logic. Each batch is one transaction:
 A failed batch rolls back whole, so a crash loses nothing and the next batch purges the same
 resources. The purge never touches the outbox: messages already posted about a resource, such as a
 `StatusUpdated` carrying a task's outcome, are delivered after it is purged, so no consumer
-needs to read a resource to learn how it ended.
+needs to read a resource to learn how it ended, and a controller finds nothing to do for a resource
+it no longer finds ([What `process` returns](#resource-controllers)).
 
 **Purge contract.** Every table keyed by a resource ID (a column named `resource_id` or ending in
 `_resource_id`, or one listed in `RESOURCE_ID_COLUMNS_OF_OTHER_NAMES`) has a foreign key to
@@ -1213,6 +1214,7 @@ logged and does not stop the startup.
 | Case | Returns | What brings the resource back |
 | --- | --- | --- |
 | Reconciled, or nothing due | `Ok` | its next change |
+| Purged since its message was posted, such as by a consumer that fell behind | `Ok` | — |
 | A non-transient reconcile failure | `Ok`, with the failure in the status | a new spec |
 | Interrupted by another writer | what the step redone on the current state returns | — |
 | A transient reconcile failure, a failed cleanup, a storage error, `MAX_ATTEMPTS` interruptions | `Err` | the next startup scan |

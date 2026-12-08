@@ -133,7 +133,7 @@ impl ResourceLifecycleMessage {
                 ),
                 None => return Vec::new(),
             },
-            Self::Deleted(_) => return Vec::new(),
+            Self::Deleted(_) | Self::Purged(_) => return Vec::new(),
         };
 
         if message_schema == schema {

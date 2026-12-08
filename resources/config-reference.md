@@ -552,6 +552,30 @@ on a shutdown, before they are aborted
 </tbody>
 </table>
 
+## `BackgroundAgentsHousekeepingConfig`
+
+<table>
+<thead><tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr>
+<td><code>resourceRetention</code></td>
+<td><a href="#housekeepingjobconfig"><code>HousekeepingJobConfig</code></a></td>
+<td><pre><code class="language-json">{
+  &quot;batchSize&quot;: 100,
+  &quot;enabled&quot;: true,
+  &quot;interval&quot;: &quot;5m&quot;,
+  &quot;pauseBetweenBatches&quot;: &quot;100ms&quot;
+}</code></pre></td>
+<td>
+
+Purge of deleted resources whose retention (`resources.retention`)
+ended
+
+</td>
+</tr>
+</tbody>
+</table>
+
 ## `ContainerRuntimeType`
 
 <table>

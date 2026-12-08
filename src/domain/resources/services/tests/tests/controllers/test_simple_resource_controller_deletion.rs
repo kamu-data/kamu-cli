@@ -15,13 +15,9 @@ use kamu_resources_services::testing::{
     TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
-use messaging_outbox::{MockOutbox, OutboxProvider};
+use messaging_outbox::MockOutbox;
 
-use crate::tests::utils::{
-    ResourceServiceLayerTestHarness,
-    ServiceLayerTestHarness,
-    ServiceLayerTestHarnessOpts,
-};
+use crate::tests::utils::ResourceServiceLayerTestHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

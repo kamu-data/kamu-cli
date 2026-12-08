@@ -313,8 +313,6 @@ impl SimpleResourceControllerSpec for ImmutableTestResourceControllerSpec {
     type Resource = ImmutableTestResource;
 
     const NAME: &'static str = "immutable-test-resource-controller";
-
-    const REVISION: u32 = 1;
 }
 
 /// Everything the type needs to be served beside the real ones, reconciled by

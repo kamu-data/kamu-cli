@@ -40,10 +40,6 @@ pub const RESOURCE_KEYED_TABLES_WITHOUT_CASCADE: &[ResourceKeyedTable] = &[
         purge: ResourceKeyedTablePurge::ByFramework,
     },
     ResourceKeyedTable {
-        table: "resource_controller_state",
-        purge: ResourceKeyedTablePurge::ByFramework,
-    },
-    ResourceKeyedTable {
         table: "accounts",
         purge: ResourceKeyedTablePurge::Outlives(
             "the permanent resource ID of an account, which is not stored as a resource",
