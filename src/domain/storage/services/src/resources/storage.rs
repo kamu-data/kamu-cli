@@ -19,8 +19,6 @@ impl SimpleResourceControllerSpec for StorageControllerSpec {
     type Resource = StorageResource;
 
     const NAME: &'static str = "dev.kamu.domain.storage.StorageController";
-
-    const REVISION: u32 = 1;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

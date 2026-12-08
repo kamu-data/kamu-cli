@@ -18,8 +18,6 @@ use crate::domain::{
     DeclarativeResourceState,
     EventSourcedResource,
     InvariantViolationOf,
-    ResourceControllerStateRepository,
-    ResourceID,
     ResourceLabelProjectionRepository,
     ResourceRepository,
     ResourceSchemaProvider,
@@ -57,7 +55,6 @@ pub trait ResourcePersistenceService<R: EventSourcedResource>: Send + Sync {
 pub struct ResourcePersistenceServiceImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     resource_repository: Arc<dyn ResourceRepository>,
     label_projection_repository: Arc<dyn ResourceLabelProjectionRepository>,
-    controller_state_repository: Arc<dyn ResourceControllerStateRepository>,
     event_store: Arc<dyn EventStore<R::ResourceState>>,
     extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
 }
@@ -68,32 +65,6 @@ where
     R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>,
     R::Spec: serde::Serialize,
 {
-    /// Whether the save turns what controllers recorded about the resource
-    /// into an answer to an earlier question: a new generation, or a deletion
-    /// request. Checked before the save, which makes the new state the stored
-    /// one.
-    fn outdates_controller_outcomes(resource: &R) -> bool {
-        resource.aggregate().stored_state().is_some_and(|stored| {
-            let (before, after) = (stored.headers(), resource.headers());
-            before.generation != after.generation
-                || (before.deletion_requested_at.is_none() && after.deletion_requested_at.is_some())
-        })
-    }
-
-    /// Clears the bookkeeping of the controller runtime for the resource, so
-    /// that a retry or failure backoff recorded for an earlier generation does
-    /// not delay the change: the runtime processes it at once and backs off
-    /// from scratch if it fails again
-    async fn forget_controller_outcomes(
-        &self,
-        id: &ResourceID,
-    ) -> Result<(), ResourcePersistenceError> {
-        self.controller_state_repository
-            .delete_states_for_resource(id)
-            .await
-            .map_err(ResourcePersistenceError::Internal)
-    }
-
     fn validate(&self, resource: &R) -> Result<(), ResourcePersistenceError> {
         let stored = resource
             .aggregate()
@@ -208,31 +179,19 @@ where
     async fn save(&self, resource: &mut R) -> Result<(), ResourcePersistenceError> {
         let expected_last_event_id = resource.aggregate().last_stored_event_id();
         self.validate(resource)?;
-        let outdates_controller_outcomes = Self::outdates_controller_outcomes(resource);
 
         resource
             .aggregate_mut()
             .save(self.event_store.as_ref())
             .await?;
 
-        self.sync_snapshot(resource, expected_last_event_id).await?;
-
-        if outdates_controller_outcomes {
-            self.forget_controller_outcomes(resource.id()).await?;
-        }
-        Ok(())
+        self.sync_snapshot(resource, expected_last_event_id).await
     }
 
     async fn save_many(&self, resources: &mut [R]) -> Result<(), ResourcePersistenceError> {
         for resource in resources.iter() {
             self.validate(resource)?;
         }
-        let outdated_controller_outcomes = resources
-            .iter()
-            .filter(|resource| Self::outdates_controller_outcomes(resource))
-            .map(|resource| *resource.id())
-            .collect::<Vec<_>>();
-
         let expected_last_event_ids = resources
             .iter()
             .map(|resource| resource.aggregate().last_stored_event_id())
@@ -241,12 +200,7 @@ where
         event_sourcing::Aggregate::save_multi(resources, self.event_store.as_ref()).await?;
 
         self.sync_snapshots(resources, expected_last_event_ids)
-            .await?;
-
-        for id in &outdated_controller_outcomes {
-            self.forget_controller_outcomes(id).await?;
-        }
-        Ok(())
+            .await
     }
 }
 

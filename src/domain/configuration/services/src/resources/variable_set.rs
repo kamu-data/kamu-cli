@@ -19,8 +19,6 @@ impl SimpleResourceControllerSpec for VariableSetControllerSpec {
     type Resource = VariableSetResource;
 
     const NAME: &'static str = "dev.kamu.domain.configuration.VariableSetController";
-
-    const REVISION: u32 = 1;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

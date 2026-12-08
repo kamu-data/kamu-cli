@@ -458,7 +458,7 @@ impl ConsumerHarness {
         .await
     }
 
-    /// Consumes the message, then lets the controller runtime complete the
+    /// Consumes the message, then lets the resource controllers complete the
     /// deletions it requested
     async fn consume(&self, message: &DatasetLifecycleMessage) -> Result<(), InternalError> {
         let catalog = self.base.catalog();

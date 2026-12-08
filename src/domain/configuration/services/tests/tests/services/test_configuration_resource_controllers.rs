@@ -11,31 +11,29 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use event_sourcing::Aggregate;
+use init_on_startup::InitOnStartup;
 use kamu_configuration::{
     SecretSetResource,
     SecretSetSpecInput,
     VariableSetResource,
     VariableSetSpecInput,
 };
-use kamu_configuration_services::SecretSetControllerSpec;
 use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
+use kamu_configuration_services::{SecretSetControllerSpec, VariableSetControllerSpec};
 use kamu_resources::{
     ApplyResourceParams,
     EventSourcedResource,
-    ResourceControllerName,
-    ResourceControllerState,
-    ResourceControllerStateRepository,
     ResourceID,
     ResourceLifecycleService,
     ResourcePhase,
 };
-use kamu_resources_services::SimpleResourceControllerSpec;
 use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
+use kamu_resources_services::{SimpleResourceController, SimpleResourceControllerSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// The real types on the controller runtime. Their stuck states are written
-// without the runtime, as a crash or a lost message would leave them; the
-// first drain afterwards, as after a restart, finds them in storage.
+// The real types with their controllers. Stuck states are written without
+// the controllers, as a crash would leave them; the startup scan of the next
+// process finds them in storage.
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
@@ -52,7 +50,9 @@ async fn test_variable_set_left_reconciling_is_reconciled_after_restart() {
     );
     assert_eq!(harness.variable_set_projection_entry_count(&id).await, 0);
 
-    harness.settle().await;
+    harness
+        .run_startup_scan::<VariableSetControllerSpec>()
+        .await;
 
     assert_eq!(harness.variable_set_phase(&id).await, ResourcePhase::Ready);
     assert_eq!(harness.variable_set_projection_entry_count(&id).await, 2);
@@ -65,6 +65,7 @@ async fn test_failing_secret_set_does_not_delay_variable_sets() {
     let harness = ControllersHarness::new().await;
 
     let failing_id = harness.create_secret_set_with_undecryptable_secret().await;
+    harness.run_startup_scan::<SecretSetControllerSpec>().await;
     let first_id = harness
         .apply_variable_set(&harness.owner, "first", [("A", "1")])
         .await;
@@ -81,15 +82,12 @@ async fn test_failing_secret_set_does_not_delay_variable_sets() {
         ResourcePhase::Ready
     );
 
-    // A transient failure, retried with a backoff, not again within the drains
-    // that reconciled the others
+    // A transient failure, left for the next start, and the `VariableSet`
+    // controller is a consumer of its own
     assert_eq!(
         harness.secret_set_phase(&failing_id).await,
         ResourcePhase::Failed
     );
-    let state = harness.secret_set_controller_state(&failing_id).await;
-    assert_eq!(state.attempts, 1);
-    assert!(state.not_before.is_some(), "backing off: {state:?}");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -184,17 +182,14 @@ impl ControllersHarness {
         id
     }
 
-    async fn secret_set_controller_state(&self, id: &ResourceID) -> ResourceControllerState {
+    /// The startup job of a controller, as a process start runs it
+    async fn run_startup_scan<S: SimpleResourceControllerSpec>(&self) {
         self.catalog()
-            .get_one::<dyn ResourceControllerStateRepository>()
+            .get_one::<SimpleResourceController<S>>()
             .unwrap()
-            .get_state(
-                &ResourceControllerName::new(SecretSetControllerSpec::NAME),
-                id,
-            )
+            .run_initialization()
             .await
-            .unwrap()
-            .expect("the runtime keeps bookkeeping of every resource it processed")
+            .unwrap();
     }
 }
 

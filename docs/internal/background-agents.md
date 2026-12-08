@@ -9,8 +9,7 @@
 ## Quick-start
 
 **One-paragraph mental model.** A **background agent** is a loop that runs for the whole life of
-the server: the outbox agent, the flow agent, the flow system event agent, the task agent and the
-resource controller runtime. Each implements `BackgroundAgent`, and `BackgroundAgentHost` runs them
+the server: the outbox agent, the flow agent, the flow system event agent and the task agent. Each implements `BackgroundAgent`, and `BackgroundAgentHost` runs them
 all (crate `background-agent-host`). The host supervises every agent on its own: a run that fails,
 panics or returns early is restarted after a growing backoff while the other agents keep running.
 On a shutdown, the host cancels a token every agent watches, gives them a bounded time to finish
@@ -41,15 +40,15 @@ their current step, then aborts the ones still running.
 
 | Part | Contract |
 | --- | --- |
-| `agent_name()` | A stable name: the `agent` label of the host's metrics and of `wakeup_listener_last_heartbeat_timestamp_seconds` (the resource controller runtime labels its heartbeats per controller instead) |
+| `agent_name()` | A stable name: the `agent` label of the host's metrics and of `wakeup_listener_last_heartbeat_timestamp_seconds` |
 | `run(&self, shutdown: CancellationToken)` | Runs until `shutdown` is cancelled, then returns `Ok`. The agent checks the token between steps and stops waiting for work when it is cancelled; it never cuts a step short itself |
 | Returning `Ok` before a shutdown | An unexpected completion: the host restarts the agent |
 | Returning `Err`, or panicking | A failure: the host restarts the agent, unless the failure is fatal |
 | `is_failure_fatal()` | `false` by default. `true` makes any failure of the agent stop the host and every other agent |
-| A new run | Starts from storage: whatever the previous run left behind (a claimed task, a half-done drain) is found again. State the singleton agent keeps in memory survives, such as the outbox's failed consumers |
+| A new run | Starts from storage: whatever the previous run left behind (a claimed task, an undelivered message) is found again. State the singleton agent keeps in memory survives, such as the outbox's failed consumers |
 
 A **step** is the unit of work an agent never abandons on its own: a batch of a catch-up, a flow
-activation tick, a task, a controller drain. Waits around steps are always droppable, as they only
+activation tick, a task. Waits around steps are always droppable, as they only
 read; `CancellationToken::run_until_cancelled` wraps them.
 
 | Agent | Steps | Stops |
@@ -58,7 +57,6 @@ read; `CancellationToken::run_until_cancelled` wraps them.
 | Flow system event agent | each projector batch of a catch-up: the initial one, then one per wakeup | between batches, and while waiting for events |
 | Flow agent | activating the due flows | while waiting for the next activation moment |
 | Task agent | taking a task, and running it | while waiting for a task; never between taking and running one |
-| Resource controller runtime | each controller loop's drain | after each loop's drain, in its wait; a loop that fails then is not restarted |
 
 For example, the task agent requeues tasks left `Running` on every run
 ([task-system.md](task-system.md#startup-recovery)).
@@ -71,7 +69,7 @@ For example, the task agent requeues tasks left `Running` on every run
 | --- | --- |
 | `kamu system api-server` | all of them, on `BackgroundAgentHost` (`src/app/cli/src/explore/api_server.rs`) |
 | `kamu ui` | none: flows, tasks and resource controllers do not run there |
-| One-shot CLI commands | none: the outbox messages and resource controller work a command causes are drained before it exits (`BackgroundWorkFinalizer`, [resources-framework.md](resources-framework.md#controller-runtime)) |
+| One-shot CLI commands | none: the outbox messages a command causes, and the resource controller work they bring, are delivered before it exits (`BackgroundWorkFinalizer`, [resources-framework.md](resources-framework.md#resource-controllers)) |
 
 Nothing is drained after the API server stops (`command_needs_outbox_processing` excludes it), so
 a shutdown stays within its bound; the next start picks up what is left.

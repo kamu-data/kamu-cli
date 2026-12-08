@@ -354,6 +354,22 @@ database_concurrent_transactions_test!(
 
 database_transactional_test!(
     storage = inmem_with_transaction,
+    fixture = resource_repo_suite::test_find_unsettled_resource_ids_selects_by_lifecycle,
+    harness = InMemoryResourceRepositoriesHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = inmem_with_transaction,
+    fixture = resource_repo_suite::test_find_unsettled_resource_ids_pages_in_id_order,
+    harness = InMemoryResourceRepositoriesHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = inmem_with_transaction,
     fixture =
         resource_repo_suite::test_find_resource_ids_by_schema_and_label_returns_nothing_initially,
     harness = InMemoryResourceRepositoriesHarness

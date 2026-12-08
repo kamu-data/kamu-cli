@@ -21,7 +21,6 @@ use kamu_resources::{
     GenericResourceQueryService,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ReconciliationError,
-    ResourceControllerRuntimeConfig,
     ResourceHeadersInput,
     ResourceID,
     ResourceLifecycleMessage,
@@ -33,15 +32,11 @@ use kamu_resources::{
     TypeRef,
     TypeUri,
 };
-use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxProvider};
+use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxAgent, OutboxProvider};
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
-use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
+use wakeup_listener::WakeupListenerMetrics;
 
-use crate::{
-    BackgroundWorkFinalizer,
-    CanonicalResourceExtensionEntries,
-    ResourceControllerRuntimeImpl,
-};
+use crate::{BackgroundWorkFinalizer, CanonicalResourceExtensionEntries};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -66,24 +61,16 @@ pub struct BaseResourceServiceHarnessOpts {
     /// Time stands still until `FakeSystemTimeSource::advance`, and sleeps on
     /// it end only then. Otherwise `SystemTimeSourceStub`, whose sleeps are real.
     pub fake_time: bool,
-    /// Registers the controller runtime, which `settle` drains. The runtime
-    /// drives the controllers of the catalog it is registered in, so a harness
-    /// that registers types in a chained catalog registers the runtime there
-    /// instead, with
-    /// [`BaseResourceServiceHarness::register_controller_runtime`], and
-    /// finalizes that catalog with [`BackgroundWorkFinalizer`]
-    pub controller_runtime: bool,
 }
 
 impl Default for BaseResourceServiceHarnessOpts {
     fn default() -> Self {
         Self {
-            outbox_provider: OutboxProvider::Immediate {
-                force_immediate: true,
-            },
+            // Resource controllers are consumers that open their own
+            // transactions, so they must not run inside the producer's
+            outbox_provider: OutboxProvider::Dispatching,
             transactional: false,
             fake_time: false,
-            controller_runtime: true,
         }
     }
 }
@@ -123,20 +110,10 @@ impl BaseResourceServiceHarness {
         let needs_bridge = matches!(opts.outbox_provider, OutboxProvider::Dispatching);
         opts.outbox_provider.embed_into_catalog(&mut b);
 
-        // The controller hint hub needs it with any outbox
-        b.add::<WakeupListenerMetrics>();
         if needs_bridge {
+            b.add::<WakeupListenerMetrics>();
             b.add::<kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_inmem::InMemoryWakeupHub>();
-        }
-
-        if !needs_bridge {
-            // The controller runtime needs it; the dispatching outbox brings
-            // its own
-            b.add_value(WakeupListenerConfig::local_default());
-        }
-        if opts.controller_runtime {
-            Self::register_controller_runtime(&mut b);
         }
 
         kamu_resources_inmem::register_dependencies(&mut b);
@@ -159,6 +136,10 @@ impl BaseResourceServiceHarness {
 
         let catalog = b.build();
 
+        if needs_bridge {
+            Self::init_outbox_agent(&catalog);
+        }
+
         let generic_query_svc = catalog.get_one().unwrap();
         let resource_repo = catalog.get_one().unwrap();
 
@@ -175,9 +156,14 @@ impl BaseResourceServiceHarness {
         }
     }
 
-    pub fn register_controller_runtime(b: &mut CatalogBuilder) {
-        b.add::<ResourceControllerRuntimeImpl>();
-        b.add_value(ResourceControllerRuntimeConfig::default());
+    /// Records where each consumer starts, as a process start does, so that
+    /// a consumer starting at the newest message sees every message posted
+    /// after the harness was built. Without the records the agent delivers
+    /// nothing. The in-memory outbox never waits on the async runtime, so the
+    /// harness builds synchronously.
+    fn init_outbox_agent(catalog: &dill::Catalog) {
+        let outbox_agent = catalog.get_one::<dyn OutboxAgent>().unwrap();
+        futures::executor::block_on(outbox_agent.run_initialization()).unwrap();
     }
 
     /// See [`BackgroundWorkFinalizer`]

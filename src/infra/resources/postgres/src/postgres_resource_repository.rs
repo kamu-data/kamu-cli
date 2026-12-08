@@ -768,6 +768,57 @@ impl ResourceRepository for PostgresResourceRepository {
             .collect())
     }
 
+    async fn find_unsettled_resource_ids(
+        &self,
+        schema: &TypeUri,
+        after: Option<&ResourceID>,
+        limit: usize,
+    ) -> Result<Vec<ResourceID>, InternalError> {
+        let mut tr = self.transaction.lock().await;
+        let connection_mut = tr.connection_mut().await?;
+
+        let after: Option<&uuid::Uuid> = after.map(AsRef::as_ref);
+
+        // One branch per partial index, whose predicate each repeats verbatim
+        let resource_ids = sqlx::query_scalar!(
+            r#"
+            SELECT resource_id AS "resource_id!: uuid::Uuid"
+            FROM (
+                (
+                    SELECT resource_id
+                    FROM resources
+                    WHERE resource_schema = $1
+                      AND deletion_requested_at IS NULL
+                      AND COALESCE((status ->> 'reconciledGeneration')::BIGINT, 0) < generation
+                      AND ($2::UUID IS NULL OR resource_id > $2)
+                    ORDER BY resource_id
+                    LIMIT $3
+                )
+                UNION
+                (
+                    SELECT resource_id
+                    FROM resources
+                    WHERE resource_schema = $1
+                      AND deletion_requested_at IS NOT NULL AND deleted_at IS NULL
+                      AND ($2::UUID IS NULL OR resource_id > $2)
+                    ORDER BY resource_id
+                    LIMIT $3
+                )
+            ) AS unsettled
+            ORDER BY resource_id
+            LIMIT $3
+            "#,
+            schema.as_str(),
+            after,
+            i64::try_from(limit).unwrap(),
+        )
+        .fetch_all(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(resource_ids.into_iter().map(ResourceID::new).collect())
+    }
+
     async fn find_resource_snapshots_by_schema_and_ids(
         &self,
         schema: &TypeUri,

@@ -487,7 +487,7 @@ impl ResourceFacade for LocalResourceFacadeImpl {
                 })
                 .await?;
 
-            // The controller runtime may complete a deletion before the
+            // The controller may complete a deletion before the
             // response, which removes the resource from the lookup by id
             let being_deleted = self
                 .generic_resource_query_service

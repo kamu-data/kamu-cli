@@ -1293,37 +1293,33 @@ struct DatasetEnvVarsHarness {
 }
 
 impl DatasetEnvVarsHarness {
-    /// The controllers reconcile after every request, before it returns
+    /// The outbox is delivered after every request, so the controllers
+    /// reconcile what it wrote
     async fn new() -> Self {
-        Self::new_with_outbox(
-            OutboxProvider::Immediate {
-                force_immediate: true,
-            },
-            true,
-        )
-        .await
+        Self::new_with_outbox(OutboxProvider::Dispatching, true).await
     }
 
-    /// A harness where reconciliation never runs, so the projections stay
-    /// empty.
+    /// A harness that never delivers the outbox, so reconciliation never runs
+    /// and the projections stay empty.
     ///
     /// This keeps open the gap between a write and its reconciliation, which
     /// every client briefly reads in. The default
-    /// [`Self::new`] reconciles within each request, which production never
-    /// does, so only this variant can catch a read-after-write regression.
+    /// [`Self::new`] reconciles before the next request, which production does
+    /// not wait for, so only this variant can catch a read-after-write
+    /// regression.
     async fn new_unreconciled() -> Self {
-        Self::new_with_outbox(OutboxProvider::Dummy, false).await
+        Self::new_with_outbox(OutboxProvider::Dispatching, false).await
     }
 
     async fn new_with_outbox(outbox_provider: OutboxProvider, reconciles: bool) -> Self {
         let base_gql_resource_harness =
-            BaseGQLResourceHarness::new_with_config(TenancyConfig::SingleTenant, outbox_provider);
+            BaseGQLResourceHarness::new_with_config(TenancyConfig::SingleTenant, outbox_provider)
+                .await;
 
         let catalog_dataset_env_vars = {
             let mut b = dill::CatalogBuilder::new_chained(&base_gql_resource_harness.catalog_base);
 
-            b.add_value(SecretsEncryptionConfig::sample())
-                .add::<DatasetEnvVarCompatServiceImpl>();
+            b.add::<DatasetEnvVarCompatServiceImpl>();
 
             b.build()
         };

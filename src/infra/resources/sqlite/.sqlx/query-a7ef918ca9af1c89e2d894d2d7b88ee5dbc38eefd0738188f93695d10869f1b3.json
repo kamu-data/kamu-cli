@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT resource_id AS \"resource_id!: uuid::Uuid\"\n            FROM (\n                SELECT resource_id FROM (\n                    SELECT resource_id\n                    FROM resources\n                    WHERE resource_schema = $1\n                      AND deletion_requested_at IS NULL AND reconciled_generation < generation\n                      AND ($2 IS NULL OR resource_id > $2)\n                    ORDER BY resource_id\n                    LIMIT $3\n                )\n                UNION\n                SELECT resource_id FROM (\n                    SELECT resource_id\n                    FROM resources\n                    WHERE resource_schema = $1\n                      AND deletion_requested_at IS NOT NULL AND deleted_at IS NULL\n                      AND ($2 IS NULL OR resource_id > $2)\n                    ORDER BY resource_id\n                    LIMIT $3\n                )\n            )\n            ORDER BY resource_id\n            LIMIT $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "resource_id!: uuid::Uuid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "resources",
+            "name": "resource_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a7ef918ca9af1c89e2d894d2d7b88ee5dbc38eefd0738188f93695d10869f1b3"
+}

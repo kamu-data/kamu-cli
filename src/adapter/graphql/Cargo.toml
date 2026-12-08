@@ -131,6 +131,7 @@ kamu-datasets-services = { workspace = true, features = [
 ] }
 kamu-flow-system-inmem = { workspace = true }
 kamu-flow-system-services = { workspace = true }
+kamu-messaging-outbox-inmem = { workspace = true }
 kamu-resources-inmem = { workspace = true }
 kamu-resources-services = { workspace = true, features = [
     "testing",

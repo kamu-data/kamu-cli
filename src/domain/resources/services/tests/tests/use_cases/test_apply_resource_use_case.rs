@@ -60,7 +60,7 @@ async fn test_apply_end_to_end_create_and_retrieve() {
     let result = decision.expect_applied();
     assert_eq!(result.outcome, ApplyResourceOutcome::Created);
 
-    // The controller runtime reconciles the resource after the apply
+    // The controller reconciles the resource after the apply
     harness.settle().await;
 
     let snapshot = harness.get_snapshot_by_id(&result.id).await.unwrap();

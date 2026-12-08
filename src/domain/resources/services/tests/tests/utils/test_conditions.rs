@@ -79,10 +79,6 @@ impl TestStageCondition {
     pub fn patch(stage: &str) -> ResourceConditionsPatch {
         ResourceConditionsPatch::new().set(Self::new(stage))
     }
-
-    pub fn removal_patch() -> ResourceConditionsPatch {
-        ResourceConditionsPatch::new().remove(TypeUri::new_unchecked(TEST_STAGE_CONDITION_URI))
-    }
 }
 
 impl ResourceConditionType for TestStageCondition {}

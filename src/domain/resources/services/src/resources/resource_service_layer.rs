@@ -38,9 +38,9 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Registers the service layer of a resource type whose
-/// `SimpleResourceReconciler` the controller runtime drives, through the
-/// [`SimpleResourceController`] that `S` names
+/// Registers the service layer of a resource type driven by a
+/// `SimpleResourceReconciler`, with the [`SimpleResourceController`] that `S`
+/// names
 pub fn register_resource_service_layer<S>(catalog_builder: &mut CatalogBuilder)
 where
     S: SimpleResourceControllerSpec,

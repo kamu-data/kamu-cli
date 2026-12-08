@@ -19,8 +19,6 @@ impl SimpleResourceControllerSpec for SecretSetControllerSpec {
     type Resource = SecretSetResource;
 
     const NAME: &'static str = "dev.kamu.domain.configuration.SecretSetController";
-
-    const REVISION: u32 = 1;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

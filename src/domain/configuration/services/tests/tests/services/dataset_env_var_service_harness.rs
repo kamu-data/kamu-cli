@@ -215,7 +215,7 @@ impl DatasetEnvVarServiceHarness {
         persistence_service.create(&mut resource).await.unwrap();
     }
 
-    /// Upserts through the mutation adapter, then lets the controller runtime
+    /// Upserts through the mutation adapter, then lets the resource controllers
     /// reconcile the change
     pub async fn upsert_env_var(
         &self,

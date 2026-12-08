@@ -182,13 +182,6 @@ CREATE INDEX idx_oauth_device_codes_device_code_expires_at
 
 CREATE INDEX idx_outbox_messages_producer_name ON outbox_messages(producer_name);
 
-CREATE INDEX idx_resource_controller_state_not_before
-    ON resource_controller_state (controller, not_before)
-    WHERE not_before IS NOT NULL;
-
-CREATE INDEX idx_resource_controller_state_resource_id
-    ON resource_controller_state (resource_id);
-
 CREATE INDEX idx_resource_events_resource_id_event_id
     ON resource_events (resource_id, event_id);
 
@@ -551,22 +544,6 @@ CREATE TABLE outbox_messages(
     content_json JSONB NOT NULL,
     occurred_on timestamptz NOT NULL
 , 'version' INT);
-
-CREATE TABLE resource_controller_state (
-    controller                VARCHAR(200) NOT NULL,
-    resource_id               CHAR(36) NOT NULL,
-    controller_revision       INTEGER NOT NULL,
-    handled_generation        BIGINT NULL,
-    handled_status_generation BIGINT NULL,
-    not_before                TIMESTAMPTZ NULL,
-    attempts                  INTEGER NOT NULL,
-    last_error                TEXT NULL,
-
-    PRIMARY KEY (controller, resource_id),
-
-    CONSTRAINT fk_resource_controller_state_resource_id
-        FOREIGN KEY (resource_id) REFERENCES resources(resource_id)
-);
 
 CREATE TABLE resource_events (
     event_id               INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,

@@ -11,8 +11,7 @@ use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use chrono::TimeDelta;
-use kamu_resources::{DeclarativeResource, ResourcePhase, ResourceProcessOutcome, ResourceVersion};
+use kamu_resources::{DeclarativeResource, ResourcePhase};
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 use messaging_outbox::MockOutbox;
 
@@ -20,6 +19,7 @@ use crate::tests::utils::{
     ResourceServiceLayerTestHarness,
     TEST_RECONCILIATION_ERROR_CODE_REJECTED,
     TestConcurrentWrite,
+    TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
 
@@ -50,17 +50,11 @@ async fn test_reconcile_success_transitions_resource_to_ready() {
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
     let snapshot = harness.get_snapshot_by_id(&id).await.unwrap();
     let status = snapshot.basic_status().unwrap();
 
-    // The version after the outcome was recorded, so the runtime leaves the
-    // resource alone until it changes
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::Done(ResourceVersion::from(&snapshot.headers))
-    );
     assert_eq!(status.phase, ResourcePhase::Ready);
     assert_eq!(snapshot.headers.generation, 1);
     assert_eq!(
@@ -86,16 +80,13 @@ async fn test_non_transient_failure_transitions_resource_to_failed_and_is_done()
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    // Retrying does not help, so the runtime waits for the resource to change
-    let outcome = harness.process(&id).await.unwrap();
+    // Retrying does not help, so the controller waits for the resource to
+    // change
+    harness.process(&id).await.unwrap();
 
     let snapshot = harness.get_snapshot_by_id(&id).await.unwrap();
     let status = snapshot.basic_status().unwrap();
 
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::Done(ResourceVersion::from(&snapshot.headers))
-    );
     assert_eq!(status.phase, ResourcePhase::Failed);
     assert_eq!(snapshot.headers.generation, 1);
     assert_eq!(status.observed_generation, Some(1));
@@ -116,7 +107,7 @@ async fn test_transient_failure_is_recorded_and_returned_as_an_error() {
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    // An error, so that the runtime retries with a backoff
+    // An error, so that the next start retries it
     let result = harness.process(&id).await;
     assert_matches!(result, Err(_), "expected an error, got: {result:?}");
 
@@ -131,7 +122,7 @@ async fn test_transient_failure_is_recorded_and_returned_as_an_error() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_transient_failure_is_retried_after_backoff_and_then_succeeds() {
+async fn test_transient_failure_is_retried_by_the_startup_scan() {
     let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
         TestResourceReconcilerProvider::FailingReconcileOnce,
     );
@@ -140,32 +131,35 @@ async fn test_transient_failure_is_retried_after_backoff_and_then_succeeds() {
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.settle().await;
-
-    assert_eq!(
-        harness.load(&id).await.status().phase,
-        ResourcePhase::Failed
-    );
-    let state = harness.controller_state(&id).await;
-    assert_eq!(state.attempts, 1);
-    assert!(state.last_error.is_some(), "the error is kept: {state:?}");
-    assert!(state.not_before.is_some(), "backing off: {state:?}");
-
-    // Not due during the backoff
-    harness.settle().await;
     assert_eq!(
         harness.load(&id).await.status().phase,
         ResourcePhase::Failed
     );
 
-    harness.advance_time(TimeDelta::minutes(1));
-    harness.settle().await;
+    harness.run_startup_scan().await;
 
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Ready);
     BaseResourceServiceHarness::assert_reconciliation_error(resource.status(), None);
-    let state = harness.controller_state(&id).await;
-    assert_eq!(state.attempts, 0);
-    assert_eq!(state.last_error, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_controller_reconciles_once_despite_its_own_status_messages() {
+    let counter = Arc::new(AtomicU32::new(0));
+    let harness = ResourceServiceLayerTestHarness::dispatching(
+        TestResourceReconcilerProvider::Counting(counter.clone()),
+    );
+
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let id = harness.apply_and_get_id(&account_handle, "res-a").await;
+
+    // `Applied`, then `StatusUpdated` for the start and for the outcome
+    harness.settle().await;
+
+    assert_eq!(harness.load(&id).await.status().phase, ResourcePhase::Ready);
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -180,18 +174,15 @@ async fn test_non_transient_failure_is_not_retried() {
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.settle().await;
-    harness.advance_time(TimeDelta::hours(1));
+    let status_generation = harness.load(&id).await.headers().status_generation;
+
+    // Its own status messages do not retry it; only a new spec or the next
+    // start does
     harness.settle().await;
 
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Failed);
-    let state = harness.controller_state(&id).await;
-    assert_eq!(state.attempts, 0);
-    assert_eq!(state.handled_generation, Some(1));
-    assert_eq!(
-        state.handled_status_generation,
-        Some(resource.headers().status_generation)
-    );
+    assert_eq!(resource.headers().status_generation, status_generation);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -201,7 +192,7 @@ async fn test_non_transient_failure_is_not_retried() {
 #[test_log::test(tokio::test)]
 async fn test_already_reconciled_is_no_op_and_reconciler_is_not_called() {
     // Already reconciled at the current generation, so needs_reconciliation()
-    // is false and process() returns `Done` without invoking the reconciler
+    // is false and process() returns without invoking the reconciler
     let counter = Arc::new(AtomicU32::new(0));
     let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::Counting(counter.clone()),
@@ -298,10 +289,10 @@ async fn test_non_transient_failure_posts_status_updates_to_failed() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_completion_discards_outcome_of_superseded_generation() {
+async fn test_superseded_reconciliation_is_redone_for_the_new_generation() {
     // A concurrent apply during the reconciliation bumps the generation. The
-    // outcome computed for the old generation is dropped, and the runtime is
-    // asked to process the resource again at once.
+    // outcome computed for the old generation is dropped, and the same call
+    // reconciles the new one.
     let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::UpdateSpec {
             value: "updated-concurrently",
@@ -311,17 +302,41 @@ async fn test_completion_discards_outcome_of_superseded_generation() {
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::RetryAt(harness.time_source().now())
-    );
     let snapshot = harness.get_snapshot_by_id(&id).await.unwrap();
     let status = snapshot.basic_status().unwrap();
     assert_eq!(snapshot.headers.generation, 2);
-    assert_eq!(status.phase, ResourcePhase::Pending);
-    assert_eq!(status.reconciled_generation, None);
+    assert_eq!(status.phase, ResourcePhase::Ready);
+    assert_eq!(status.reconciled_generation, Some(2));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_status_write_during_reconciliation_does_not_strand_it() {
+    // Another writer updates a condition during the reconciliation, so its
+    // outcome is not recorded. The controller ignores status messages, so the
+    // same call reconciles again on the current state.
+    let harness = ResourceServiceLayerTestHarness::dispatching(
+        TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::UpdateConditions),
+    );
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+
+    let id = harness.apply_and_get_id(&account_handle, "res-a").await;
+
+    harness.process(&id).await.unwrap();
+
+    let resource = harness.load(&id).await;
+    assert_eq!(resource.status().phase, ResourcePhase::Ready);
+    assert!(
+        resource
+            .status()
+            .conditions
+            .get::<TestPayloadCondition>()
+            .is_some(),
+        "the other writer's condition is kept"
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -330,7 +345,8 @@ async fn test_completion_discards_outcome_of_superseded_generation() {
 async fn test_reconciler_write_rolls_back_when_outcome_is_not_recorded() {
     // The reconciler's own write commits only together with the outcome:
     // here it updates the status, so recording the outcome fails and the
-    // transaction discards both
+    // transaction discards both. It does so on every attempt, so `process`
+    // gives up with an error, for the next start to retry
     let harness = ResourceServiceLayerTestHarness::dispatching_transactional(
         TestResourceReconcilerProvider::InterferingReconcile { then_fails: false },
     );
@@ -338,15 +354,11 @@ async fn test_reconciler_write_rolls_back_when_outcome_is_not_recorded() {
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    // Processed again in the next pass, which reads the current state
-    let outcome = harness.process(&id).await.unwrap();
+    let result = harness.process(&id).await;
+    assert_matches!(result, Err(_), "expected an error, got: {result:?}");
 
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::RetryAt(harness.time_source().now())
-    );
     // The status is as the start of the reconciliation left it: the
-    // reconciler's write is gone with the outcome
+    // reconciler's writes are gone with the outcomes
     let snapshot = harness.get_snapshot_by_id(&id).await.unwrap();
     assert_eq!(snapshot.headers.status_generation, 2);
     assert_eq!(
@@ -369,14 +381,10 @@ async fn test_failed_reconcile_is_recorded_after_its_writes_roll_back() {
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
     let snapshot = harness.get_snapshot_by_id(&id).await.unwrap();
     let status = snapshot.basic_status().unwrap();
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::Done(ResourceVersion::from(&snapshot.headers))
-    );
     assert_eq!(status.phase, ResourcePhase::Failed);
     assert_eq!(
         snapshot.headers.status_generation, 3,
@@ -403,12 +411,8 @@ async fn test_overlapping_reconciliations_of_one_generation_record_one_outcome()
     let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::RetryAt(harness.time_source().now())
-    );
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Ready);
     assert_eq!(resource.headers().status_generation, 3);
@@ -442,7 +446,7 @@ async fn test_process_of_resource_being_deleted_completes_its_deletion_without_r
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_completion_discards_outcome_of_resource_being_deleted() {
+async fn test_deletion_requested_during_reconciliation_is_completed_instead() {
     let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::RequestDeletion),
     );
@@ -450,16 +454,12 @@ async fn test_completion_discards_outcome_of_resource_being_deleted() {
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::RetryAt(harness.time_source().now())
-    );
+    // The same call completes the deletion instead
     let resource = harness.load(&id).await;
     assert!(resource.headers().deletion_requested_at.is_some());
-    assert_eq!(resource.status().phase, ResourcePhase::Deleting);
-    assert_eq!(resource.headers().status_generation, 3);
+    assert_eq!(resource.status().phase, ResourcePhase::Deleted);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

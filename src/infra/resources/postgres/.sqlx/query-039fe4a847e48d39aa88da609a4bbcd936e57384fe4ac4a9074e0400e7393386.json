@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT resource_id AS \"resource_id!: uuid::Uuid\"\n            FROM (\n                (\n                    SELECT resource_id\n                    FROM resources\n                    WHERE resource_schema = $1\n                      AND deletion_requested_at IS NULL\n                      AND COALESCE((status ->> 'reconciledGeneration')::BIGINT, 0) < generation\n                      AND ($2::UUID IS NULL OR resource_id > $2)\n                    ORDER BY resource_id\n                    LIMIT $3\n                )\n                UNION\n                (\n                    SELECT resource_id\n                    FROM resources\n                    WHERE resource_schema = $1\n                      AND deletion_requested_at IS NOT NULL AND deleted_at IS NULL\n                      AND ($2::UUID IS NULL OR resource_id > $2)\n                    ORDER BY resource_id\n                    LIMIT $3\n                )\n            ) AS unsettled\n            ORDER BY resource_id\n            LIMIT $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resource_id!: uuid::Uuid",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "039fe4a847e48d39aa88da609a4bbcd936e57384fe4ac4a9074e0400e7393386"
+}

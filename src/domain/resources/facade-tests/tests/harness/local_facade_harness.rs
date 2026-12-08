@@ -48,18 +48,17 @@ use kamu_configuration_inmem::{
 };
 use kamu_datasets::SecretsEncryptionConfig;
 use kamu_resources::{
-    ResourceControllerRuntimeConfig,
     ResourceLifecycleMessage,
     ResourceOwnerRef,
     ResourceSelector,
     ResourceVisibility,
 };
 use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
-use kamu_resources_services::{BackgroundWorkFinalizer, ResourceControllerRuntimeImpl};
+use kamu_resources_services::BackgroundWorkFinalizer;
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
-use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
+use wakeup_listener::WakeupListenerMetrics;
 
 use crate::harness::{FacadeContractHarness, TestAccount};
 use crate::helpers::{VARIABLE_SET_CANONICAL_SELECTOR, sorted_handle_names};
@@ -79,9 +78,9 @@ pub struct LocalFacadeHarnessOpts {
 impl Default for LocalFacadeHarnessOpts {
     fn default() -> Self {
         Self {
-            outbox_provider: OutboxProvider::Immediate {
-                force_immediate: true,
-            },
+            // Resource controllers are consumers that open their own
+            // transactions, so they must not run inside the producer's
+            outbox_provider: OutboxProvider::Dispatching,
         }
     }
 }
@@ -175,20 +174,11 @@ impl LocalFacadeHarness {
         // Outbox
         let needs_bridge = matches!(outbox_provider, OutboxProvider::Dispatching);
         outbox_provider.embed_into_catalog(&mut b);
-        // The controller hint hub needs it with any outbox
-        b.add::<WakeupListenerMetrics>();
         if needs_bridge {
+            b.add::<WakeupListenerMetrics>();
             b.add::<kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_inmem::InMemoryWakeupHub>();
-        } else {
-            // The controller runtime needs it; the dispatching outbox brings
-            // its own
-            b.add_value(WakeupListenerConfig::local_default());
         }
-
-        // Resource controllers
-        b.add::<ResourceControllerRuntimeImpl>()
-            .add_value(ResourceControllerRuntimeConfig::default());
 
         // Accounts
         b.add::<InMemoryAccountRepository>()

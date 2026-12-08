@@ -52,8 +52,7 @@ pub struct CLIConfig {
     #[config(default)]
     pub identity: kamu_signing::entities::IdentityConfig,
 
-    /// Background agents configuration (outbox, flow system events, tasks,
-    /// resource controllers)
+    /// Background agents configuration (outbox, flow system events, tasks)
     #[config(default)]
     pub background_agents: BackgroundAgentsConfig,
 
@@ -756,10 +755,6 @@ pub struct BackgroundAgentsConfig {
     #[config(default)]
     pub concurrency: BackgroundAgentsConcurrencyConfig,
 
-    /// Retry delays of the resource controller runtime
-    #[config(default)]
-    pub resource_controllers: BackgroundAgentsResourceControllersConfig,
-
     /// Delay before an agent that failed, panicked or returned early is
     /// restarted, growing with consecutive restarts. A run that lasted at
     /// least `maxDelay` resets the count
@@ -787,11 +782,6 @@ pub struct BackgroundAgentsBatchingConfig {
     /// 0 is treated as 1
     #[config(default = 20)]
     pub flow_activations: usize,
-
-    /// Resources a resource controller selects at once before processing
-    /// them. 0 is treated as 1
-    #[config(default = 20)]
-    pub resource_controllers: usize,
 }
 
 #[derive(setty::Config, setty::Default)]
@@ -801,52 +791,6 @@ pub struct BackgroundAgentsConcurrencyConfig {
     /// as 1
     #[config(default = 1)]
     pub outbox_consumers: usize,
-
-    /// Resources each resource controller processes at once, each in
-    /// transactions of its own: e.g. 4 with Postgres, 1 with `SQLite`. 0 is
-    /// treated as 1
-    #[config(default = 1)]
-    pub resource_controllers: usize,
-}
-
-#[derive(setty::Config, setty::Default)]
-pub struct BackgroundAgentsResourceControllersConfig {
-    /// Delay before a resource whose processing failed is processed again,
-    /// growing with consecutive failures
-    #[config(default)]
-    pub failure_backoff: ResourceControllerFailureBackoffConfig,
-
-    /// Delay before a failed resource controller loop is restarted, growing
-    /// with consecutive failures
-    #[config(default)]
-    pub loop_restart_backoff: RestartBackoffConfig,
-}
-
-// The two backoffs are separate types only for their defaults: a partial
-// override keeps the defaults of the fields it leaves out
-
-/// Delay before a retry: a function of the attempt number, from `minDelay`
-/// up to `maxDelay`
-#[derive(setty::Config, setty::Default)]
-pub struct ResourceControllerFailureBackoffConfig {
-    #[config(default = RetryPolicyConfigBackoffType::Exponential)]
-    pub backoff_type: RetryPolicyConfigBackoffType,
-
-    #[config(default_str = "1s")]
-    pub min_delay: DurationString,
-
-    #[config(default_str = "5m")]
-    pub max_delay: DurationString,
-}
-
-impl ResourceControllerFailureBackoffConfig {
-    pub fn into_system(&self) -> retry_backoff::RetryBackoff {
-        retry_backoff::RetryBackoff {
-            backoff_type: self.backoff_type.into(),
-            min_delay: self.min_delay.into(),
-            max_delay: Some(self.max_delay.into()),
-        }
-    }
 }
 
 /// Delay before a retry: a function of the attempt number, from `minDelay`
@@ -901,19 +845,6 @@ impl BackgroundAgentsConfig {
         kamu_flow_system::FlowSystemEventAgentConfig {
             batch_size: NonZeroUsize::new(self.batching.flow_system_events)
                 .unwrap_or(NonZeroUsize::MIN),
-        }
-    }
-
-    pub fn resource_controller_runtime_config(
-        &self,
-    ) -> kamu_resources::ResourceControllerRuntimeConfig {
-        kamu_resources::ResourceControllerRuntimeConfig {
-            batch_size: NonZeroUsize::new(self.batching.resource_controllers)
-                .unwrap_or(NonZeroUsize::MIN),
-            process_concurrency: NonZeroUsize::new(self.concurrency.resource_controllers)
-                .unwrap_or(NonZeroUsize::MIN),
-            failure_backoff: self.resource_controllers.failure_backoff.into_system(),
-            loop_restart_backoff: self.resource_controllers.loop_restart_backoff.into_system(),
         }
     }
 

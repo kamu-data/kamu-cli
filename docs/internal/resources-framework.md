@@ -100,7 +100,7 @@ make clippy
 The framework provides a uniform way to **declaratively manage** typed resources:
 
 - **CRUD + reconcile** — `apply` (create/update), `get`, `list`, `delete` (selectors support `%`
-  name patterns), plus a `reconcile` step (run by the controller runtime, asynchronously — see
+  name patterns), plus a `reconcile` step (run by the type's controller, asynchronously — see
   [How reconciliation is scheduled](#how-reconciliation-is-scheduled)) that drives a resource toward
   its desired state.
 - **ODF resource model** — every resource carries user-authored `headers` + `spec`. The server
@@ -144,8 +144,8 @@ long-term goal. This page documents what exists now.
 | **generation / observedGeneration / reconciledGeneration** | `generation` bumps on each spec/headers change; `observedGeneration` is the last one a reconciliation started on, `reconciledGeneration` the last one reconciled successfully. Reconciliation is needed while `reconciledGeneration` is absent or lower than `generation`. |
 | **statusGeneration** | Header counting status updates: 1 for a new resource, +1 per `StatusUpdated`, `DeletionRequested` and `Deleted` event (the last two move the derived phase). A status writer passes the value it read as a precondition and fails with a status conflict if it is stale (compare-and-swap). |
 | **Reconciliation** | Driving actual state toward the spec (e.g. `SecretSet` materializes its encrypted read-side projection). |
-| **Resource controller** | A level-triggered component (`ResourceController`) that, asked about one resource, does its next step and returns `Done` or `RetryAt`; the runtime decides when to ask. See [Controller runtime](#controller-runtime). |
-| **Controller name / revision** | `ResourceControllerMeta::controller_name` keys a controller's bookkeeping rows (persisted, see [gotchas](#17-extension-points--gotchas)). `controller_revision` is bumped when the controller's logic changes. |
+| **Resource controller** | A level-triggered component (`ResourceController`) that, asked about one resource, does its next step. An outbox consumer asks on each lifecycle message, a startup scan on each unsettled resource. See [Resource controllers](#resource-controllers). |
+| **Controller name** | `SimpleResourceControllerSpec::NAME`, the name of the controller's outbox consumer and startup job (persisted, see [gotchas](#17-extension-points--gotchas)). |
 | **Ref** | Identifies exactly one resource *instance* (`ResourceRef`), by UID or by exact name **plus type** — a name alone is not unique across types — optionally account-scoped. A batch is `Vec<ResourceRef>`. |
 | **Selector** | Matches zero or many resource *instances* (`ResourceSelector`), by SQL `LIKE` name pattern and/or UID. Several selectors act as a logical OR. |
 | **SpecViewOpts** | Options controlling how sensitive spec fields render, `{ revealed: bool }` today. `revealed: false` (default) returns stored ciphertext as-is; `revealed: true` decrypts. A struct, not an enum, so future spec-view options can be added without growing every call site's argument list. No "redacted" mode today. |
@@ -237,7 +237,7 @@ flowchart TD
       REG["ResourceDispatcherFactory<br/>lookup by schema metadata"]
       DISP["ResourceCrudDispatcher&lt;R&gt;<br/>per-type"]
       UC["Use cases&lt;R&gt;<br/>apply / request deletion"]
-      CTL["Resource controllers on the runtime<br/>reconcile / complete deletions"]
+      CTL["Resource controllers<br/>reconcile / complete deletions"]
     end
 
     STORE[("Event store + ResourceRepository<br/>(snapshots)")]
@@ -409,8 +409,8 @@ a search follow its visibility. Deleted resources are never returned.
 **Label filters apply only to scoped searches**, never to direct identity reads: the scoped calls
 carry their pairs per row inside `ResourceScope`, while the by-id/by-name reads take none at all.
 
-`ResourceControllerStateRepository` (`repo/`) stores the controller runtime's bookkeeping and finds
-the resources a controller must act on; see [Controller bookkeeping](#controller-bookkeeping).
+`ResourceRepository::find_unsettled_resource_ids` finds the resources a controller must act on at
+startup; see [Unsettled resources](#unsettled-resources).
 
 ### Dispatchers
 
@@ -430,8 +430,7 @@ is the JSON layer over those same use cases.
 Generic, `R`-parameterized contracts in `use_cases/`: `ApplyResourceUseCase<R>` (two-phase, below)
 and `RequestResourcesDeletionUseCase<R>`, plus the non-generic
 `RequestAccountResourcesDeletionUseCase`. Reconciliation and the completion of deletions are not use
-cases: the type's resource controller runs them on the
-[controller runtime](#controller-runtime).
+cases: the type's [resource controller](#resource-controllers) runs them.
 
 Reads are deliberately absent from this list. Typed per-type read use cases would each run their own
 paginated query, which cannot paginate correctly across types — page 2 of a merged result is not
@@ -465,8 +464,8 @@ Resources are **event-sourced with a materialized snapshot per resource**. Stora
 [`migrations/postgres/20260815100000_resources.sql`](/migrations/postgres/20260815100000_resources.sql)
 and the later `*_resource_*` migrations (SQLite mirrors alongside).
 
-**Two tables** hold the resources (the controller runtime's table is described under
-[Controller bookkeeping](#controller-bookkeeping)):
+**Two tables** hold the resources (the indexes that find unsettled ones are described under
+[Unsettled resources](#unsettled-resources)):
 
 - **`resources`** — one row per resource (the snapshot): `resource_id` (UUID, **PK**),
   `account_id`, `resource_schema`, `resource_name`, `labels`/`annotations`
@@ -550,39 +549,17 @@ segment. Supporting a new schema version therefore requires an explicit compatib
 story for that resource type: update manifests, projections, dispatcher registration, and any
 existing rows/events that should move to the new schema.
 
-### Controller bookkeeping
+### Unsettled resources
 
-- **`resource_controller_state`** has one row per controller and resource. It is keyed by
-  `(controller, resource_id)`, where `controller` is a `ResourceControllerName`, and has an FK to
-  `resources`. A row records the generation and status generation the controller finished with,
-  or, with `not_before` set, a retry or a failure, with `attempts` and `last_error`.
-- Rows are not event-sourced: an upsert replaces the row. The FK means a resource's rows must be
-  removed (`delete_states_for_resource`) before the resource itself. Nothing removes a deleted
-  resource, which stays as its tombstone, so its rows stay too; every query leaves them out.
-- Postgres stores `last_error` with NUL characters replaced by U+FFFD, since a TEXT column
-  rejects them and the failed write would fail every later drain.
-- **A change clears the rows.** Saving a new generation or a deletion request removes the
-  resource's rows in the same transaction (`ResourcePersistenceServiceImpl<R>`), so a retry or a
-  failure backoff recorded for the earlier state does not delay the change. The resource is
-  processed at once and backs off from scratch if it fails again. An attempt that was still
-  running when the change committed records its outcome afterwards; if it failed, its backoff
-  delays the change once more.
-- The [controller runtime](#controller-runtime) writes a row after every `process` call and
-  reads them to plan its drains and its deadlines.
-- **Actionable resources.** `find_actionable_resource_ids` returns the resources a controller must
-  act on. `find_next_deadline` returns the earliest `not_before` among the rows whose resource a
-  predicate selects, including rows that still suppress it, so the caller knows when to look
-  again. The eligibility
-  predicates and suppression rules are the contract of
-  [`ResourceControllerStateRepository`](/src/domain/resources/domain/src/repo/resource_controller_state_repository.rs).
-- **Indexes.** The SQL backends run one sub-select per predicate, so each one can use its index:
+- **`find_unsettled_resource_ids(schema, after, limit)`** returns, in ID order, the resources of a
+  schema that are not reconciled at their current generation or whose deletion was requested and
+  not completed. It is the [startup scan](#resource-controllers)'s query; `after` pages it.
+- **Indexes.** The SQL backends run one branch per condition, joined by `UNION`, so each one can
+  use its index:
   - `idx_resources_not_reconciled` serves "not reconciled at the current generation". It is a
     partial index on `(resource_schema, resource_id)`.
   - `idx_resources_deletion_pending` serves "deletion requested, not completed", with the same
     shape.
-  - The status-change predicate has no index of its own: it compares against the bookkeeping row,
-    so it scans the schema's resources that are not deleted on each drain. It runs only for
-    controllers registered to react to status, and none is today.
 - **The reconciled generation is read from `status`, never stored apart from it.** On Postgres,
   the partial index condition is `COALESCE((status ->> 'reconciledGeneration')::BIGINT, 0) <
   generation`, and a query must repeat it verbatim for the planner to use the index. SQLite cannot
@@ -661,7 +638,7 @@ Note names are normalized to lowercase on write, so case-only differences are no
 ## 9. Services (`kamu-resources-services`)
 
 This crate turns the domain traits into running code. Module layout: `services/`, `use_cases/`,
-`controllers/`, `controller_runtime/`, `crud_dispatchers/`, `message_handlers/`, `event_stores/`,
+`controllers/`, `crud_dispatchers/`, `message_handlers/`, `event_stores/`,
 `resources/`, `resource_extension_schemas/`, `testing/`.
 
 **Supporting services:**
@@ -677,10 +654,10 @@ This crate turns the domain traits into running code. Module layout: `services/`
   cleanup each fit in one step (implemented in the type's crate): `reconcile` drives the resource
   toward its spec, and `cleanup` removes what it built before the deletion completes
   ([(c) Deletion](#c-deletion)).
-- **`SimpleResourceController<S>`** — the type's main lifecycle controller on the
-  [controller runtime](#controller-runtime). `S` is a `SimpleResourceControllerSpec` marker type in
-  the type's services crate that names the resource type, the controller name and its revision,
-  which the component's `ResourceControllerMeta` needs as constants. It runs the reconciler and
+- **`SimpleResourceController<S>`** — the type's main
+  [lifecycle controller](#resource-controllers). `S` is a `SimpleResourceControllerSpec` marker
+  type in the type's services crate that names the resource type and the controller, which the
+  component's consumer and startup metadata need as constants. It runs the reconciler and
   records the outcome through the lifecycle service; each of its transactions is a `transaction!`
   block in the method that runs the phase ([(b) Reconciliation](#b-reconciliation),
   [(c) Deletion](#c-deletion)).
@@ -894,143 +871,87 @@ apply to patches.
 `VariableSet`, `SecretSet` and `Storage` the framework writes their only condition,
 `ReconciliationError`, and nothing patches conditions.
 
-### Controller runtime
+### Resource controllers
 
 A **`ResourceController`** answers one question for one resource: what is the next step? Its
 `process(id)` does that step through the [lifecycle service](#lifecycle-service), in short
-transactions it opens itself, and returns an outcome. It is idempotent and level-triggered: it
-reads the current state, so a second call, or a call after a crash, is safe. A multi-step
-reconciliation is a series of `process` calls, each persisting its progress (in a condition, for
-example).
+transactions it opens itself. It is idempotent and level-triggered: it reads the current state
+and does nothing when nothing is due, so a second call, a call for an outdated message, or a call
+after a crash is safe. A problem of the resource itself is recorded in its status and is not an
+error.
 
-One background agent, **`ResourceControllerRuntimeImpl`**, decides when to ask. It runs a loop per
-registered controller
-([`controller_runtime/`](/src/domain/resources/services/src/controller_runtime/)):
-
-```text
-drain: plan a pass → process its resources, a few at a time → record each outcome → plan again
-         … until a pass finds nothing
-wait:  a hint for the schema | the effective deadline | the fallback timeout
-```
-
-Every resource type runs on it: `VariableSet`, `SecretSet` and `Storage` through the
+Every resource type has one controller: `VariableSet`, `SecretSet` and `Storage` use the
 `SimpleResourceController<S>` that their service layer registers
 ([How reconciliation is scheduled](#how-reconciliation-is-scheduled)). A type that brings its own
 controller registers its service layer with
 `register_resource_service_layer_without_controller::<R>` instead.
 
-**Registration.** A controller is a component bound as `dyn ResourceController` with a
-`ResourceControllerMeta { schema, controller_name, controller_revision, reacts_to_status }`. Each
-schema has one controller and each controller a name of its own; the runtime refuses to start
-otherwise. The name is persisted ([gotchas](#17-extension-points--gotchas)). The
-application registers the runtime itself (`app.rs`), and with no controller registered its agent
-waits for the shutdown: returning earlier counts as an unexpected completion, which the host
-restarts ([background-agents.md](background-agents.md#3-supervision)).
+**Two ways in.** The simple controller is one component bound three ways
+([`controllers/`](/src/domain/resources/services/src/controllers/)):
 
-**Which resources a pass processes** (`ResourceControllerPassPlanner`):
-
-| Source | Selected when | Left out while |
+| Binding | When it runs | What it processes |
 | --- | --- | --- |
-| Eligibility predicates ([Controller bookkeeping](#controller-bookkeeping)) | not reconciled, deletion pending, or a status change for a controller reacting to status | finished at the current version and revision, or waiting for a retry or a failure backoff ([cleared by a change](#controller-bookkeeping)) |
-| `list_extra_actionable` | the controller says so, e.g. a task whose claim expired | waiting for a retry or a failure backoff |
+| `MessageConsumerT<ResourceLifecycleMessage>` | for each lifecycle message, delivered by the outbox agent | the resources of its type the message names (`resource_ids_to_process`) |
+| `InitOnStartup` | once at startup, after the outbox startup job and before messages are delivered | every resource of its type not reconciled or pending deletion (`UnsettledResourcesScan`) |
+| `ResourceController` | from both of the above, and from tests | one resource |
 
-An extra resource ignores `Done` on purpose: being listed is the signal that it needs attention
-although nothing about it changed. A backoff still applies, so a failing extra resource is not
-retried at once. The controller lists its extra resources without knowing which ones the runtime
-leaves out. If, after removing the backed-off ones, a listing yields fewer than a batch, the
-runtime lists again with the limit raised by the number skipped, until the batch is full or the
-listing ends.
-Extra resources backing off thus cannot hide the ones listed after them. The cost grows with the
-square of the number backing off: each listing starts again from the first resource, and each
-listed one reads its row on its own. The first controller that lists many extra resources pages
-them with a cursor and reads their rows in one query.
+The consumer is `TransactionalSelfManaged`, so `process` opens its own transactions, and starts
+at `InitialConsumerBoundary::Latest`: the resources that existed before it are the startup scan's
+work, not the history's. The scan depends on the outbox startup job
+(`JOB_MESSAGING_OUTBOX_STARTUP`), which records where a new consumer starts, so a write that
+commits during startup is either seen by the scan or delivered as a message. Its name and the startup job's are the spec's `NAME`, which is persisted
+([gotchas](#17-extension-points--gotchas)).
 
-**What an outcome records** (`ResourceProcessAttempt::next_state`), in a transaction of its own
-after `process` returned:
+**Which messages matter.** `Applied` and `DeletionRequested` name resources with work to do;
+`Deleted` names none. The simple controller ignores `StatusUpdated`: reacting to status updates,
+its own included, would retry a failed reconciliation on every record of its failure. A controller
+that acts on status must tell its own status writes from other writers'.
 
-| Outcome | `not_before` | `attempts` | `last_error` | Handled version |
-| --- | --- | --- | --- | --- |
-| `Done(version)` | none | 0 | none | `version`, with the current revision |
-| `RetryAt(t)` | `t` | 0 | none | kept |
-| An error or a panic | now + failure backoff | +1 | the error | kept |
+**Interrupted steps are redone at once.** When another writer changes the resource during a step
+(a new generation, a deletion request, a status write, any concurrent modification), the step's
+outcome is not recorded, and `process` reads the resource again and does its next step. A status
+write therefore cannot leave a resource `Reconciling`, although its message is ignored. After
+`MAX_ATTEMPTS` (10) interrupted steps in a row, `process` returns an error.
 
-`Done` must carry the version after the controller's own writes: a version read before them is
-older than the resource, so the runtime asks once more. A `RetryAt` already due means "the next step is due now", so steps due at once run
-back to back within one drain. Each `process` call runs in a task of its own: a panic is the
-failure of that one resource, backed off like an error. A crash between `process` and the record
-only loses the record, and the resource is asked again.
+**The startup scan** pages through `find_unsettled_resource_ids`
+([Unsettled resources](#unsettled-resources)), one transaction per page, and processes each
+resource outside it. It finds what no message brings: resources created before the controller, a
+step a crash interrupted, a failure that stopped the consumer. A resource that fails again is
+logged and does not stop the startup.
 
-**Why a drain ends.** Every outcome makes its resource drop out of the next pass, unless its next
-step is due at once. Two cases escape the bookkeeping, and the drain holds them back until it ends
-(`ResourceControllerDrainHoldBack`): an extra resource the controller finished with and still
-lists, which breaks its contract, and a resource asked about `MAX_PROCESS_CALLS_PER_DRAIN` (10)
-times, whose controller never settles. The hold-back on such an extra resource applies only to
-the extra listing. If the resource changes, the eligibility predicates select it again, so a drain
-session, whose hold-back lasts across its drains, still processes a change the outbox delivered
-between them. The eligibility query asks for as many more rows as are held back, so they cannot fill a batch
-and hide the resources still waiting; a pass still takes at most `batch_size` eligible resources.
+**What `process` returns:**
 
-**The effective deadline** (`ResourceControllerLoop::wait`) is the earliest of:
+| Case | Returns | What brings the resource back |
+| --- | --- | --- |
+| Reconciled, or nothing due | `Ok` | its next change |
+| A non-transient reconcile failure | `Ok`, with the failure in the status | a new spec |
+| Interrupted by another writer | what the step redone on the current state returns | — |
+| A transient reconcile failure, a failed cleanup, a storage error, `MAX_ATTEMPTS` interruptions | `Err` | the next startup scan |
 
-- the earliest `not_before` among the resources the predicates select (`find_next_deadline`);
-- `next_extra_deadline(after)`: the earliest extra deadline later than the last pass's listing.
-  Earlier ones belong to resources that pass already handled or left out, so they are excluded. A
-  later one that is already due when the wait starts makes the loop drain again at once;
-- the earliest `not_before` of the extra resources the last pass left out for their backoff.
+An error fails the outbox consumer: the agent stops delivering to it until the process restarts
+([outbox.md](outbox.md#54-failures)), so the messages of its type wait. Other consumers, other
+controllers included, keep going.
 
-The last one is why an extra resource that keeps failing, and whose own due time passed long ago,
-wakes the loop only when its backoff ends. A deadline already passed after a drain means a resource
-became due after the last pass looked, and the loop drains again at once. A drain that left out
-resources it holds back pauses for the failure backoff's minimal delay instead, so they do not
-spin the loop. No hint ends that pause: a controller that never settles writes status on every
-call, which hints its own loop. The
-sleep uses `SystemTimeSource`, so tests drive it with `FakeSystemTimeSource`.
-
-**Hints.** The lifecycle message consumer hints the schema's loop on every `Applied`,
-`DeletionRequested` and `StatusUpdated`, through `ResourceControllerHints`. The hint carries no
-data: the loop re-reads storage, so a missed hint costs only latency, up to the fallback timeout.
-The hub is in-process on every backend
-([wakeup-listeners.md](wakeup-listeners.md#3-inventory)).
-
-**Draining on demand.** A caller that does not run the agent opens a drain session
-(`new_drain_session()`), whose `drain_due_resources()` drains every controller once and does not
-wait for deadlines: a resource waiting for time stays for a later drain. The CLI, after a command,
-the e2e API server, after a mutating request, and the test harnesses, after a write, alternate
-it with the outbox until a drain is idle
-([`BackgroundWorkFinalizer`](/src/domain/resources/services/src/controller_runtime/background_work_finalizer.rs)): a message may
-make a resource actionable, and processing posts messages of its own. A session keeps what its drains held back until it ends, so
-that alternation ends too, even with a controller that never settles a resource. A session's
-drains and the agent's never overlap for one controller (`ResourceControllerDrainGate`), which
-also counts every drain's `process` calls. A session's drain is idle only when no drain of the
-controllers, its own or another, such as the agent's, processed a resource since the session's
-previous drain: the other drain's messages may still be undelivered. Drains with nothing to do
-leave the count alone, so sessions running at once, one per concurrent request, cannot keep each
-other going.
-
-**Failures of the runtime itself**, such as a storage error while planning or recording, a failed
-call to the controller outside `process`, or a panic, end that controller's loop only
-(`ResourceControllerSupervisor`). The loop is restarted after the `loopRestartBackoff` delay, which
-grows with each consecutive failure up to its `maxDelay` (doubling, with the default exponential
-type); a drain and the wait after it, both completed, reset the count. The
-other controllers' loops keep running, and the hint listener is kept, so no hint is lost while
-the loop is down. A drain session has no supervisor: its failure is the caller's error.
-
-**Shutdown.** Each loop stops in its wait once the shutdown token is cancelled: a drain in
-progress finishes first, and a loop that fails after the shutdown began is not restarted. The
-agent returns once every loop has stopped ([background-agents.md](background-agents.md#4-shutdown)).
-
-**Metrics.** Processed outcomes, loop restarts and resources whose last processing failed, by
-controller ([metrics.md](metrics.md#resource-controller-runtime)). The failing count comes from the
-bookkeeping (`count_failing_resources`) after every drain.
+**Completing the work on demand.** The CLI, after a command, the e2e API server, after a mutating
+request, and the test harnesses deliver the outbox until no message is left
+([`BackgroundWorkFinalizer`](/src/domain/resources/services/src/background_work_finalizer.rs)).
+That runs the controllers on every message the command posted, and on the messages their own
+writes post. With an immediate outbox there is nothing left to deliver.
 
 **Limits.**
 
-- The status predicate has no index (see [Controller bookkeeping](#controller-bookkeeping)).
-- Several node instances each run the runtime. The compare-and-set of every lifecycle transition
-  keeps that safe, but the work is duplicated.
+- Nothing wakes a controller at a time: a step that must wait, such as a retry after a transient
+  failure, waits for the next message about the resource or the next start.
+- A resource whose transient failure persists is retried once per start, and stops its
+  controller's consumer each time.
 
-**Tuning** — batch size, `process` concurrency and both backoffs — comes from
-`backgroundAgents` ([wakeup-listeners.md](wakeup-listeners.md#7-configuration)).
+**Rejected approaches.**
+
+| Approach | Why |
+| --- | --- |
+| A controller runtime: loops per controller, bookkeeping rows per resource, retries with backoff and deadlines | Much more machinery than the simple controllers need; the outbox already delivers each change, and the startup scan covers what it does not |
+| Skipping a message whose resource is newer than the message | `process` reads the current state anyway: an outdated message costs one read and finds nothing due |
+| Reacting to `StatusUpdated` in the simple controller | Each failure record is a new status message, so a failed reconciliation would retry forever |
 
 ---
 
@@ -1081,8 +1002,7 @@ pub trait ResourceFacade: Send + Sync {
 a ref by name may match several resources: each is a success at the same `request_index`, the live
 resource first. A ref by id finds a resource being deleted either way. `delete` takes no visibility:
 a name finds the live resource only, and a resource being deleted is deleted again by its id. That
-posts its message again; a failed cleanup is retried by the controller runtime either way, once its
-backoff ends ([(c) Deletion](#c-deletion)).
+posts its message again, which retries a failed cleanup ([(c) Deletion](#c-deletion)).
 
 **The two families are deliberately asymmetric about which form is the
 primitive.** Ref-keyed reads and deletes (`get`, `get_handles`,
@@ -1652,8 +1572,7 @@ sequenceDiagram
     Note over A,P: Stale (deletion requested or generation moved): the outcome is discarded
 ```
 
-Reconciliation is one `process` call of the type's controller on the
-[controller runtime](#controller-runtime), in **two separately-committed phases**, each writing the
+Reconciliation is one `process` call of the type's [controller](#resource-controllers), in **two separately-committed phases**, each writing the
 status at most once through the [lifecycle service](#lifecycle-service).
 `SimpleResourceController::process_reconciliation` opens both transactions
 ([`controllers/simple_resource_controller.rs`](/src/domain/resources/services/src/controllers/simple_resource_controller.rs)):
@@ -1669,21 +1588,22 @@ status at most once through the [lifecycle service](#lifecycle-service).
   own: after a failed statement Postgres refuses every further one in the same transaction, so
   the failure could not be written there.
 - **A changed generation between the phases** (any apply between them) discards the outcome without
-  saving or posting anything: it was computed for a superseded generation, and the next pass of the
-  drain reconciles the new one. A `StatusUpdated` recording its reconciliation would also make the
+  saving or posting anything: it was computed for a superseded generation, and the same `process`
+  call reconciles the new one. A `StatusUpdated` recording its reconciliation would also make the
   configuration consumer drop projection entries the new generation still needs.
 - **A resource whose deletion was requested before or between the phases** is not reconciled, or
-  its outcome is discarded: a resource being deleted never needs reconciliation.
+  its outcome is discarded: a resource being deleted never needs reconciliation. The same `process`
+  call then completes its deletion.
 - **Another status writer between the phases** makes phase 2 fail with
   `SimpleResourceReconciliationError::StatusConflict`, and **any other write racing a phase's save**
-  surfaces as `ConcurrentModification`. Either way `process` returns `RetryAt(now)`, so the next
-  pass of the drain reads the current state and does the next step.
+  surfaces as `ConcurrentModification`. Either way `process` reads the resource again and does its
+  next step ([Resource controllers](#resource-controllers)).
 - **A failed reconciliation** is recorded as `Failed` or `Degraded`. A failure the reconciler's
-  error marks transient (`ResourceReconcileError::is_transient`) is then returned as an error, so
-  the runtime retries it with a backoff that grows with each attempt and keeps the error in its
-  bookkeeping. Any other failure returns `Done`: it waits for a new spec.
-- **A resource left in `Reconciling`** (phase 2 never completed, say after a crash) still matches
-  the "not reconciled" predicate, so the first drain after a restart reconciles it.
+  error marks transient (`ResourceReconcileError::is_transient`) is then returned as an error,
+  which stops the controller's consumer until the next start, whose scan retries it. Any other
+  failure returns `Ok`: it waits for a new spec.
+- **A resource left in `Reconciling`** (phase 2 never completed, say after a crash) is still not
+  reconciled, so the startup scan after a restart reconciles it.
 
 ### (c) Deletion
 
@@ -1692,14 +1612,12 @@ sequenceDiagram
     participant RQ as RequestResourcesDeletionUseCase<R>
     participant P as LifecycleService<R>
     participant OB as Outbox
-    participant RT as Controller runtime
     participant A as SimpleResourceController<R> (process)
     participant Ctl as SimpleResourceReconciler<R>
 
     RQ->>P: request_deletion(ids) → DeletionRequested (Deleting)
     P->>OB: produce ResourceLifecycleMessage::DeletionRequested (one per batch)
-    OB-->>RT: hint the schema
-    RT->>A: process(id), for each resource being deleted
+    OB-->>A: deliver DeletionRequested, process(id) for each resource it names
     rect rgba(100, 150, 255, 0.15)
         A->>Ctl: cleanup(resource)  %% e.g. VariableSet drops its projection entries
         Note over A,Ctl: a failed cleanup rolls its transaction back
@@ -1728,17 +1646,17 @@ Deletion runs in two steps, as the ODF resource framework defines them
   processing it twice completes its deletion once.
 - **The cleanup runs in a transaction of its own**, so a failure, a database error included,
   discards whatever the reconciler wrote before failing; the outcome is recorded in the next one.
-  A concurrent modification while completing the deletion makes `process` return `RetryAt(now)`:
-  the next pass reads the current state. One while recording a cleanup failure leaves the other
-  writer's status, and the cleanup error is still returned, so the cleanup is retried with a
-  backoff.
+  A concurrent modification while completing the deletion makes `process` read the resource again
+  and do its next step. One while recording a cleanup failure leaves the
+  other writer's status, and the cleanup error is still returned.
 - **A failed cleanup is retried.** The resource stays `Deleting` with a `ReconciliationError`
   condition, code `cleanup-failed`, unless another writer updated its status since the cleanup
-  started; that status then stands. `process` then returns the error, so the runtime retries the
-  cleanup with its growing backoff. A resource left `Deleting` by a crash matches the "deletion
-  pending" predicate, so the first drain after a restart completes it.
+  started; that status then stands. `process` then returns the error, which stops the
+  controller's consumer until the next start; the startup scan then retries the cleanup, as does
+  deleting the resource again by its id. A resource left `Deleting` by a crash is found by the same
+  scan.
 - **The phase a delete reports** is the one at the time of the response: `Deleting` unless the
-  controller runtime completed the deletion before it. A local workspace processes a command's messages once
+  controller completed the deletion before it. A local workspace processes a command's messages once
   its transaction has committed, so `kamu delete` there reports afterwards, through a
   `PostCommandActions` step: a resource still found by its id is `Deleting`, one gone is `Deleted`.
   A resource still `Deleting` there gets a hint to retry by id. The command runs in one
@@ -1759,8 +1677,7 @@ flowchart LR
 
     MSG --> OB[("Outbox")]
 
-    OB --> BRIDGE["ResourceLifecycleMessageConsumer<br/>(MESSAGE_CONSUMER_..._RESOURCE_LIFECYCLE_EVENT_BRIDGE)"]
-    BRIDGE -.->|hint per schema| RT["ResourceControllerRuntime"]
+    OB --> CTLS["SimpleResourceController&lt;S&gt;<br/>one consumer per type (S::NAME)"]
     OB --> CFG["configuration crate:<br/>ConfigurationResourceLifecycleMessageConsumer"]
 
     ACC[["AccountLifecycleMessage::Deleted"]] --> OB2[("Outbox")]
@@ -1774,8 +1691,7 @@ flowchart LR
   (`use_cases/request_deletion.rs`), `Deleted` (a controller completing a deletion), and
   `StatusUpdated` for every status write of the [lifecycle service](#lifecycle-service): a
   reconciliation started, succeeded or failed, a cleanup failed, or a condition patch. Consumed by
-  the **event bridge**, which hints the [controller runtime](#controller-runtime), and by the
-  configuration crate's
+  each type's [resource controller](#resource-controllers), and by the configuration crate's
   projection-maintenance consumer. See
   [How reconciliation is scheduled](#how-reconciliation-is-scheduled) for the split of duties.
 - **Account cascade** — when an account is deleted, `AccountLifecycleMessage::Deleted` is consumed by
@@ -1791,16 +1707,10 @@ flowchart LR
 
 ### How reconciliation is scheduled
 
-Reconciliation is **not** synchronous within `apply`: the
-[controller runtime](#controller-runtime) runs it. `apply` produces `Applied`; the generic **event
-bridge** `ResourceLifecycleMessageConsumer`
-(`MESSAGE_CONSUMER_KAMU_RESOURCE_LIFECYCLE_EVENT_BRIDGE`,
-[`resource_lifecycle_message_consumer.rs`](/src/domain/resources/services/src/message_handlers/resource_lifecycle_message_consumer.rs))
-consumes it and hints the runtime for the resource's schema
-([Hints](#controller-runtime)). The hint only wakes the loop of that schema's controller: the runtime finds the
-work in storage, through the eligibility predicates
-([Controller bookkeeping](#controller-bookkeeping)), and calls the controller's `process` for each
-resource due. For `VariableSet`, `SecretSet` and `Storage` that controller is the type's
+Reconciliation is **not** synchronous within `apply`: the type's
+[resource controller](#resource-controllers) runs it. `apply` produces `Applied`, and the outbox
+delivers it to the controller of the resource's type, which reads the resource and does its next
+step. For `VariableSet`, `SecretSet` and `Storage` that controller is the type's
 `SimpleResourceController<S>`, registered with the rest of the service layer by
 `register_resource_service_layer::<S>`
 ([(b) Reconciliation](#b-reconciliation), [(c) Deletion](#c-deletion)).
@@ -1810,14 +1720,13 @@ reacts to the `StatusUpdated` that records the reconciliation of the current gen
 **garbage-collect read-side projections** (drop superseded generations) — it does *not*
 reconcile. A later status update of the reconciled resource keeps its `reconciledAt` and does not
 trigger the cleanup again. The projection entries of a resource being deleted are removed by its
-reconciler's `cleanup`. So the runtime **reconciles**, the configuration consumer **maintains
-projections**.
+reconciler's `cleanup`. So the controller **reconciles**, the configuration consumer
+**maintains projections**.
 
-> Storage, not the messages, decides what is reconciled. A resource left `Reconciling` or
-> `Deleting` by a crash, or one whose message was consumed while its controller failed, is found by
-> the first drain after a restart. A transient reconcile failure and a failed cleanup are retried
-> with a backoff; a failing controller holds back only its own resources, since the event bridge
-> never runs controller work.
+> Storage, not the messages, decides what is reconciled: a message only tells the controller
+> where to look. A resource left `Reconciling` or `Deleting` by a crash, or one whose message the
+> controller failed on, is found by the startup scan after a restart. A failing controller stops
+> only its own consumer, so it holds back only its own type's resources.
 
 ### Lifecycle state machine
 
@@ -1860,9 +1769,9 @@ stateDiagram-v2
 - **`Failed` and `Degraded` are the unhealthy phases**, set by `mark_failed_or_degraded` with a
   `ReconciliationError` condition carrying the code and message: `Failed` when no generation was ever
   reconciled, `Degraded` when an earlier one was and is presumably still in effect.
-- **Neither is terminal.** A failure the reconciler marks transient is retried by the controller
-  runtime with a growing backoff. Any other failure waits for the user to re-apply a changed
-  manifest: the generation bumps and the runtime reconciles it again.
+- **Neither is terminal.** A failure the reconciler marks transient is retried at the next start
+  ([Resource controllers](#resource-controllers)). Any other failure waits for the user to re-apply
+  a changed manifest: the generation bumps and the controller reconciles it again.
 - An unchanged re-apply (`Untouched`) does not bump `generation` and so does not re-trigger
   reconciliation.
 - **Deletion phases take precedence** over every other phase, and are final: a resource being
@@ -2143,11 +2052,11 @@ catalog_builder.add::<VariableSetReconcilerImpl>();
    (no-op projection is fine if there's nothing to do; transform the spec here if needed — see
    `SecretSet`).
 3. **Name the controller** with a `SimpleResourceControllerSpec` marker type: the resource type, a
-   controller name (persisted, see [gotchas](#17-extension-points--gotchas)) and a revision.
+   controller name (persisted, see [gotchas](#17-extension-points--gotchas)).
 4. **Wire it into DI** from the crate's `dependencies.rs`: `register_resource_service_layer::<S>`
    registers the service layer (the generic components and dispatchers of
    [§9](#9-services-kamu-resources-services) and `SimpleResourceController<S>`, the type's
-   controller on the [controller runtime](#controller-runtime)); then `add` a spec-view
+   [controller](#resource-controllers)); then `add` a spec-view
    dispatcher if the type has sensitive fields, and the `SimpleResourceReconciler<R>` impl.
 5. **Test all three tiers** (see [§15](#15-tests)): a controller/service unit test, a facade contract
    case, and an E2E lifecycle test (apply → list → get → update → delete) plus a golden-view test.
@@ -2163,17 +2072,17 @@ client depends on type-specific shapes, and any type-specific spec-view/sanitize
 Instead of step 2's simple reconciler, and steps 3 and 4's simple controller:
 
 1. **Implement `ResourceController`**: `process(id)` does the next step through the
-   [lifecycle service](#lifecycle-service) in transactions of its own and returns `Done`
-   ([which version](#controller-runtime)) or `RetryAt`. Add `list_extra_actionable` and
-   `next_extra_deadline` only if something besides the resource makes it actionable (a claim that
-   expires, for example).
-2. **Register it** as `#[interface(dyn ResourceController)]` with
-   `#[meta(ResourceControllerMeta { schema, controller_name, controller_revision, reacts_to_status })]`,
-   and register the type's service layer with
-   `register_resource_service_layer_without_controller::<R>`, which leaves the simple controller out. The
-   runtime refuses two controllers for one schema.
-3. **Test it** on `ControllerRuntimeHarness` (see [§15](#15-tests)): drain until idle, or run the
-   agent on the fake clock.
+   [lifecycle service](#lifecycle-service) in transactions of its own, records a problem of the
+   resource in its status, and returns an error only for a failure worth stopping on.
+2. **Make it a consumer and a startup job**, as `SimpleResourceController<S>` is: a
+   `TransactionalSelfManaged` consumer of `ResourceLifecycleMessage` at
+   `InitialConsumerBoundary::Latest` that calls `process` for `resource_ids_to_process`, telling
+   its own status writes from other writers', and an `InitOnStartup` job that runs
+   `UnsettledResourcesScan` ([Resource controllers](#resource-controllers)). Register the type's
+   service layer with `register_resource_service_layer_without_controller::<R>`, which leaves the
+   simple controller out.
+3. **Test it** on a harness with a dispatching outbox (see [§15](#15-tests)): write, then `settle`,
+   and run the startup job to model a restart.
 
 ---
 
@@ -2188,20 +2097,18 @@ work: the harnesses' `settle` runs the `BackgroundWorkFinalizer`, as the CLI doe
 [`src/domain/configuration/services/tests`](/src/domain/configuration/services/tests). Cover the
 apply planner/executor, the simple controller's reconciliation, deletion and retries, CRUD
 dispatch, persistence, the event-store bridge, and the message consumers. Configuration tests also
-leave real resources `Reconciling` or `Deleting` without the runtime, as a crash would, and check
-that the first drain completes them, and that a failing `SecretSet` holds back no `VariableSet`. A `TestResource` mock
+leave a real `VariableSet` `Reconciling`, as a crash would, and check that the startup scan
+reconciles it, and that a failing `SecretSet` holds back no `VariableSet`. A `TestResource` mock
 (`services/tests/tests/utils/`) and `BaseResourceServiceHarness` (`services/src/testing/`) provide
 a type-agnostic harness;
 configuration tests cover the real reconcilers (incl. the `SecretSet` spec sanitizer, encrypted projection, and `reveal_spec`).
 
-**Controller runtime** —
-[`services/tests/tests/controller_runtime`](/src/domain/resources/services/tests/tests/controller_runtime/).
-`ControllerRuntimeHarness` drives a scripted `TestResourceController` over in-memory storage on
-`FakeSystemTimeSource`, and `restart()` replaces the runtime and the controllers while keeping the
-storage. Tests either drain as the CLI does (outbox and drain session in turn, until idle) or run
-the agent and move the clock, asserting call counts rather than timing. The eligibility queries
-and `count_failing_resources` have a storage-agnostic suite in `kamu-resources-repo-tests`, wired
-to all three storages.
+**Controllers** —
+[`services/tests/tests/controllers`](/src/domain/resources/services/tests/tests/controllers/).
+`ResourceServiceLayerTestHarness` drives the simple controller with a scripted reconciler over a
+dispatching outbox: `settle` delivers the messages, and `run_startup_scan` runs the startup job, as
+a restart would. `find_unsettled_resource_ids` has a storage-agnostic suite in
+`kamu-resources-repo-tests`, wired to all three storages.
 
 **Facade contract tests** —
 [`src/domain/resources/facade-tests`](/src/domain/resources/facade-tests). The key idea: a
@@ -2226,8 +2133,8 @@ context and a registered remote context. The `get_view.rs` helper parses `get -o
 queryable `ResourceView` (`ident()`, `variable()`, `has_secret()`, `id()`, …) so assertions are
 targeted rather than brittle; a golden-view test pins the whole-document shape once per type.
 
-**CLI E2E tests cannot observe `Deleting`.** The e2e server drains the outbox and the resource
-controllers after every mutating request
+**CLI E2E tests cannot observe `Deleting`.** The e2e server delivers the outbox, which runs the
+resource controllers, after every mutating request
 ([`e2e_middleware.rs`](/src/adapter/http/src/e2e/e2e_middleware.rs)), as the local CLI does before
 it reports, so a deletion has completed by the time a command returns. The window
 in between is covered by the facade contract tests, which hold messages back with
@@ -2261,7 +2168,7 @@ Otherwise the behavior is already guaranteed for both implementations by the con
 | --- | --- | --- | --- |
 | Domain model | `kamu-resources` | `src/domain/resources/domain/src` | `core/`, `state/`, `values/`, `manifests/`, `repo/`, `dispatchers/`, `messages/`, `use_cases/`, `views/` |
 | Domain schemas | `kamu-resources` | `src/domain/resources/schemas` | Informational JSON schemas for framework-owned resource extensions: built-in labels and annotations. ODF-defined extensions, such as the `ReconciliationError` condition, have none here. |
-| Services | `kamu-resources-services` | `src/domain/resources/services/src` | `use_cases/{apply,request_deletion}.rs`, `controllers/`, `controller_runtime/`, `crud_dispatchers/resource_dispatcher_factory.rs`, `resource_extension_schemas/`, `message_handlers/`, `event_stores/`, `dependencies.rs` |
+| Services | `kamu-resources-services` | `src/domain/resources/services/src` | `use_cases/{apply,request_deletion}.rs`, `controllers/`, `background_work_finalizer.rs`, `crud_dispatchers/resource_dispatcher_factory.rs`, `resource_extension_schemas/`, `message_handlers/`, `event_stores/`, `dependencies.rs` |
 | Facade | `kamu-resources-facade` | `src/domain/resources/facade/src/facade` | `resource_facade.rs`, `local/` |
 | Remote facade | `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql/src` | `remote_graphql_resource_facade_impl.rs`, `cynic_api/`, `outcome_mapper/` |
 | GraphQL | (adapter) | `src/adapter/graphql/src` | `queries/resources/`, `mutations/resources_mut/` |
@@ -2300,14 +2207,11 @@ Otherwise the behavior is already guaranteed for both implementations by the con
   metadata, or same-tier short-name conflicts. Full URI keys are exact and strict; short names are
   human-authored aliases resolved through case-insensitive `TypeName` precedence tiers. Unknown short
   names stay free-form with warnings, while unknown full URIs reject.
-- **A controller's name is persisted.** It keys the controller's bookkeeping rows, so renaming it
-  orphans them and the controller starts over on every resource. Bump `controller_revision`
-  instead to have finished resources reconsidered.
-- **`Done` must carry the version after the controller's own writes**
-  ([Controller runtime](#controller-runtime)).
-- **An extra resource must leave the controller's extra set**, or the controller must return
-  `RetryAt` for it: `Done` does not suppress an extra resource, and the runtime only holds it back
-  until the drain ends.
+- **A controller's name is persisted.** It names the controller's outbox consumer, so renaming it
+  starts a new consumer at the newest message; the startup scan still finds every unsettled
+  resource ([Resource controllers](#resource-controllers)).
+- **A controller must not react to its own status writes**: each one posts `StatusUpdated`, so it
+  would loop on a failure it records ([Resource controllers](#resource-controllers)).
 - **Manifests are strict** — `#[serde(deny_unknown_fields)]` means a manifest cannot carry
   `status`, timestamps, or `generation`. Those are server-owned
   ([§5a](#5a-resource-anatomy--input-vs-auto-generated)).

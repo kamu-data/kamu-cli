@@ -13,25 +13,32 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use event_sourcing::EventStore;
+use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use time_source::SystemTimeSource;
+use messaging_outbox::{
+    InitialConsumerBoundary,
+    JOB_MESSAGING_OUTBOX_STARTUP,
+    MessageConsumer,
+    MessageConsumerMeta,
+    MessageConsumerT,
+    MessageConsumptionMode,
+};
 
 use crate::domain::{
     DeclarativeResource,
     DeclarativeResourceState,
     EventSourcedResource,
+    MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
     ResourceCleanupFailure,
     ResourceController,
-    ResourceControllerMeta,
-    ResourceControllerName,
     ResourceDeletionCompletion,
     ResourceEventStore,
     ResourceID,
+    ResourceLifecycleMessage,
     ResourceLifecycleService,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
-    ResourceProcessOutcome,
     ResourceReconcileError,
     ResourceSchemaProvider,
     ResourceStaleExpectationError,
@@ -44,72 +51,131 @@ use crate::{
     SimpleResourceControllerSpec,
     SimpleResourceDeletionError,
     SimpleResourceReconciliationError,
+    UnsettledResourcesScan,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The next step for one resource of a type driven by a
-/// `SimpleResourceReconciler`, as the runtime asks for it.
+/// The main lifecycle controller of a type driven by a
+/// `SimpleResourceReconciler`: an outbox consumer of the resource lifecycle
+/// messages, and a startup job that scans for unsettled resources
+/// ([`UnsettledResourcesScan`]).
 ///
 /// Each phase runs in a transaction of its own:
 ///
-/// | State | Step | Outcome |
+/// | State | Step | `process` returns |
 /// | --- | --- | --- |
-/// | Deletion requested | `cleanup`, then `complete_deletion` | `Done` |
-/// | Cleanup failed | `record_cleanup_failure` | an error, retried with backoff |
-/// | Needs reconciliation | `begin_reconciliation`, then `reconcile` and `complete_reconciliation` | `Done` |
-/// | Reconcile failed | rollback, then `fail_reconciliation` | `Done`, or an error when the failure is transient |
-/// | Deleted meanwhile | nothing | `Done` |
-/// | Changed meanwhile by another writer | nothing | `RetryAt(now)` |
-/// | Anything else | nothing | `Done` |
+/// | Deletion requested | `cleanup`, then `complete_deletion` | `Ok` |
+/// | Cleanup failed | `record_cleanup_failure` | an error |
+/// | Needs reconciliation | `begin_reconciliation`, then `reconcile` and `complete_reconciliation` | `Ok` |
+/// | Reconcile failed | rollback, then `fail_reconciliation` | `Ok`, or an error when the failure is transient |
+/// | Deleted meanwhile | nothing | `Ok` |
+/// | Changed meanwhile by another writer | the step again, on the current state | as that step returns |
+/// | Anything else | nothing | `Ok` |
 ///
-/// A resource that changes meanwhile is processed again in the next pass of
-/// the drain, which reads its current state.
+/// It reacts to `Applied` and `DeletionRequested`. A write that interrupts a
+/// step, whatever it changed, makes `process` read the resource again and do
+/// its next step, so a write whose message the controller ignores cannot leave
+/// the resource behind. After `MAX_ATTEMPTS` interrupted steps it gives up
+/// with an error, and the next start retries.
 ///
-/// The main lifecycle controller of the type that `S` names: register one per
-/// type, `b.add::<SimpleResourceController<S>>()`.
+/// Register one per type, `b.add::<SimpleResourceController<S>>()`.
 #[dill::component(pub)]
 #[dill::interface(dyn ResourceController)]
-#[dill::meta(ResourceControllerMeta {
-    schema: <S::Resource as ResourceSchemaProvider>::SCHEMA_STR,
-    controller_name: ResourceControllerName::new(S::NAME),
-    controller_revision: S::REVISION,
-    reacts_to_status: false,
+#[dill::interface(dyn MessageConsumer)]
+#[dill::interface(dyn MessageConsumerT<ResourceLifecycleMessage>)]
+#[dill::interface(dyn InitOnStartup)]
+#[dill::meta(MessageConsumerMeta {
+    consumer_name: S::NAME,
+    feeding_producers: &[MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE],
+    consumption_mode: MessageConsumptionMode::TransactionalSelfManaged,
+    initial_consumer_boundary: InitialConsumerBoundary::Latest,
+})]
+#[dill::meta(InitOnStartupMeta {
+    job_name: S::NAME,
+    depends_on: &[JOB_MESSAGING_OUTBOX_STARTUP],
+    requires_transaction: false,
 })]
 pub struct SimpleResourceController<S: SimpleResourceControllerSpec> {
     catalog: dill::Catalog,
-    time_source: Arc<dyn SystemTimeSource>,
     _phantom: PhantomData<fn() -> S>,
+}
+
+impl<S: SimpleResourceControllerSpec> MessageConsumer for SimpleResourceController<S> {}
+
+#[async_trait::async_trait]
+impl<S: SimpleResourceControllerSpec> MessageConsumerT<ResourceLifecycleMessage>
+    for SimpleResourceController<S>
+{
+    #[tracing::instrument(level = "debug", skip_all, name = "SimpleResourceController::consume_message", fields(controller = S::NAME))]
+    async fn consume_message(
+        &self,
+        _target_catalog: &dill::Catalog,
+        message: &ResourceLifecycleMessage,
+    ) -> Result<(), InternalError> {
+        // A new generation or a deletion request gives this controller work;
+        // a status write that interrupts it is retried within `process`.
+        // Reacting to status updates, its own included, would retry a failed
+        // reconciliation on every record of its failure.
+        if let ResourceLifecycleMessage::StatusUpdated(_) = message {
+            return Ok(());
+        }
+
+        for id in message.resource_ids_to_process(S::Resource::type_uri()) {
+            self.process(&id).await?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl<S: SimpleResourceControllerSpec> InitOnStartup for SimpleResourceController<S> {
+    #[tracing::instrument(level = "debug", skip_all, name = "SimpleResourceController::run_initialization", fields(controller = S::NAME))]
+    async fn run_initialization(&self) -> Result<(), InternalError> {
+        UnsettledResourcesScan::new(self.catalog.clone(), S::Resource::type_uri().clone())
+            .run(self)
+            .await
+    }
 }
 
 #[async_trait::async_trait]
 impl<S: SimpleResourceControllerSpec> ResourceController for SimpleResourceController<S> {
-    async fn process(&self, id: &ResourceID) -> Result<ResourceProcessOutcome, InternalError> {
-        let id = *id;
+    async fn process(&self, id: &ResourceID) -> Result<(), InternalError> {
+        for _ in 0..Self::MAX_ATTEMPTS {
+            match self.process_step(*id).await? {
+                StepOutcome::Done => return Ok(()),
+                StepOutcome::Interrupted => {}
+            }
+        }
+        InternalError::bail(format!(
+            "Resource {id} changed during each of {} attempts to process it",
+            Self::MAX_ATTEMPTS
+        ))
+    }
+}
+
+impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
+    /// Steps another writer may interrupt in a row before `process` gives up
+    const MAX_ATTEMPTS: usize = 10;
+
+    async fn process_step(&self, id: ResourceID) -> Result<StepOutcome, InternalError> {
         let resource = transaction!(|event_store: Arc<
             dyn EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
         >|
          -> Result<_, InternalError> {
             S::Resource::load(&id, event_store.as_ref()).await.int_err()
         })?;
-        let version = ResourceVersion::from(resource.headers());
 
         if resource.needs_cleanup() {
             self.process_deletion(id).await
         } else if resource.needs_reconciliation() {
-            self.process_reconciliation(id, version).await
+            self.process_reconciliation(id).await
         } else {
-            Ok(ResourceProcessOutcome::Done(version))
+            Ok(StepOutcome::Done)
         }
     }
-}
 
-impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
-    async fn process_reconciliation<R>(
-        &self,
-        id: ResourceID,
-        loaded: ResourceVersion,
-    ) -> Result<ResourceProcessOutcome, InternalError>
+    async fn process_reconciliation<R>(&self, id: ResourceID) -> Result<StepOutcome, InternalError>
     where
         S: SimpleResourceControllerSpec<Resource = R>,
         R: EventSourcedResource + 'static,
@@ -130,7 +196,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         );
         let started = match started {
             Ok(Some(started)) => started,
-            Ok(None) => return Ok(ResourceProcessOutcome::Done(loaded)),
+            Ok(None) => return Ok(StepOutcome::Done),
             Err(
                 E::Stale(
                     Stale::DeletionRequested(_)
@@ -138,7 +204,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                     | Stale::StatusGenerationChanged(_),
                 )
                 | E::ConcurrentModification(_),
-            ) => return Ok(self.retry_now()),
+            ) => return Ok(StepOutcome::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_))) => {
                 return Err(err.int_err());
             }
@@ -157,7 +223,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             let completed = lifecycle_service
                 .complete_reconciliation(&id, started_version)
                 .await
-                .map(Outcome::Reconciled);
+                .map(|_| Outcome::Reconciled);
             Self::discard_superseded(id, completed).map_err(Reconcile::Reconciliation)
         });
         let finished = match reconciled {
@@ -169,7 +235,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                         let failed = lifecycle_service
                             .fail_reconciliation(&id, started_version, &error)
                             .await
-                            .map(|recorded| Outcome::Failed { recorded, error });
+                            .map(|_| Outcome::Failed { error });
                         Self::discard_superseded(id, failed)
                     }
                 )
@@ -177,23 +243,12 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             Err(Reconcile::Reconciliation(err)) => Err(err),
         };
         match finished {
-            Ok(Outcome::Reconciled(reconciled)) => Ok(ResourceProcessOutcome::Done(
-                ResourceVersion::from(reconciled.headers()),
-            )),
-            Ok(Outcome::Failed { recorded, error }) => {
-                if error.is_transient() {
-                    // Through the error path, so that the runtime backs off
-                    // more with each attempt and keeps the error
-                    Err(error.int_err())
-                } else {
-                    Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
-                        recorded.headers(),
-                    )))
-                }
-            }
+            // Retried at the next start
+            Ok(Outcome::Failed { error }) if error.is_transient() => Err(error.int_err()),
+            Ok(Outcome::Reconciled | Outcome::Failed { .. }) => Ok(StepOutcome::Done),
             Ok(Outcome::Superseded)
             | Err(Failure::StatusConflict(_) | Failure::ConcurrentModification(_)) => {
-                Ok(self.retry_now())
+                Ok(StepOutcome::Interrupted)
             }
             Err(err @ (Failure::LoadFailed(_) | Failure::Internal(_) | Failure::Lifecycle(_))) => {
                 Err(err.int_err())
@@ -201,10 +256,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         }
     }
 
-    async fn process_deletion<R>(
-        &self,
-        id: ResourceID,
-    ) -> Result<ResourceProcessOutcome, InternalError>
+    async fn process_deletion<R>(&self, id: ResourceID) -> Result<StepOutcome, InternalError>
     where
         S: SimpleResourceControllerSpec<Resource = R>,
         R: EventSourcedResource + 'static,
@@ -221,18 +273,8 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         });
         match cleaned_up {
             Ok(CleanupOutcome::CleanedUp) => {}
-            Ok(CleanupOutcome::NotAwaitingCleanup) => {
-                // The deletion completed meanwhile
-                let deleted = transaction!(|event_store: Arc<
-                    dyn EventStore<R::ResourceState>,
-                >|
-                 -> Result<_, InternalError> {
-                    R::load(&id, event_store.as_ref()).await.int_err()
-                })?;
-                return Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
-                    deleted.headers(),
-                )));
-            }
+            // The deletion completed meanwhile
+            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(StepOutcome::Done),
             Err(Cleanup::CleanupFailed(failure)) => {
                 let error = failure.error.clone();
 
@@ -252,8 +294,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                         return Err(err.int_err());
                     }
                 }
-                // Through the error path, so that the cleanup is retried
-                // with a backoff
+                // Retried at the next start
                 return Err(error.int_err());
             }
             Err(Cleanup::Deletion(err)) => return Err(err.int_err()),
@@ -269,27 +310,13 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                     }])
                     .await?;
                 Self::log_skipped_outcomes(&transition.skipped);
-                Ok(transition.transitioned.into_iter().next())
+                Ok(())
             }
         );
         match completed {
-            Ok(Some(deleted)) => Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
-                deleted.headers(),
-            ))),
-            Ok(None) => {
-                // The deletion completed meanwhile
-                let deleted = transaction!(|event_store: Arc<
-                    dyn EventStore<R::ResourceState>,
-                >|
-                 -> Result<_, InternalError> {
-                    R::load(&id, event_store.as_ref()).await.int_err()
-                })?;
-                Ok(ResourceProcessOutcome::Done(ResourceVersion::from(
-                    deleted.headers(),
-                )))
-            }
-            // Another writer saved the resource first
-            Err(E::ConcurrentModification(_)) => Ok(self.retry_now()),
+            // Completed now or meanwhile
+            Ok(()) => Ok(StepOutcome::Done),
+            Err(E::ConcurrentModification(_)) => Ok(StepOutcome::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Internal(_) | E::Lifecycle(_))) => Err(err.int_err()),
         }
     }
@@ -328,10 +355,6 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                 ))
             }
         }
-    }
-
-    fn retry_now(&self) -> ResourceProcessOutcome {
-        ResourceProcessOutcome::RetryAt(self.time_source.now())
     }
 
     /// Turns an outcome the resource no longer wants into `Superseded`: its
@@ -390,12 +413,22 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// How one step of `process` ended
+enum StepOutcome {
+    /// Nothing more is due until the resource changes
+    Done,
+    /// Another writer changed the resource during the step, which is to be
+    /// done again on the current state
+    Interrupted,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// How a reconciliation ended once its outcome was written, or not
 enum ReconciliationOutcome<R: EventSourcedResource> {
-    Reconciled(R::ResourceState),
-    /// The resource as the failure left it, with the error recorded
+    Reconciled,
+    /// The failure was recorded
     Failed {
-        recorded: R::ResourceState,
         error: R::ReconcileError,
     },
     /// Nothing was recorded: the deletion of the resource was requested, or

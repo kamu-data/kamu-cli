@@ -283,8 +283,6 @@ impl SimpleResourceControllerSpec for TestResourceControllerSpec {
     type Resource = TestResource;
 
     const NAME: &'static str = "test-resource-simple-controller";
-
-    const REVISION: u32 = 1;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -903,7 +903,6 @@ impl LifecycleServiceHarness {
                 base_opts: BaseResourceServiceHarnessOpts {
                     outbox_provider: OutboxProvider::Dispatching,
                     transactional: true,
-                    fake_time: false,
                     ..Default::default()
                 },
                 ..Default::default()

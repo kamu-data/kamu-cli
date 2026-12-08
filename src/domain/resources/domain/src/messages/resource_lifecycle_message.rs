@@ -101,6 +101,37 @@ impl ResourceLifecycleMessage {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+impl ResourceLifecycleMessage {
+    /// The resources of `schema` whose controller may have work after this
+    /// message: every resource it names, unless their deletion completed
+    pub fn resource_ids_to_process(&self, schema: &TypeUri) -> Vec<ResourceID> {
+        let (message_schema, ids) = match self {
+            Self::Applied(applied) => (&applied.resource.schema, vec![applied.resource.id]),
+            Self::StatusUpdated(updated) => (&updated.resource.schema, vec![updated.resource.id]),
+            Self::DeletionRequested(requested) => match requested.resources.first() {
+                Some(first) => (
+                    &first.schema,
+                    requested
+                        .resources
+                        .iter()
+                        .map(|resource| resource.id)
+                        .collect(),
+                ),
+                None => return Vec::new(),
+            },
+            Self::Deleted(_) => return Vec::new(),
+        };
+
+        if message_schema == schema {
+            ids
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 impl Message for ResourceLifecycleMessage {
     const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE;
 

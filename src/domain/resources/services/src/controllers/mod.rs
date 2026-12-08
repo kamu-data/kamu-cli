@@ -11,8 +11,10 @@ mod simple_resource_controller;
 mod simple_resource_controller_spec;
 mod simple_resource_deletion_error;
 mod simple_resource_reconciliation_error;
+mod unsettled_resources_scan;
 
 pub use simple_resource_controller::*;
 pub use simple_resource_controller_spec::*;
 pub(crate) use simple_resource_deletion_error::*;
 pub(crate) use simple_resource_reconciliation_error::*;
+pub use unsettled_resources_scan::*;

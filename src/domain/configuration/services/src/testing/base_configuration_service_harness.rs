@@ -331,7 +331,7 @@ impl BaseConfigurationServiceHarness {
     }
 
     /// Requests deletion of `account_id`'s `VariableSet`s, and lets the
-    /// controller runtime complete it, cleanup included, before returning.
+    /// controller complete it, cleanup included, before returning.
     pub async fn request_variable_sets_deletion(
         &self,
         account_id: &odf::AccountID,

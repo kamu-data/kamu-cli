@@ -76,6 +76,7 @@ uuid = { version = "1", default-features = false, features = [
 
 
 [dev-dependencies]
+init-on-startup = { workspace = true }
 kamu-accounts-services = { workspace = true }
 kamu-configuration-services = { workspace = true, features = [
     "testing",

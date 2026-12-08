@@ -9,8 +9,7 @@
 
 use std::assert_matches;
 
-use chrono::TimeDelta;
-use kamu_resources::{DeclarativeResource, ResourcePhase, ResourceProcessOutcome, ResourceVersion};
+use kamu_resources::{DeclarativeResource, ResourcePhase};
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 use messaging_outbox::MockOutbox;
 
@@ -29,13 +28,9 @@ async fn test_cleanup_completes_requested_deletion() {
     );
     let [id] = harness.apply_and_request_deletion(["res-a"]).await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
     let resource = harness.load(&id).await;
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::Done(ResourceVersion::from(resource.headers()))
-    );
     assert!(resource.headers().deleted_at.is_some());
     assert_eq!(resource.headers().name.as_str(), format!("deleted-{id}"));
     assert_eq!(resource.status().phase, ResourcePhase::Deleted);
@@ -52,7 +47,7 @@ async fn test_failed_cleanup_keeps_deletion_in_progress_and_is_returned_as_an_er
     let [id] = harness.apply_and_request_deletion(["res-a"]).await;
     let status_generation_before = harness.load(&id).await.headers().status_generation;
 
-    // Recorded in the status, and an error, so that the runtime retries it
+    // Recorded in the status, and an error, so that the next start retries it
     let result = harness.process(&id).await;
     assert_matches!(result, Err(_), "expected an error, got: {result:?}");
 
@@ -70,7 +65,7 @@ async fn test_failed_cleanup_keeps_deletion_in_progress_and_is_returned_as_an_er
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_failed_cleanup_is_retried_after_backoff() {
+async fn test_failed_cleanup_is_retried_by_the_startup_scan() {
     let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
         TestResourceReconcilerProvider::FailingCleanupOnce,
     );
@@ -78,12 +73,8 @@ async fn test_failed_cleanup_is_retried_after_backoff() {
 
     harness.settle().await;
     harness.assert_cleanup_failed(&id).await;
-    let state = harness.controller_state(&id).await;
-    assert_eq!(state.attempts, 1);
-    assert!(state.last_error.is_some(), "the error is kept: {state:?}");
 
-    harness.advance_time(TimeDelta::minutes(1));
-    harness.settle().await;
+    harness.run_startup_scan().await;
 
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Deleted);
@@ -103,12 +94,8 @@ async fn test_processing_deleted_resource_records_nothing() {
     let resource = harness.load(&id).await;
     let last_event_id = resource.last_stored_event_id();
 
-    let outcome = harness.process(&id).await.unwrap();
+    harness.process(&id).await.unwrap();
 
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::Done(ResourceVersion::from(resource.headers()))
-    );
     assert_eq!(
         harness.load(&id).await.last_stored_event_id(),
         last_event_id
@@ -134,19 +121,28 @@ async fn test_each_completed_deletion_posts_its_own_deleted_message() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_failed_cleanup_holds_back_only_its_resource() {
+async fn test_failed_cleanup_stops_the_controller_until_the_startup_scan() {
     let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
-        TestResourceReconcilerProvider::FailingCleanupOf("res-b"),
+        TestResourceReconcilerProvider::FailingCleanupOf("res-a"),
     );
     let [id_a, id_b] = harness.apply_and_request_deletion(["res-a", "res-b"]).await;
 
+    // The message names both; the failure of the first stops it there
     harness.settle().await;
 
+    harness.assert_cleanup_failed(&id_a).await;
     assert_eq!(
-        harness.load(&id_a).await.status().phase,
+        harness.load(&id_b).await.status().phase,
+        ResourcePhase::Deleting
+    );
+
+    harness.run_startup_scan().await;
+
+    harness.assert_cleanup_failed(&id_a).await;
+    assert_eq!(
+        harness.load(&id_b).await.status().phase,
         ResourcePhase::Deleted
     );
-    harness.assert_cleanup_failed(&id_b).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -179,22 +175,20 @@ async fn test_deletion_completed_by_another_writer_during_cleanup_is_done() {
     );
     let [id] = harness.apply_and_request_deletion(["res"]).await;
 
-    let outcome = harness.process(&id).await.unwrap();
+    let last_event_id_before = harness.load(&id).await.last_stored_event_id();
 
-    // Done at the version the other writer left, with nothing written on top
+    harness.process(&id).await.unwrap();
+
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Deleted);
-    assert_eq!(
-        outcome,
-        ResourceProcessOutcome::Done(ResourceVersion::from(resource.headers()))
-    );
+    assert_ne!(resource.last_stored_event_id(), last_event_id_before);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
 async fn test_failed_cleanup_after_concurrent_status_update_is_not_recorded() {
-    // The other writer's status wins; the runtime retries the cleanup
+    // The other writer's status wins; the next start retries the cleanup
     let harness = ResourceServiceLayerTestHarness::dispatching_with_fake_time(
         TestResourceReconcilerProvider::InterferingCleanup { then_fails: true },
     );

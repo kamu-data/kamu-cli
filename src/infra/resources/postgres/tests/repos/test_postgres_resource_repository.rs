@@ -380,6 +380,22 @@ impl PostgresResourceRepositoryHarness {
 
 database_transactional_test!(
     storage = postgres,
+    fixture = resource_repo_suite::test_find_unsettled_resource_ids_selects_by_lifecycle,
+    harness = PostgresResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = postgres,
+    fixture = resource_repo_suite::test_find_unsettled_resource_ids_pages_in_id_order,
+    harness = PostgresResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = postgres,
     fixture =
         resource_repo_suite::test_find_resource_ids_by_schema_and_label_returns_nothing_initially,
     harness = PostgresResourceRepositoryHarness

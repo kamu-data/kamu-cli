@@ -206,6 +206,23 @@ impl InMemoryResourceRepository {
 
         matched.into_iter().map(|(_, id)| id).collect()
     }
+
+    /// The predicates of the partial indexes the database repositories scan
+    fn is_unsettled(snapshot: &ResourceSnapshot) -> bool {
+        let headers = &snapshot.headers;
+        let reconciled_generation = snapshot
+            .status
+            .as_ref()
+            .and_then(|status| status.reconciled_generation)
+            .unwrap_or(0);
+
+        let not_reconciled =
+            headers.deletion_requested_at.is_none() && reconciled_generation < headers.generation;
+        let deletion_pending =
+            headers.deletion_requested_at.is_some() && headers.deleted_at.is_none();
+
+        not_reconciled || deletion_pending
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -504,6 +521,27 @@ impl ResourceRepository for InMemoryResourceRepository {
         label_value: &str,
     ) -> Result<Vec<ResourceID>, InternalError> {
         Ok(self.ids_by_schema_and_label(None, schema, label_key, label_value))
+    }
+
+    async fn find_unsettled_resource_ids(
+        &self,
+        schema: &TypeUri,
+        after: Option<&ResourceID>,
+        limit: usize,
+    ) -> Result<Vec<ResourceID>, InternalError> {
+        let mut resource_ids: Vec<ResourceID> = self.state.read(self.transaction_id, |state| {
+            state
+                .snapshots()
+                .filter(|snapshot| snapshot.schema == *schema)
+                .filter(|snapshot| after.is_none_or(|after| snapshot.id > *after))
+                .filter(|snapshot| Self::is_unsettled(snapshot))
+                .map(|snapshot| snapshot.id)
+                .collect()
+        });
+        resource_ids.sort();
+        resource_ids.truncate(limit);
+
+        Ok(resource_ids)
     }
 
     async fn find_resource_snapshots_by_schema_and_ids(

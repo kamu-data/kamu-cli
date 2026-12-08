@@ -18,9 +18,7 @@ engine provides the signals differently — Postgres uses `LISTEN`/`NOTIFY` fire
 and multiplexed over **one shared connection** (`PostgresNotificationHub`), SQLite polls cheap
 `MAX(id)` queries for all channels in **one shared loop** (`SqlitePollingHub`), and in-memory
 stores signal a channel explicitly on write (`InMemoryWakeupHub`). On every backend each agent
-creates its own lightweight per-channel handle (`HubWakeupListener`) onto the backend's single hub. The
-**resource controller runtime** is the exception: it runs a loop per resource controller, woken by
-in-process hints and its own deadlines ([§3](#3-inventory)).
+creates its own lightweight per-channel handle (`HubWakeupListener`) onto the backend's single hub.
 
 **Where to start reading, by intent:**
 
@@ -112,8 +110,8 @@ loop {
 }
 ```
 
-The flow agent and the resource controller runtime also wait for a deadline, so they combine
-`wait_wake` with it themselves ([deadline-driven agents](#deadline-driven-agents)).
+The flow agent also waits for a deadline, so it combines
+`wait_wake` with it itself ([deadline-driven agents](#deadline-driven-agents)).
 
 Because of invariant 2, a change committed while the agent was processing is not lost: it is either
 seen by `process_until_empty` or reported by the next `wait_wake`.
@@ -153,10 +151,6 @@ loop {
 - How a pass pages through due flows and retries a failed activation is in
   [flow-system.md](flow-system.md#main-loop).
 
-The resource controller runtime waits the same way, once per controller loop. Its deadline combines
-the bookkeeping storage and the controller's own extra deadline
-([resources-framework.md](resources-framework.md#controller-runtime)).
-
 ### Hubs and handles
 
 All three backends share one shape, with the plumbing in the generic `wakeup-listener` crate:
@@ -195,9 +189,6 @@ stale value means a loop stuck in processing.
   their handles with that agent's name constant (`OUTBOX_AGENT_NAME`, `TASK_AGENT_NAME`,
   `FLOW_AGENT_NAME`, `FLOW_SYSTEM_EVENT_AGENT_NAME`), which the agent's `agent_name()` also returns.
   A new agent gets its own source and name; two agents sharing a source would share one gauge.
-  The one exception is the resource controller runtime: it is one agent with a loop per
-  controller, and each loop's handle is labelled with its controller's name, so one stuck
-  controller shows on its own.
 - **Required wiring**: each hub takes `Arc<WakeupListenerMetrics>` and exposes it through
   `WakeupHub::metrics()`, so an app that forgets to register the metrics fails at startup instead of
   silently losing the heartbeat. The app registers them once in `app.rs`; test catalogs add them
@@ -217,16 +208,13 @@ Agent-specific metrics and recommended alerts are in [metrics.md](metrics.md).
 | Flow system events (`FlowSystemEventAgentImpl`) | `flow_system_events_ready` | `flow_events` → `fe_notify`, `flow_trigger_events` → `fte_notify`, `flow_configuration_events` → `fce_notify` (statement-level, `AFTER INSERT`) | `SELECT MAX(event_id) FROM flow_system_events` | `InMemoryFlowSystemEventBridge::save_events` |
 | Task queue (`TaskAgentImpl`) | `tasks_queued` | `tasks` → `tasks_insert_notify` (statement-level, `AFTER INSERT`), `tasks_requeue_notify` (row-level, `AFTER UPDATE OF task_status WHEN NEW = 'queued'`) | latest `event_id` among `TaskEventCreated` / `TaskEventRequeued` in `task_events` | `InMemoryTaskEventStore::save_events` when a task becomes `Queued` |
 | Flow activation (`FlowAgentImpl`) | `flow_activation_scheduled` | `flows` → `flows_activation_notify` (row-level, `AFTER UPDATE OF scheduled_for_activation_at WHEN` set to a new non-NULL value) | latest `event_id` among `FlowEventScheduledForActivation` and `FlowEventTaskFinished` with a `next_attempt_at` in `flow_events` | `InMemoryFlowEventStore::save_events` when an event sets an activation time |
-| Resource controllers (`ResourceControllerRuntimeImpl`, one handle per controller) | — | — | — | `ResourceControllerHints::hint`, in-process on every backend (see below) |
 
-The resource controller runtime is the one agent whose wakeups do not come from storage: its hub,
-`ResourceControllerHintHub`, is registered on every backend, with one channel per schema, and is
-signaled in-process by the resource lifecycle message consumer
-([resources-framework.md](resources-framework.md#controller-runtime)).
+Resource controllers have no wakeup source of their own: they are outbox consumers, woken by the
+outbox agent ([resources-framework.md](resources-framework.md#resource-controllers)).
 
 Each agent obtains its handle through a domain-level trait exposing `new_wakeup_listener()`:
-`OutboxMessageBridge`, `FlowSystemEventBridge`, `TaskQueueWakeupSource`, `FlowActivationWakeupSource`,
-and `ResourceControllerHints` (one per controller).
+`OutboxMessageBridge`, `FlowSystemEventBridge`, `TaskQueueWakeupSource` and
+`FlowActivationWakeupSource`.
 Every call returns an independent handle, labelled with the agent the source serves.
 
 Notes:
@@ -362,19 +350,8 @@ backgroundAgents:
     outboxMessages: 20      # OutboxAgentConfig::batch_size
     flowSystemEvents: 20    # FlowSystemEventAgentConfig::batch_size
     flowActivations: 20     # FlowAgentActivationConfig::batch_size
-    resourceControllers: 20 # ResourceControllerRuntimeConfig::batch_size
   concurrency:
     outboxConsumers: 1      # OutboxAgentConfig::consumer_concurrency
-    resourceControllers: 1  # ResourceControllerRuntimeConfig::process_concurrency
-  resourceControllers:
-    failureBackoff:         # ResourceControllerRuntimeConfig::failure_backoff
-      backoffType: Exponential
-      minDelay: 1s
-      maxDelay: 5m
-    loopRestartBackoff:     # ResourceControllerRuntimeConfig::loop_restart_backoff
-      backoffType: Exponential
-      minDelay: 1s
-      maxDelay: 1m
   restartBackoff:           # BackgroundAgentHostConfig::restart_backoff
     backoffType: Exponential
     minDelay: 1s
@@ -396,14 +373,9 @@ backgroundAgents:
   concurrency, not batching).
 - `batching.outboxMessages` and `concurrency.outboxConsumers` — see
   [outbox.md](outbox.md#8-configuration--metrics).
-- `batching.resourceControllers`, `concurrency.resourceControllers` and `resourceControllers` —
-  the resource controller runtime, for each controller: resources selected per drain pass,
-  `process` calls at once, and the retry delays of a failing resource and of a failing controller
-  loop, by consecutive failures (`backoffType` is one of `Fixed`, `Linear`, `Exponential`,
-  `ExponentialWithJitter`). See
-  [resources-framework.md](resources-framework.md#controller-bookkeeping).
 - `restartBackoff` and `shutdownTimeout` — the agent host: the delay before an agent that failed is
-  restarted, and how long agents and in-flight API requests get on a shutdown. See
+  restarted, by consecutive failures (`backoffType` is one of `Fixed`, `Linear`, `Exponential`,
+  `ExponentialWithJitter`), and how long agents and in-flight API requests get on a shutdown. See
   [background-agents.md](background-agents.md).
 - Internal constants: Postgres reconnect retry `1s` (`postgres_notification_hub.rs`), SQLite poll
   floor `10ms` (`sqlite_polling_hub.rs`).

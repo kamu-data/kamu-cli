@@ -352,6 +352,22 @@ impl SqliteResourceRepositoryHarness {
 
 database_transactional_test!(
     storage = sqlite,
+    fixture = resource_repo_suite::test_find_unsettled_resource_ids_selects_by_lifecycle,
+    harness = SqliteResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = sqlite,
+    fixture = resource_repo_suite::test_find_unsettled_resource_ids_pages_in_id_order,
+    harness = SqliteResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = sqlite,
     fixture =
         resource_repo_suite::test_find_resource_ids_by_schema_and_label_returns_nothing_initially,
     harness = SqliteResourceRepositoryHarness

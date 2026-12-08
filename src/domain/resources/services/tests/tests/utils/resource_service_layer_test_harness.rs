@@ -9,8 +9,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
-use dill::CatalogBuilder;
+use init_on_startup::InitOnStartup;
 use internal_error::InternalError;
 use kamu_resources::{
     ApplyResourceApplicationDecision,
@@ -20,25 +19,16 @@ use kamu_resources::{
     RequestAccountResourcesDeletionUseCase,
     RequestResourcesDeletionUseCase,
     ResourceController,
-    ResourceControllerName,
-    ResourceControllerState,
-    ResourceControllerStateRepository,
     ResourceID,
     ResourcePhase,
-    ResourceProcessOutcome,
     ResourceSpecSanitizer,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
 };
-use kamu_resources_services::{
-    SimpleResourceControllerSpec,
-    register_resource_service_layer,
-    register_resource_service_layer_without_controller,
-};
-use messaging_outbox::{MockOutbox, OutboxAgent, OutboxProvider};
-use time_source::FakeSystemTimeSource;
+use kamu_resources_services::{SimpleResourceController, register_resource_service_layer};
+use messaging_outbox::{MockOutbox, OutboxProvider};
 
 use crate::tests::utils::{
     TestResource,
@@ -67,24 +57,14 @@ pub struct ResourceServiceLayerTestHarnessOpts {
     pub base_opts: BaseResourceServiceHarnessOpts,
     pub reconciler_provider: TestResourceReconcilerProvider,
     pub sanitizer: SanitizerKind,
-    /// Whether the controller runtime drives the test type through its simple
-    /// controller adapter, which `settle` drains. Without it, the test brings
-    /// its own controller and runtime.
-    pub simple_controller: bool,
 }
 
 impl Default for ResourceServiceLayerTestHarnessOpts {
     fn default() -> Self {
         Self {
-            base_opts: BaseResourceServiceHarnessOpts {
-                outbox_provider: OutboxProvider::Immediate {
-                    force_immediate: true,
-                },
-                ..Default::default()
-            },
+            base_opts: BaseResourceServiceHarnessOpts::default(),
             reconciler_provider: TestResourceReconcilerProvider::default(),
             sanitizer: SanitizerKind::None,
-            simple_controller: true,
         }
     }
 }
@@ -138,8 +118,7 @@ impl ResourceServiceLayerTestHarness {
         Self::new_dispatching(reconciler_provider, true, false)
     }
 
-    /// Like [`Self::dispatching`]; time stands still until `advance_time`, so
-    /// backoffs end only then
+    /// Like [`Self::dispatching`]; time stands still
     pub fn dispatching_with_fake_time(reconciler_provider: TestResourceReconcilerProvider) -> Self {
         Self::new_dispatching(reconciler_provider, false, true)
     }
@@ -154,7 +133,6 @@ impl ResourceServiceLayerTestHarness {
                 outbox_provider: OutboxProvider::Dispatching,
                 transactional,
                 fake_time,
-                ..Default::default()
             },
             reconciler_provider,
             ..Default::default()
@@ -162,38 +140,31 @@ impl ResourceServiceLayerTestHarness {
     }
 
     pub fn new_with_opts(opts: ResourceServiceLayerTestHarnessOpts) -> Self {
-        // The runtime drives the controllers of its own catalog, so it is
-        // registered here, next to the adapter
-        let base = BaseResourceServiceHarness::new_with_opts(BaseResourceServiceHarnessOpts {
-            controller_runtime: false,
-            ..opts.base_opts
-        });
+        // In the base catalog, where the outbox agent finds the controller
+        let base = BaseResourceServiceHarness::new_with_opts_and_additional_dependencies(
+            opts.base_opts,
+            |b| {
+                register_resource_service_layer::<TestResourceControllerSpec>(b);
+                register_test_condition_schema_dispatchers(b);
+                opts.reconciler_provider.embed_into_catalog(b);
 
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        if opts.simple_controller {
-            register_resource_service_layer::<TestResourceControllerSpec>(&mut b);
-            BaseResourceServiceHarness::register_controller_runtime(&mut b);
-        } else {
-            register_resource_service_layer_without_controller::<TestResource>(&mut b);
-        }
-        register_test_condition_schema_dispatchers(&mut b);
-        opts.reconciler_provider.embed_into_catalog(&mut b);
-
-        match opts.sanitizer {
-            SanitizerKind::None => {}
-            SanitizerKind::Appending => {
-                b.add_value(TestResourceSpecSanitizer {
-                    suffix: "-sanitized".to_string(),
-                })
-                .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecSanitizer>();
-            }
-            SanitizerKind::Clearing => {
-                b.add_value(TestResourceSpecClearingSanitizer)
-                    .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecClearingSanitizer>();
-            }
-        }
-
-        let catalog = b.build();
+                match opts.sanitizer {
+                    SanitizerKind::None => {}
+                    SanitizerKind::Appending => {
+                        b.add_value(TestResourceSpecSanitizer {
+                            suffix: "-sanitized".to_string(),
+                        })
+                        .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecSanitizer>(
+                        );
+                    }
+                    SanitizerKind::Clearing => {
+                        b.add_value(TestResourceSpecClearingSanitizer)
+                            .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecClearingSanitizer>();
+                    }
+                }
+            },
+        );
+        let catalog = base.catalog().clone();
 
         Self { base, catalog }
     }
@@ -222,10 +193,6 @@ impl ResourceServiceLayerTestHarness {
         self.catalog.get_one().unwrap()
     }
 
-    pub fn outbox_agent(&self) -> Arc<dyn OutboxAgent> {
-        self.catalog.get_one().unwrap()
-    }
-
     pub async fn request_resources_deletion(
         &self,
         account_id: odf::AccountID,
@@ -246,15 +213,11 @@ impl ResourceServiceLayerTestHarness {
 
     /// See [`kamu_resources_services::BackgroundWorkFinalizer`]
     pub async fn settle(&self) {
-        self.base
-            .background_work_finalizer()
-            .finalize(&self.catalog)
-            .await
-            .unwrap();
+        self.base.settle().await;
     }
 
-    /// One `process` call of the type's simple controller adapter
-    pub async fn process(&self, id: &ResourceID) -> Result<ResourceProcessOutcome, InternalError> {
+    /// One `process` call of the type's simple controller
+    pub async fn process(&self, id: &ResourceID) -> Result<(), InternalError> {
         self.catalog()
             .get_one::<dyn ResourceController>()
             .unwrap()
@@ -262,26 +225,15 @@ impl ResourceServiceLayerTestHarness {
             .await
     }
 
-    /// The runtime's bookkeeping of the adapter for the resource
-    pub async fn controller_state(&self, id: &ResourceID) -> ResourceControllerState {
+    /// The startup job of the type's simple controller, as a process start
+    /// runs it
+    pub async fn run_startup_scan(&self) {
         self.catalog()
-            .get_one::<dyn ResourceControllerStateRepository>()
+            .get_one::<SimpleResourceController<TestResourceControllerSpec>>()
             .unwrap()
-            .get_state(
-                &ResourceControllerName::new(TestResourceControllerSpec::NAME),
-                id,
-            )
+            .run_initialization()
             .await
-            .unwrap()
-            .expect("the runtime keeps bookkeeping of every resource it processed")
-    }
-
-    /// Needs `fake_time`
-    pub fn advance_time(&self, delta: TimeDelta) {
-        self.catalog()
-            .get_one::<FakeSystemTimeSource>()
-            .unwrap()
-            .advance(delta);
+            .unwrap();
     }
 
     pub async fn apply_and_assert_snapshot(

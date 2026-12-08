@@ -22,14 +22,9 @@ pub trait SimpleResourceControllerSpec: Send + Sync + 'static {
         + ResourceSchemaProvider
         + 'static;
 
-    /// Persisted in the controller bookkeeping and used as a metric label:
-    /// changing it orphans the bookkeeping of every resource of the type
+    /// The name of its outbox consumer and of its startup job: changing it
+    /// restarts the consumer at the newest message
     const NAME: &'static str;
-
-    /// Bumped when the reconciler's semantics change: resources it finished
-    /// with are processed again if a predicate still selects them, such as a
-    /// pending deletion; reconciled resources stay quiet
-    const REVISION: u32;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

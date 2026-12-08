@@ -147,7 +147,7 @@ async fn test_requested_deletion_of_secret_set_removes_its_projection_entries() 
         )
         .await;
 
-    // Until the controller runtime cleans up, the entries stay
+    // Until the controller cleans up, the entries stay
     harness
         .request_secret_sets_deletion_unsettled(&account_handle.did, vec![id_deleted])
         .await;

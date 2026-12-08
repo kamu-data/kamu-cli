@@ -3027,6 +3027,52 @@ async fn request_test_resource_deletion(
     deleting
 }
 
+/// A resource as apply creates it: its first generation, not reconciled yet
+async fn create_pending_test_resource(
+    repo: &dyn ResourceRepository,
+    account_handle: &odf::ResourceOwnerHandle,
+    name: &str,
+) -> ResourceSnapshot {
+    let mut snapshot = make_test_snapshot(account_handle, &TEST_KIND, name);
+    snapshot.id = repo.new_resource_id().await.unwrap();
+    snapshot.headers.generation = 1;
+    snapshot.status = Some(new_pending_resource_status());
+    snapshot.last_event_id = Some(EventID::new(1));
+    repo.create_resource(&snapshot).await.unwrap();
+    snapshot
+}
+
+/// Writes `snapshot` as it is once its current generation was reconciled.
+async fn mark_test_resource_reconciled(
+    repo: &dyn ResourceRepository,
+    snapshot: ResourceSnapshot,
+) -> ResourceSnapshot {
+    let mut reconciled = snapshot.clone();
+    let mut status = status_with_phase(ResourcePhase::Ready);
+    status.reconciled_generation = Some(snapshot.headers.generation);
+    reconciled.status = Some(status);
+    reconciled.last_event_id = Some(EventID::new(
+        snapshot.last_event_id.unwrap().into_inner() + 1,
+    ));
+    repo.update_resource(&reconciled, snapshot.last_event_id)
+        .await
+        .unwrap();
+    reconciled
+}
+
+/// Writes `snapshot` with its next generation, as an apply of a changed spec
+/// does, keeping the status of the earlier one.
+async fn bump_test_resource_generation(repo: &dyn ResourceRepository, snapshot: &ResourceSnapshot) {
+    let mut updated = snapshot.clone();
+    updated.headers.generation += 1;
+    updated.last_event_id = Some(EventID::new(
+        snapshot.last_event_id.unwrap().into_inner() + 1,
+    ));
+    repo.update_resource(&updated, snapshot.last_event_id)
+        .await
+        .unwrap();
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 fn make_test_account(handle: &odf::ResourceOwnerHandle) -> Account {
@@ -3160,6 +3206,81 @@ async fn seed_labelled_resource_created_at(
         .unwrap();
 
     snapshot.id
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_find_unsettled_resource_ids_selects_by_lifecycle(catalog: &Catalog) {
+    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+
+    let pending = create_pending_test_resource(repo.as_ref(), &account_handle, "pending").await;
+
+    let reconciled =
+        create_pending_test_resource(repo.as_ref(), &account_handle, "reconciled").await;
+    mark_test_resource_reconciled(repo.as_ref(), reconciled).await;
+
+    let updated = create_pending_test_resource(repo.as_ref(), &account_handle, "updated").await;
+    let updated = mark_test_resource_reconciled(repo.as_ref(), updated).await;
+    bump_test_resource_generation(repo.as_ref(), &updated).await;
+
+    let deleting = create_pending_test_resource(repo.as_ref(), &account_handle, "deleting").await;
+    let deleting = request_test_resource_deletion(repo.as_ref(), deleting, Utc::now()).await;
+
+    let deleted = create_pending_test_resource(repo.as_ref(), &account_handle, "deleted").await;
+    let deleted = request_test_resource_deletion(repo.as_ref(), deleted, Utc::now()).await;
+    let mut completed = deleted.clone();
+    completed.headers.deleted_at = Some(Utc::now());
+    completed.last_event_id = Some(EventID::new(
+        deleted.last_event_id.unwrap().into_inner() + 1,
+    ));
+    repo.update_resource(&completed, deleted.last_event_id)
+        .await
+        .unwrap();
+
+    let mut other_kind = make_test_snapshot(&account_handle, &OTHER_KIND, "other-kind");
+    other_kind.id = repo.new_resource_id().await.unwrap();
+    other_kind.headers.generation = 1;
+    other_kind.status = Some(new_pending_resource_status());
+    repo.create_resource(&other_kind).await.unwrap();
+
+    let ids = repo
+        .find_unsettled_resource_ids(&TEST_KIND, None, 10)
+        .await
+        .unwrap();
+
+    let mut expected = vec![pending.id, updated.id, deleting.id];
+    expected.sort();
+    assert_eq!(ids, expected);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_find_unsettled_resource_ids_pages_in_id_order(catalog: &Catalog) {
+    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+
+    let mut all = Vec::new();
+    for name in ["res-a", "res-b", "res-c"] {
+        all.push(
+            create_pending_test_resource(repo.as_ref(), &account_handle, name)
+                .await
+                .id,
+        );
+    }
+    all.sort();
+
+    let first_page = repo
+        .find_unsettled_resource_ids(&TEST_KIND, None, 2)
+        .await
+        .unwrap();
+    let second_page = repo
+        .find_unsettled_resource_ids(&TEST_KIND, first_page.last(), 2)
+        .await
+        .unwrap();
+
+    assert_eq!(first_page, all[..2]);
+    assert_eq!(second_page, all[2..]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
