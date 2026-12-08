@@ -12,14 +12,13 @@ use std::sync::Arc;
 
 use background_agent_host::{HousekeepingBatchReport, HousekeepingJob};
 use chrono::{DateTime, Utc};
-use database_common_macros::{transactional_method1, transactional_method4};
+use database_common_macros::{transactional_method1, transactional_method3};
 use dill::{CatalogWeakRef, Singleton, component, interface, scope};
 use internal_error::InternalError;
 use messaging_outbox::{Outbox, OutboxExt};
 
 use crate::domain::{
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-    ResourceControllerStateRepository,
     ResourceDueForPurge,
     ResourceID,
     ResourceLifecycleMessage,
@@ -36,9 +35,9 @@ pub const RESOURCE_RETENTION_JOB_NAME: &str = "dev.kamu.domain.resources.Resourc
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Purges deleted resources whose retention ended, in one transaction per
-/// batch: claims the due resources, then deletes their controller bookkeeping,
-/// their events and their rows, which take the labels, owners and configuration
-/// projections with them by cascade, and what the removal listeners keep.
+/// batch: claims the due resources, then deletes their events and their rows,
+/// which take the labels, owners and configuration projections with them by
+/// cascade, and what the removal listeners keep.
 /// Posts one `Purged` message per type of the batch, and never touches messages
 /// already in the Outbox, so a consumer behind still receives the outcomes of a
 /// purged resource.
@@ -84,9 +83,8 @@ impl ResourceRetentionJob {
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(%now, batch_size))]
-    #[transactional_method4(
+    #[transactional_method3(
         resource_repository: Arc<dyn ResourceRepository>,
-        controller_states: Arc<dyn ResourceControllerStateRepository>,
         event_store: Arc<dyn ResourceRawEventStore>,
         outbox: Arc<dyn Outbox>
     )]
@@ -117,9 +115,6 @@ impl ResourceRetentionJob {
             .filter(|resource| claimed_ids.contains(&resource.id))
             .collect();
 
-        controller_states
-            .delete_states_for_resources(&claimed_ids)
-            .await?;
         event_store.delete_events_of_resources(&claimed_ids).await?;
         resource_repository.purge_resources(&claimed_ids).await?;
 

@@ -18,6 +18,7 @@ use crate::domain::{
     DeclarativeResourceState,
     EventSourcedResource,
     InvariantViolationOf,
+    ResourceID,
     ResourceLabelProjectionRepository,
     ResourceOwnerProjectionRepository,
     ResourceRepository,

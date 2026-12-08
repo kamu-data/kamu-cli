@@ -12,9 +12,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use database_common::transaction;
-use event_sourcing::EventStore;
+use event_sourcing::{EventStore, LoadError};
 use init_on_startup::{InitOnStartup, InitOnStartupMeta};
-use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use internal_error::{ErrorIntoInternal, InternalError};
 use messaging_outbox::{
     InitialConsumerBoundary,
     JOB_MESSAGING_OUTBOX_STARTUP,
@@ -69,6 +69,7 @@ use crate::{
 /// | Needs reconciliation | `begin_reconciliation`, then `reconcile` and `complete_reconciliation` | `Ok` |
 /// | Reconcile failed | rollback, then `fail_reconciliation` | `Ok`, or an error when the failure is transient |
 /// | Deleted meanwhile | nothing | `Ok` |
+/// | Purged | nothing | `Ok` |
 /// | Changed meanwhile by another writer | the step again, on the current state | as that step returns |
 /// | Anything else | nothing | `Ok` |
 ///
@@ -162,8 +163,18 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             dyn EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
         >|
          -> Result<_, InternalError> {
-            S::Resource::load(&id, event_store.as_ref()).await.int_err()
+            match S::Resource::load(&id, event_store.as_ref()).await {
+                Ok(resource) => Ok(Some(resource)),
+                // Purged since the message naming it was posted
+                Err(LoadError::NotFound(_)) => Ok(None),
+                Err(e @ (LoadError::ProjectionError(_) | LoadError::Internal(_))) => {
+                    Err(e.int_err())
+                }
+            }
         })?;
+        let Some(resource) = resource else {
+            return Ok(StepOutcome::Done);
+        };
 
         if resource.needs_cleanup() {
             self.process_deletion(id).await

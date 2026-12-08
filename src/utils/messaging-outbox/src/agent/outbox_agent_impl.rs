@@ -12,13 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use background_agent_host::{
-    BackgroundAgent,
-    BackgroundWorkDrain,
-    BackgroundWorkDrainOutcome,
-    BackgroundWorkDrainSession,
-    CancellationToken,
-};
+use background_agent_host::{BackgroundAgent, CancellationToken};
 use database_common_macros::transactional_method;
 use dill::*;
 use init_on_startup::{InitOnStartup, InitOnStartupMeta};
@@ -44,16 +38,12 @@ pub struct OutboxAgentImpl {
     outbox_message_bridge: Arc<dyn OutboxMessageBridge>,
     metrics: Arc<OutboxAgentMetrics>,
     run_lock: tokio::sync::Mutex<()>,
-    /// Consumer deliveries of every run, the agent's and the drains', so that a
-    /// drain session sees the work of the others
-    delivered_by_all_runs: AtomicUsize,
 }
 
 #[component(pub)]
 #[scope(Singleton)]
 #[interface(dyn InitOnStartup)]
 #[interface(dyn BackgroundAgent)]
-#[interface(dyn BackgroundWorkDrain)]
 #[interface(dyn OutboxAgent)]
 #[meta(InitOnStartupMeta {
     job_name: JOB_MESSAGING_OUTBOX_STARTUP,
@@ -100,7 +90,6 @@ impl OutboxAgentImpl {
             outbox_message_bridge,
             metrics,
             run_lock: tokio::sync::Mutex::new(()),
-            delivered_by_all_runs: AtomicUsize::new(0),
         }
     }
 
@@ -343,10 +332,6 @@ impl OutboxAgentImpl {
                         .await?;
 
                     processed_consumer_tasks_counter.fetch_add(processed, Ordering::Relaxed);
-                    // Counted while the run lock is held, so a drain waiting for
-                    // the lock sees what the run delivered
-                    self.delivered_by_all_runs
-                        .fetch_add(processed, Ordering::SeqCst);
 
                     Ok(())
                 },
@@ -444,44 +429,6 @@ impl BackgroundAgent for OutboxAgentImpl {
 
     async fn run(&self, shutdown: CancellationToken) -> Result<(), InternalError> {
         self.run_main_relay_loop(shutdown).await
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl BackgroundWorkDrain for OutboxAgentImpl {
-    fn new_drain_session(&self) -> Result<Box<dyn BackgroundWorkDrainSession + '_>, InternalError> {
-        Ok(Box::new(OutboxDrainSession {
-            agent: self,
-            delivered_by_all_runs: self.delivered_by_all_runs.load(Ordering::SeqCst),
-        }))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Delivers every committed message on each drain; idle while no run of the
-/// agent, here or in its main loop, delivered anything
-struct OutboxDrainSession<'a> {
-    agent: &'a OutboxAgentImpl,
-    /// Deliveries of every run, as of the session's start or its previous
-    /// drain
-    delivered_by_all_runs: usize,
-}
-
-#[async_trait::async_trait]
-impl BackgroundWorkDrainSession for OutboxDrainSession<'_> {
-    async fn drain(&mut self) -> Result<BackgroundWorkDrainOutcome, InternalError> {
-        self.agent.run_while_has_tasks().await?;
-
-        let delivered_by_all_runs = self.agent.delivered_by_all_runs.load(Ordering::SeqCst);
-        let outcome = if delivered_by_all_runs == self.delivered_by_all_runs {
-            BackgroundWorkDrainOutcome::Idle
-        } else {
-            BackgroundWorkDrainOutcome::Worked
-        };
-        self.delivered_by_all_runs = delivered_by_all_runs;
-        Ok(outcome)
     }
 }
 

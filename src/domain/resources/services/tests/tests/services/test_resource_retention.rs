@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use background_agent_host::{
-    BackgroundWorkFinalizer,
     HousekeepingBatchReport,
     HousekeepingConfig,
     HousekeepingJob,
@@ -27,9 +26,6 @@ use internal_error::InternalError;
 use kamu_resources::{
     ApplyResourceUseCase,
     DeclarativeResource,
-    ResourceControllerName,
-    ResourceControllerState,
-    ResourceControllerStateRepository,
     ResourceDeletionCompletion,
     ResourceID,
     ResourceLifecycleMessage,
@@ -50,12 +46,11 @@ use kamu_resources_services::testing::{
     ImmutableTestResource,
     ImmutableTestResourceSpec,
     TestResource,
-    TestResourceControllerSpec,
     TestTargetRef,
     TestTargets,
     register_immutable_test_resource,
 };
-use kamu_resources_services::{ResourceRetentionJob, SimpleResourceControllerSpec};
+use kamu_resources_services::{BackgroundWorkFinalizer, ResourceRetentionJob};
 use messaging_outbox::OutboxProvider;
 use pretty_assertions::assert_eq;
 
@@ -407,7 +402,6 @@ impl RetentionHarness {
                     transactional: true,
                     fake_time: true,
                     retention,
-                    ..Default::default()
                 },
                 ..Default::default()
             });
@@ -487,16 +481,14 @@ impl RetentionHarness {
         b.build()
     }
 
-    /// A deleted [`TestResource`] with a controller state, as one the runtime
-    /// processed leaves
+    /// A deleted [`TestResource`]
     async fn delete_completely(&self, name: &str) -> ResourceID {
         let id = self.apply_and_request_deletion(name).await;
         self.complete_deletion(self.catalog(), id).await;
-        self.record_controller_state(id).await;
         id
     }
 
-    /// A deleted [`ImmutableTestResource`] with a controller state
+    /// A deleted [`ImmutableTestResource`]
     async fn delete_immutable_completely(&self, name: &str) -> ResourceID {
         let catalog = &self.immutable_catalog;
         let id = self
@@ -530,47 +522,11 @@ impl RetentionHarness {
         })
         .await
         .unwrap();
-        self.record_controller_state(id).await;
         id
     }
 
     fn immutable_apply_uc(&self) -> Arc<dyn ApplyResourceUseCase<ImmutableTestResource>> {
         self.immutable_catalog.get_one().unwrap()
-    }
-
-    async fn record_controller_state(&self, id: ResourceID) {
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            catalog
-                .get_one::<dyn ResourceControllerStateRepository>()
-                .unwrap()
-                .upsert_state(&ResourceControllerState {
-                    controller: Self::controller_name(),
-                    resource_id: id,
-                    controller_revision: 1,
-                    handled_generation: Some(1),
-                    handled_status_generation: Some(1),
-                    not_before: None,
-                    attempts: 0,
-                    last_error: None,
-                })
-                .await
-        })
-        .await
-        .unwrap();
-        assert!(self.controller_state_of(&id).await.is_some());
-    }
-
-    async fn controller_state_of(&self, id: &ResourceID) -> Option<ResourceControllerState> {
-        self.catalog()
-            .get_one::<dyn ResourceControllerStateRepository>()
-            .unwrap()
-            .get_state(&Self::controller_name(), id)
-            .await
-            .unwrap()
-    }
-
-    fn controller_name() -> ResourceControllerName {
-        ResourceControllerName::new(TestResourceControllerSpec::NAME)
     }
 
     /// One batch of the retention job, working on `catalog`
@@ -603,7 +559,8 @@ impl RetentionHarness {
         let mut b = CatalogBuilder::new_chained(self.catalog());
         b.add_value(HousekeepingConfig::default());
         b.add::<HousekeepingMetrics>();
-        BackgroundWorkFinalizer::with_housekeeping()
+        BackgroundWorkFinalizer::for_dispatching_outbox()
+            .with_housekeeping()
             .finalize(&b.build())
             .await
             .unwrap();
@@ -614,7 +571,7 @@ impl RetentionHarness {
         self.is_purged_of(TestResource::type_uri(), id).await
     }
 
-    /// Whether the resource is gone, with its events and its controller state.
+    /// Whether the resource is gone, with its events.
     /// Expects a resource of [`Self::delete_completely`] or
     /// [`Self::delete_immutable_completely`]
     async fn is_purged_of(&self, schema: &TypeUri, id: &ResourceID) -> bool {
@@ -635,11 +592,6 @@ impl RetentionHarness {
             snapshot.is_none(),
             events.is_empty(),
             "the events go with the resource"
-        );
-        assert_eq!(
-            snapshot.is_none(),
-            self.controller_state_of(id).await.is_none(),
-            "the controller state goes with the resource"
         );
         snapshot.is_none()
     }

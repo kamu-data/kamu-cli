@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::TimeDelta;
-use internal_error::InternalError;
+use internal_error::{InternalError, ResultIntoInternal};
 use observability::tracing::root_span;
 use time_source::SystemTimeSource;
 use tracing::Instrument;
@@ -69,8 +69,42 @@ impl HousekeepingAgent {
         })
     }
 
+    /// Runs one batch of each job of `catalog` that its configuration enables,
+    /// for a process that runs no agents, such as a CLI command. A failing job
+    /// is logged and skipped: the next call retries it. Returns how many items
+    /// the batches removed.
+    pub async fn run_one_batch_of_enabled_jobs(
+        catalog: &dill::Catalog,
+    ) -> Result<u64, InternalError> {
+        let jobs = catalog
+            .get::<dill::AllOf<dyn HousekeepingJob>>()
+            .int_err()?;
+        if jobs.is_empty() {
+            return Ok(0);
+        }
+
+        let config = catalog.get_one::<HousekeepingConfig>().int_err()?;
+        let metrics = catalog.get_one::<HousekeepingMetrics>().int_err()?;
+        let time_source = catalog.get_one::<dyn SystemTimeSource>().int_err()?;
+
+        let mut removed = 0;
+        for agent in Self::for_enabled_jobs(jobs, &config, &metrics, &time_source) {
+            let job_name = agent.agent_name();
+            match agent.run_batch().await {
+                Ok(report) => removed += report.removed(),
+                Err(e) => tracing::warn!(
+                    job = job_name,
+                    error = ?e,
+                    error_msg = %e,
+                    "Housekeeping batch failed, the next one retries it"
+                ),
+            }
+        }
+        Ok(removed)
+    }
+
     /// Runs one batch of the job at the current time
-    pub(crate) async fn run_batch(&self) -> Result<HousekeepingBatchReport, InternalError> {
+    async fn run_batch(&self) -> Result<HousekeepingBatchReport, InternalError> {
         let job_name = self.job.job_name();
         self.run_batch_impl(job_name)
             .instrument(root_span!("HousekeepingAgent::run_batch", job = job_name,))

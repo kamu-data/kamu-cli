@@ -234,6 +234,22 @@
       },
       "type": "object"
     },
+    "BackgroundAgentsHousekeepingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "resourceRetention": {
+          "$ref": "#/$defs/HousekeepingJobConfig",
+          "default": {
+            "batchSize": 100,
+            "enabled": true,
+            "interval": "5m",
+            "pauseBetweenBatches": "100ms"
+          },
+          "description": "Purge of deleted resources whose retention (`resources.retention`)\nended"
+        }
+      },
+      "type": "object"
+    },
     "ContainerRuntimeType": {
       "enum": [
         "Docker",

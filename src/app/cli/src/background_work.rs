@@ -7,8 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use background_agent_host::BackgroundWorkFinalizer;
 use internal_error::InternalError;
+use kamu_resources_services::BackgroundWorkFinalizer;
 use tracing::Instrument;
 
 use crate::error::CLIError;
@@ -22,7 +22,8 @@ pub(crate) async fn finalize_background_work_after_command(
     background_catalog: &dill::Catalog,
     command_result: Result<(), CLIError>,
 ) -> Result<(), CLIError> {
-    let finalization_result = BackgroundWorkFinalizer::with_housekeeping()
+    let finalization_result = BackgroundWorkFinalizer::for_dispatching_outbox()
+        .with_housekeeping()
         .finalize(background_catalog)
         .instrument(tracing::debug_span!(
             "Finalize the background work of the command"

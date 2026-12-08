@@ -16,13 +16,16 @@ use background_agent_host::{
     BackgroundAgent,
     CancellationToken,
     HousekeepingAgent,
+    HousekeepingBatchReport,
     HousekeepingConfig,
+    HousekeepingJob,
     HousekeepingJobConfig,
     HousekeepingMetrics,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use internal_error::InternalError;
 use pretty_assertions::assert_eq;
+use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::task::JoinHandle;
 
 use crate::tests::utils::{FakeClock, HostHarness, ScriptedBatch, ScriptedHousekeepingJob};
@@ -34,6 +37,7 @@ use crate::tests::utils::{FakeClock, HostHarness, ScriptedBatch, ScriptedHouseke
 
 const JOB: &str = "test.Job";
 const OTHER_JOB: &str = "test.OtherJob";
+const DISABLED_JOB: &str = "test.DisabledJob";
 
 #[test_log::test(tokio::test)]
 async fn test_pass_drains_the_backlog_in_bounded_batches() {
@@ -153,12 +157,12 @@ async fn test_failed_batch_ends_the_run_with_its_error() {
 async fn test_host_runs_each_enabled_job_as_an_agent_of_its_own() {
     let failing = Arc::new(ScriptedHousekeepingJob::new(JOB, [ScriptedBatch::Fails]));
     let other = Arc::new(ScriptedHousekeepingJob::new(OTHER_JOB, []));
-    let disabled = Arc::new(ScriptedHousekeepingJob::new("test.DisabledJob", []));
+    let disabled = Arc::new(ScriptedHousekeepingJob::new(DISABLED_JOB, []));
     let host_harness = HostHarness::with_housekeeping_jobs(
         [failing.clone(), other.clone(), disabled.clone()],
         HousekeepingConfig {
             jobs: BTreeMap::from([(
-                "test.DisabledJob".to_string(),
+                DISABLED_JOB.to_string(),
                 HousekeepingJobConfig {
                     enabled: false,
                     ..AgentHarness::job_config()
@@ -177,6 +181,36 @@ async fn test_host_runs_each_enabled_job_as_an_agent_of_its_own() {
     assert_eq!(disabled.batch_count(), 0);
 
     host.shutdown(&host_harness).await.unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_one_batch_of_enabled_jobs_runs_each_once_and_skips_failures() {
+    let job = Arc::new(ScriptedHousekeepingJob::new(
+        JOB,
+        [ScriptedBatch::Removes {
+            removed: 2,
+            backlog: 5,
+        }],
+    ));
+    let failing = Arc::new(ScriptedHousekeepingJob::new(
+        OTHER_JOB,
+        [ScriptedBatch::Fails],
+    ));
+    let disabled = Arc::new(ScriptedHousekeepingJob::new(DISABLED_JOB, []));
+    let harness = OneBatchHarness::new([job.clone(), failing.clone(), disabled.clone()]);
+
+    let removed = harness.run().await.unwrap();
+
+    assert_eq!(removed, 2, "the failing job is logged and skipped");
+    assert_eq!(
+        job.batches(),
+        [(harness.clock.now(), BATCH_SIZE)],
+        "one batch, though a backlog remains"
+    );
+    assert_eq!(failing.batch_count(), 1);
+    assert_eq!(disabled.batch_count(), 0);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -284,6 +318,84 @@ impl RunningAgent {
             .await
             .expect("the agent stops on a shutdown")
             .unwrap()
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A catalog with the jobs, as a CLI command has, for
+/// [`HousekeepingAgent::run_one_batch_of_enabled_jobs`]
+struct OneBatchHarness {
+    catalog: dill::Catalog,
+    clock: FakeClock,
+}
+
+impl OneBatchHarness {
+    /// `DISABLED_JOB` is disabled
+    fn new(jobs: [Arc<ScriptedHousekeepingJob>; 3]) -> Self {
+        let clock = FakeClock::new();
+        let [first, second, third] = jobs;
+
+        let mut b = dill::CatalogBuilder::new();
+        b.add_value(Slot::<0>(first))
+            .bind::<dyn HousekeepingJob, Slot<0>>();
+        b.add_value(Slot::<1>(second))
+            .bind::<dyn HousekeepingJob, Slot<1>>();
+        b.add_value(Slot::<2>(third))
+            .bind::<dyn HousekeepingJob, Slot<2>>();
+        b.add_value(HousekeepingConfig {
+            jobs: [JOB, OTHER_JOB, DISABLED_JOB]
+                .into_iter()
+                .map(|name| {
+                    let config = HousekeepingJobConfig {
+                        enabled: name != DISABLED_JOB,
+                        ..AgentHarness::job_config()
+                    };
+                    (name.to_string(), config)
+                })
+                .collect(),
+        });
+        b.add::<HousekeepingMetrics>();
+        b.add_value(clock.time_source().clone())
+            .bind::<dyn SystemTimeSource, FakeSystemTimeSource>();
+
+        Self {
+            catalog: b.build(),
+            clock,
+        }
+    }
+
+    async fn run(&self) -> Result<u64, InternalError> {
+        HousekeepingAgent::run_one_batch_of_enabled_jobs(&self.catalog).await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// One of several jobs in a catalog, which keeps a single registration per
+/// concrete type
+struct Slot<const I: usize>(Arc<ScriptedHousekeepingJob>);
+
+#[async_trait::async_trait]
+impl<const I: usize> HousekeepingJob for Slot<I> {
+    fn job_name(&self) -> &'static str {
+        self.0.job_name()
+    }
+
+    async fn run_batch(
+        &self,
+        now: DateTime<Utc>,
+        batch_size: usize,
+    ) -> Result<HousekeepingBatchReport, InternalError> {
+        self.0.run_batch(now, batch_size).await
+    }
+
+    async fn count_due(&self, now: DateTime<Utc>) -> Result<u64, InternalError> {
+        self.0.count_due(now).await
+    }
+
+    async fn next_due(&self, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, InternalError> {
+        self.0.next_due(now).await
     }
 }
 

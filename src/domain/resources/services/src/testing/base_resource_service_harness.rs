@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use background_agent_host::BackgroundWorkFinalizer;
 use chrono::Utc;
 use database_common::{InMemoryTransactionManager, NoOpDatabasePlugin};
 use dill::CatalogBuilder;
@@ -47,7 +46,11 @@ use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 
 use crate::testing::OwnAccountResourceAccess;
-use crate::{CanonicalResourceExtensionEntries, request_creation_provenance};
+use crate::{
+    BackgroundWorkFinalizer,
+    CanonicalResourceExtensionEntries,
+    request_creation_provenance,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -60,6 +63,7 @@ pub struct BaseResourceServiceHarness {
     resource_repo: Arc<dyn ResourceRepository>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
+    dispatching_outbox: bool,
 }
 
 pub struct BaseResourceServiceHarnessOpts {
@@ -106,7 +110,7 @@ impl BaseResourceServiceHarness {
         )
     }
 
-    fn new_with_opts_and_additional_dependencies(
+    pub fn new_with_opts_and_additional_dependencies(
         opts: BaseResourceServiceHarnessOpts,
         register_additional_dependencies: impl FnOnce(&mut CatalogBuilder),
     ) -> Self {
@@ -169,6 +173,7 @@ impl BaseResourceServiceHarness {
             resource_repo,
             outbox,
             time_source,
+            dispatching_outbox: needs_bridge,
         }
     }
 
@@ -190,10 +195,14 @@ impl BaseResourceServiceHarness {
             .unwrap();
     }
 
-    /// The finalizer of this harness, which leaves housekeeping to the tests
-    /// that run it
+    /// The finalizer for the outbox of this harness, which leaves
+    /// housekeeping to the tests that run it
     pub fn background_work_finalizer(&self) -> BackgroundWorkFinalizer {
-        BackgroundWorkFinalizer::settle_only()
+        if self.dispatching_outbox {
+            BackgroundWorkFinalizer::for_dispatching_outbox()
+        } else {
+            BackgroundWorkFinalizer::for_immediate_outbox()
+        }
     }
 
     pub fn catalog(&self) -> &dill::Catalog {
