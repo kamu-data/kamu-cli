@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 
-set -eo pipefail
+# This hook is sourced by the Jupyter start script: `set -e` here would leak into it,
+# so a failure that must stop the container exits explicitly.
 
 # Login into Kamu Node if GitHub access token is provided
 if [ -n "${GITHUB_TOKEN}" ] && [ -n "${KAMU_NODE_URL}" ]; then
-    kamu login --user --repo-name kamu-node oauth github "${GITHUB_TOKEN}" "${KAMU_NODE_URL#odf+}"
+    if ! kamu login --user --repo-name kamu-node oauth github "${GITHUB_TOKEN}" "${KAMU_NODE_URL#odf+}"; then
+        echo "ERROR: Failed to log in to ${KAMU_NODE_URL} with the provided GITHUB_TOKEN" >&2
+        exit 1
+    fi
 fi
 
 # Patch notebooks with node and frontend URLs
-find . -type f -name '*.ipynb' -print0 | while read -d $'\0' file
+find . -type f -name '*.ipynb' -print0 | while read -r -d $'\0' file
 do
     if [ -n "${GITHUB_LOGIN}" ]; then
         sed -i "s|\${GITHUB_LOGIN}|${GITHUB_LOGIN}|g" "$file"
