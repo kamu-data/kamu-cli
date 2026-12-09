@@ -200,6 +200,7 @@ Do not re-propose these without new evidence.
 | Down (reversible) migrations | Migrations are forward-only (AGENTS.md). |
 | Forcing `SQLX_OFFLINE` from the shell | Checks queries against a stale cache and hides schema drift (AGENTS.md, "Hard rules"). |
 | Advisory locks (`pg_advisory_xact_lock`) to serialize writers of an aggregate | Not used in this system; concurrency detection is optimistic only. |
+| Explicit row locks (`SELECT ... FOR UPDATE`, `FOR UPDATE SKIP LOCKED`) to pick or guard work, such as queue claims, due timers or purge batches | Not used in this system. Read candidates without locks and let a unique index or a compare-and-set decide: the loser gets a unique violation or zero affected rows and moves on, the same on every backend ([example](../../../docs/internal/housekeeping.md)). |
 | A separate per-aggregate table only to hold `last_event_id` for an events-only aggregate | Adds a table per aggregate; `prev_event_id` with a unique index on the events table does the same job. |
 | `SELECT MAX(event_id)` before or after the insert as the only check | Two in-flight transactions both pass: neither sees the other's uncommitted rows. |
 | Compare-and-set on `last_event_id` inside a CTE | The CTE keeps the statement snapshot; a writer blocked on the row lock re-checks only the outer `WHERE` and overwrites the other update. |
