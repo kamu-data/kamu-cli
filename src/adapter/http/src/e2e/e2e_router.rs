@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::post;
 use tokio::sync::Notify;
 
 use crate::e2e::system_time_handler::set_system_time_handler;
@@ -19,7 +19,6 @@ use crate::e2e::system_time_handler::set_system_time_handler;
 
 pub fn e2e_router(shutdown_notify: Arc<Notify>) -> Router {
     Router::new()
-        .route("/health", get(|| async { "OK" }))
         .route(
             "/shutdown",
             post(|| async move {
