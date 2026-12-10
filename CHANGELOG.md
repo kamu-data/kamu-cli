@@ -13,21 +13,7 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
-## [0.275.0] - 2026-12-24
-### Changed
-- The core now always follows the multi-tenant design: every dataset belongs to an account.
-  As a result, some errors and messages that used to show only the dataset name may now show it
-  as `<account_name>/<dataset_name>`, even in single-tenant workspaces
-- Upgrading migrates the database in a way that cannot be undone, and older versions do not run on
-  the migrated database. Back it up first if you may need to roll back
-- GraphQL (breaking): `Dataset.alias` always includes the account name. In single-tenant workspaces
-  it used to be only the dataset name
-- GraphQL: `CreateDatasetResultNameCollision.accountName` is never null, including in single-tenant
-  workspaces
-- REST API: the OpenAPI schema of `GET /datasets/{id}` marks `owner` and its `accountId` as
-  required. The endpoint already returned both
-
-## [0.274.0] - 2026-12-10
+## [Unreleased]
 ### Added
 - Deleted resources can be queried: `kamu list` and `kamu get` take `--include-deleted` and
   `--deleted`, and `kamu summary` shows a `Deleted` column
@@ -63,6 +49,22 @@ Recommendation: for ease of reading, use the following format:
   "current transaction is aborted". It is now applied as an update
 - `SecretSet`: an update or deletion by another writer while a spec was being prepared was
   overwritten; the apply now fails as a concurrent modification
+
+## [0.275.0] - 2026-12-24
+### Changed
+- The core now always follows the multi-tenant design: every dataset belongs to an account.
+  As a result, some errors and messages that used to show only the dataset name may now show it
+  as `<account_name>/<dataset_name>`, even in single-tenant workspaces
+- Upgrading migrates the database in a way that cannot be undone, and older versions do not run on
+  the migrated database. Back it up first if you may need to roll back
+- GraphQL (breaking): `Dataset.alias` always includes the account name. In single-tenant workspaces
+  it used to be only the dataset name
+- GraphQL: `CreateDatasetResultNameCollision.accountName` is never null, including in single-tenant
+  workspaces
+- REST API: the OpenAPI schema of `GET /datasets/{id}` marks `owner` and its `accountId` as
+  required. The endpoint already returned both
+
+## [0.274.0] - 2026-12-10
 ### Added
 - Prometheus metrics of `kamu system api-server`'s background agents: `background_agent_running`,
   `background_agent_restarts_total` by reason and `background_agent_last_failure_timestamp_seconds`
