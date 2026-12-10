@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use event_sourcing::ConcurrentModificationError;
-use internal_error::{ErrorIntoInternal, InternalError};
+use internal_error::InternalError;
 
 use crate::domain::{EventSourcedResource, ResourceLifecycleTransitionError, ResourceLoadError};
 
@@ -41,7 +41,6 @@ where
         use ResourceLifecycleTransitionError as E;
 
         match err {
-            E::Stale(stale) => Self::Internal(stale.int_err()),
             E::LoadFailed(err) => Self::LoadFailed(err),
             E::ConcurrentModification(err) => Self::ConcurrentModification(err),
             E::Lifecycle(err) => Self::Lifecycle(err),

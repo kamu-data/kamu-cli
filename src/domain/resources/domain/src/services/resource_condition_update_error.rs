@@ -14,7 +14,6 @@ use crate::{
     EventSourcedResource,
     ResourceExtensionResolutionError,
     ResourceLoadError,
-    ResourceStatusConflictError,
     StatusConflictOf,
     TypeUri,
 };
@@ -23,10 +22,6 @@ use crate::{
 
 #[derive(thiserror::Error, Debug)]
 pub enum ResourceConditionUpdateError<R: EventSourcedResource> {
-    /// Another writer changed the status since the caller read it
-    #[error(transparent)]
-    StatusGenerationChanged(ResourceStatusConflictError),
-
     #[error(transparent)]
     InvalidPatch(#[from] ResourceConditionPatchError),
 
@@ -37,7 +32,8 @@ pub enum ResourceConditionUpdateError<R: EventSourcedResource> {
     #[error(transparent)]
     LoadFailed(#[from] ResourceLoadError<R::ResourceState>),
 
-    /// Another writer saved the resource after it was loaded
+    /// Another writer changed the status since the caller read it, or saved
+    /// the resource between this update's load and save
     #[error(transparent)]
     ConcurrentModification(ConcurrentModificationError),
 
@@ -49,10 +45,11 @@ pub enum ResourceConditionUpdateError<R: EventSourcedResource> {
 }
 
 impl<R: EventSourcedResource> ResourceConditionUpdateError<R> {
-    /// A refused status update; a status conflict is reported as such
+    /// A refused status update; a status conflict is a concurrent
+    /// modification
     pub fn from_lifecycle_error(err: R::LifecycleError) -> Self {
         match err.as_status_conflict() {
-            Some(conflict) => Self::StatusGenerationChanged(*conflict),
+            Some(_) => Self::ConcurrentModification(ConcurrentModificationError {}),
             None => Self::Lifecycle(err),
         }
     }

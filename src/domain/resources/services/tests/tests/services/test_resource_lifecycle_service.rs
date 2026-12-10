@@ -41,7 +41,6 @@ use kamu_resources::{
     ResourcePhase,
     ResourceRawEventStore,
     ResourceSchemaProvider,
-    ResourceStaleExpectationError,
     ResourceTransitionSkip,
     ResourceTransitionSkipReason,
     ResourceVersion,
@@ -155,9 +154,7 @@ async fn test_begin_reconciliation_rejects_stale_status_generation() {
 
     assert_matches!(
         result,
-        Err(ResourceLifecycleTransitionError::Stale(
-            ResourceStaleExpectationError::StatusGenerationChanged(_)
-        ))
+        Err(ResourceLifecycleTransitionError::ConcurrentModification(_))
     );
     pretty_assertions::assert_eq!(harness.phase(&id).await, ResourcePhase::Pending);
 }
@@ -239,20 +236,11 @@ async fn test_reconciliation_outcome_rejects_stale_expectations() {
             })
             .await;
 
-        let stale = match result {
-            Err(ResourceLifecycleTransitionError::Stale(stale)) => stale,
-            other => panic!("{outcome:?}/{staleness:?}: expected a stale error, got {other:?}"),
-        };
-        match (staleness, stale) {
-            (Staleness::Generation, ResourceStaleExpectationError::GenerationChanged(_))
-            | (
-                Staleness::StatusGeneration,
-                ResourceStaleExpectationError::StatusGenerationChanged(_),
-            )
-            | (Staleness::DeletionRequested, ResourceStaleExpectationError::DeletionRequested(_)) =>
-                {}
-            (staleness, stale) => panic!("{outcome:?}/{staleness:?}: got {stale:?}"),
-        }
+        assert_matches!(
+            result,
+            Err(ResourceLifecycleTransitionError::ConcurrentModification(_)),
+            "{outcome:?}/{staleness:?}"
+        );
         pretty_assertions::assert_eq!(
             harness.message_kinds_since(mark).await,
             [] as [&str; 0],
@@ -437,7 +425,7 @@ async fn test_writer_with_stale_status_generation_changes_nothing() {
 
     assert_matches!(
         result,
-        Err(ResourceConditionUpdateError::StatusGenerationChanged(_))
+        Err(ResourceConditionUpdateError::ConcurrentModification(_))
     );
     pretty_assertions::assert_eq!(harness.version(&id).await, version);
     pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, [] as [&str; 0]);

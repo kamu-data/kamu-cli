@@ -41,7 +41,6 @@ use crate::domain::{
     ResourceLoadError,
     ResourceReconcileError,
     ResourceSchemaProvider,
-    ResourceStaleExpectationError,
     ResourceTransitionSkip,
     ResourceTransitionSkipReason,
     ResourceVersion,
@@ -184,7 +183,6 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         use ReconcileTransactionError as Reconcile;
         use ReconciliationOutcome as Outcome;
         use ResourceLifecycleTransitionError as E;
-        use ResourceStaleExpectationError as Stale;
         use SimpleResourceReconciliationError as Failure;
 
         // 1: Start, committed before the reconciler runs, a stable hand-off
@@ -197,14 +195,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         let started = match started {
             Ok(Some(started)) => started,
             Ok(None) => return Ok(StepOutcome::Done),
-            Err(
-                E::Stale(
-                    Stale::DeletionRequested(_)
-                    | Stale::GenerationChanged(_)
-                    | Stale::StatusGenerationChanged(_),
-                )
-                | E::ConcurrentModification(_),
-            ) => return Ok(StepOutcome::Interrupted),
+            Err(E::ConcurrentModification(_)) => return Ok(StepOutcome::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_))) => {
                 return Err(err.int_err());
             }
@@ -220,23 +211,23 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                 .reconcile(&started)
                 .await
                 .map_err(Reconcile::ReconcileFailed)?;
-            let completed = lifecycle_service
+            lifecycle_service
                 .complete_reconciliation(&id, started_version)
                 .await
-                .map(|_| Outcome::Reconciled);
-            Self::discard_superseded(id, completed).map_err(Reconcile::Reconciliation)
+                .map(|_| Outcome::Reconciled)
+                .map_err(|err| Reconcile::Reconciliation(err.into()))
         });
-        let finished = match reconciled {
+        let finished: Result<Outcome<R>, Failure<R>> = match reconciled {
             Ok(outcome) => Ok(outcome),
             Err(Reconcile::ReconcileFailed(error)) => {
                 // 2a: Record the failure
                 transaction!(
                     |lifecycle_service: Arc<dyn ResourceLifecycleService<R>>| -> Result<_, Failure<R>> {
-                        let failed = lifecycle_service
+                        lifecycle_service
                             .fail_reconciliation(&id, started_version, &error)
                             .await
-                            .map(|_| Outcome::Failed { error });
-                        Self::discard_superseded(id, failed)
+                            .map(|_| Outcome::Failed { error })
+                            .map_err(Into::into)
                     }
                 )
             }
@@ -246,10 +237,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             // Retried at the next start
             Ok(Outcome::Failed { error }) if error.is_transient() => Err(error.int_err()),
             Ok(Outcome::Reconciled | Outcome::Failed { .. }) => Ok(StepOutcome::Done),
-            Ok(Outcome::Superseded)
-            | Err(Failure::StatusConflict(_) | Failure::ConcurrentModification(_)) => {
-                Ok(StepOutcome::Interrupted)
-            }
+            Err(Failure::ConcurrentModification(_)) => Ok(StepOutcome::Interrupted),
             Err(err @ (Failure::LoadFailed(_) | Failure::Internal(_) | Failure::Lifecycle(_))) => {
                 Err(err.int_err())
             }
@@ -357,44 +345,6 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         }
     }
 
-    /// Turns an outcome the resource no longer wants into `Superseded`: its
-    /// deletion was requested, or its generation changed, since the
-    /// reconciliation started
-    fn discard_superseded<R: EventSourcedResource>(
-        id: ResourceID,
-        recorded: Result<ReconciliationOutcome<R>, ResourceLifecycleTransitionError<R>>,
-    ) -> Result<ReconciliationOutcome<R>, SimpleResourceReconciliationError<R>> {
-        use ResourceLifecycleTransitionError as E;
-        use ResourceStaleExpectationError as Stale;
-
-        match recorded {
-            Ok(outcome) => Ok(outcome),
-            Err(E::Stale(Stale::DeletionRequested(_))) => {
-                tracing::info!(
-                    resource_id = %id,
-                    "Discarding reconciliation outcome of a resource being deleted"
-                );
-                Ok(ReconciliationOutcome::Superseded)
-            }
-            Err(E::Stale(Stale::GenerationChanged(conflict))) => {
-                tracing::info!(
-                    resource_id = %id,
-                    reconciled_generation = conflict.expected,
-                    current_generation = conflict.actual,
-                    "Discarding reconciliation outcome of a superseded generation"
-                );
-                Ok(ReconciliationOutcome::Superseded)
-            }
-            Err(
-                err @ (E::Stale(Stale::StatusGenerationChanged(_))
-                | E::LoadFailed(_)
-                | E::ConcurrentModification(_)
-                | E::Lifecycle(_)
-                | E::Internal(_)),
-            ) => Err(err.into()),
-        }
-    }
-
     fn log_skipped_outcomes(skipped: &[ResourceTransitionSkip]) {
         for skip in skipped {
             match skip.reason {
@@ -431,9 +381,6 @@ enum ReconciliationOutcome<R: EventSourcedResource> {
     Failed {
         error: R::ReconcileError,
     },
-    /// Nothing was recorded: the deletion of the resource was requested, or
-    /// its generation changed, after the reconciliation started
-    Superseded,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

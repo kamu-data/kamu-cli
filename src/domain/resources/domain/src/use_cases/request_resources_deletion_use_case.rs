@@ -82,7 +82,6 @@ where
                     .int_err()
                     .with_context("Failed to request deletion of resources"),
             ),
-            E::Stale(err) => Self::Internal(err.int_err()),
             E::Internal(err) => Self::Internal(err),
         }
     }

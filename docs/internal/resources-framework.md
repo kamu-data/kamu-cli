@@ -825,11 +825,12 @@ transition left (`R::ResourceState`), so a caller cannot change the aggregate pa
   A rolled-back transaction leaves neither the event nor the message behind. The use cases and the
   simple controller of [§13](#13-data-flow-walkthroughs) call it inside the transactions they
   own.
-- **Stale expectations are typed errors.** A reconciliation outcome expects the generation and
-  status generation it started from (`ResourceVersion`). The checks run in the order an
-  outcome is discarded: a deletion request, a newer generation, then another status writer, and
-  fail with `ResourceLifecycleTransitionError::Stale` carrying the matching
-  `ResourceStaleExpectationError`. A caller can tell "someone else changed it" from a failure.
+- **A changed resource is a concurrent modification.** A reconciliation outcome expects the
+  generation and status generation it started from (`ResourceVersion`). A deletion request, a
+  newer generation or another status writer since then fails it with
+  `ResourceLifecycleTransitionError::ConcurrentModification`, the same error as a save that lost a
+  race to another writer, and logs which of them it was. Every caller handles the cases alike:
+  it reads the resource again and decides from its current state.
 - **Batch transitions skip instead of failing.** `complete_deletion` and `record_cleanup_failure`
   return a `ResourceBatchTransition`: the resources they transitioned, and the skipped ones with a reason
   (`NotAwaitingCleanup`, `StatusConflict`).
@@ -846,7 +847,7 @@ write through `update_conditions`, which sets or removes the conditions a
 `ResourceConditionsPatch` names and leaves the others as they are, so no writer erases another's.
 
 1. **Status generation.** The patch expects the `statusGeneration` its writer read; a stale one fails
-   with `ResourceConditionUpdateError::StatusGenerationChanged`.
+   with `ResourceConditionUpdateError::ConcurrentModification`.
 2. **The patch.** A patch sets typed conditions only (`ResourceConditionsPatch::set` takes an
    `odf::metadata::resources::ResourceConditionType`), so a value is valid by construction and is
    never parsed from JSON here. A set condition must be registered for the resource type.
@@ -1569,7 +1570,7 @@ sequenceDiagram
             A->>P: fail_reconciliation(id, generation, N, error) → StatusUpdated (Failed or Degraded)
         end
     end
-    Note over A,P: Stale (deletion requested or generation moved): the outcome is discarded
+    Note over A,P: deletion requested, generation or status moved: ConcurrentModification, phase 2 rolls back
 ```
 
 Reconciliation is one `process` call of the type's [controller](#resource-controllers), in **two separately-committed phases**, each writing the
@@ -1587,17 +1588,16 @@ status at most once through the [lifecycle service](#lifecycle-service).
   failure (`Failed` or `Degraded`, under the same conditions) is recorded in a transaction of its
   own: after a failed statement Postgres refuses every further one in the same transaction, so
   the failure could not be written there.
-- **A changed generation between the phases** (any apply between them) discards the outcome without
-  saving or posting anything: it was computed for a superseded generation, and the same `process`
-  call reconciles the new one. A `StatusUpdated` recording its reconciliation would also make the
+- **A changed generation between the phases** (any apply between them) rolls phase 2 back without
+  saving or posting anything: the outcome was computed for a superseded generation, and the same
+  `process` call reconciles the new one. A `StatusUpdated` recording its reconciliation would also make the
   configuration consumer drop projection entries the new generation still needs.
 - **A resource whose deletion was requested before or between the phases** is not reconciled, or
-  its outcome is discarded: a resource being deleted never needs reconciliation. The same `process`
+  phase 2 rolls back: a resource being deleted never needs reconciliation. The same `process`
   call then completes its deletion.
-- **Another status writer between the phases** makes phase 2 fail with
-  `SimpleResourceReconciliationError::StatusConflict`, and **any other write racing a phase's save**
-  surfaces as `ConcurrentModification`. Either way `process` reads the resource again and does its
-  next step ([Resource controllers](#resource-controllers)).
+- **Another status writer between the phases** rolls phase 2 back as well. These three cases and
+  **any other write racing a phase's save** all surface as `ConcurrentModification`, after which
+  `process` reads the resource again and does its next step ([Resource controllers](#resource-controllers)).
 - **A failed reconciliation** is recorded as `Failed` or `Degraded`. A failure the reconciler's
   error marks transient (`ResourceReconcileError::is_transient`) is then returned as an error,
   which stops the controller's consumer until the next start, whose scan retries it. Any other

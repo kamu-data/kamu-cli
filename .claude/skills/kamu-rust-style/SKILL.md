@@ -215,7 +215,7 @@ into types.
 | A concept: a contract a reader can state without its caller, and an algorithm worth reading and testing on its own | A type with methods, even with one caller | `UnsettledResourcesScan` pages through a controller's startup work, `ApplyResourcePlanner` plans an apply |
 | Several free functions working on the same data | That data as a type with methods | `ContentDigest::parse(header)?.verify(body)` |
 | A step of a type's work | A method of that type, never a struct that borrows its fields to host the step | `SimpleResourceController::process_deletion` |
-| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::discard_superseded` |
+| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::log_skipped_outcomes` |
 | A section a function repeats | A named helper when the section is a coherent concept; a transaction block never is one ([rule](#leave-no-dead-or-duplicate-code)) | |
 | One call to a known API that adds no rule of its own | No wrapper, however many callers: a method on the type the call produces, with callers injecting what it needs | `EventSourcedResource::load(id, event_store)`, as `Flow::load` |
 | Logic that stands on its own, about no type of ours | A free function | |

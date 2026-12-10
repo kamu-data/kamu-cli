@@ -8,15 +8,9 @@
 // by the Apache License, Version 2.0.
 
 use event_sourcing::ConcurrentModificationError;
-use internal_error::{ErrorIntoInternal, InternalError};
+use internal_error::InternalError;
 
-use crate::domain::{
-    EventSourcedResource,
-    ResourceLifecycleTransitionError,
-    ResourceLoadError,
-    ResourceStaleExpectationError,
-    ResourceStatusConflictError,
-};
+use crate::domain::{EventSourcedResource, ResourceLifecycleTransitionError, ResourceLoadError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,10 +23,6 @@ pub(crate) enum SimpleResourceReconciliationError<R: EventSourcedResource> {
 
     #[error(transparent)]
     ConcurrentModification(ConcurrentModificationError),
-
-    /// Another writer updated the status after reconciliation started.
-    #[error(transparent)]
-    StatusConflict(ResourceStatusConflictError),
 
     #[error(transparent)]
     Internal(#[from] InternalError),
@@ -51,13 +41,6 @@ where
         use ResourceLifecycleTransitionError as E;
 
         match err {
-            E::Stale(ResourceStaleExpectationError::StatusGenerationChanged(conflict)) => {
-                Self::StatusConflict(conflict)
-            }
-            E::Stale(
-                stale @ (ResourceStaleExpectationError::DeletionRequested(_)
-                | ResourceStaleExpectationError::GenerationChanged(_)),
-            ) => Self::Internal(stale.int_err()),
             E::LoadFailed(err) => Self::LoadFailed(err),
             E::ConcurrentModification(err) => Self::ConcurrentModification(err),
             E::Lifecycle(err) => Self::Lifecycle(err),

@@ -10,28 +10,18 @@
 use event_sourcing::ConcurrentModificationError;
 use internal_error::InternalError;
 
-use crate::{
-    EventSourcedResource,
-    ResourceDeletionInProgressError,
-    ResourceGenerationConflictError,
-    ResourceLoadError,
-    ResourceStatusConflictError,
-    StatusConflictOf,
-};
+use crate::{EventSourcedResource, ResourceLoadError, StatusConflictOf};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(thiserror::Error, Debug)]
 pub enum ResourceLifecycleTransitionError<R: EventSourcedResource> {
-    /// The resource changed since the caller read it, so the transition no
-    /// longer applies
-    #[error(transparent)]
-    Stale(#[from] ResourceStaleExpectationError),
-
     #[error(transparent)]
     LoadFailed(#[from] ResourceLoadError<R::ResourceState>),
 
-    /// Another writer saved the resource after it was loaded
+    /// Another writer changed the resource since the caller read it: its
+    /// deletion was requested, its generation or its status changed, or a
+    /// save landed between this transition's load and save
     #[error(transparent)]
     ConcurrentModification(ConcurrentModificationError),
 
@@ -43,30 +33,13 @@ pub enum ResourceLifecycleTransitionError<R: EventSourcedResource> {
 }
 
 impl<R: EventSourcedResource> ResourceLifecycleTransitionError<R> {
-    /// A refused transition; a status conflict is a stale expectation
+    /// A refused transition; a status conflict is a concurrent modification
     pub fn from_lifecycle_error(err: R::LifecycleError) -> Self {
         match err.as_status_conflict() {
-            Some(conflict) => {
-                ResourceStaleExpectationError::StatusGenerationChanged(*conflict).into()
-            }
+            Some(_) => Self::ConcurrentModification(ConcurrentModificationError {}),
             None => Self::Lifecycle(err),
         }
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// An expectation of the caller that no longer holds
-#[derive(thiserror::Error, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceStaleExpectationError {
-    #[error(transparent)]
-    DeletionRequested(ResourceDeletionInProgressError),
-
-    #[error(transparent)]
-    GenerationChanged(ResourceGenerationConflictError),
-
-    #[error(transparent)]
-    StatusGenerationChanged(ResourceStatusConflictError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

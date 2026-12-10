@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use event_sourcing::EventStore;
+use event_sourcing::{ConcurrentModificationError, EventStore};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
@@ -31,9 +31,7 @@ use crate::domain::{
     ResourceConditions,
     ResourceConditionsPatch,
     ResourceDeletionCompletion,
-    ResourceDeletionInProgressError,
     ResourceExtensionKind,
-    ResourceGenerationConflictError,
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageConditionChange,
@@ -43,7 +41,6 @@ use crate::domain::{
     ResourceLoadError,
     ResourceSchemaId,
     ResourceSchemaProvider,
-    ResourceStaleExpectationError,
     ResourceStatus,
     ResourceTransitionSkip,
     ResourceTransitionSkipReason,
@@ -271,10 +268,10 @@ where
         Ok(())
     }
 
-    /// Loads a resource whose reconciliation outcome is about to be recorded,
-    /// checking the expectations in the order a reconciliation outcome is
-    /// discarded: a deletion request, then a newer generation, then another
-    /// status writer
+    /// Loads a resource whose reconciliation outcome is about to be recorded.
+    /// The outcome no longer applies, a concurrent modification, once the
+    /// resource's deletion was requested, its generation changed, or another
+    /// writer updated its status
     async fn load_reconcilable(
         &self,
         id: &ResourceID,
@@ -282,26 +279,29 @@ where
     ) -> TransitionResult<R, R> {
         let resource = self.load(id).await?;
 
-        if resource.headers().deletion_requested_at.is_some() {
-            return Err(ResourceStaleExpectationError::DeletionRequested(
-                ResourceDeletionInProgressError { id: *id },
-            )
-            .into());
-        }
-
-        let generation = resource.headers().generation;
-        if generation != expected.generation {
-            return Err(ResourceStaleExpectationError::GenerationChanged(
-                ResourceGenerationConflictError {
-                    expected: expected.generation,
-                    actual: generation,
-                },
-            )
-            .into());
-        }
-
-        if let Some(conflict) = resource.status_conflict(expected.status_generation) {
-            return Err(ResourceStaleExpectationError::StatusGenerationChanged(conflict).into());
+        let headers = resource.headers();
+        let changed = if headers.deletion_requested_at.is_some() {
+            Some("its deletion was requested")
+        } else if headers.generation != expected.generation {
+            Some("its generation changed")
+        } else if resource
+            .status_conflict(expected.status_generation)
+            .is_some()
+        {
+            Some("its status was updated")
+        } else {
+            None
+        };
+        if let Some(change) = changed {
+            tracing::info!(
+                resource_id = %id,
+                expected_generation = expected.generation,
+                current_generation = headers.generation,
+                "Discarding a reconciliation outcome: {change} since the reconciliation started"
+            );
+            return Err(ResourceLifecycleTransitionError::ConcurrentModification(
+                ConcurrentModificationError {},
+            ));
         }
 
         Ok(resource)
@@ -520,9 +520,12 @@ where
         let mut resource = R::load(id, self.event_store.as_ref())
             .await
             .map_err(ResourceLoadError)?;
-        if let Some(conflict) = resource.status_conflict(expected_status_generation) {
-            return Err(ResourceConditionUpdateError::StatusGenerationChanged(
-                conflict,
+        if resource
+            .status_conflict(expected_status_generation)
+            .is_some()
+        {
+            return Err(ResourceConditionUpdateError::ConcurrentModification(
+                ConcurrentModificationError {},
             ));
         }
 
