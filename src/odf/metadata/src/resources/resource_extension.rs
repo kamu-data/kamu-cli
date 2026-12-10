@@ -125,6 +125,9 @@ impl Eq for dyn ResourceExtension {}
 ///
 /// The kind of a value is checked where it enters a map: [`ResourceLabels`]
 /// accepts only a [`ResourceLabelType`], and so on.
+// TODO: Resolve values through a registry of extension types in the
+// conversion from serde DTOs to domain DTOs, so that domain DTOs carry only
+// typed values, and reject or strip unregistered types there, as configured
 #[derive(Debug, Clone)]
 pub enum ResourceExtensionValue {
     Typed(Box<dyn ResourceExtension>),

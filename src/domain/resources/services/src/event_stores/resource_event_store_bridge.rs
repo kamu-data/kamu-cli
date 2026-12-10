@@ -25,13 +25,18 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio_stream::StreamExt;
 
+use crate::ResourceExtensionSchemaRegistry;
 use crate::domain::{
     EventSourcedResource,
+    ResourceConditions,
     ResourceEvent,
+    ResourceExtensionKind,
+    ResourceHeadersInput,
     ResourceID,
     ResourceRawEvent,
     ResourceRawEventQuery,
     ResourceRawEventStore,
+    ResourceSchemaId,
     ResourceSchemaProvider,
 };
 
@@ -46,11 +51,13 @@ pub const RESOURCE_STATUS_EVENT_MAX_SIZE: usize = 256 * 1024;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The event store of a resource type, kept in the shared raw resource event
-/// store under the type's schema
+/// store under the type's schema. Loaded labels, annotations and conditions
+/// of registered types come back typed
 #[dill::component(pub)]
 #[dill::interface(dyn EventStore<R::ResourceState>)]
 pub struct ResourceEventStoreBridge<R: EventSourcedResource + ResourceSchemaProvider> {
     raw_event_store: Arc<dyn ResourceRawEventStore>,
+    extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
     _phantom: PhantomData<fn() -> R>,
 }
 
@@ -67,6 +74,7 @@ where
     }
 
     fn decode_raw_event(
+        &self,
         raw: ResourceRawEvent,
     ) -> Result<(EventID, ResourceEvent<R::SpecInput>), InternalError> {
         if raw.query.schema != *R::type_uri() {
@@ -80,7 +88,7 @@ where
 
         let event_id = raw.event_id;
         let event_type = raw.event_type.clone();
-        let event: ResourceEvent<R::SpecInput> = serde_json::from_value(raw.payload)
+        let mut event: ResourceEvent<R::SpecInput> = serde_json::from_value(raw.payload)
             .context_int_err(format!(
                 "Failed to deserialize resource event: event_id={event_id}"
             ))?;
@@ -93,7 +101,58 @@ where
             ));
         }
 
+        self.type_extension_values(&mut event)?;
+
         Ok((event_id, event))
+    }
+
+    fn type_extension_values(
+        &self,
+        event: &mut ResourceEvent<R::SpecInput>,
+    ) -> Result<(), InternalError> {
+        let resource_schema = ResourceSchemaId::try_from(R::type_uri()).int_err()?;
+        let registry = self.extension_schema_registry.as_ref();
+        let type_headers = |headers: &mut ResourceHeadersInput| {
+            if let Some(labels) = &mut headers.labels {
+                registry.type_stored_values(
+                    ResourceExtensionKind::Label,
+                    &mut labels.entries,
+                    &resource_schema,
+                );
+            }
+            if let Some(annotations) = &mut headers.annotations {
+                registry.type_stored_values(
+                    ResourceExtensionKind::Annotation,
+                    &mut annotations.entries,
+                    &resource_schema,
+                );
+            }
+        };
+        let type_conditions = |conditions: &mut ResourceConditions| {
+            registry.type_stored_values(
+                ResourceExtensionKind::Condition,
+                &mut conditions.entries,
+                &resource_schema,
+            );
+        };
+
+        match event {
+            ResourceEvent::Created(created) => {
+                type_headers(&mut created.headers);
+                if let Some(conditions) = &mut created.initial_conditions {
+                    type_conditions(conditions);
+                }
+            }
+            ResourceEvent::HeadersUpdated(updated) => type_headers(&mut updated.new_headers),
+            ResourceEvent::StatusUpdated(updated) => {
+                type_conditions(&mut updated.new_status.conditions);
+            }
+            ResourceEvent::SpecUpdated(_)
+            | ResourceEvent::DeletionRequested(_)
+            | ResourceEvent::Deleted(_) => {}
+        }
+
+        Ok(())
     }
 
     fn encode_raw_event(
@@ -164,7 +223,8 @@ where
                 .get_all_events_by_schema(R::type_uri().as_str(), opts)
                 .map(|result| {
                     result.and_then(|(_, raw_event)| {
-                        Self::decode_raw_event(raw_event).map_err(GetEventsError::Internal)
+                        self.decode_raw_event(raw_event)
+                            .map_err(GetEventsError::Internal)
                     })
                 }),
         )
@@ -182,7 +242,8 @@ where
                 .get_events(&raw_query, opts)
                 .map(|result| {
                     result.and_then(|(_, raw_event)| {
-                        Self::decode_raw_event(raw_event).map_err(GetEventsError::Internal)
+                        self.decode_raw_event(raw_event)
+                            .map_err(GetEventsError::Internal)
                     })
                 }),
         )
@@ -199,8 +260,9 @@ where
                 .get_events_multi(&raw_queries)
                 .map(|result| {
                     result.and_then(|(raw_query, event_id, raw_event)| {
-                        let (_, event) =
-                            Self::decode_raw_event(raw_event).map_err(GetEventsError::Internal)?;
+                        let (_, event) = self
+                            .decode_raw_event(raw_event)
+                            .map_err(GetEventsError::Internal)?;
                         Ok((raw_query.id, event_id, event))
                     })
                 }),

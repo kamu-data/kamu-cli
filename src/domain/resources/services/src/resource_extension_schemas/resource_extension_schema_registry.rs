@@ -140,6 +140,39 @@ impl ResourceExtensionSchemaRegistry {
         }
     }
 
+    /// Turns the stored JSON of each entry registered under its key for
+    /// `resource_schema` into a typed value. Free-form entries stay as
+    /// loaded, and so does a value its schema no longer accepts, so that it
+    /// can still be read and removed
+    pub fn type_stored_values(
+        &self,
+        kind: ResourceExtensionKind,
+        entries: &mut BTreeMap<TypeRef, odf::metadata::resources::ResourceExtensionValue>,
+        resource_schema: &ResourceSchemaId,
+    ) {
+        use odf::metadata::resources::ResourceExtensionValue as Value;
+
+        for (key, value) in entries.iter_mut() {
+            let (TypeRef::Uri(uri), Value::Unresolved(json)) = (key, &*value) else {
+                continue;
+            };
+            let Ok(registration) = self.resolve_uri(kind, uri, resource_schema) else {
+                continue;
+            };
+
+            match registration.dispatcher().parse_value(json.clone()) {
+                Ok(typed) => *value = typed,
+                Err(error) => tracing::warn!(
+                    ?kind,
+                    key = %uri,
+                    %resource_schema,
+                    %error,
+                    "Stored resource extension value does not match its schema, kept as loaded"
+                ),
+            }
+        }
+    }
+
     /// The metadata of the condition registered under `uri`, or `None` when no
     /// condition is. A map lookup only: unlike [`Self::resolve`], it does not
     /// check that the condition applies to a resource type
