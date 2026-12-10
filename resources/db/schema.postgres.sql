@@ -1740,6 +1740,20 @@ CREATE INDEX idx_resources_account_schema_updated_at ON public.resources USING b
 
 
 --
+-- Name: idx_resources_deletion_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_resources_deletion_pending ON public.resources USING btree (resource_schema, resource_id) WHERE ((deletion_requested_at IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
+-- Name: idx_resources_not_reconciled; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_resources_not_reconciled ON public.resources USING btree (resource_schema, resource_id) WHERE ((deletion_requested_at IS NULL) AND (COALESCE(((status ->> 'reconciledGeneration'::text))::bigint, (0)::bigint) < generation));
+
+
+--
 -- Name: idx_resources_summary_projection; Type: INDEX; Schema: public; Owner: -
 --
 

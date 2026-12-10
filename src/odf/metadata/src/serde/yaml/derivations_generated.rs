@@ -3349,6 +3349,7 @@ pub mod datasets {
         pub id: odf::resources::ResourceID,
         pub did: odf::datasets::DatasetDid,
         pub name: odf::resources::ResourceName,
+        pub kind: datasets::DatasetKind,
     }
 
     impl IntoDto for DatasetHandle {
@@ -3365,6 +3366,7 @@ pub mod datasets {
                 id: v.id,
                 did: v.did,
                 name: v.name,
+                kind: v.kind.into(),
             }
         }
     }
@@ -3377,6 +3379,7 @@ pub mod datasets {
                 id: v.id,
                 did: v.did,
                 name: v.name,
+                kind: dtos::datasets::DatasetKind::try_from(v.kind)?,
             })
         }
     }
@@ -3420,6 +3423,25 @@ pub mod datasets {
     }
 
     implement_serde_as!(dtos::datasets::DatasetKind, DatasetKind);
+
+    impl crate::resources::ResourceExtensionType for dtos::datasets::DatasetKind {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetKind"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <DatasetKind as serde_with::SerializeAs<dtos::datasets::DatasetKind>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <DatasetKind as serde_with::DeserializeAs<'_, dtos::datasets::DatasetKind>>::deserialize_as(value)
+        }
+    }
+
+    impl crate::resources::ResourceLabelType for dtos::datasets::DatasetKind {}
 
     // Schema: https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetRef
     #[derive(Debug, Serialize, Deserialize)]
@@ -5323,6 +5345,27 @@ pub mod flows {
         FlowRunActivationCauses
     );
 
+    impl crate::resources::ResourceExtensionType for dtos::flows::FlowRunActivationCauses {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunActivationCauses"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <FlowRunActivationCauses as serde_with::SerializeAs<
+                dtos::flows::FlowRunActivationCauses,
+            >>::serialize_as(self, serde_json::value::Serializer)
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <FlowRunActivationCauses as serde_with::DeserializeAs<
+                '_,
+                dtos::flows::FlowRunActivationCauses,
+            >>::deserialize_as(value)
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::flows::FlowRunActivationCauses {}
+
     // Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunRetry
     #[derive(Debug, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -5359,6 +5402,25 @@ pub mod flows {
     }
 
     implement_serde_as!(dtos::flows::FlowRunRetry, FlowRunRetry);
+
+    impl crate::resources::ResourceExtensionType for dtos::flows::FlowRunRetry {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunRetry"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <FlowRunRetry as serde_with::SerializeAs<dtos::flows::FlowRunRetry>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <FlowRunRetry as serde_with::DeserializeAs<'_, dtos::flows::FlowRunRetry>>::deserialize_as(value)
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::flows::FlowRunRetry {}
 
     // Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunSpec
     #[derive(Debug, Serialize, Deserialize)]
@@ -5513,6 +5575,25 @@ pub mod flows {
     }
 
     implement_serde_as!(dtos::flows::FlowRunStatus, FlowRunStatus);
+
+    impl crate::resources::ResourceExtensionType for dtos::flows::FlowRunStatus {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunStatus"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <FlowRunStatus as serde_with::SerializeAs<dtos::flows::FlowRunStatus>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <FlowRunStatus as serde_with::DeserializeAs<'_, dtos::flows::FlowRunStatus>>::deserialize_as(value)
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::flows::FlowRunStatus {}
 
     // Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunStatus#/$defs/TaskEntry
     #[derive(Debug, Serialize, Deserialize)]
@@ -5834,6 +5915,27 @@ pub mod flows {
     }
 
     implement_serde_as!(dtos::flows::FlowStatus, FlowStatus);
+
+    impl crate::resources::ResourceExtensionType for dtos::flows::FlowStatus {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/flows/v1alpha1/FlowStatus"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <FlowStatus as serde_with::SerializeAs<dtos::flows::FlowStatus>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <FlowStatus as serde_with::DeserializeAs<'_, dtos::flows::FlowStatus>>::deserialize_as(
+                value,
+            )
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::flows::FlowStatus {}
 
     // Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowStatus#/$defs/BindingEntry
     #[derive(Debug, Serialize, Deserialize)]
@@ -7575,6 +7677,28 @@ pub mod resources {
 
     implement_serde_as!(dtos::resources::ReconciliationError, ReconciliationError);
 
+    impl crate::resources::ResourceExtensionType for dtos::resources::ReconciliationError {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/resources/v1alpha1/ReconciliationError"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <ReconciliationError as serde_with::SerializeAs<dtos::resources::ReconciliationError>>::serialize_as(
+                    self,
+                    serde_json::value::Serializer,
+                )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <ReconciliationError as serde_with::DeserializeAs<
+                '_,
+                dtos::resources::ReconciliationError,
+            >>::deserialize_as(value)
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::resources::ReconciliationError {}
+
     // Schema: https://opendatafabric.org/schemas/resources/v1alpha1/Resource
     #[derive(Debug, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -7646,14 +7770,18 @@ pub mod resources {
 
     impl From<dtos::resources::ResourceAnnotations> for ResourceAnnotations {
         fn from(v: dtos::resources::ResourceAnnotations) -> Self {
-            Self { entries: v.entries }
+            Self {
+                entries: v.entries.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            }
         }
     }
 
     impl TryFrom<ResourceAnnotations> for dtos::resources::ResourceAnnotations {
         type Error = ValidationError;
         fn try_from(v: ResourceAnnotations) -> Result<Self, Self::Error> {
-            Ok(Self { entries: v.entries })
+            Ok(Self {
+                entries: v.entries.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            })
         }
     }
 
@@ -7676,14 +7804,18 @@ pub mod resources {
 
     impl From<dtos::resources::ResourceConditions> for ResourceConditions {
         fn from(v: dtos::resources::ResourceConditions) -> Self {
-            Self { entries: v.entries }
+            Self {
+                entries: v.entries.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            }
         }
     }
 
     impl TryFrom<ResourceConditions> for dtos::resources::ResourceConditions {
         type Error = ValidationError;
         fn try_from(v: ResourceConditions) -> Result<Self, Self::Error> {
-            Ok(Self { entries: v.entries })
+            Ok(Self {
+                entries: v.entries.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            })
         }
     }
 
@@ -7831,7 +7963,9 @@ pub mod resources {
         #[serde(default)]
         #[serde(skip_serializing_if = "Option::is_none")]
         pub id: Option<odf::resources::ResourceID>,
-        pub name: odf::resources::ResourceName,
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub name: Option<odf::resources::ResourceName>,
         #[serde(default)]
         #[serde(skip_serializing_if = "Option::is_none")]
         pub account: Option<StructOrString<auth::ResourceOwnerRef>>,
@@ -7969,14 +8103,18 @@ pub mod resources {
 
     impl From<dtos::resources::ResourceLabels> for ResourceLabels {
         fn from(v: dtos::resources::ResourceLabels) -> Self {
-            Self { entries: v.entries }
+            Self {
+                entries: v.entries.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            }
         }
     }
 
     impl TryFrom<ResourceLabels> for dtos::resources::ResourceLabels {
         type Error = ValidationError;
         fn try_from(v: ResourceLabels) -> Result<Self, Self::Error> {
-            Ok(Self { entries: v.entries })
+            Ok(Self {
+                entries: v.entries.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            })
         }
     }
 
@@ -11259,6 +11397,27 @@ pub mod tasks {
 
     implement_serde_as!(dtos::tasks::TaskOutcome, TaskOutcome);
 
+    impl crate::resources::ResourceExtensionType for dtos::tasks::TaskOutcome {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <TaskOutcome as serde_with::SerializeAs<dtos::tasks::TaskOutcome>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <TaskOutcome as serde_with::DeserializeAs<'_, dtos::tasks::TaskOutcome>>::deserialize_as(
+                value,
+            )
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::tasks::TaskOutcome {}
+
     // Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome#/$defs/Cancelled
     #[derive(Debug, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -11419,6 +11578,27 @@ pub mod tasks {
     }
 
     implement_serde_as!(dtos::tasks::TaskPlan, TaskPlan);
+
+    impl crate::resources::ResourceExtensionType for dtos::tasks::TaskPlan {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <TaskPlan as serde_with::SerializeAs<dtos::tasks::TaskPlan>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <TaskPlan as serde_with::DeserializeAs<'_, dtos::tasks::TaskPlan>>::deserialize_as(
+                value,
+            )
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::tasks::TaskPlan {}
 
     // Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpec
     #[derive(Debug, Serialize, Deserialize)]
@@ -12971,4 +13151,25 @@ pub mod tasks {
     }
 
     implement_serde_as!(dtos::tasks::TaskStatus, TaskStatus);
+
+    impl crate::resources::ResourceExtensionType for dtos::tasks::TaskStatus {
+        fn type_uri_str() -> &'static str {
+            "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskStatus"
+        }
+
+        fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+            <TaskStatus as serde_with::SerializeAs<dtos::tasks::TaskStatus>>::serialize_as(
+                self,
+                serde_json::value::Serializer,
+            )
+        }
+
+        fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+            <TaskStatus as serde_with::DeserializeAs<'_, dtos::tasks::TaskStatus>>::deserialize_as(
+                value,
+            )
+        }
+    }
+
+    impl crate::resources::ResourceConditionType for dtos::tasks::TaskStatus {}
 }

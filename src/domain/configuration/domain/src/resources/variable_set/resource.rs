@@ -11,6 +11,7 @@ use event_sourcing::*;
 use kamu_resources::{
     DeclarativeResource,
     DeclarativeResourceState,
+    ResourceEventStore,
     ResourceListColumnDataType,
     ResourceListColumnDefinition,
     ResourceListColumnValue,
@@ -19,34 +20,25 @@ use kamu_resources::{
     ResourcePresentation,
     ResourcePresentationDefinition,
     ResourceSchemaProvider,
+    ResourceSelectorName,
+    ResourceStatusRules,
     TypeUri,
 };
 
-use crate::{VariableSetEventStore, VariableSetSpec, VariableSetSpecInput, VariableSetState};
+use crate::{VariableSetSpec, VariableSetSpecInput, VariableSetState};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Aggregate, Debug)]
-pub struct VariableSetResource(pub(crate) Aggregate<VariableSetState, dyn VariableSetEventStore>);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl VariableSetResource {
-    /// Canonical schema URL as a `&'static str`, sourced from the ODF codegen.
-    ///
-    /// Used as the const dill-registry key (dill `#[meta]` requires a const);
-    /// the typed identity is [`Self::type_uri`] returning a `TypeUri`. Both
-    /// derive from the same generated static, so they cannot drift.
-    pub const SCHEMA_STR: &'static str = odf::metadata::config::VariableSet::type_uri_str();
-
-    // "variableset" (lowercase-of-canonical) is deliberately omitted: matching
-    // is already case-insensitive, so it would collide with the canonical name.
-    kamu_resources::declare_resource_selector_constants!("VariableSet", ["variablesets", "vs"]);
-}
+pub struct VariableSetResource(
+    pub(crate) Aggregate<VariableSetState, ResourceEventStore<VariableSetState>>,
+);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl ResourceSchemaProvider for VariableSetResource {
+    const SCHEMA_STR: &'static str = odf::metadata::config::VariableSet::type_uri_str();
+
     fn type_uri() -> &'static TypeUri {
         odf::metadata::config::VariableSet::type_uri()
     }
@@ -62,10 +54,21 @@ impl DeclarativeResource for VariableSetResource {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+impl ResourceStatusRules for VariableSetResource {}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+const SELECTOR_ALIASES: &[ResourceSelectorName] = &[
+    ResourceSelectorName::new_unchecked_static("variablesets"),
+    ResourceSelectorName::new_unchecked_static("vs"),
+];
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 impl ResourcePresentation for VariableSetResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
-        Self::CANONICAL_SELECTOR_NAME,
-        Self::SELECTOR_ALIASES,
+        ResourceSelectorName::new_unchecked_static("VariableSet"),
+        SELECTOR_ALIASES,
         &[ResourceListColumnDefinition {
             key: "variables",
             header: "Variables",

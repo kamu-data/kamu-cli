@@ -8,65 +8,90 @@
 // by the Apache License, Version 2.0.
 
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use event_sourcing::{
     EventID,
+    EventStore,
     EventStream,
     GetEventsError,
     GetEventsOpts,
     MultiEventStream,
-    Projection,
     SaveEventsError,
     SaveEventsItem,
 };
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_resources::ResourceSchemaProvider;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio_stream::StreamExt;
 
-use crate::ResourceBridgeEvent;
-use crate::domain::{ResourceID, ResourceRawEvent, ResourceRawEventQuery, ResourceRawEventStore};
+use crate::ResourceExtensionSchemaRegistry;
+use crate::domain::{
+    EventSourcedResource,
+    ResourceConditions,
+    ResourceEvent,
+    ResourceExtensionKind,
+    ResourceHeadersInput,
+    ResourceID,
+    ResourceRawEvent,
+    ResourceRawEventQuery,
+    ResourceRawEventStore,
+    ResourceSchemaId,
+    ResourceSchemaProvider,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct RawResourceEventStoreBridge<TResource, TState, TEvent>
-where
-    TResource: ResourceSchemaProvider,
-    TState: Projection<Query = ResourceID, Event = TEvent>,
-    TEvent: ResourceBridgeEvent + Serialize + DeserializeOwned + Clone + Send + Sync + 'static,
-{
-    _phantom: PhantomData<(TResource, TState, TEvent)>,
+/// Upper bound of a stored `StatusUpdated` event as compact JSON text. Every
+/// status write stores the whole status, so the bound keeps each status write
+/// cheap however many conditions a resource collects. Condition types keep
+/// their own values small; this bound catches what they do not
+pub const RESOURCE_STATUS_EVENT_MAX_SIZE: usize = 256 * 1024;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The event store of a resource type, kept in the shared raw resource event
+/// store under the type's schema. Loaded labels, annotations and conditions
+/// of registered types come back typed
+#[dill::component(pub)]
+#[dill::interface(dyn EventStore<R::ResourceState>)]
+pub struct ResourceEventStoreBridge<R: EventSourcedResource + ResourceSchemaProvider> {
+    raw_event_store: Arc<dyn ResourceRawEventStore>,
+    extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
+    _phantom: PhantomData<fn() -> R>,
 }
 
-impl<TResource, TState, TEvent> RawResourceEventStoreBridge<TResource, TState, TEvent>
+impl<R> ResourceEventStoreBridge<R>
 where
-    TResource: ResourceSchemaProvider,
-    TState: Projection<Query = ResourceID, Event = TEvent>,
-    TEvent: ResourceBridgeEvent + Serialize + DeserializeOwned + Clone + Send + Sync + 'static,
+    R: EventSourcedResource + ResourceSchemaProvider,
+    ResourceEvent<R::SpecInput>: Serialize + DeserializeOwned,
 {
     fn make_raw_query(id: &ResourceID) -> ResourceRawEventQuery {
         ResourceRawEventQuery {
-            schema: TResource::type_uri().cheap_clone(),
+            schema: R::type_uri().cheap_clone(),
             id: *id,
         }
     }
 
-    fn decode_raw_event(raw: ResourceRawEvent) -> Result<(EventID, TEvent), InternalError> {
-        if raw.query.schema != *TResource::type_uri() {
+    fn decode_raw_event(
+        &self,
+        raw: ResourceRawEvent,
+    ) -> Result<(EventID, ResourceEvent<R::SpecInput>), InternalError> {
+        if raw.query.schema != *R::type_uri() {
             return InternalError::bail(format!(
                 "Unexpected resource schema in resource event store bridge: expected='{}', \
                  actual='{}'",
-                TResource::type_uri(),
+                R::type_uri(),
                 raw.query.schema
             ));
         }
 
         let event_id = raw.event_id;
         let event_type = raw.event_type.clone();
-        let event: TEvent = serde_json::from_value(raw.payload).context_int_err(format!(
-            "Failed to deserialize resource event: event_id={event_id}"
-        ))?;
+        let mut event: ResourceEvent<R::SpecInput> = serde_json::from_value(raw.payload)
+            .context_int_err(format!(
+                "Failed to deserialize resource event: event_id={event_id}"
+            ))?;
 
         let decoded_event_type = event.typename();
         if event_type != decoded_event_type {
@@ -76,12 +101,63 @@ where
             ));
         }
 
+        self.type_extension_values(&mut event)?;
+
         Ok((event_id, event))
+    }
+
+    fn type_extension_values(
+        &self,
+        event: &mut ResourceEvent<R::SpecInput>,
+    ) -> Result<(), InternalError> {
+        let resource_schema = ResourceSchemaId::try_from(R::type_uri()).int_err()?;
+        let registry = self.extension_schema_registry.as_ref();
+        let type_headers = |headers: &mut ResourceHeadersInput| {
+            if let Some(labels) = &mut headers.labels {
+                registry.type_stored_values(
+                    ResourceExtensionKind::Label,
+                    &mut labels.entries,
+                    &resource_schema,
+                );
+            }
+            if let Some(annotations) = &mut headers.annotations {
+                registry.type_stored_values(
+                    ResourceExtensionKind::Annotation,
+                    &mut annotations.entries,
+                    &resource_schema,
+                );
+            }
+        };
+        let type_conditions = |conditions: &mut ResourceConditions| {
+            registry.type_stored_values(
+                ResourceExtensionKind::Condition,
+                &mut conditions.entries,
+                &resource_schema,
+            );
+        };
+
+        match event {
+            ResourceEvent::Created(created) => {
+                type_headers(&mut created.headers);
+                if let Some(conditions) = &mut created.initial_conditions {
+                    type_conditions(conditions);
+                }
+            }
+            ResourceEvent::HeadersUpdated(updated) => type_headers(&mut updated.new_headers),
+            ResourceEvent::StatusUpdated(updated) => {
+                type_conditions(&mut updated.new_status.conditions);
+            }
+            ResourceEvent::SpecUpdated(_)
+            | ResourceEvent::DeletionRequested(_)
+            | ResourceEvent::Deleted(_) => {}
+        }
+
+        Ok(())
     }
 
     fn encode_raw_event(
         id: &ResourceID,
-        event: &TEvent,
+        event: &ResourceEvent<R::SpecInput>,
     ) -> Result<ResourceRawEvent, InternalError> {
         if event.id() != id {
             return InternalError::bail(format!(
@@ -90,77 +166,114 @@ where
             ));
         }
 
+        let payload = serde_json::to_value(event)
+            .context_int_err(format!("Failed to serialize resource event: id={id}"))?;
+        Self::check_status_event_size(id, event, &payload)?;
+
         Ok(ResourceRawEvent {
             event_id: EventID::new(0),
             query: Self::make_raw_query(id),
             event_time: event.event_time(),
             event_type: event.typename().to_string(),
-            payload: serde_json::to_value(event)
-                .context_int_err(format!("Failed to serialize resource event: id={id}"))?,
+            payload,
         })
     }
 
-    pub async fn total_events_stored(
-        raw_event_store: &dyn ResourceRawEventStore,
-    ) -> Result<usize, InternalError> {
-        raw_event_store
-            .total_events_stored_by_schema(TResource::type_uri().as_str())
+    fn check_status_event_size(
+        id: &ResourceID,
+        event: &ResourceEvent<R::SpecInput>,
+        payload: &serde_json::Value,
+    ) -> Result<(), InternalError> {
+        match event {
+            ResourceEvent::StatusUpdated(_) => {}
+            ResourceEvent::Created(_)
+            | ResourceEvent::HeadersUpdated(_)
+            | ResourceEvent::SpecUpdated(_)
+            | ResourceEvent::DeletionRequested(_)
+            | ResourceEvent::Deleted(_) => return Ok(()),
+        }
+
+        let size = payload.to_string().len();
+        if size > RESOURCE_STATUS_EVENT_MAX_SIZE {
+            return InternalError::bail(format!(
+                "Status event of resource '{id}' takes {size} bytes, more than the limit of \
+                 {RESOURCE_STATUS_EVENT_MAX_SIZE}"
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl<R> EventStore<R::ResourceState> for ResourceEventStoreBridge<R>
+where
+    R: EventSourcedResource + ResourceSchemaProvider,
+    ResourceEvent<R::SpecInput>: Serialize + DeserializeOwned,
+{
+    async fn total_events_stored(&self) -> Result<usize, InternalError> {
+        self.raw_event_store
+            .total_events_stored_by_schema(R::type_uri().as_str())
             .await
     }
 
-    pub fn get_all_events(
-        raw_event_store: &dyn ResourceRawEventStore,
-        opts: GetEventsOpts,
-    ) -> EventStream<'_, TEvent> {
+    fn get_all_events(&self, opts: GetEventsOpts) -> EventStream<'_, ResourceEvent<R::SpecInput>> {
         Box::pin(
-            raw_event_store
-                .get_all_events_by_schema(TResource::type_uri().as_str(), opts)
+            self.raw_event_store
+                .get_all_events_by_schema(R::type_uri().as_str(), opts)
                 .map(|result| {
                     result.and_then(|(_, raw_event)| {
-                        Self::decode_raw_event(raw_event).map_err(GetEventsError::Internal)
+                        self.decode_raw_event(raw_event)
+                            .map_err(GetEventsError::Internal)
                     })
                 }),
         )
     }
 
-    pub fn get_events<'a>(
-        raw_event_store: &'a dyn ResourceRawEventStore,
+    fn get_events(
+        &self,
         query: &ResourceID,
         opts: GetEventsOpts,
-    ) -> EventStream<'a, TEvent> {
+    ) -> EventStream<'_, ResourceEvent<R::SpecInput>> {
         let raw_query = Self::make_raw_query(query);
 
-        Box::pin(raw_event_store.get_events(&raw_query, opts).map(|result| {
-            result.and_then(|(_, raw_event)| {
-                Self::decode_raw_event(raw_event).map_err(GetEventsError::Internal)
-            })
-        }))
+        Box::pin(
+            self.raw_event_store
+                .get_events(&raw_query, opts)
+                .map(|result| {
+                    result.and_then(|(_, raw_event)| {
+                        self.decode_raw_event(raw_event)
+                            .map_err(GetEventsError::Internal)
+                    })
+                }),
+        )
     }
 
-    pub fn get_events_multi<'a>(
-        raw_event_store: &'a dyn ResourceRawEventStore,
+    fn get_events_multi(
+        &self,
         queries: &[ResourceID],
-    ) -> MultiEventStream<'a, ResourceID, TEvent> {
+    ) -> MultiEventStream<'_, ResourceID, ResourceEvent<R::SpecInput>> {
         let raw_queries = queries.iter().map(Self::make_raw_query).collect::<Vec<_>>();
 
         Box::pin(
-            raw_event_store
+            self.raw_event_store
                 .get_events_multi(&raw_queries)
                 .map(|result| {
                     result.and_then(|(raw_query, event_id, raw_event)| {
-                        let (_, event) =
-                            Self::decode_raw_event(raw_event).map_err(GetEventsError::Internal)?;
+                        let (_, event) = self
+                            .decode_raw_event(raw_event)
+                            .map_err(GetEventsError::Internal)?;
                         Ok((raw_query.id, event_id, event))
                     })
                 }),
         )
     }
 
-    pub async fn save_events(
-        raw_event_store: &dyn ResourceRawEventStore,
+    async fn save_events(
+        &self,
         query: &ResourceID,
         maybe_prev_stored_event_id: Option<EventID>,
-        events: Vec<TEvent>,
+        events: Vec<ResourceEvent<R::SpecInput>>,
     ) -> Result<EventID, SaveEventsError> {
         let raw_query = Self::make_raw_query(query);
         let raw_events = events
@@ -169,14 +282,14 @@ where
             .collect::<Result<Vec<_>, _>>()
             .map_err(SaveEventsError::Internal)?;
 
-        raw_event_store
+        self.raw_event_store
             .save_events(&raw_query, maybe_prev_stored_event_id, raw_events)
             .await
     }
 
-    pub async fn save_events_multi(
-        raw_event_store: &dyn ResourceRawEventStore,
-        items: Vec<SaveEventsItem<ResourceID, TEvent>>,
+    async fn save_events_multi(
+        &self,
+        items: Vec<SaveEventsItem<ResourceID, ResourceEvent<R::SpecInput>>>,
     ) -> Result<Vec<EventID>, SaveEventsError> {
         let raw_items = items
             .into_iter()
@@ -197,98 +310,6 @@ where
             })
             .collect::<Result<Vec<_>, SaveEventsError>>()?;
 
-        raw_event_store.save_events_multi(raw_items).await
+        self.raw_event_store.save_events_multi(raw_items).await
     }
 }
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[macro_export]
-macro_rules! declare_resource_event_store_bridge {
-    (
-        bridge = $bridge:ident,
-        store = $store:path,
-        resource = $resource:ty,
-        state = $state:ty,
-        event = $event:ty
-    ) => {
-        #[dill::component]
-        #[dill::interface(dyn $store)]
-        pub struct $bridge {
-            raw_event_store: std::sync::Arc<dyn kamu_resources::ResourceRawEventStore>,
-        }
-
-        #[async_trait::async_trait]
-        impl event_sourcing::EventStore<$state> for $bridge {
-            async fn total_events_stored(&self) -> Result<usize, internal_error::InternalError> {
-                $crate::RawResourceEventStoreBridge::<$resource, $state, $event>::total_events_stored(
-                    self.raw_event_store.as_ref()
-                )
-                .await
-            }
-
-            fn get_all_events(
-                &self,
-                opts: event_sourcing::GetEventsOpts,
-            ) -> event_sourcing::EventStream<'_, $event> {
-                $crate::RawResourceEventStoreBridge::<$resource, $state, $event>::get_all_events(
-                    self.raw_event_store.as_ref(),
-                    opts
-                )
-            }
-
-            fn get_events(
-                &self,
-                query: &kamu_resources::ResourceID,
-                opts: event_sourcing::GetEventsOpts,
-            ) -> event_sourcing::EventStream<'_, $event> {
-                $crate::RawResourceEventStoreBridge::<$resource, $state, $event>::get_events(
-                    self.raw_event_store.as_ref(),
-                    query,
-                    opts
-                )
-            }
-
-            fn get_events_multi(
-                &self,
-                queries: &[kamu_resources::ResourceID],
-            ) -> event_sourcing::MultiEventStream<'_, kamu_resources::ResourceID, $event> {
-                $crate::RawResourceEventStoreBridge::<$resource, $state, $event>::get_events_multi(
-                    self.raw_event_store.as_ref(),
-                    queries,
-                )
-            }
-
-            async fn save_events(
-                &self,
-                query: &kamu_resources::ResourceID,
-                maybe_prev_stored_event_id: Option<event_sourcing::EventID>,
-                events: Vec<$event>,
-            ) -> Result<event_sourcing::EventID, event_sourcing::SaveEventsError> {
-                $crate::RawResourceEventStoreBridge::<$resource, $state, $event>::save_events(
-                    self.raw_event_store.as_ref(),
-                    query,
-                    maybe_prev_stored_event_id,
-                    events,
-                )
-                .await
-            }
-
-            async fn save_events_multi(
-                &self,
-                items: Vec<event_sourcing::SaveEventsItem<kamu_resources::ResourceID, $event>>,
-            ) -> Result<Vec<event_sourcing::EventID>, event_sourcing::SaveEventsError> {
-                $crate::RawResourceEventStoreBridge::<$resource, $state, $event>::save_events_multi(
-                    self.raw_event_store.as_ref(),
-                    items,
-                )
-                .await
-            }
-        }
-
-        #[async_trait::async_trait]
-        impl $store for $bridge {}
-    };
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

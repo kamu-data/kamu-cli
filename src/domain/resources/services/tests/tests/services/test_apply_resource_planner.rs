@@ -10,15 +10,13 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_resources::{
     ApplyResourceAction,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePlanningDecision,
-    ApplyResourceUseCase,
     ApplyResourceUseCaseError,
-    ResourceAggregateLoader,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceID,
@@ -30,12 +28,12 @@ use kamu_resources_services::testing::BaseResourceServiceHarness;
 use odf::metadata::resources::TypeUri;
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestResource,
-    TestResourceController,
     TestResourceSpec,
+    TestResourceState,
     make_id,
     make_resource_params,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -186,36 +184,25 @@ async fn test_plan_type_mismatch_rejects() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ApplyResourcePlannerHarness {
-    base: BaseResourceServiceHarness,
-    _catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
     typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
-    aggregate_loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
-    apply_svc: Arc<dyn ApplyResourceUseCase<TestResource>>,
+    event_store: Arc<dyn EventStore<TestResourceState>>,
     account_handle: odf::ResourceOwnerHandle,
 }
 
 impl ApplyResourcePlannerHarness {
     fn new() -> Self {
-        let base = BaseResourceServiceHarness::new();
+        let base = ResourceServiceLayerTestHarness::new();
 
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_test_resource_resource_service_layer(&mut b);
-        b.add::<TestResourceController>();
-
-        let catalog = b.build();
-
-        let typed_query_svc = catalog.get_one().unwrap();
-        let aggregate_loader = catalog.get_one().unwrap();
-        let apply_svc = catalog.get_one().unwrap();
+        let typed_query_svc = base.catalog().get_one().unwrap();
+        let event_store = base.catalog().get_one().unwrap();
 
         Self {
             base,
-            _catalog: catalog,
             typed_query_svc,
-            aggregate_loader,
-            apply_svc,
+            event_store,
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
     }
@@ -224,7 +211,8 @@ impl ApplyResourcePlannerHarness {
         ApplyResourcePlanner::new(
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
-            self.aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
+            None,
             self.time_source(),
         )
     }
@@ -264,7 +252,7 @@ impl ApplyResourcePlannerHarness {
 
     async fn apply_and_get_id(&self, name: &str) -> ResourceID {
         let params = make_resource_params(self.account_handle.clone(), name);
-        match self.apply_svc.apply(params).await.unwrap() {
+        match self.apply_test_uc().apply(params).await.unwrap() {
             ApplyResourceApplicationDecision::Applied(result) => result.id,
             ApplyResourceApplicationDecision::Rejected(r) => {
                 panic!("apply rejected: {:?}", r.message)

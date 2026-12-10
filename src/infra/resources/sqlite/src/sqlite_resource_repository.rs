@@ -615,6 +615,58 @@ impl ResourceRepository for SqliteResourceRepository {
             .collect())
     }
 
+    async fn find_unsettled_resource_ids(
+        &self,
+        schema: &TypeUri,
+        after: Option<&ResourceID>,
+        limit: usize,
+    ) -> Result<Vec<ResourceID>, InternalError> {
+        let mut tr = self.transaction.lock().await;
+        let connection_mut = tr.connection_mut().await?;
+
+        let resource_schema = schema.as_str();
+        let after: Option<&uuid::Uuid> = after.map(AsRef::as_ref);
+        let limit = i64::try_from(limit).unwrap();
+
+        // One branch per partial index, whose predicate each repeats verbatim
+        let resource_ids = sqlx::query_scalar!(
+            r#"
+            SELECT resource_id AS "resource_id!: uuid::Uuid"
+            FROM (
+                SELECT resource_id FROM (
+                    SELECT resource_id
+                    FROM resources
+                    WHERE resource_schema = $1
+                      AND deletion_requested_at IS NULL AND reconciled_generation < generation
+                      AND ($2 IS NULL OR resource_id > $2)
+                    ORDER BY resource_id
+                    LIMIT $3
+                )
+                UNION
+                SELECT resource_id FROM (
+                    SELECT resource_id
+                    FROM resources
+                    WHERE resource_schema = $1
+                      AND deletion_requested_at IS NOT NULL AND deleted_at IS NULL
+                      AND ($2 IS NULL OR resource_id > $2)
+                    ORDER BY resource_id
+                    LIMIT $3
+                )
+            )
+            ORDER BY resource_id
+            LIMIT $3
+            "#,
+            resource_schema,
+            after,
+            limit,
+        )
+        .fetch_all(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(resource_ids.into_iter().map(ResourceID::new).collect())
+    }
+
     async fn find_resource_snapshots_by_schema_and_ids(
         &self,
         schema: &TypeUri,

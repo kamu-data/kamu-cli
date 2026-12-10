@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::ResourceValidateSchemaValue;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub const RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI: &str =
@@ -23,7 +21,20 @@ pub(crate) const MAX_DESCRIPTION_LEN: usize = 4096;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct Description;
+/// A non-empty resource description of at most `MAX_DESCRIPTION_LEN`
+/// characters
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Description(String);
+
+impl Description {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DescriptionValidationError {
@@ -37,10 +48,9 @@ pub enum DescriptionValidationError {
     TooLong { actual: usize, max: usize },
 }
 
-impl ResourceValidateSchemaValue for Description {
-    type ValidationError = DescriptionValidationError;
-
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
+impl Description {
+    /// Parses the stored or authored JSON, checking every rule of the schema
+    pub fn parse(value: &serde_json::Value) -> Result<Self, DescriptionValidationError> {
         let description = value
             .as_str()
             .ok_or(DescriptionValidationError::NotAString)?;
@@ -60,9 +70,25 @@ impl ResourceValidateSchemaValue for Description {
             });
         }
 
-        Ok(())
+        Ok(Self(description.to_string()))
     }
 }
+
+impl odf::metadata::resources::ResourceExtensionType for Description {
+    fn type_uri_str() -> &'static str {
+        RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI
+    }
+
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl odf::metadata::resources::ResourceAnnotationType for Description {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -89,14 +115,19 @@ mod tests {
     #[test]
     fn test_rejects_an_empty_description() {
         assert_matches!(
-            Description::validate(&serde_json::json!("")),
+            Description::parse(&serde_json::json!("")),
             Err(DescriptionValidationError::Empty)
         );
     }
 
     #[test]
     fn test_accepts_a_non_empty_description() {
-        assert_matches!(Description::validate(&serde_json::json!("hello")), Ok(()));
+        assert_eq!(
+            Description::parse(&serde_json::json!("hello"))
+                .unwrap()
+                .as_str(),
+            "hello"
+        );
     }
 }
 

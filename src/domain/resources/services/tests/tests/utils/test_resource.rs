@@ -9,7 +9,10 @@
 
 use event_sourcing::*;
 use kamu_resources::*;
+use kamu_resources_services::SimpleResourceControllerSpec;
 use serde::{Deserialize, Serialize};
+
+use crate::tests::utils::TestStageCondition;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceSpec
@@ -75,13 +78,6 @@ impl ResourceStateModel for TestResourceStateModel {
 pub type TestResourceState = EventSourcedResourceState<TestResourceStateModel>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// TestResourceEventStore
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[async_trait::async_trait]
-pub trait TestResourceEventStore: EventStore<TestResourceState> + 'static {}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceLifecycleError
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -116,13 +112,20 @@ pub enum TestResourceReconcileError {
 
     #[error(transparent)]
     Internal(#[from] internal_error::InternalError),
+
+    /// Fails every reconciliation of the spec, so retrying does not help
+    #[error("Spec rejected: {0}")]
+    Rejected(String),
 }
+
+pub const TEST_RECONCILIATION_ERROR_CODE_REJECTED: &str = "test-rejected";
 
 impl ResourceReconcileError for TestResourceReconcileError {
     fn code(&self) -> &'static str {
         match self {
             Self::ConcurrentModification(_) => RECONCILIATION_ERROR_CODE_CONCURRENT_MODIFICATION,
             Self::Internal(_) => RECONCILIATION_ERROR_CODE_INTERNAL_ERROR,
+            Self::Rejected(_) => TEST_RECONCILIATION_ERROR_CODE_REJECTED,
         }
     }
 
@@ -132,11 +135,15 @@ impl ResourceReconcileError for TestResourceReconcileError {
                 "Resource was modified concurrently during reconciliation.".to_owned()
             }
             Self::Internal(e) => format!("Internal error: {e}"),
+            Self::Rejected(reason) => format!("Spec rejected: {reason}"),
         }
     }
 
     fn is_transient(&self) -> bool {
-        true
+        match self {
+            Self::ConcurrentModification(_) | Self::Internal(_) => true,
+            Self::Rejected(_) => false,
+        }
     }
 }
 
@@ -145,22 +152,23 @@ impl ResourceReconcileError for TestResourceReconcileError {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Aggregate, Debug)]
-pub struct TestResource(pub(crate) Aggregate<TestResourceState, dyn TestResourceEventStore>);
+pub struct TestResource(
+    pub(crate) Aggregate<TestResourceState, ResourceEventStore<TestResourceState>>,
+);
 
 impl TestResource {
-    pub const SCHEMA_STR: &'static str = "https://test.kamu.dev/schemas/test/v1/TestResource";
+    /// A spec value `staged:<stage>` starts the resource with that
+    /// `TestStage` condition
+    pub const STAGED_VALUE_PREFIX: &'static str = "staged:";
 
-    pub const CANONICAL_SELECTOR_NAME_STR: &'static str = "testresources";
-    pub const CANONICAL_SELECTOR_NAME: kamu_resources::ResourceSelectorName =
-        kamu_resources::ResourceSelectorName::new_unchecked_static(
-            Self::CANONICAL_SELECTOR_NAME_STR,
-        );
-
-    pub const SELECTOR_ALIAS_STRS: &'static [&'static str] = &[];
-    pub const SELECTOR_ALIASES: &'static [kamu_resources::ResourceSelectorName] = &[];
+    /// The `TestStage` a resource never leaves, as a task never leaves
+    /// `Finished`
+    pub const FINAL_STAGE: &'static str = "done";
 }
 
 impl ResourceSchemaProvider for TestResource {
+    const SCHEMA_STR: &'static str = "https://test.kamu.dev/schemas/test/v1/TestResource";
+
     fn type_uri() -> &'static kamu_resources::TypeUri {
         static TEST_RESOURCE_SCHEMA: std::sync::LazyLock<kamu_resources::TypeUri> =
             std::sync::LazyLock::new(|| {
@@ -176,10 +184,36 @@ impl DeclarativeResource for TestResource {
     type ResourceState = TestResourceState;
 }
 
+impl ResourceStatusRules for TestResource {
+    fn initial_conditions(spec: &TestResourceSpec) -> ResourceConditions {
+        let mut conditions = empty_resource_conditions();
+        if let Some(stage) = spec.value.strip_prefix(Self::STAGED_VALUE_PREFIX) {
+            conditions.set(TestStageCondition::new(stage));
+        }
+        conditions
+    }
+
+    fn validate_status_change(
+        old: &ResourceStatus,
+        new: &ResourceStatus,
+    ) -> Result<(), ResourceStatusChangeRejectedError> {
+        let old_stage = TestStageCondition::of(&old.conditions);
+        if old_stage.as_deref() == Some(Self::FINAL_STAGE)
+            && TestStageCondition::of(&new.conditions) != old_stage
+        {
+            return Err(ResourceStatusChangeRejectedError::new(format!(
+                "stage '{}' is final",
+                Self::FINAL_STAGE
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl ResourcePresentation for TestResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
-        Self::CANONICAL_SELECTOR_NAME,
-        Self::SELECTOR_ALIASES,
+        ResourceSelectorName::new_unchecked_static("testresources"),
+        &[],
         &[ResourceListColumnDefinition {
             key: "value",
             header: "Value",
@@ -242,20 +276,13 @@ impl ResourceSpecSanitizer<TestResource> for TestResourceSpecClearingSanitizer {
 // Service layer
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-kamu_resources_services::declare_resource_service_layer!(
-    domain = crate::tests::utils,
-    name = TestResource,
-    resource = crate::tests::utils::TestResource,
-    state_model = crate::tests::utils::TestResourceStateModel
-);
+/// Names the main lifecycle controller of `TestResource`
+pub struct TestResourceControllerSpec;
 
-kamu_resources_services::declare_resource_crud_dispatcher!(
-    dispatcher = TestResourceCrudDispatcher,
-    resource = crate::tests::utils::TestResource
-);
+impl SimpleResourceControllerSpec for TestResourceControllerSpec {
+    type Resource = TestResource;
 
-pub fn register_test_resource_crud_dispatcher(catalog_builder: &mut dill::CatalogBuilder) {
-    catalog_builder.add::<TestResourceCrudDispatcher>();
+    const NAME: &'static str = "test-resource-simple-controller";
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

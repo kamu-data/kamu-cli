@@ -25,8 +25,6 @@ use kamu_resources::{
 #[dill::interface(dyn ResourceSpecViewDispatcher)]
 #[dill::meta(ResourceDispatcherMeta {
     schema: SecretSetResource::SCHEMA_STR,
-    canonical_selector: SecretSetResource::CANONICAL_SELECTOR_NAME_STR,
-    selector_aliases: SecretSetResource::SELECTOR_ALIAS_STRS,
 })]
 pub struct SecretSetSpecViewDispatcher {
     secrets_encryption_config: Arc<SecretsEncryptionConfig>,

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use database_common::PaginationOpts;
+use kamu_configuration::RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI;
 use kamu_resources::{
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     ResourceID,
@@ -1537,6 +1538,78 @@ pub async fn test_search_filter_by_free_form_label(h: &impl FacadeContractHarnes
         .items;
 
     assert_eq!(sorted_summary_names(items), vec!["list-filter-freeform-a"]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-183
+contract_test!(
+    search_filter_matches_a_label_in_its_stored_form,
+    super::test_search_filter_matches_a_label_in_its_stored_form
+);
+
+/// A registered label is stored as its parsed value, which may be spelled
+/// differently from what the manifest authored: a dataset DID written in
+/// base58 is stored in its canonical base16 form. A filter spelled the way the
+/// manifest was must still match.
+pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl FacadeContractHarness) {
+    const BASE58_DATASET_DID: &str = "did:odf:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
+
+    create_variable_set_with_labels(
+        h,
+        TestAccount::Alice,
+        "list-filter-did-base58",
+        &[(
+            RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+            BASE58_DATASET_DID.into(),
+        )],
+    )
+    .await;
+
+    let facade = h.facade_for(TestAccount::Alice);
+
+    let items = facade
+        .search(SearchResourcesRequest {
+            visibility: ResourceVisibility::Active,
+            selectors: vec![ResourceSelector {
+                labels: Some(label_filter(&[(
+                    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+                    BASE58_DATASET_DID,
+                )])),
+                ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
+            }],
+            pagination: PaginationOpts::from_max_results(1000),
+        })
+        .await
+        .unwrap()
+        .items;
+
+    assert_eq!(sorted_summary_names(items), vec!["list-filter-did-base58"]);
+
+    // The stored form is the canonical one, so it matches as well
+    let base16_dataset_did = odf::DatasetID::from_did_str(BASE58_DATASET_DID)
+        .unwrap()
+        .as_did_str()
+        .to_string();
+    assert_ne!(base16_dataset_did, BASE58_DATASET_DID);
+
+    let items = facade
+        .search(SearchResourcesRequest {
+            visibility: ResourceVisibility::Active,
+            selectors: vec![ResourceSelector {
+                labels: Some(label_filter(&[(
+                    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+                    &base16_dataset_did,
+                )])),
+                ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
+            }],
+            pagination: PaginationOpts::from_max_results(1000),
+        })
+        .await
+        .unwrap()
+        .items;
+
+    assert_eq!(sorted_summary_names(items), vec!["list-filter-did-base58"]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
