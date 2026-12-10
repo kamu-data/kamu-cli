@@ -13,7 +13,7 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
-## [0.274.0] - 2026-12-10
+## [Unreleased]
 ### Added
 - Deleted resources can be queried: `kamu list` and `kamu get` take `--include-deleted` and
   `--deleted`, and `kamu summary` shows a `Deleted` column
@@ -49,6 +49,8 @@ Recommendation: for ease of reading, use the following format:
   "current transaction is aborted". It is now applied as an update
 - `SecretSet`: an update or deletion by another writer while a spec was being prepared was
   overwritten; the apply now fails as a concurrent modification
+
+## [0.274.0] - 2026-12-10
 ### Added
 - Prometheus metrics of `kamu system api-server`'s background agents: `background_agent_running`,
   `background_agent_restarts_total` by reason and `background_agent_last_failure_timestamp_seconds`
