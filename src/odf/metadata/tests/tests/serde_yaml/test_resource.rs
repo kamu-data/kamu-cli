@@ -343,14 +343,14 @@ fn test_serde_resource_canonical() {
                 },
                 labels: ResourceLabels {
                     entries: BTreeMap::from_iter([
-                        ("string".parse().unwrap(), json!("foo")),
-                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}))
+                        ("string".parse().unwrap(), json!("foo").into()),
+                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}).into())
                     ])
                 },
                 annotations: ResourceAnnotations {
                     entries: BTreeMap::from_iter([
-                        ("string".parse().unwrap(), json!("foo")),
-                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}))
+                        ("string".parse().unwrap(), json!("foo").into()),
+                        ("nested".parse().unwrap(), json!({"a": "x", "b": "y"}).into())
                     ])
                 },
                 owner_references: None,
@@ -386,15 +386,15 @@ fn test_serde_resource_canonical() {
                                 "value": "foo",
                                 "observedGeneration": 1,
                                 "lastTransitionTime": "2026-01-01T00:00:00Z",
-                            })
+                            }).into()
                         ),
                         (
                             "https://opendatafabric.org/core/v1/Bool".parse().unwrap(),
-                            json!({"value": true})
+                            json!({"value": true}).into()
                         ),
                         (
                             "https://opendatafabric.org/core/v1/Nested".parse().unwrap(),
-                            json!({"value": {"a": "x", "b": "y"}})
+                            json!({"value": {"a": "x", "b": "y"}}).into()
                         )
                     ])
                 },
@@ -631,7 +631,7 @@ where
 fn headers(name: &str, account: Option<&str>) -> ResourceHeadersInput {
     ResourceHeadersInput {
         id: None,
-        name: name.parse().unwrap(),
+        name: Some(name.parse().unwrap()),
         account: account.map(|account| account.parse().unwrap()),
         labels: None,
         annotations: None,

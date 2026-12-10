@@ -101,7 +101,26 @@ Choose by what the code under test touches, not by how small the test is.
   rather than testing the private item inline or widening visibility only for the test. Example:
   `EngineTransformOutput` checks an engine's output files against its response as a public type
   tested from `tests/`, instead of a private `ODFEngine` method tested inline with temp files.
+  A step of its owner's algorithm is not such a concept: test it through the owner, with a fake
+  that sets up the case (the `SimpleResourceController` race tests make the concurrent write from
+  a test reconciler).
 - Pure helpers private to a module stay private and get an inline unit test.
+
+---
+
+## What not to test
+
+Test our code, not the libraries it builds on. A test whose assertions would pass or fail only
+with a library's own behaviour is noise: it fails on a library upgrade, never on our change.
+
+| Do not assert | Example to avoid |
+|---|---|
+| The strings a derive renders | `strum` `IntoStaticStr` / `EnumString` / `serialize_all` output, listed variant by variant |
+| That a derive covers every variant | `EnumIter::iter().count()` compared with a hand-written list |
+| A library's documented formatting or defaults | `serde` field naming, `InternalError` display, `prometheus` text format |
+
+When such strings are data (persisted values, metric labels), how to keep them is in
+[`kamu-rust-style`](../kamu-rust-style/SKILL.md#enum--string-mappings-come-from-strum).
 
 ---
 
@@ -361,6 +380,7 @@ Do not re-propose these without new evidence.
 | Approach | Why it was rejected |
 |---|---|
 | An inline `#[cfg(test)]` module that writes temp files to reach a private method | It is an integration test hidden in a source file, coupled to private internals, and it keeps the logic from being reused; the fix is in [Unit or integration test](#unit-or-integration-test). |
+| A "names are stable" test listing the `strum` strings of an enum's variants | It re-tests the derive and can fail only on a `strum` upgrade, never on our change ([What not to test](#what-not-to-test)). |
 
 ## What lives elsewhere
 

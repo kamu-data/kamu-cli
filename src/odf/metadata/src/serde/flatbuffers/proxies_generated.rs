@@ -25100,6 +25100,7 @@ impl<'a> DatasetHandle<'a> {
     pub const VT_ID: ::flatbuffers::VOffsetT = 6;
     pub const VT_DID: ::flatbuffers::VOffsetT = 8;
     pub const VT_NAME: ::flatbuffers::VOffsetT = 10;
+    pub const VT_KIND: ::flatbuffers::VOffsetT = 12;
 
     #[inline]
     pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -25116,6 +25117,7 @@ impl<'a> DatasetHandle<'a> {
         args: &'args DatasetHandleArgs<'args>,
     ) -> ::flatbuffers::WIPOffset<DatasetHandle<'bldr>> {
         let mut builder = DatasetHandleBuilder::new(_fbb);
+        builder.add_kind(args.kind);
         if let Some(x) = args.name {
             builder.add_name(x);
         }
@@ -25180,6 +25182,17 @@ impl<'a> DatasetHandle<'a> {
                 .get::<::flatbuffers::ForwardsUOffset<&str>>(DatasetHandle::VT_NAME, None)
         }
     }
+    #[inline]
+    pub fn kind(&self) -> DatasetKind {
+        // Safety:
+        // Created from valid Table for this object
+        // which contains a valid value in this slot
+        unsafe {
+            self._tab
+                .get::<DatasetKind>(DatasetHandle::VT_KIND, Some(DatasetKind::Root))
+                .unwrap()
+        }
+    }
 }
 
 impl ::flatbuffers::Verifiable for DatasetHandle<'_> {
@@ -25205,6 +25218,7 @@ impl ::flatbuffers::Verifiable for DatasetHandle<'_> {
                 false,
             )?
             .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("name", Self::VT_NAME, false)?
+            .visit_field::<DatasetKind>("kind", Self::VT_KIND, false)?
             .finish();
         Ok(())
     }
@@ -25214,6 +25228,7 @@ pub struct DatasetHandleArgs<'a> {
     pub id: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, u8>>>,
     pub did: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, u8>>>,
     pub name: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub kind: DatasetKind,
 }
 impl<'a> Default for DatasetHandleArgs<'a> {
     #[inline]
@@ -25223,6 +25238,7 @@ impl<'a> Default for DatasetHandleArgs<'a> {
             id: None,
             did: None,
             name: None,
+            kind: DatasetKind::Root,
         }
     }
 }
@@ -25256,6 +25272,11 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DatasetHandleBuilder<'a, 'b, 
             .push_slot_always::<::flatbuffers::WIPOffset<_>>(DatasetHandle::VT_NAME, name);
     }
     #[inline]
+    pub fn add_kind(&mut self, kind: DatasetKind) {
+        self.fbb_
+            .push_slot::<DatasetKind>(DatasetHandle::VT_KIND, kind, DatasetKind::Root);
+    }
+    #[inline]
     pub fn new(
         _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
     ) -> DatasetHandleBuilder<'a, 'b, A> {
@@ -25279,6 +25300,7 @@ impl ::core::fmt::Debug for DatasetHandle<'_> {
         ds.field("id", &self.id());
         ds.field("did", &self.did());
         ds.field("name", &self.name());
+        ds.field("kind", &self.kind());
         ds.finish()
     }
 }

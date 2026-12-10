@@ -118,7 +118,7 @@ impl ResourceHeadersExt for ResourceHeaders {
         Self {
             id,
             account,
-            name: input.name,
+            name: input.name.expect("validated resource headers carry a name"),
             labels: input
                 .labels
                 .unwrap_or_else(|| odf::metadata::resources::ResourceLabels {
@@ -143,7 +143,7 @@ impl ResourceHeadersExt for ResourceHeaders {
         ResourceHeadersInput {
             id: Some(self.id),
             account: Some(self.account.into()),
-            name: self.name,
+            name: Some(self.name),
             labels: Some(self.labels),
             annotations: Some(self.annotations),
             owner_references: self
@@ -169,14 +169,16 @@ impl ResourceHeadersExt for ResourceHeaders {
         }
 
         self.account == account_handle_from_input(input.account.as_ref())
-            && self.name == input.name
+            && input.name.as_ref().is_none_or(|name| *name == self.name)
             && self.labels.entries == *input_labels
             && self.annotations.entries == *input_annotations
     }
 
     fn apply_update(&mut self, now: DateTime<Utc>, input: ResourceHeadersInput) {
         self.account = account_handle_from_input(input.account.as_ref());
-        self.name = input.name;
+        if let Some(name) = input.name {
+            self.name = name;
+        }
         self.labels = input
             .labels
             .unwrap_or_else(|| odf::metadata::resources::ResourceLabels {

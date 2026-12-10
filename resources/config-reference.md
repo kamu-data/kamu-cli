@@ -27,7 +27,13 @@
     &quot;outboxConsumers&quot;: 1
   },
   &quot;maxListeningTimeout&quot;: &quot;2s&quot;,
-  &quot;minDebounceInterval&quot;: &quot;20ms&quot;
+  &quot;minDebounceInterval&quot;: &quot;20ms&quot;,
+  &quot;restartBackoff&quot;: {
+    &quot;backoffType&quot;: &quot;Exponential&quot;,
+    &quot;maxDelay&quot;: &quot;1m&quot;,
+    &quot;minDelay&quot;: &quot;1s&quot;
+  },
+  &quot;shutdownTimeout&quot;: &quot;10s&quot;
 }</code></pre></td>
 <td>Background agents configuration (outbox, flow system events, tasks)</td>
 </tr>
@@ -478,6 +484,33 @@ the next flow activation moment regardless of it.
 <td><a href="#durationstring"><code>DurationString</code></a></td>
 <td><code class="language-json">&quot;20ms&quot;</code></td>
 <td>How long agents absorb a burst of change signals before processing</td>
+</tr>
+<tr>
+<td><code>restartBackoff</code></td>
+<td><a href="#restartbackoffconfig"><code>RestartBackoffConfig</code></a></td>
+<td><pre><code class="language-json">{
+  &quot;backoffType&quot;: &quot;Exponential&quot;,
+  &quot;maxDelay&quot;: &quot;1m&quot;,
+  &quot;minDelay&quot;: &quot;1s&quot;
+}</code></pre></td>
+<td>
+
+Delay before an agent that failed, panicked or returned early is
+restarted, growing with consecutive restarts. A run that lasted at
+least `maxDelay` resets the count
+
+</td>
+</tr>
+<tr>
+<td><code>shutdownTimeout</code></td>
+<td><a href="#durationstring"><code>DurationString</code></a></td>
+<td><code class="language-json">&quot;10s&quot;</code></td>
+<td>
+
+How long background agents and in-flight API requests get to finish
+on a shutdown, before they are aborted
+
+</td>
 </tr>
 </tbody>
 </table>
@@ -1431,6 +1464,35 @@ Base type: `string`
 <td><code>storage</code></td>
 <td><code>integer</code></td>
 <td><code class="language-json">1000000000</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+
+## `RestartBackoffConfig`
+
+Delay before a retry: a function of the attempt number, from `minDelay`
+up to `maxDelay`
+
+<table>
+<thead><tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr>
+<td><code>backoffType</code></td>
+<td><a href="#retrypolicyconfigbackofftype"><code>RetryPolicyConfigBackoffType</code></a></td>
+<td><code class="language-json">&quot;Exponential&quot;</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>maxDelay</code></td>
+<td><a href="#durationstring"><code>DurationString</code></a></td>
+<td><code class="language-json">&quot;1m&quot;</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>minDelay</code></td>
+<td><a href="#durationstring"><code>DurationString</code></a></td>
+<td><code class="language-json">&quot;1s&quot;</code></td>
 <td></td>
 </tr>
 </tbody>

@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use crate::{
     RECONCILIATION_ERROR_CODE_CLEANUP_FAILED,
     ReconciliationError,
-    ResourceConditionsReconciliationErrorExt,
+    ResourceConditions,
     ResourceHeaders,
     ResourcePhase,
     empty_resource_conditions,
@@ -25,13 +25,17 @@ pub type ResourceStatus = odf::metadata::resources::ResourceStatus;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn new_pending_resource_status() -> ResourceStatus {
+    new_pending_resource_status_with(empty_resource_conditions())
+}
+
+pub(crate) fn new_pending_resource_status_with(conditions: ResourceConditions) -> ResourceStatus {
     ResourceStatus {
         phase: ResourcePhase::Pending,
         observed_generation: None,
         observed_at: None,
         reconciled_generation: None,
         reconciled_at: None,
-        conditions: empty_resource_conditions(),
+        conditions,
     }
 }
 
@@ -145,7 +149,7 @@ impl ResourceStatusExt for ResourceStatus {
         self.phase = ResourcePhase::Ready;
         self.reconciled_generation = Some(reconciled_generation);
         self.reconciled_at = Some(now);
-        self.conditions.clear_reconciliation_error();
+        self.conditions.remove::<ReconciliationError>();
         Ok(())
     }
 
@@ -156,19 +160,17 @@ impl ResourceStatusExt for ResourceStatus {
             ResourcePhase::Degraded
         };
 
-        self.conditions
-            .set_reconciliation_error(ReconciliationError {
-                code: code.into(),
-                message: message.into(),
-            });
+        self.conditions.set(ReconciliationError {
+            code: code.into(),
+            message: message.into(),
+        });
     }
 
     fn mark_cleanup_failed(&mut self, message: impl Into<String>) {
-        self.conditions
-            .set_reconciliation_error(ReconciliationError {
-                code: RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
-                message: message.into(),
-            });
+        self.conditions.set(ReconciliationError {
+            code: RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
+            message: message.into(),
+        });
     }
 }
 

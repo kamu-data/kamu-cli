@@ -75,7 +75,7 @@ impl From<resources::ResourceHeaders> for resources::ResourceHeadersInput {
         } = value;
         Self {
             id: Some(id),
-            name,
+            name: Some(name),
             account: Some(account.into()),
             labels: Some(labels),
             annotations: Some(annotations),
@@ -369,6 +369,7 @@ impl From<datasets::DatasetHandle> for datasets::DatasetRef {
             id,
             did,
             name,
+            kind: _,
         } = value;
         Self {
             account: Some(account.into()),

@@ -13,6 +13,30 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
+## [Unreleased]
+### Added
+- Prometheus metrics of `kamu system api-server`'s background agents: `background_agent_running`,
+  `background_agent_restarts_total` by reason and `background_agent_last_failure_timestamp_seconds`
+### Changed
+- Resources (`VariableSet`, `SecretSet`, `Storage`) whose reconciliation or deletion is unfinished
+  are processed again each time `kamu` starts:
+  - a resource left `Reconciling` or `Deleting` by a crash is completed instead of staying stuck
+  - a transient reconciliation failure or a failed cleanup is retried then, instead of waiting for
+    the next apply or delete
+- `kamu system api-server` keeps running when a background agent fails, panics or stops: the
+  agent is logged and restarted after a delay that grows with each consecutive failure, while the
+  API and the other agents keep working. Before, the whole server shut down. The delay is
+  configured by `backgroundAgents.restartBackoff` (from 1s, doubling, up to 1m by default). A task
+  that panics is marked failed and the next task runs
+- `kamu system api-server` shuts down gracefully on Ctrl+C or SIGTERM: it stops accepting requests,
+  and in-flight requests and background agents get `backgroundAgents.shutdownTimeout` (10s by
+  default) to finish their current step before they are stopped; a second Ctrl+C or SIGTERM exits
+  at once. Before, the process was killed at once
+### Fixed
+- On Postgres, a resource whose reconciliation fails on a database error now shows `Failed` (or
+  `Degraded`) with that error in its status. Before, it stayed `Reconciling`, and the log showed
+  only "current transaction is aborted" instead of the real cause
+
 ## [0.273.1] - 2026-12-07
 ### Changed
 - Dependency updates:

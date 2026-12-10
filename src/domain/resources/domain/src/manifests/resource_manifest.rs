@@ -67,14 +67,14 @@ impl ResourceManifest {
                     .labels
                     .entries
                     .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
+                    .map(|(key, value)| Ok((key.clone(), value.to_json().int_err()?)))
+                    .collect::<Result<_, InternalError>>()?,
                 annotations: headers
                     .annotations
                     .entries
                     .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
+                    .map(|(key, value)| Ok((key.clone(), value.to_json().int_err()?)))
+                    .collect::<Result<_, InternalError>>()?,
             },
             spec: spec.clone(),
         })

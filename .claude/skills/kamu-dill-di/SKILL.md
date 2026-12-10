@@ -91,15 +91,14 @@ construction.
 Inject `dill::CatalogWeakRef` instead and resolve the repository per call:
 
 ```rust
-pub struct InMemoryResourceRepository {
-    state: Arc<Mutex<State>>,
+pub struct MyAgent {
     catalog: CatalogWeakRef,
 }
 
 #[component(pub)]
-#[interface(dyn ResourceRepository)]
+#[interface(dyn BackgroundAgent)]
 #[scope(Singleton)]
-impl InMemoryResourceRepository {
+impl MyAgent {
     pub fn new(catalog: CatalogWeakRef) -> Self { /* ... */ }
 
     fn account_repository(&self) -> Option<Arc<dyn AccountRepository>> {
@@ -108,14 +107,16 @@ impl InMemoryResourceRepository {
 }
 ```
 
-`FlowAgentImpl` and `FlowSystemEventAgentImpl` use the same idiom.
+`FlowAgentImpl` and `FlowSystemEventAgentImpl` use this idiom.
 
-Note that in-memory repositories are themselves singletons, so this applies to
-them too. A violation may stay dormant for a long time: it only fires in a
-configuration that pairs the singleton with a *real* transactional
-implementation of its dependency, e.g. an in-memory repository wired next to a
-database-backed one (see `configure_database_components` for the per-provider
-wiring).
+An in-memory repository that keeps its state itself is a singleton, so this
+applies to it too. The transactional ones (`kamu-datasets-inmem`,
+`kamu-resources-inmem`) are transient components over a singleton state, as a
+database-backed repository is over its pool. A violation may stay dormant for a
+long time: it only fires in a configuration that pairs the singleton with a
+*real* transactional implementation of its dependency, e.g. an in-memory
+repository wired next to a database-backed one (see
+`configure_database_components` for the per-provider wiring).
 
 To audit, parse `#[component]` / `#[interface(dyn ...)]` / `#[scope(Singleton)]`,
 treat any component whose body mentions `TransactionRef` as transaction-scoped,
@@ -149,8 +150,8 @@ background catalog by design, and in a singleton that resolves repositories per 
 
 ### Helpers are never components
 
-A helper — a type named `…Helper` holding shared logic for a few callers — is a plain struct:
-each caller builds it in its own constructor from dependencies the caller already injects.
+A helper — a type named `…Helper` holding logic shared by two or more callers — is a plain
+struct: each caller builds it in its own constructor from dependencies the caller already injects.
 Registering it would make it a service without saying so, and every catalog that resolves its
 callers would have to register it too.
 
@@ -201,10 +202,14 @@ b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
 | A generic function that registers components | Restate `Impl<T>: Trait<T>` for each component it adds: the bounds of the components' trait impls are not implied |
 | A method generic over an associated type, `S: Spec<Resource = R>` | Also state `R`'s bounds: the equality does not carry the bounds declared on `Spec::Resource` |
 | A field that only names the type argument | `PhantomData<fn() -> T>`, which keeps the component `Send + Sync` whatever `T` is; dill does not inject `PhantomData` fields |
-| A readable name in tests | A type alias: `type TestMessageConsumerA = RecordingMessageConsumer<ConsumerSpecA>;` |
+| A readable name in tests | A type alias: `type FlowConfigTestListener = RecordingMessageConsumer<FlowConfigTestListenerSpec>;` |
 
 A test macro may still declare the marker types and aliases when many instances differ only by
 data, but the component it names is the generic one.
+
+When the caller knows the type, use the generic typed component (`TypedResourceQueryService<R>`,
+`ApplyResourceUseCase<R>`) rather than a dispatcher keyed by a schema string: the dispatcher
+takes and returns JSON, so the caller serializes a value it already has typed.
 
 ## Registration
 

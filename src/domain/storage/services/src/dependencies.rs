@@ -8,15 +8,15 @@
 // by the Apache License, Version 2.0.
 
 use dill::CatalogBuilder;
+use kamu_resources_services::register_resource_service_layer;
 
 use crate::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
-    register_storage_resource_service_layer(catalog_builder);
-    register_storage_resource_crud_dispatcher(catalog_builder);
-    catalog_builder.add::<StorageControllerImpl>();
+    register_resource_service_layer::<StorageControllerSpec>(catalog_builder);
+    catalog_builder.add::<StorageReconcilerImpl>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

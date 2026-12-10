@@ -10,35 +10,37 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use dill::CatalogBuilder;
 use event_sourcing::Aggregate;
 use internal_error::InternalError;
 use kamu_resources::{
     DeclarativeResource,
+    Environment,
     ManagedResource,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
-    ResourceAggregateLoader,
+    ReconciliationError,
     ResourceAnnotations,
     ResourceDurableStateValidationError,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
     ResourceLabels,
-    ResourcePersistenceError,
-    ResourcePersistenceService,
     TypeRef,
 };
-use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
+};
+use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestResource,
-    TestResourceController,
     TestResourceReconcileError,
     TestResourceSpec,
     TestResourceState,
     make_fresh_aggregate,
     make_id,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -234,11 +236,11 @@ async fn test_unknown_condition_uri_fails_durable_state_guard() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_invalid_state_does_not_block_deletion() {
+async fn test_stored_state_that_no_longer_validates_does_not_block_other_writes() {
     let harness = ResourceDurableStateValidatorHarness::new();
     let mut resource = harness
         .stored_with_condition(
-            "res-invalid-deleted",
+            "res-invalid-stored",
             "https://example.com/schemas/resource/conditions/Unknown"
                 .parse()
                 .unwrap(),
@@ -246,10 +248,7 @@ async fn test_invalid_state_does_not_block_deletion() {
         )
         .await;
 
-    harness
-        .assert_status_update_rejected_as_invalid_state(&mut resource)
-        .await;
-
+    harness.save_reconciliation_start(&mut resource).await;
     harness.save_deletion_request(&mut resource).await;
     harness.save_deletion_completion(&mut resource).await;
 
@@ -282,37 +281,121 @@ async fn test_malformed_condition_value_fails_durable_state_guard() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_typed_label_under_another_types_key_fails_durable_state_guard() {
+    let harness = ResourceDurableStateValidatorHarness::new();
+
+    let result = harness
+        .create_with_typed_label(
+            "res-misplaced-typed-label",
+            RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+            ResourceExtensionValue::condition(
+                ReconciliationError::from_json(
+                    ResourceDurableStateValidatorHarness::valid_condition_value(),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+
+    harness.assert_misplaced_typed_value_error(
+        result,
+        ResourceExtensionKind::Label,
+        &RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_typed_label_of_another_label_type_fails_durable_state_guard() {
+    // Its JSON is a valid `Environment`, so only the type of the value tells
+    // it does not belong under that key
+    let harness = ResourceDurableStateValidatorHarness::new();
+
+    let result = harness
+        .create_with_typed_label(
+            "res-other-label-type",
+            RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+            ResourceExtensionValue::label(OtherStringLabel("prod".to_string())),
+        )
+        .await;
+
+    harness.assert_misplaced_typed_value_error(
+        result,
+        ResourceExtensionKind::Label,
+        &RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI.parse().unwrap(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_typed_condition_under_another_types_key_fails_durable_state_guard() {
+    let harness = ResourceDurableStateValidatorHarness::new();
+
+    let result = harness
+        .save_with_condition(
+            "res-misplaced-typed-condition",
+            RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI
+                .parse()
+                .unwrap(),
+            ResourceExtensionValue::label(Environment::parse(&serde_json::json!("prod")).unwrap()),
+        )
+        .await;
+
+    harness.assert_misplaced_typed_value_error(
+        result,
+        ResourceExtensionKind::Condition,
+        &RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI
+            .parse()
+            .unwrap(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A string label of a type no schema registers
+#[derive(Debug, Clone, PartialEq)]
+struct OtherStringLabel(String);
+
+impl odf::metadata::resources::ResourceExtensionType for OtherStringLabel {
+    fn type_uri_str() -> &'static str {
+        "https://test.kamu.dev/schemas/test/v1/labels/OtherString"
+    }
+
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(value).map(Self)
+    }
+}
+
+impl odf::metadata::resources::ResourceLabelType for OtherStringLabel {}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ResourceDurableStateValidatorHarness {
-    base: BaseResourceServiceHarness,
-    catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
     account_handle: odf::ResourceOwnerHandle,
 }
 
 impl ResourceDurableStateValidatorHarness {
     fn new() -> Self {
-        let base = BaseResourceServiceHarness::new();
-
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_test_resource_resource_service_layer(&mut b);
-        b.add::<TestResourceController>();
-
         Self {
-            base,
-            catalog: b.build(),
+            base: ResourceServiceLayerTestHarness::new(),
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
     }
 
     fn persistence_svc(&self) -> Arc<dyn ResourcePersistenceService<TestResource>> {
-        self.catalog.get_one().unwrap()
-    }
-
-    fn aggregate_loader(&self) -> Arc<dyn ResourceAggregateLoader<TestResource>> {
-        self.catalog.get_one().unwrap()
+        self.catalog().get_one().unwrap()
     }
 
     fn assert_durable_state_error(
@@ -340,6 +423,24 @@ impl ResourceDurableStateValidatorHarness {
         );
     }
 
+    /// The value is rejected by the check that a typed value sits under the
+    /// key of its own type
+    fn assert_misplaced_typed_value_error(
+        &self,
+        result: Result<(), ResourcePersistenceError>,
+        expected_kind: ResourceExtensionKind,
+        expected_key: &TypeRef,
+    ) {
+        pretty_assertions::assert_matches!(
+            result,
+            Err(ResourcePersistenceError::InvalidDurableState(
+                ResourceDurableStateValidationError::InvalidExtensionValue { kind, key, error }
+            )) if kind == expected_kind
+                && key == *expected_key
+                && error.to_string().contains("holds a value of type")
+        );
+    }
+
     fn valid_condition_value() -> serde_json::Value {
         serde_json::json!({ "code": "internal-error", "message": "Internal error" })
     }
@@ -349,7 +450,19 @@ impl ResourceDurableStateValidatorHarness {
         name: &str,
         labels: Vec<(TypeRef, serde_json::Value)>,
     ) -> Result<(), ResourcePersistenceError> {
+        let labels = labels.into_iter().map(|(k, v)| (k, v.into())).collect();
         let mut agg = self.make_fresh_aggregate_with_metadata(name, labels, Vec::new());
+        self.create_and_revert_on_error(&mut agg).await
+    }
+
+    /// A label set with a typed value, as code holding the value would set it
+    async fn create_with_typed_label(
+        &self,
+        name: &str,
+        key: TypeRef,
+        value: ResourceExtensionValue,
+    ) -> Result<(), ResourcePersistenceError> {
+        let mut agg = self.make_fresh_aggregate_with_metadata(name, vec![(key, value)], Vec::new());
         self.create_and_revert_on_error(&mut agg).await
     }
 
@@ -358,6 +471,10 @@ impl ResourceDurableStateValidatorHarness {
         name: &str,
         annotations: Vec<(TypeRef, serde_json::Value)>,
     ) -> Result<(), ResourcePersistenceError> {
+        let annotations = annotations
+            .into_iter()
+            .map(|(k, v)| (k, v.into()))
+            .collect();
         let mut agg = self.make_fresh_aggregate_with_metadata(name, Vec::new(), annotations);
         self.create_and_revert_on_error(&mut agg).await
     }
@@ -410,10 +527,14 @@ impl ResourceDurableStateValidatorHarness {
         &self,
         name: &str,
         key: TypeRef,
-        value: serde_json::Value,
+        value: impl Into<ResourceExtensionValue>,
     ) -> Result<(), ResourcePersistenceError> {
-        let mut corrupted = self.stored_with_condition(name, key, value).await;
-        self.persistence_svc().save(&mut corrupted).await
+        let mut agg = self.create_and_load(name).await;
+        let mut status = agg.status().clone();
+        status.conditions.entries.insert(key, value.into());
+        agg.try_update_status(Utc::now(), agg.headers().status_generation, status)
+            .unwrap();
+        self.persistence_svc().save(&mut agg).await
     }
 
     async fn save_many(&self, resource: &mut TestResource) -> Result<(), ResourcePersistenceError> {
@@ -422,17 +543,11 @@ impl ResourceDurableStateValidatorHarness {
             .await
     }
 
-    /// Records the start of a reconciliation, expects the durable-state guard
-    /// to reject saving it, and reverts the unsaved change.
-    async fn assert_status_update_rejected_as_invalid_state(&self, resource: &mut TestResource) {
+    async fn save_reconciliation_start(&self, resource: &mut TestResource) {
         resource
             .try_mark_reconciliation_started(Utc::now(), resource.headers().status_generation)
             .unwrap();
-        pretty_assertions::assert_matches!(
-            self.save_many(resource).await,
-            Err(ResourcePersistenceError::InvalidDurableState(_))
-        );
-        kamu_resources::EventSourcedResource::revert(resource);
+        self.save_many(resource).await.unwrap();
     }
 
     async fn save_deletion_request(&self, resource: &mut TestResource) {
@@ -445,8 +560,8 @@ impl ResourceDurableStateValidatorHarness {
         self.save_many(resource).await.unwrap();
     }
 
-    /// A stored resource whose status carries a condition the durable-state
-    /// guard would reject.
+    /// A resource whose stored status carries a condition the durable-state
+    /// guard would reject if it were written now
     async fn stored_with_condition(
         &self,
         name: &str,
@@ -463,7 +578,7 @@ impl ResourceDurableStateValidatorHarness {
             .unwrap()
             .conditions
             .entries
-            .insert(key, value);
+            .insert(key, value.into());
         let state = TestResourceState::try_from(snapshot.clone()).unwrap();
         let last_event_id = snapshot.last_event_id.unwrap();
         TestResource(Aggregate::from_stored_snapshot(
@@ -476,7 +591,7 @@ impl ResourceDurableStateValidatorHarness {
     async fn create_and_load(&self, name: &str) -> TestResource {
         let (id, mut agg) = make_fresh_aggregate(self.account_handle.clone(), name);
         self.persistence_svc().create(&mut agg).await.unwrap();
-        self.aggregate_loader().load(&id).await.unwrap()
+        self.load(&id).await
     }
 
     async fn create_and_revert_on_error(
@@ -493,8 +608,8 @@ impl ResourceDurableStateValidatorHarness {
     fn make_fresh_aggregate_with_metadata(
         &self,
         name: &str,
-        labels: Vec<(TypeRef, serde_json::Value)>,
-        annotations: Vec<(TypeRef, serde_json::Value)>,
+        labels: Vec<(TypeRef, ResourceExtensionValue)>,
+        annotations: Vec<(TypeRef, ResourceExtensionValue)>,
     ) -> TestResource {
         let id = make_id();
         let mut headers =

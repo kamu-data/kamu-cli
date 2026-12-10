@@ -8,18 +8,24 @@
 // by the Apache License, Version 2.0.
 
 use kamu_configuration::{SecretSetResource, VariableSetResource};
-use kamu_resources::{ApplyResourceOutcome, ResourceID, ResourceLabelFilterInput, TypeUri};
+use kamu_resources::{
+    ApplyResourceOutcome,
+    ResourceID,
+    ResourceLabelFilterInput,
+    ResourceSchemaProvider,
+    TypeUri,
+};
 use kamu_resources_facade::{ApplyManifestRequest, ResourceManifestFormat};
 
 use crate::harness::{FacadeContractHarness, TestAccount};
-use crate::helpers::assert_applied_outcome;
+use crate::helpers::{assert_applied_outcome, normalize_handles, normalize_summary_views};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub const VARIABLE_SET_CANONICAL_SELECTOR: &str = VariableSetResource::CANONICAL_SELECTOR_NAME_STR;
+pub const VARIABLE_SET_CANONICAL_SELECTOR: &str = "VariableSet";
 pub const VARIABLE_SET_SCHEMA_STR: &str = VariableSetResource::SCHEMA_STR;
 
-pub const SECRET_SET_CANONICAL_SELECTOR: &str = SecretSetResource::CANONICAL_SELECTOR_NAME_STR;
+pub const SECRET_SET_CANONICAL_SELECTOR: &str = "SecretSet";
 pub const SECRET_SET_SCHEMA_STR: &str = SecretSetResource::SCHEMA_STR;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -101,7 +107,7 @@ pub fn variable_set_manifest_yaml(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn sorted_handle_names(mut items: Vec<kamu_resources::ResourceHandle>) -> Vec<String> {
-    crate::helpers::normalize_handles(&mut items);
+    normalize_handles(&mut items);
     items
         .into_iter()
         .map(|item| item.name.to_string())
@@ -109,7 +115,7 @@ pub fn sorted_handle_names(mut items: Vec<kamu_resources::ResourceHandle>) -> Ve
 }
 
 pub fn sorted_summary_names(mut items: Vec<kamu_resources::ResourceSummaryView>) -> Vec<String> {
-    crate::helpers::normalize_summary_views(&mut items);
+    normalize_summary_views(&mut items);
     items
         .into_iter()
         .map(|item| item.name.to_string())

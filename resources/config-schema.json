@@ -204,6 +204,20 @@
           "$ref": "#/$defs/DurationString",
           "default": "20ms",
           "description": "How long agents absorb a burst of change signals before processing"
+        },
+        "restartBackoff": {
+          "$ref": "#/$defs/RestartBackoffConfig",
+          "default": {
+            "backoffType": "Exponential",
+            "maxDelay": "1m",
+            "minDelay": "1s"
+          },
+          "description": "Delay before an agent that failed, panicked or returned early is\nrestarted, growing with consecutive restarts. A run that lasted at\nleast `maxDelay` resets the count"
+        },
+        "shutdownTimeout": {
+          "$ref": "#/$defs/DurationString",
+          "default": "10s",
+          "description": "How long background agents and in-flight API requests get to finish\non a shutdown, before they are aborted"
         }
       },
       "type": "object"
@@ -914,6 +928,25 @@
       },
       "type": "object"
     },
+    "RestartBackoffConfig": {
+      "additionalProperties": false,
+      "description": "Delay before a retry: a function of the attempt number, from `minDelay`\nup to `maxDelay`",
+      "properties": {
+        "backoffType": {
+          "$ref": "#/$defs/RetryPolicyConfigBackoffType",
+          "default": "Exponential"
+        },
+        "maxDelay": {
+          "$ref": "#/$defs/DurationString",
+          "default": "1m"
+        },
+        "minDelay": {
+          "$ref": "#/$defs/DurationString",
+          "default": "1s"
+        }
+      },
+      "type": "object"
+    },
     "RetryPolicyConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1242,7 +1275,13 @@
           "outboxConsumers": 1
         },
         "maxListeningTimeout": "2s",
-        "minDebounceInterval": "20ms"
+        "minDebounceInterval": "20ms",
+        "restartBackoff": {
+          "backoffType": "Exponential",
+          "maxDelay": "1m",
+          "minDelay": "1s"
+        },
+        "shutdownTimeout": "10s"
       },
       "description": "Background agents configuration (outbox, flow system events, tasks)"
     },

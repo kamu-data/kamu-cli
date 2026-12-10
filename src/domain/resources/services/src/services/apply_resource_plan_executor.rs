@@ -12,7 +12,6 @@ use event_sourcing::ConcurrentModificationError;
 use internal_error::ErrorIntoInternal;
 use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
-use time_source::SystemTimeSource;
 
 use crate::domain::{
     ApplyResourceAction,
@@ -23,25 +22,25 @@ use crate::domain::{
     ApplyResourceUseCaseError,
     DeclarativeResource,
     EventSourcedResource,
-    GenericResourceQueryService,
     IntoApplyResourceRejection,
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-    ResourceAggregateLoader,
     ResourceHeadersExt,
     ResourceHeadersValidationError,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
     ResourceLinterSpec,
-    ResourceLoadError,
-    ResourcePersistenceError,
-    ResourcePersistenceService,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     ResourceValidateSpec,
-    TypedResourceQueryService,
 };
-use crate::{ApplyResourcePlanner, PlannedApplyResource, PlannedApplyResourceDecision};
+use crate::{
+    ApplyResourcePlanner,
+    PlannedApplyResource,
+    PlannedApplyResourceDecision,
+    ResourcePersistenceError,
+    ResourcePersistenceService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -49,12 +48,10 @@ pub struct ApplyResourcePlanExecutor<'a, R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
 {
-    generic_resource_query_service: &'a dyn GenericResourceQueryService,
-    typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
-    resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
+    /// Replans a create that lost a race to a create of the same name
+    planner: ApplyResourcePlanner<'a, R>,
     resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
     outbox: &'a dyn Outbox,
-    time_source: &'a dyn SystemTimeSource,
 }
 
 impl<'a, R> ApplyResourcePlanExecutor<'a, R>
@@ -68,20 +65,14 @@ where
         + IntoApplyResourceRejection,
 {
     pub fn new(
-        generic_resource_query_service: &'a dyn GenericResourceQueryService,
-        typed_resource_query_service: &'a dyn TypedResourceQueryService<R>,
-        resource_aggregate_loader: &'a dyn ResourceAggregateLoader<R>,
+        planner: ApplyResourcePlanner<'a, R>,
         resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
         outbox: &'a dyn Outbox,
-        time_source: &'a dyn SystemTimeSource,
     ) -> Self {
         Self {
-            generic_resource_query_service,
-            typed_resource_query_service,
-            resource_aggregate_loader,
+            planner,
             resource_persistence_service,
             outbox,
-            time_source,
         }
     }
 
@@ -166,15 +157,9 @@ where
 
         let headers_input = headers.to_input();
 
-        let planner = ApplyResourcePlanner::<R>::new(
-            self.generic_resource_query_service,
-            self.typed_resource_query_service,
-            self.resource_aggregate_loader,
-            self.time_source,
-        );
-
-        let Some(id) = planner
-            .resolve_existing_resource_id(None, &headers_input)
+        let Some(existing_resource) = self
+            .planner
+            .find_existing_resource(None, &headers_input)
             .await?
         else {
             return Err(ApplyResourceUseCaseError::Internal(
@@ -184,23 +169,15 @@ where
                         "account_id={:?}, schema='{}', name='{}'",
                         headers_input.account,
                         R::type_uri(),
-                        headers_input.name
+                        headers.name
                     )),
             ));
         };
 
-        planner.ensure_resource_id_matches_type(&id).await?;
-
-        let existing_resource = self
-            .resource_aggregate_loader
-            .load(&id)
-            .await
-            .map_err(ResourceLoadError)
-            .map_err(ApplyResourceUseCaseError::LoadFailed)?;
-
+        let id = *existing_resource.id();
         let spec = plan.resource.spec().clone();
 
-        let replanned = planner.plan_update_resource(
+        let replanned = self.planner.plan_update_resource(
             existing_resource,
             ApplyResourceParams {
                 id: Some(id),

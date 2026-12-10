@@ -9,42 +9,23 @@
 
 use internal_error::InternalError;
 
-use crate::ManagedResource;
+use crate::ResourceID;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The main controller of a resource type.
+/// The main lifecycle controller of a resource type. It is called for each
+/// lifecycle message naming a resource of its type, and at startup for each
+/// resource left unsettled.
 #[async_trait::async_trait]
-pub trait ResourceController<R: ManagedResource>: Send + Sync {
-    /// Brings the entities the controller manages in line with the current
-    /// generation of the resource.
-    async fn reconcile(&self, resource: &R) -> Result<(), R::ReconcileError>;
-
-    /// Removes the entities the controller created for a resource whose
-    /// deletion was requested. Runs before the deletion completes and may run
-    /// again after a failure, so it must be idempotent.
-    async fn cleanup(&self, resource: &R) -> Result<(), ResourceCleanupError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub trait ResourceReconcileError: std::error::Error + Send + Sync {
-    /// Machine-readable kebab-case code of the reported `ReconciliationError`
-    fn code(&self) -> &'static str;
-    fn user_message(&self) -> String;
-    fn is_transient(&self) -> bool;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(thiserror::Error, Debug)]
-pub enum ResourceCleanupError {
-    #[error(transparent)]
-    Internal(
-        #[from]
-        #[backtrace]
-        InternalError,
-    ),
+pub trait ResourceController: Send + Sync {
+    /// Does the next step for one resource, composing lifecycle transitions in
+    /// short transactions it opens itself. Idempotent: it reads the current
+    /// state and does nothing when nothing is due, so a second call, a call
+    /// for an outdated message, or a call after a crash is safe.
+    ///
+    /// A problem of the resource itself is recorded in its status and is not
+    /// an error: an error stops the delivery of messages to the controller.
+    async fn process(&self, id: &ResourceID) -> Result<(), InternalError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

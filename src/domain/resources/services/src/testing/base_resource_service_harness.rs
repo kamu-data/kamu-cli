@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::Utc;
-use database_common::NoOpDatabasePlugin;
+use database_common::{InMemoryTransactionManager, NoOpDatabasePlugin};
 use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_accounts::{Account, AccountRepository, AccountType};
 use kamu_accounts_inmem::InMemoryAccountRepository;
 use kamu_resources::{
+    EventSourcedResource,
     GenericResourceQueryService,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ReconciliationError,
@@ -23,20 +25,18 @@ use kamu_resources::{
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
+    ResourcePhase,
     ResourceRepository,
     ResourceSnapshot,
     ResourceStatus,
+    TypeRef,
     TypeUri,
-    reconciliation_error_type_ref,
 };
-use kamu_resources_inmem::{
-    InMemoryRawResourceEventStore,
-    InMemoryResourceLabelProjectionRepository,
-    InMemoryResourceRepository,
-};
-use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxProvider};
-use time_source::{SystemTimeSource, SystemTimeSourceStub};
+use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxAgent, OutboxProvider};
+use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
+
+use crate::{BackgroundWorkFinalizer, CanonicalResourceExtensionEntries};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -49,18 +49,28 @@ pub struct BaseResourceServiceHarness {
     resource_repo: Arc<dyn ResourceRepository>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
+    dispatching_outbox: bool,
 }
 
 pub struct BaseResourceServiceHarnessOpts {
     pub outbox_provider: OutboxProvider,
+    /// Runs transactions on `InMemoryTransactionManager`, so a rolled-back
+    /// transaction leaves no resource, event or outbox message behind. Needs
+    /// `OutboxProvider::Dispatching`, whose messages wait in the outbox
+    pub transactional: bool,
+    /// Time stands still until `FakeSystemTimeSource::advance`, and sleeps on
+    /// it end only then. Otherwise `SystemTimeSourceStub`, whose sleeps are real.
+    pub fake_time: bool,
 }
 
 impl Default for BaseResourceServiceHarnessOpts {
     fn default() -> Self {
         Self {
-            outbox_provider: OutboxProvider::Immediate {
-                force_immediate: true,
-            },
+            // Resource controllers are consumers that open their own
+            // transactions, so they must not run inside the producer's
+            outbox_provider: OutboxProvider::Dispatching,
+            transactional: false,
+            fake_time: false,
         }
     }
 }
@@ -89,24 +99,35 @@ impl BaseResourceServiceHarness {
     ) -> Self {
         let mut b = CatalogBuilder::new();
 
-        b.add_value(SystemTimeSourceStub::new_set(Utc::now()))
-            .bind::<dyn SystemTimeSource, SystemTimeSourceStub>();
+        if opts.fake_time {
+            b.add_value(FakeSystemTimeSource::new(Utc::now()))
+                .bind::<dyn SystemTimeSource, FakeSystemTimeSource>();
+        } else {
+            b.add_value(SystemTimeSourceStub::new_set(Utc::now()))
+                .bind::<dyn SystemTimeSource, SystemTimeSourceStub>();
+        }
 
         let needs_bridge = matches!(opts.outbox_provider, OutboxProvider::Dispatching);
         opts.outbox_provider.embed_into_catalog(&mut b);
 
         if needs_bridge {
+            b.add::<WakeupListenerMetrics>();
             b.add::<kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_inmem::InMemoryWakeupHub>();
-            b.add::<WakeupListenerMetrics>();
         }
 
-        b.add::<InMemoryResourceRepository>()
-            .add::<InMemoryResourceLabelProjectionRepository>()
-            .add::<InMemoryRawResourceEventStore>()
-            .add::<InMemoryAccountRepository>();
+        kamu_resources_inmem::register_dependencies(&mut b);
+        b.add::<InMemoryAccountRepository>();
 
-        NoOpDatabasePlugin::init_database_components(&mut b);
+        if opts.transactional {
+            assert!(
+                needs_bridge,
+                "an immediate outbox delivers messages before the transaction ends"
+            );
+            b.add::<InMemoryTransactionManager>();
+        } else {
+            NoOpDatabasePlugin::init_database_components(&mut b);
+        }
 
         crate::register_dependencies(&mut b);
         register_additional_dependencies(&mut b);
@@ -114,6 +135,10 @@ impl BaseResourceServiceHarness {
         b.add::<MessageDispatcherT<ResourceLifecycleMessage>>();
 
         let catalog = b.build();
+
+        if needs_bridge {
+            Self::init_outbox_agent(&catalog);
+        }
 
         let generic_query_svc = catalog.get_one().unwrap();
         let resource_repo = catalog.get_one().unwrap();
@@ -127,6 +152,34 @@ impl BaseResourceServiceHarness {
             resource_repo,
             outbox,
             time_source,
+            dispatching_outbox: needs_bridge,
+        }
+    }
+
+    /// Records where each consumer starts, as a process start does, so that
+    /// a consumer starting at the newest message sees every message posted
+    /// after the harness was built. Without the records the agent delivers
+    /// nothing. The in-memory outbox never waits on the async runtime, so the
+    /// harness builds synchronously.
+    fn init_outbox_agent(catalog: &dill::Catalog) {
+        let outbox_agent = catalog.get_one::<dyn OutboxAgent>().unwrap();
+        futures::executor::block_on(outbox_agent.run_initialization()).unwrap();
+    }
+
+    /// See [`BackgroundWorkFinalizer`]
+    pub async fn settle(&self) {
+        self.background_work_finalizer()
+            .finalize(&self.catalog)
+            .await
+            .unwrap();
+    }
+
+    /// The finalizer for the outbox of this harness
+    pub fn background_work_finalizer(&self) -> BackgroundWorkFinalizer {
+        if self.dispatching_outbox {
+            BackgroundWorkFinalizer::for_dispatching_outbox()
+        } else {
+            BackgroundWorkFinalizer::for_immediate_outbox()
         }
     }
 
@@ -207,7 +260,7 @@ impl BaseResourceServiceHarness {
         ResourceHeadersInput {
             id: None,
             account: Some(account.into()),
-            name: kamu_resources::ResourceName::new_unchecked(name),
+            name: Some(kamu_resources::ResourceName::new_unchecked(name)),
             labels: Some(kamu_resources::ResourceLabels {
                 entries: BTreeMap::new(),
             }),
@@ -279,10 +332,44 @@ impl BaseResourceServiceHarness {
             .returning(|_, _, _| Ok(()));
     }
 
-    pub fn expect_deleted_message(mock_outbox: &mut MockOutbox, expected_resource_count: usize) {
+    /// Expects one `DeletionRequested` message carrying only the resource
+    /// named `name`, with `spec`
+    pub fn expect_deletion_requested_message_of(
+        mock_outbox: &mut MockOutbox,
+        name: &'static str,
+        spec: serde_json::Value,
+    ) {
         mock_outbox
             .expect_post_message_as_json()
             .times(1)
+            .withf(move |producer, message, _version| {
+                producer == MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE
+                    && matches!(
+                        serde_json::from_value::<ResourceLifecycleMessage>(message.clone())
+                            .unwrap(),
+                        ResourceLifecycleMessage::DeletionRequested(ref m)
+                            if m.resources.len() == 1
+                                && m.resources[0].headers.name.as_str() == name
+                                && m.resources[0].spec == spec
+                    )
+            })
+            .returning(|_, _, _| Ok(()));
+    }
+
+    pub fn expect_deleted_message(mock_outbox: &mut MockOutbox, expected_resource_count: usize) {
+        Self::expect_deleted_messages(mock_outbox, 1, expected_resource_count);
+    }
+
+    /// Expects `n` `Deleted` messages, each of `expected_resource_count`
+    /// resources
+    pub fn expect_deleted_messages(
+        mock_outbox: &mut MockOutbox,
+        n: usize,
+        expected_resource_count: usize,
+    ) {
+        mock_outbox
+            .expect_post_message_as_json()
+            .times(n)
             .withf(move |producer, message, _version| {
                 producer == MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE
                     && matches!(
@@ -295,34 +382,41 @@ impl BaseResourceServiceHarness {
             .returning(|_, _, _| Ok(()));
     }
 
-    pub fn expect_reconciliation_succeeded_message(mock_outbox: &mut MockOutbox, n: usize) {
+    /// Expects one `StatusUpdated` message that leaves the resource in `phase`
+    pub fn expect_status_updated_message(mock_outbox: &mut MockOutbox, phase: ResourcePhase) {
         mock_outbox
             .expect_post_message_as_json()
-            .times(n)
+            .times(1)
             .withf(move |producer, message, _version| {
                 producer == MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE
                     && matches!(
                         serde_json::from_value::<ResourceLifecycleMessage>(message.clone())
                             .unwrap(),
-                        ResourceLifecycleMessage::ReconciliationSucceeded(_)
+                        ResourceLifecycleMessage::StatusUpdated(ref m) if m.status.phase == phase
                     )
             })
             .returning(|_, _, _| Ok(()));
     }
 
-    pub fn expect_reconciliation_failed_message(mock_outbox: &mut MockOutbox, n: usize) {
-        mock_outbox
-            .expect_post_message_as_json()
-            .times(n)
-            .withf(move |producer, message, _version| {
-                producer == MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE
-                    && matches!(
-                        serde_json::from_value::<ResourceLifecycleMessage>(message.clone())
-                            .unwrap(),
-                        ResourceLifecycleMessage::ReconciliationFailed(_)
-                    )
-            })
-            .returning(|_, _, _| Ok(()));
+    /// The resolved entries with their values as JSON
+    pub fn json_entries(
+        resolved: &CanonicalResourceExtensionEntries,
+    ) -> Vec<(TypeRef, serde_json::Value)> {
+        resolved
+            .entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.to_json().unwrap()))
+            .collect()
+    }
+
+    /// Replays the events of the resource from the event store `catalog`
+    /// resolves for its type
+    pub async fn load_resource<R: EventSourcedResource>(
+        catalog: &dill::Catalog,
+        id: &ResourceID,
+    ) -> R {
+        let event_store: Arc<dyn EventStore<R::ResourceState>> = catalog.get_one().unwrap();
+        R::load(id, event_store.as_ref()).await.unwrap()
     }
 
     /// Asserts the code of the `ReconciliationError` condition in `status`,
@@ -334,14 +428,9 @@ impl BaseResourceServiceHarness {
     ) {
         let error = resource_status
             .conditions
-            .entries
-            .get(&reconciliation_error_type_ref())
-            .map(|value| {
-                let proxy: odf::metadata::serde::yaml::resources::ReconciliationError =
-                    serde_json::from_value(value.clone()).unwrap_or_else(|err| {
-                        panic!("Malformed ReconciliationError {value}: {err}")
-                    });
-                ReconciliationError::try_from(proxy).unwrap()
+            .get::<ReconciliationError>()
+            .map(|error| {
+                error.unwrap_or_else(|err| panic!("Malformed ReconciliationError: {err}"))
             });
 
         assert_eq!(

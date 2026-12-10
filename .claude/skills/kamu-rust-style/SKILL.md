@@ -24,6 +24,10 @@ Clippy sees unused private items only. Everything else is on whoever changes the
 - **Before writing a helper, a conversion or a test setup, search for an existing one** (a `From`
   impl for the same source error, a harness method, a `testing` module helper) and use or extend
   it. A second copy of the same mapping drifts from the first.
+- **Removing a reason removes what it justified.** When a macro, a trait or a `dyn` boundary
+  goes, or an interface other crates used becomes internal, fold back what existed only to
+  serve it: adapters, forwarding methods, helper types split out to keep a macro thin. They are
+  still called, so neither a lint nor a grep finds them.
 - **Code a later stage needs is not dead:** check the plan before removing it, and say in its doc
   comment what it is for.
 - Deduplication stops at a visible transaction block
@@ -67,6 +71,14 @@ fn resolve(id: &DatasetID) -> DatasetAlias { ... }
 fn resolve(id: &odf::DatasetID) -> odf::DatasetAlias { ... }
 ```
 
+Inside a crate, each `mod.rs` re-exports its files' items (`pub use x::*;`, or `pub(crate) use x::*;`
+for crate-private ones), and code imports them through that re-export: from the crate root when
+the crate re-exports the module (`use crate::{Foo, FooError};`), otherwise from the module
+(`use crate::tests::utils::TestResource;`). Never reach into a sibling file with
+`use super::file::Item` or `use crate::module::file::Item`: the path couples the caller to the
+file layout. The exception is a `testing` module that exposes a crate-private item as `pub`: Rust
+lets only the item's own path be re-exported more widely.
+
 ### Numeric conversions never use `as`
 
 `as` silently truncates, wraps or loses precision, and reads the same as a lossless conversion.
@@ -97,8 +109,10 @@ hand-written mapping drifts from the variants as they change.
 
 - Keep a manual mapping only when the strings are irregular.
 - Strings that are persisted or exported (DB values, metric labels, event type names) are data:
-  pin them with a test **before** converting a manual mapping to `strum`, so the conversion
-  cannot silently change them (see `kamu-renaming-a-concept`).
+  converting a manual mapping to `strum` must keep them. Compare the old and the derived strings
+  once, while converting, and do not leave a test asserting them: it tests `strum`, not our code
+  ([what not to test](../kamu-test-harness/SKILL.md#what-not-to-test)). A later rename is
+  caught by `kamu-renaming-a-concept`.
 
 ### Matches on our enums are exhaustive — no catch-all `_` arm
 
@@ -185,18 +199,26 @@ A macro never generates a dill component: use one generic component instead
   has to be broken up.
 - Order model files top-down: the highest-level result/union type first, then the structs and
   enums it references, each type's `impl` blocks immediately after the type.
-- When a function repeats a logical section, extract a named helper for it if it represents a
-  coherent concept. A transaction block is not such a section
-  ([rule](#leave-no-dead-or-duplicate-code)).
 - `mod.rs` holds no code: only submodule declarations, re-exports and an optional `//!` module
   doc. Types, functions and constants live in named files. The exception is a `macro_rules!`
   macro the module exports.
-- Model a concept as a type with methods. When several free functions work on the same data
-  (parse a header, then check a value against it), make that data a type:
-  `ContentDigest::parse(header)?.verify(body)`. A free function is for a helper that stands on its
-  own.
 - One concept per file. A module that grows several independent concepts becomes a directory with
   a file per type, with its errors and its tests in files of their own.
+
+### Types, methods and helpers
+
+Decompose by what the code is, not by how long it grew: a long file is split into modules, not
+into types.
+
+| The code | Write | Example |
+|---|---|---|
+| A concept: a contract a reader can state without its caller, and an algorithm worth reading and testing on its own | A type with methods, even with one caller | `UnsettledResourcesScan` pages through a controller's startup work, `ApplyResourcePlanner` plans an apply |
+| Several free functions working on the same data | That data as a type with methods | `ContentDigest::parse(header)?.verify(body)` |
+| A step of a type's work | A method of that type, never a struct that borrows its fields to host the step | `SimpleResourceController::process_deletion` |
+| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::log_skipped_outcomes` |
+| A section a function repeats | A named helper when the section is a coherent concept; a transaction block never is one ([rule](#leave-no-dead-or-duplicate-code)) | |
+| One call to a known API that adds no rule of its own | No wrapper, however many callers: a method on the type the call produces, with callers injecting what it needs | `EventSourcedResource::load(id, event_store)`, as `Flow::load` |
+| Logic that stands on its own, about no type of ours | A free function | |
 
 ### Dividing lines
 
@@ -248,6 +270,7 @@ Do not re-propose these without new evidence.
 | Importing ODF types with `use odf::…` to shorten signatures | Loses the protocol-type marker and invites clashes with Kamu types of the same name. |
 | Hand-written `match` for enum ↔ string | Drifts from the variants; `strum` derives stay in sync. |
 | Catch-all `_` arm on an enum we own, "to keep the match short" | A new variant silently takes the fallback path instead of failing to compile where a decision is needed. |
+| A type that only forwards: a `…Helper` or `…Recorder` borrowing its owner's fields, a service wrapping `Aggregate::load` "to have an interface to inject" | Most of its code is declarations and the reader follows a hop to find a call or two; its callers, however many, do not make it a concept ([table](#types-methods-and-helpers)). |
 | One file of free functions passing the same data along, "since it is only a few helpers" | Reads as a procedure and hides which concepts exist; a type per concept, in its own file, names them and keeps each one's parsing and checks together. |
 | An extension trait to attach helpers to a type, "so calls read as methods" | Callers import the trait anyway and the method's origin is hidden; use an inherent method on our types and a free function on foreign ones ([rule](#no-extension-traits-for-convenience-methods)). |
 | Silencing a lint instead of fixing it, or without a `reason` | Hides the problem; most suppressions removed in the cleanup turned out to be fixable or stale. |

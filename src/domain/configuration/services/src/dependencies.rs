@@ -8,12 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use dill::CatalogBuilder;
+use kamu_resources_services::register_resource_service_layer;
 
-use crate::message_handlers::{
+use crate::{
     ConfigurationDatasetLifecycleMessageConsumer,
     ConfigurationResourceLifecycleMessageConsumer,
+    *,
 };
-use crate::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -21,13 +22,11 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<ConfigurationResourceLifecycleMessageConsumer>();
     catalog_builder.add::<ConfigurationDatasetLifecycleMessageConsumer>();
 
-    register_variable_set_resource_service_layer(catalog_builder);
-    register_variable_set_resource_crud_dispatcher(catalog_builder);
-    catalog_builder.add::<VariableSetControllerImpl>();
+    register_resource_service_layer::<VariableSetControllerSpec>(catalog_builder);
+    catalog_builder.add::<VariableSetReconcilerImpl>();
 
-    register_secret_set_resource_service_layer(catalog_builder);
-    register_secret_set_resource_crud_dispatcher(catalog_builder);
-    catalog_builder.add::<SecretSetControllerImpl>();
+    register_resource_service_layer::<SecretSetControllerSpec>(catalog_builder);
+    catalog_builder.add::<SecretSetReconcilerImpl>();
     catalog_builder.add::<SecretSetSpecSanitizer>();
     catalog_builder.add::<SecretSetSpecViewDispatcher>();
 

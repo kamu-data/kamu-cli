@@ -1,6 +1,6 @@
 ---
 name: kamu-domain-design
-description: Domain modeling, outbox, repository, view construction, event modeling, and error-handling guidance for Kamu CLI. Use when designing domain services, resource views, outbox events, domain errors, event payloads, or repository/service responsibility boundaries.
+description: Domain modeling, aggregates and what services return, outbox, repository, view construction, event modeling, and error-handling guidance for Kamu CLI. Use when designing domain services and their names, what a service takes and returns (state, not aggregates), resource views, outbox events, domain errors, event payloads, or repository/service responsibility boundaries.
 ---
 
 # Kamu Domain Design
@@ -50,12 +50,42 @@ Mechanics (wiring new messages and consumers, consumption modes, ordering) are i
     - `get_xxx` returns the thing or a not-found error.
     - `find_xxx` returns `Option<T>` and treats absence as non-error.
 
+## Aggregates And Services
+
+An event-sourced aggregate is loaded, changed and saved only inside the services crate of its
+bounded context. The traits other code calls trade in IDs, inputs and state.
+
+| Where | Rule | Precedent |
+|---|---|---|
+| A service or use case trait | Takes IDs and inputs; returns the state (`…State`, a view) or IDs, never the aggregate | `FlowRunService` returns `FlowState`, `ResourceLifecycleService<R>` returns `R::ResourceState` |
+| A callback the context hands a resource to | Gets the state | `SimpleResourceReconciler::reconcile(&R::ResourceState)` |
+| Loading | A method of the aggregate type over an injected event store, not a loader service ([`kamu-rust-style`](../kamu-rust-style/SKILL.md#types-methods-and-helpers)) | `Flow::load`, `EventSourcedResource::load` |
+| Saving | Only the context's own services save; a persistence component they share stays internal to the services crate | `ResourcePersistenceService<R>` |
+
+An aggregate's mutators are public so that its services can call them. A caller handed an
+aggregate can change it past every check the service makes, and a reader cannot tell whether the
+changed copy is ever saved; a state cannot be saved at all.
+
+Name a service for its role (`…Service`, `…UseCase`, `…Repository`, or the concept it is, such as
+`…Planner`), not for how it is called. Joining the caller's transaction is not a role: every
+component resolved from a transaction catalog does.
+
 ## Domain Values And Views
 
 - Prefer placing value-construction logic on the value type itself.
 - If code builds a view/domain value from other domain values and does not depend on infrastructure, add an inherent constructor or `From` impl on that value type.
 - When converting owned domain state into views, prefer move-based decomposition over cloning.
 - If trait APIs only expose borrowed accessors, consider adding an owned decomposition method such as `into_parts(self)`.
+
+## Typed Values, JSON At The Boundary
+
+- Domain and service code pass typed values. `serde_json::Value` belongs to storage, wire and
+  manifest boundaries only: event payloads, GraphQL and REST input, user manifests.
+- Parse once, where untrusted input arrives, and keep the typed result. Never deserialize a value
+  only to check it and then pass the JSON on.
+- A value that is already typed is valid by construction; do not validate it again downstream.
+- Example: a condition is set as a typed value (`ResourceConditionsPatch::set(condition)`) and
+  becomes JSON once, when the status event is stored.
 
 ## Event Modeling
 
@@ -82,9 +112,13 @@ Do not re-propose these without new evidence.
 
 | Approach | Why it was rejected |
 |---|---|
+| A public service returning the aggregate it changed | Hands callers the mutators the service exists to guard; return the state ([Aggregates And Services](#aggregates-and-services)). |
+| Naming a service for how it is called (`ResourceLifecyclePrimitives`, "it joins the caller's transaction") | Every transactional component joins the caller's transaction; the name hid that it is the service owning the lifecycle transitions. |
 | Database foreign keys across bounded contexts | Couples schemas and blocks splitting contexts into services. Use lifecycle-message cleanup. |
-| Modelling transactions (rollback) in every `*-inmem` repository | They are test-only; the fidelity gain does not justify the complexity. The dataset repositories have an opt-in emulation where a test needs rollback (AGENTS.md). |
+| Modelling transactions (rollback) in every `*-inmem` repository | They are test-only; the fidelity gain does not justify the complexity. The dataset and resource repositories and the outbox bridge have an opt-in emulation where a test needs rollback (AGENTS.md). |
 | Catch-all `_ =>` arms in error conversions | A new variant then compiles silently into the wrong mapping. List variants explicitly. |
+| Passing `serde_json::Value` between services and re-validating it in each layer | Resource conditions went typed DTO → JSON → registry decode → JSON string for a size check on every write; typing the patch removed all but the storage serialization. |
+| A `validate(&Value) -> Result<()>` that discards the parsed value | Invites the caller to keep the JSON and parse again later; return the typed value instead. |
 
 ## What lives elsewhere
 

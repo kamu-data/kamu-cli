@@ -60,9 +60,15 @@ fn test_flatbuffers_maps() {
     // TypeRef -> AnyJson
     let expected = ResourceLabels {
         entries: BTreeMap::from_iter([
-            ("string".parse().unwrap(), json!("foo")),
-            ("nested".parse().unwrap(), json!({"a": "x", "b": "y"})),
-            ("https://example.com/v1/X".parse().unwrap(), json!("bar")),
+            ("string".parse().unwrap(), json!("foo").into()),
+            (
+                "nested".parse().unwrap(),
+                json!({"a": "x", "b": "y"}).into(),
+            ),
+            (
+                "https://example.com/v1/X".parse().unwrap(),
+                json!("bar").into(),
+            ),
         ]),
     };
 

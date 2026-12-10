@@ -13,7 +13,7 @@ Kubernetes-inspired subsystem for *declarative* management of arbitrary "resourc
 authors a **manifest** (`$schema` + `headers` + `spec`); the framework stores it as an event-sourced
 aggregate, fills in server-owned headers (id, timestamps, `generation`) and an **initial**
 server-owned `status`, then **asynchronously reconciles** it toward the desired state (the status
-progresses `Pending → Reconciling → Ready`, or `Failed`/`Degraded`). Every type (today: `VariableSet`, `SecretSet`)
+progresses `Pending → Reconciling → Ready`, or `Failed`/`Degraded`). Every type (today: `VariableSet`, `SecretSet`, `Storage`)
 implements a small set of traits and registers a **dispatcher** keyed by its canonical schema URL.
 All callers — the CLI and the GraphQL API — go through a single seam, the **`ResourceFacade`** trait,
 which has an in-process (`Local`) implementation and a `RemoteGraphql` implementation that talks to
@@ -87,6 +87,7 @@ make clippy
     - [Legacy dataset association — the `legacy-config-target-dataset` label](#legacy-dataset-association--the-legacy-config-target-dataset-label)
     - [Secret handling invariant](#secret-handling-invariant)
     - [Recipe: how to add a new resource type](#recipe-how-to-add-a-new-resource-type)
+    - [Recipe: driving a type with a resource controller](#recipe-driving-a-type-with-a-resource-controller)
   - [15. Tests](#15-tests)
     - [Testing policy — what belongs where](#testing-policy--what-belongs-where)
   - [16. File/crate reference map](#16-filecrate-reference-map)
@@ -99,7 +100,7 @@ make clippy
 The framework provides a uniform way to **declaratively manage** typed resources:
 
 - **CRUD + reconcile** — `apply` (create/update), `get`, `list`, `delete` (selectors support `%`
-  name patterns), plus a `reconcile` step (outbox-driven, asynchronous — see
+  name patterns), plus a `reconcile` step (run by the type's controller, asynchronously — see
   [How reconciliation is scheduled](#how-reconciliation-is-scheduled)) that drives a resource toward
   its desired state.
 - **ODF resource model** — every resource carries user-authored `headers` + `spec`. The server
@@ -130,26 +131,38 @@ long-term goal. This page documents what exists now.
 | **Resource** | A single managed object instance of a given type, identified by a `ResourceID`. |
 | **Schema** | The canonical resource-type identity URL, e.g. `.../config/v1alpha1/VariableSet`. Carried as a `TypeUri` (opaque identity); `ResourceSchemaId` is a parsed lens over it. Its last path segment is a `TypeName` (e.g. `VariableSet`). |
 | **Type name** | Human-facing resource type label derived from the schema's last path segment (`TypeName`, e.g. `VariableSet`). `ResourceTypeCountSummary` and `ResourceNameNotFoundError` carry this value as `type_name`; `ResourceHandle` does not store it and instead derives it on demand via `ResourceSchemaId`/`resource_type_name()`. |
-| **Selector name / alias** | A resource *type's* CLI/API lookup name used only to resolve raw selector input before dispatch: canonical (the schema `TypeName`, e.g. `VariableSet`, `SecretSet`) or an alias (e.g. `variablesets`, `vs`, `secretsets`, `ss`). Both are `ResourceSelectorName` values and live in selector-resolution structures (`ResourceTypeDescriptor`, `ResourcePresentationDefinition`, `ResourceDispatcherMeta`, CLI selector services). Matching is case-insensitive and exact (no automatic singular/plural inflection) — every accepted spelling is explicitly registered. |
+| **Selector name / alias** | A resource *type's* CLI/API lookup name used only to resolve raw selector input before dispatch: canonical (the schema `TypeName`, e.g. `VariableSet`, `SecretSet`) or an alias (e.g. `variablesets`, `vs`, `secretsets`, `ss`). Both are `ResourceSelectorName` values and live in selector-resolution structures (`ResourceTypeDescriptor`, `ResourcePresentationDefinition`, CLI selector services). Matching is case-insensitive and exact (no automatic singular/plural inflection) — every accepted spelling is explicitly registered. |
 | **Resource type selector** | Raw user/API input identifying a *type* before resolution (`ResourceTypeSelectorRaw`; matches a selector name or alias). Distinct from **Selector**, which identifies an *instance*. |
-| **Descriptor** | Schema (`TypeUri`) + selector name/aliases identifying a type for routing/presentation; domain type `ResourceTypeDescriptor`, carried in `dill` as `ResourceDispatcherMeta`. |
+| **Descriptor** | Schema (`TypeUri`) + selector name/aliases identifying a type for routing/presentation; domain type `ResourceTypeDescriptor`. Dispatchers are found in `dill` by the schema alone (`ResourceDispatcherMeta`). |
 | **Manifest** | The user-authored wire document (`$schema`/`headers`/`spec`) in YAML or JSON. |
 | **Spec** | The desired-state portion authored by the user; stored as `serde_json::Value`. |
-| **Status** | Server-owned observed state (`ResourceStatus`: `phase`, optional `observedGeneration`/`observedAt`/`reconciledGeneration`/`reconciledAt`, and `conditions`), written only by controllers. `conditions` is a `TypeRef → JSON` map. `generation` lives in **headers**, not status. On a `Resource` (domain/GraphQL), `status` is always present — a resource with no reconciliation yet gets a synthesized `Pending` status with no conditions. The `Option` lives only in the persisted `ResourceSnapshot` row (`None` before the first write completes). |
+| **Status** | Server-owned observed state (`ResourceStatus`), written only by the lifecycle service ([§9](#lifecycle-service)); see [Status fields](#status-fields). `generation` lives in **headers**, not status. |
 | **Snapshot** | The persisted materialized form of a resource (`ResourceSnapshot`). |
 | **Phase** | Lifecycle stage: `Pending`, `Reconciling`, `Ready`, `Degraded`, `Failed`, `Deleting`, `Deleted` (ODF `ResourcePhase`). `Pending`, `Deleting` and `Deleted` are derived from the headers, deletion first: `Deleted` once `deletedAt` is set, `Deleting` once `deletionRequestedAt` is set, otherwise `Pending` whenever `observedGeneration` is absent or lower than `generation`. See [§13 state machine](#lifecycle-state-machine). |
 | **Two-phase deletion** | Deleting a resource requests its deletion (`Deleting`); its main controller cleans up, then the deletion completes (`Deleted`). A resource being deleted gives up its name at once. See [(c) Deletion](#c-deletion). |
-| **Condition** | A status signal keyed by a condition schema URI. The only built-in is ODF `ReconciliationError` (`code`, `message`), present while the latest reconciliation or cleanup has failed. |
+| **Condition** | A status signal keyed by a registered condition schema URI, set and removed one by one through [condition patches](#condition-patches). See [Status fields](#status-fields) for the built-in one. |
 | **generation / observedGeneration / reconciledGeneration** | `generation` bumps on each spec/headers change; `observedGeneration` is the last one a reconciliation started on, `reconciledGeneration` the last one reconciled successfully. Reconciliation is needed while `reconciledGeneration` is absent or lower than `generation`. |
 | **statusGeneration** | Header counting status updates: 1 for a new resource, +1 per `StatusUpdated`, `DeletionRequested` and `Deleted` event (the last two move the derived phase). A status writer passes the value it read as a precondition and fails with a status conflict if it is stale (compare-and-swap). |
 | **Reconciliation** | Driving actual state toward the spec (e.g. `SecretSet` materializes its encrypted read-side projection). |
+| **Resource controller** | A level-triggered component (`ResourceController`) that, asked about one resource, does its next step. An outbox consumer asks on each lifecycle message, a startup scan on each unsettled resource. See [Resource controllers](#resource-controllers). |
+| **Controller name** | `SimpleResourceControllerSpec::NAME`, the name of the controller's outbox consumer and startup job (persisted, see [gotchas](#17-extension-points--gotchas)). |
 | **Ref** | Identifies exactly one resource *instance* (`ResourceRef`), by UID or by exact name **plus type** — a name alone is not unique across types — optionally account-scoped. A batch is `Vec<ResourceRef>`. |
 | **Selector** | Matches zero or many resource *instances* (`ResourceSelector`), by SQL `LIKE` name pattern and/or UID. Several selectors act as a logical OR. |
 | **SpecViewOpts** | Options controlling how sensitive spec fields render, `{ revealed: bool }` today. `revealed: false` (default) returns stored ciphertext as-is; `revealed: true` decrypts. A struct, not an enum, so future spec-view options can be added without growing every call site's argument list. No "redacted" mode today. |
 | **Dispatcher** | Per-type adapter (`ResourceCrudDispatcher`, …) registered in `dill`, resolved by schema metadata through `ResourceDispatcherFactory`. |
 | **Facade** | The single API seam (`ResourceFacade`); local or remote-GraphQL impl. |
 | **TypeRef** | A label/annotation *key*: a short `TypeName` (e.g. registered `environment`, or free-form `env`) or a full schema URI, per ODF RFC-018 (`odf::metadata::resource::TypeRef` = `Uri \| Name`). `Ord`, so a `BTreeMap` key; serializes as a plain string. |
-| **Labels / Annotations** | `headers.{labels,annotations}`: `BTreeMap<TypeRef, serde_json::Value>` (arbitrary JSON keyed by `TypeRef`, not flat `String → String`). Manifest input starts as ordered `Vec<(TypeRef, Value)>` so duplicate keys can be rejected before map construction; registered extension keys are canonicalized to schema URI and typed-value validated during facade apply preparation. Per RFC-018, labels are meant to be indexed/queryable and annotations not: **string-valued** labels are indexed via `resource_labels_projection` and selectable with `--label`/`-l`; non-string values are stored but not indexed, so they can never be matched by an equality filter. Annotations are never indexed. |
+| **Labels / Annotations** | `headers.{labels,annotations}`: `BTreeMap<TypeRef, ResourceLabelValue>` / `ResourceAnnotationValue` (JSON keyed by `TypeRef`, not flat `String → String`). A value is typed when its key is registered and its type known, and the stored JSON otherwise; `labels.get::<C>()` decodes either, and a map accepts only values of its kind (`ResourceLabelType`, `ResourceAnnotationType`). Manifest input starts as ordered `Vec<(TypeRef, Value)>` so duplicate keys can be rejected before map construction; registered extension keys are canonicalized to schema URI and parsed into their typed value during facade apply preparation, so persistence validates only values still in JSON form. Loading does the same for stored values (`ResourceEventStoreBridge`, through `ResourceExtensionSchemaRegistry::type_stored_values`): a value stays JSON only when its key is free-form, or when its schema no longer accepts it, which is logged. Per RFC-018, labels are meant to be indexed/queryable and annotations not: **string-valued** labels are indexed via `resource_labels_projection` and selectable with `--label`/`-l`; non-string values are stored but not indexed, so they can never be matched by an equality filter. Annotations are never indexed. |
+
+#### Status fields
+
+- `ResourceStatus` holds `phase`, the optional `observedGeneration`, `observedAt`,
+  `reconciledGeneration` and `reconciledAt`, and `conditions`, a `TypeRef → JSON` map.
+- On a `Resource` (domain and GraphQL), `status` is always present: a resource with no
+  reconciliation yet gets a synthesized `Pending` status with no conditions. Only the persisted
+  `ResourceSnapshot` row holds an `Option` (`None` before the first write completes).
+- The built-in ODF `ReconciliationError` condition (`code`, `message`) is present while the latest
+  reconciliation or cleanup has failed; only the framework writes it.
 
 ---
 
@@ -175,10 +188,11 @@ not break; most are enforced in code and exercised by tests — pointers given w
 - **`headers.generation` changes only when desired state changes.** It starts at 1 on create and is
   bumped by the aggregate only when an apply produces a real headers/spec change (`Update`), once
   per apply even when both change; an unchanged apply is `Untouched` and does not bump it.
-- **Status is written only through `StatusUpdated`, by controllers.** Header and spec updates never
-  write status ([`Pending` is derived](#lifecycle-state-machine)). Each `StatusUpdated` bumps
-  `headers.statusGeneration`, as do `DeletionRequested` and `Deleted`, since they change the derived
-  phase. Every status write is conditional on the `statusGeneration` its writer read.
+- **Status is written only through `StatusUpdated`, by the lifecycle service.** Header and spec
+  updates never write status ([`Pending` is derived](#lifecycle-state-machine)). Each
+  `StatusUpdated` bumps `headers.statusGeneration`, as do `DeletionRequested` and `Deleted`, since
+  they change the derived phase. Every status write is conditional on the `statusGeneration` its
+  writer read.
 - **`status.observedGeneration <= headers.generation`** when present. A new resource has no
   observed generation. Reconciliation sets `observedGeneration` to the generation it starts on;
   `needs_reconciliation()` is true until that generation is also reconciled, so a `Failed` resource
@@ -222,7 +236,8 @@ flowchart TD
     subgraph domain["Domain + services"]
       REG["ResourceDispatcherFactory<br/>lookup by schema metadata"]
       DISP["ResourceCrudDispatcher&lt;R&gt;<br/>per-type"]
-      UC["Use cases&lt;R&gt;<br/>apply / reconcile / get / list / delete"]
+      UC["Use cases&lt;R&gt;<br/>apply / request deletion"]
+      CTL["Resource controllers<br/>reconcile / complete deletions"]
     end
 
     STORE[("Event store + ResourceRepository<br/>(snapshots)")]
@@ -236,6 +251,7 @@ flowchart TD
     LOCAL --> REG --> DISP --> UC
     UC --> STORE
     UC --> OUTBOX
+    OUTBOX --> CTL --> STORE
 ```
 
 Note the loop: the **remote** facade implementation calls back into the GraphQL adapter of a remote
@@ -247,7 +263,7 @@ behavior (verified by the same contract tests — see [§15](#15-tests)).
 | Crate | Path | Role |
 | --- | --- | --- |
 | `kamu-resources` | `src/domain/resources/domain` | Base domain model: traits, values, manifests, events, repo & dispatcher interfaces, use-case traits, messages. |
-| `kamu-resources-services` | `src/domain/resources/services` | Implementations: loaders, persistence, query services, use-case macros, dispatcher macros + registry, message handlers. |
+| `kamu-resources-services` | `src/domain/resources/services` | Implementations: the generic per-type components (event store bridge, persistence, query services, use cases, dispatchers, the simple controller) and their registration, the dispatcher registry, message handlers. |
 | `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait + `Local` and `RemoteGraphql` implementations. |
 | `kamu-resources-facade-tests` | `src/domain/resources/facade-tests` | Cross-implementation contract tests enforcing local/remote symmetry for covered behavior. |
 | `kamu-configuration` / `kamu-configuration-services` | `src/domain/configuration/{domain,services}` | Concrete types: `VariableSet`, `SecretSet`. |
@@ -294,7 +310,7 @@ keeps the env-var backfill's keys, such as `key-1`, which predate the name gramm
 Note that `needs_reconciliation()` is derived from `generation` vs the status:
 
 ```rust
-pub trait ManagedResource: DeclarativeResource {
+pub trait ManagedResource: DeclarativeResource + ResourceStatusRules {
     type ReconcileError: ResourceReconcileError;
     type LifecycleError;
 
@@ -337,18 +353,22 @@ and an aggregate. This is the bound that all generic use cases require.
   columns for table/`list` rendering.
 
   > Routing does not go through a `ResourceDescriptor`/`DESCRIPTOR` const; the registry keys
-  > dispatchers on `dill` metadata (`ResourceDispatcherMeta`) and compares it against the target
-  > `TypeUri`/selector — see [§9](#9-services-kamu-resources-services) for the const-string details.
+  > dispatchers on `dill` metadata (`ResourceDispatcherMeta`, the schema alone) and compares it
+  > against the target `TypeUri` — see [§9](#9-services-kamu-resources-services) for the const-string details.
 
 ### Events
 
 `ResourceEvent<TSpec>` is the event-sourcing alphabet:
 `Created`, `HeadersUpdated`, `SpecUpdated`, `StatusUpdated`, `DeletionRequested`, `Deleted`.
 
+- `Created` carries the conditions the type starts every new resource with
+  (`ResourceStatusRules::initial_conditions`), so no `StatusUpdated` follows creation. The field is
+  absent when there are none, and in events stored before types could set them, which replay
+  without conditions.
 - `HeadersUpdated` and `SpecUpdated` carry the new `generation`. `HeadersUpdated.new_generation` is
   optional; an event without it leaves the generation as is.
-- `StatusUpdated` carries the whole new status, written by a controller. It bumps
-  `statusGeneration` and `updatedAt`.
+- `StatusUpdated` carries the whole new status, written by a reconciliation or cleanup transition
+  or by a condition patch. It bumps `statusGeneration` and `updatedAt`.
 - `DeletionRequested` sets `deletionRequestedAt` and bumps `statusGeneration`. After it the
   projector accepts only `StatusUpdated` and `Deleted`.
 - `Deleted` sets `deletedAt` and the tombstone name, and bumps `statusGeneration`. Resources
@@ -389,21 +409,28 @@ a search follow its visibility. Deleted resources are never returned.
 **Label filters apply only to scoped searches**, never to direct identity reads: the scoped calls
 carry their pairs per row inside `ResourceScope`, while the by-id/by-name reads take none at all.
 
+`ResourceRepository::find_unsettled_resource_ids` finds the resources a controller must act on at
+startup; see [Unsettled resources](#unsettled-resources).
+
 ### Dispatchers
 
 The generic code can't name a concrete `R` at the API boundary, so dynamic dispatch is keyed by
 descriptor. `ResourceCrudDispatcher` is the main one (also `ResourcePresentationDispatcher`,
-`ResourceLifecycleEventDispatcher`, and a spec-view dispatcher that reveals/decrypts sensitive
+and a spec-view dispatcher that reveals/decrypts sensitive
 spec fields on request). Each carries
 schema plus presentation metadata as `dill` metadata for registry lookup
 (see [§9](#9-services-kamu-resources-services)).
 
+Code that knows the type needs no dispatcher: it injects `TypedResourceQueryService<R>` and the
+[use cases](#use-case-traits) of `R`, so specs and states stay typed. `ResourceCrudDispatcherImpl<R>`
+is the JSON layer over those same use cases.
+
 ### Use-case traits
 
-Generic, `R`-parameterized contracts in `use_cases/`: `ApplyResourceUseCase<R>` (two-phase, below),
-`ReconcileResourceUseCase<R>`, `RequestResourcesDeletionUseCase<R>`,
-`CompleteResourceDeletionUseCase<R>`, plus the non-generic
-`RequestAccountResourcesDeletionUseCase`.
+Generic, `R`-parameterized contracts in `use_cases/`: `ApplyResourceUseCase<R>` (two-phase, below)
+and `RequestResourcesDeletionUseCase<R>`, plus the non-generic
+`RequestAccountResourcesDeletionUseCase`. Reconciliation and the completion of deletions are not use
+cases: the type's [resource controller](#resource-controllers) runs them.
 
 Reads are deliberately absent from this list. Typed per-type read use cases would each run their own
 paginated query, which cannot paginate correctly across types — page 2 of a merged result is not
@@ -437,7 +464,8 @@ Resources are **event-sourced with a materialized snapshot per resource**. Stora
 [`migrations/postgres/20260815100000_resources.sql`](/migrations/postgres/20260815100000_resources.sql)
 and the later `*_resource_*` migrations (SQLite mirrors alongside).
 
-**Two tables:**
+**Two tables** hold the resources (the indexes that find unsettled ones are described under
+[Unsettled resources](#unsettled-resources)):
 
 - **`resources`** — one row per resource (the snapshot): `resource_id` (UUID, **PK**),
   `account_id`, `resource_schema`, `resource_name`, `labels`/`annotations`
@@ -456,7 +484,7 @@ and the later `*_resource_*` migrations (SQLite mirrors alongside).
   (FK → `resources`), `resource_schema`, `event_time`, `event_type`, `event_payload` (JSONB).
 
 **Source of truth.** The event log is authoritative — aggregates are rebuilt by projecting events
-(`ResourceAggregateLoader`). The `resources` row is a **derived snapshot** maintained in the same
+(`EventSourcedResource::load`). The `resources` row is a **derived snapshot** maintained in the same
 transaction as the event append; it exists for efficient queries/listing/uniqueness and should never
 diverge. If they ever disagree, the events win and the snapshot is the bug.
 
@@ -521,6 +549,24 @@ segment. Supporting a new schema version therefore requires an explicit compatib
 story for that resource type: update manifests, projections, dispatcher registration, and any
 existing rows/events that should move to the new schema.
 
+### Unsettled resources
+
+- **`find_unsettled_resource_ids(schema, after, limit)`** returns, in ID order, the resources of a
+  schema that are not reconciled at their current generation or whose deletion was requested and
+  not completed. It is the [startup scan](#resource-controllers)'s query; `after` pages it.
+- **Indexes.** The SQL backends run one branch per condition, joined by `UNION`, so each one can
+  use its index:
+  - `idx_resources_not_reconciled` serves "not reconciled at the current generation". It is a
+    partial index on `(resource_schema, resource_id)`.
+  - `idx_resources_deletion_pending` serves "deletion requested, not completed", with the same
+    shape.
+- **The reconciled generation is read from `status`, never stored apart from it.** On Postgres,
+  the partial index condition is `COALESCE((status ->> 'reconciledGeneration')::BIGINT, 0) <
+  generation`, and a query must repeat it verbatim for the planner to use the index. SQLite cannot
+  use a partial index whose condition calls a function. It therefore defines `reconciled_generation`
+  as a `VIRTUAL` generated column over the status, which is computed on read and never written by
+  the application.
+
 ---
 
 ## 7. Account resolution & authorization
@@ -554,7 +600,7 @@ Resolution + permission checks live in `ResourceAccountResolverImpl`
   `ResourceLookupProblem::SchemaMismatch` at the facade boundary.
 - **Account-deletion cascade.** When an account is deleted, `RequestAccountResourcesDeletionUseCase`
   requests deletion of that account's resources (see [§13](#13-data-flow-walkthroughs)). Resources
-  already being deleted are included again, which retries their cleanup; deleted ones are skipped,
+  already being deleted are included again, which posts their message again; deleted ones are skipped,
   so the cascade is idempotent with respect to prior deletions.
 
 ---
@@ -592,19 +638,41 @@ Note names are normalized to lowercase on write, so case-only differences are no
 ## 9. Services (`kamu-resources-services`)
 
 This crate turns the domain traits into running code. Module layout: `services/`, `use_cases/`,
-`crud_dispatchers/`, `message_handlers/`, `event_stores/`, `resources/`, `testing/`.
+`controllers/`, `crud_dispatchers/`, `message_handlers/`, `event_stores/`,
+`resources/`, `resource_extension_schemas/`, `testing/`.
 
 **Supporting services:**
 
-- **`ResourceAggregateLoader<R>`** — replays the event stream and projects a resource aggregate.
 - **`ResourcePersistenceService<R>`** — commits aggregate changes as events + snapshot (`create`,
   `save`, and `save_many` for one batch).
+- **`ResourceLifecycleService<R>`** — the lifecycle transitions, each joining the caller's
+  transaction ([Lifecycle service](#lifecycle-service)).
 - **`GenericResourceQueryService`** (impl `GenericResourceQueryServiceImpl`) — descriptor-agnostic
   queries (allocate UID, find by name, search identities) delegating to `ResourceRepository`.
 - **`TypedResourceQueryService<R>`** — type-safe queries for a single type.
-- **`ResourceController<R>`** — the per-type main controller (implemented in the type's crate):
-  `reconcile` drives the resource toward its spec, and `cleanup` removes what it built before the
-  deletion completes ([(c) Deletion](#c-deletion)).
+- **`SimpleResourceReconciler<R>`** — the per-type callbacks of a type whose reconciliation and
+  cleanup each fit in one step (implemented in the type's crate): `reconcile` drives the resource
+  toward its spec, and `cleanup` removes what it built before the deletion completes
+  ([(c) Deletion](#c-deletion)).
+- **`SimpleResourceController<S>`** — the type's main
+  [lifecycle controller](#resource-controllers). `S` is a `SimpleResourceControllerSpec` marker
+  type in the type's services crate that names the resource type and the controller, which the
+  component's consumer and startup metadata need as constants. It runs the reconciler and
+  records the outcome through the lifecycle service; each of its transactions is a `transaction!`
+  block in the method that runs the phase ([(b) Reconciliation](#b-reconciliation),
+  [(c) Deletion](#c-deletion)).
+
+**Who writes a resource.** An aggregate is replayed from the type's event store with
+`EventSourcedResource::load` or `load_many`, and saved through `ResourcePersistenceService<R>`,
+which also keeps the `resources` snapshot row in step. That service is internal to
+`kamu-resources-services`; its `testing` module exports it for tests. Every other crate reads a
+resource as its state (`R::ResourceState`) through the query services, and changes it through the
+use cases and `ResourceLifecycleService<R>`, which also return state, never the aggregate. A write
+outside them would skip their checks and lifecycle messages.
+
+The compiler does not close every path: the event store is resolvable from the catalog, and
+`AggregateAccess::aggregate_mut` with `Aggregate::save` would append events directly, leaving the
+snapshot row behind. Saving a resource any other way is a review finding, not a compile error.
 
 **Two-phase apply.** `ApplyResourceUseCase<R>` separates *planning* (validate, diff, decide
 create/update/untouched, without writing) from *application* (persist + publish)
@@ -631,13 +699,17 @@ The `--dry-run` path uses `plan`; a live apply uses `apply`. A read-modify-write
 retried as an update. The planner checks the generation of the aggregate it loads, and saving
 checks that no event was appended since, so the check and the write are atomic.
 
-Use-case implementations are generated by **`declare_*_use_case!`** macros so each type gets a
-fully-wired instance without boilerplate.
+**Generic components.** Every per-type service is one generic `dill` component instantiated per
+resource type: `ApplyResourceUseCaseImpl<R>`, `RequestResourcesDeletionUseCaseImpl<R>`,
+`ResourceLifecycleServiceImpl<R>`, `ResourcePersistenceServiceImpl<R>`,
+`TypedResourceQueryServiceImpl<R>`, `ResourceEventStoreBridge<R>`, and the dispatchers below.
+`register_resource_service_layer::<S>` registers them with `SimpleResourceController<S>`;
+`register_resource_service_layer_without_controller::<R>` registers them alone.
 
-**Dispatchers + registry.** Each type registers a `ResourceCrudDispatcher` via
-`declare_resource_crud_dispatcher!` (and a presentation dispatcher). Lookup is by schema metadata
-through `dill` — the registry key is `ResourceDispatcherMeta` (schema `&'static str` + selector
-name/aliases). Services do **not** hold a `dill::Catalog` to do this: they inject
+**Dispatchers + registry.** The service layer of each type registers `ResourceCrudDispatcherImpl<R>`
+and `ResourcePresentationDispatcherImpl<R>`. Lookup is by schema metadata through `dill` — the registry
+key is `ResourceDispatcherMeta`, the schema as a `&'static str` read from
+`ResourceSchemaProvider::SCHEMA_STR`. Services do **not** hold a `dill::Catalog` to do this: they inject
 **`ResourceDispatcherFactory`**, which encapsulates all catalog/builder interaction
 ([`crud_dispatchers/resource_dispatcher_factory.rs`](/src/domain/resources/services/src/crud_dispatchers/resource_dispatcher_factory.rs)):
 
@@ -677,9 +749,9 @@ The factory is therefore `Transient` and injects the catalog **by value**, which
 resolution *started from*: a factory injected into a component built from a transaction-chained
 catalog carries that chained catalog, so the dispatchers it builds see the transaction.
 
-Outbox consumers pass the catalog explicitly: `ResourceLifecycleMessageConsumer` and
-`ConfigurationDatasetLifecycleMessageConsumer` receive the per-message transaction catalog as a
-*method argument*, and a component-held catalog would be the wrong one there. They call the static
+Outbox consumers pass the catalog explicitly: `ConfigurationDatasetLifecycleMessageConsumer`
+receives the per-message transaction catalog as a *method argument*, and a component-held catalog
+would be the wrong one there. It calls the static
 `*_in` methods of
 [`ResourceDispatcherFactory`](/src/domain/resources/services/src/crud_dispatchers/resource_dispatcher_factory.rs).
 
@@ -691,31 +763,196 @@ single place where this crate's `dill` catalog components (base query services, 
 cases, and the outbox message consumers) are registered. Per-type use cases and dispatchers are
 registered separately by the type's own crate (see [§14](#14-concrete-resource-types-kamu-configuration)).
 
-**Extension-schema registry.** Built-in label/annotation/condition schemas register
-`ResourceExtensionSchemaDispatcher` trait objects through the same dill metadata pattern as CRUD
-dispatchers. During catalog assembly,
+**Extension-schema registry.** Each label/annotation/condition schema is a marker type implementing
+`ResourceExtensionSchemaSpec` (its value type, schema ID, kind, document, applications and condition
+metadata), registered as `ResourceExtensionSchemaDispatcherImpl<S>`, a `ResourceExtensionSchemaDispatcher`
+found through the same dill metadata pattern as CRUD dispatchers. During catalog assembly,
 `kamu_resources_services::build_catalog_with_resource_extension_schema_registry` builds a preview
 catalog, constructs `ResourceExtensionSchemaRegistry` from every registered dispatcher, attaches the
 immutable registry value, and returns the final catalog. The registry parses const-friendly metadata
-into runtime records, checks duplicate schema IDs and short-name conflicts, and precomputes lookup
+into runtime records, checks duplicate schema IDs and short-name conflicts, requires condition
+metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
+exactly the condition schemas, and precomputes lookup
 indexes by URI plus short-name precedence tiers (exact resource type → versioned context → context →
 any resource). `ResourceExtensionSchemaResolver` sits on top of the registry: exact URI keys are
 strict (unknown / wrong-kind / inapplicable URIs reject), while unresolved short names are preserved
 as free-form extension keys with warnings. For registered labels and annotations the resolver also
 validates the JSON value through the schema dispatcher and rewrites the key to the canonical schema
-URI before headers are converted into maps. `ResourcePersistenceServiceHelper` delegates to
-`ResourceDurableStateValidator` before create/save repository/event-store writes: registered
-label/annotation URIs and all condition URIs must resolve, apply to the resource schema, and
-validate through their dispatcher; registered short aliases are rejected as noncanonical durable
-state; unknown short label/annotation names remain free-form. The validator reports
-`ResourceDurableStateValidationError`, composed from existing domain errors such as
+URI before headers are converted into maps. `ResourcePersistenceServiceImpl<R>` delegates to
+`ResourceDurableStateValidator` before create/save repository/event-store writes. It checks only
+the entries the write adds or changes, compared with the aggregate's stored state, so a schema
+change never blocks a write that leaves an entry alone, the deletion that removes it included.
+Registered label/annotation URIs and all condition URIs must resolve, apply to the resource
+schema, and validate through their dispatcher; registered short aliases are rejected as
+noncanonical durable state; unknown short label/annotation names remain free-form. The validator
+reports `ResourceDurableStateValidationError`, composed from existing domain errors such as
 `ParseResourceSchemaError`, `ResourceExtensionResolutionError`, and `ResourceExtensionValueError`.
 Persistence carries it as `ResourcePersistenceError::InvalidDurableState`; public use-case
 boundaries translate that into an internal error because user-authored paths should have been
-rejected earlier. A resource whose deletion was requested is not validated, so its deletion can
-complete even when its stored extension state no longer validates. Label indexing and filtering are implemented — see
+rejected earlier. Label indexing and filtering are implemented — see
 [§10](#10-facade-kamu-resources-facade) for the resolved-filter tree and the AND-only evaluation
 boundary.
+
+### Lifecycle service
+
+Reconciliation and deletion transitions go through
+[`ResourceLifecycleService<R>`](/src/domain/resources/domain/src/services/resource_lifecycle_service.rs).
+Each transition loads the resources, checks the caller's expectations, applies the aggregate
+transition, persists its event and posts the matching lifecycle message. It returns the state the
+transition left (`R::ResourceState`), so a caller cannot change the aggregate past it:
+
+| Method | Transition | Message |
+| --- | --- | --- |
+| `begin_reconciliation(id, expected_status_generation?)` | `Reconciling`, observed generation recorded; nothing when no reconciliation is needed | `StatusUpdated` |
+| `complete_reconciliation(id, expected)` | `Ready`, reconciled generation recorded | `StatusUpdated` |
+| `fail_reconciliation(id, expected, error)` | `Failed` or `Degraded`, `ReconciliationError` | `StatusUpdated` |
+| `request_deletion(ids)` | `Deleting` | one `DeletionRequested` for the batch |
+| `complete_deletion(completions)` | `Deleted`, tombstone name | one `Deleted` for the completed ones |
+| `record_cleanup_failure(failures)` | stays `Deleting`, `ReconciliationError{code: cleanup-failed}` | one `StatusUpdated` per resource |
+| `update_conditions(id, expected_status_generation, patch)` | the named conditions set or removed ([below](#condition-patches)) | `StatusUpdated` |
+
+- **Every status write is announced.** A transition that records a `StatusUpdated` event posts a
+  `StatusUpdated` message in the same transaction; a write that leaves the status as it was records
+  and posts nothing. The message names the resource by ID, schema and headers, carries the status
+  fields other than the conditions, and lists every changed condition: `Set` with the new value when
+  the condition's registration marks it as carried, `SetEmpty` otherwise, or `Removed`.
+  It leaves out the spec and the conditions, so a large condition never travels with it, and
+  consumers that need a transition read it from the message, which reaches them even when the
+  resource is gone by then. `ReconciliationError` is carried.
+
+- **It joins the caller's transaction.** The service is resolved from the transaction catalog and
+  never opens a transaction, so a caller can commit a transition together with writes of its own.
+  A rolled-back transaction leaves neither the event nor the message behind. The use cases and the
+  simple controller of [§13](#13-data-flow-walkthroughs) call it inside the transactions they
+  own.
+- **A changed resource is a concurrent modification.** A reconciliation outcome expects the
+  generation and status generation it started from (`ResourceVersion`). A deletion request, a
+  newer generation or another status writer since then fails it with
+  `ResourceLifecycleTransitionError::ConcurrentModification`, the same error as a save that lost a
+  race to another writer, and logs which of them it was. Every caller handles the cases alike:
+  it reads the resource again and decides from its current state.
+- **Batch transitions skip instead of failing.** `complete_deletion` and `record_cleanup_failure`
+  return a `ResourceBatchTransition`: the resources they transitioned, and the skipped ones with a reason
+  (`NotAwaitingCleanup`, `StatusConflict`).
+- **Completing a deletion may ignore the status.** `ResourceDeletionCompletion` takes an optional
+  expected status generation. `SimpleResourceController` passes none, so a status written during
+  the cleanup does not hold the completion back.
+- **One generic component**, `ResourceLifecycleServiceImpl<R>`, registered with the rest of the
+  type's service layer.
+
+### Condition patches
+
+Several writers can share the status of one resource, each owning some of its conditions. They
+write through `update_conditions`, which sets or removes the conditions a
+`ResourceConditionsPatch` names and leaves the others as they are, so no writer erases another's.
+
+1. **Status generation.** The patch expects the `statusGeneration` its writer read; a stale one fails
+   with `ResourceConditionUpdateError::ConcurrentModification`.
+2. **The patch.** A patch sets typed conditions only (`ResourceConditionsPatch::set` takes an
+   `odf::metadata::resources::ResourceConditionType`), so a value is valid by construction and is
+   never parsed from JSON here. A set condition must be registered for the resource type.
+   `ReconciliationError` belongs to the framework and cannot be patched. A removed condition needs
+   no registration, so one whose schema is gone can still be removed. A failure is `InvalidPatch`.
+3. **Nothing changed.** A patch that only repeats the current values records and posts nothing.
+4. **The type's rules.** `ResourceStatusRules::validate_status_change` sees the old and new status
+   and may reject the change (`Rejected`): schemas check values, this checks transitions and
+   combinations of conditions.
+5. **The write.** One `StatusUpdated` event, announced by a `StatusUpdated` message as every status
+   write is. Every status event stores the whole status, so condition types keep their values
+   small, and the event store refuses a status event over `RESOURCE_STATUS_EVENT_MAX_SIZE` (256 KiB
+   of JSON) as an internal error. A patch is accepted while the deletion is in progress, so a
+   writer can still record an outcome, and rejected once the resource is deleted.
+
+A type can also start every new resource with conditions of its own
+(`ResourceStatusRules::initial_conditions`), recorded in the `Created` event. They are checked
+against their schemas as any persisted condition, but not against the type's status rules, which
+apply to patches.
+
+**Condition ownership.** Each type documents which writer owns which of its conditions. For
+`VariableSet`, `SecretSet` and `Storage` the framework writes their only condition,
+`ReconciliationError`, and nothing patches conditions.
+
+### Resource controllers
+
+A **`ResourceController`** answers one question for one resource: what is the next step? Its
+`process(id)` does that step through the [lifecycle service](#lifecycle-service), in short
+transactions it opens itself. It is idempotent and level-triggered: it reads the current state
+and does nothing when nothing is due, so a second call, a call for an outdated message, or a call
+after a crash is safe. A problem of the resource itself is recorded in its status and is not an
+error.
+
+Every resource type has one controller: `VariableSet`, `SecretSet` and `Storage` use the
+`SimpleResourceController<S>` that their service layer registers
+([How reconciliation is scheduled](#how-reconciliation-is-scheduled)). A type that brings its own
+controller registers its service layer with
+`register_resource_service_layer_without_controller::<R>` instead.
+
+**Two ways in.** The simple controller is one component bound three ways
+([`controllers/`](/src/domain/resources/services/src/controllers/)):
+
+| Binding | When it runs | What it processes |
+| --- | --- | --- |
+| `MessageConsumerT<ResourceLifecycleMessage>` | for each lifecycle message, delivered by the outbox agent | the resources of its type the message names (`resource_ids_to_process`) |
+| `InitOnStartup` | once at startup, after the outbox startup job and before messages are delivered | every resource of its type not reconciled or pending deletion (`UnsettledResourcesScan`) |
+| `ResourceController` | from both of the above, and from tests | one resource |
+
+The consumer is `TransactionalSelfManaged`, so `process` opens its own transactions, and starts
+at `InitialConsumerBoundary::Latest`: the resources that existed before it are the startup scan's
+work, not the history's. The scan depends on the outbox startup job
+(`JOB_MESSAGING_OUTBOX_STARTUP`), which records where a new consumer starts, so a write that
+commits during startup is either seen by the scan or delivered as a message. Its name and the startup job's are the spec's `NAME`, which is persisted
+([gotchas](#17-extension-points--gotchas)).
+
+**Which messages matter.** `Applied` and `DeletionRequested` name resources with work to do;
+`Deleted` names none. The simple controller ignores `StatusUpdated`: reacting to status updates,
+its own included, would retry a failed reconciliation on every record of its failure. A controller
+that acts on status must tell its own status writes from other writers'.
+
+**Interrupted steps are redone at once.** When another writer changes the resource during a step
+(a new generation, a deletion request, a status write, any concurrent modification), the step's
+outcome is not recorded, and `process` reads the resource again and does its next step. A status
+write therefore cannot leave a resource `Reconciling`, although its message is ignored. After
+`MAX_ATTEMPTS` (10) interrupted steps in a row, `process` returns an error.
+
+**The startup scan** pages through `find_unsettled_resource_ids`
+([Unsettled resources](#unsettled-resources)), one transaction per page, and processes each
+resource outside it. It finds what no message brings: resources created before the controller, a
+step a crash interrupted, a failure that stopped the consumer. A resource that fails again is
+logged and does not stop the startup.
+
+**What `process` returns:**
+
+| Case | Returns | What brings the resource back |
+| --- | --- | --- |
+| Reconciled, or nothing due | `Ok` | its next change |
+| A non-transient reconcile failure | `Ok`, with the failure in the status | a new spec |
+| Interrupted by another writer | what the step redone on the current state returns | — |
+| A transient reconcile failure, a failed cleanup, a storage error, `MAX_ATTEMPTS` interruptions | `Err` | the next startup scan |
+
+An error fails the outbox consumer: the agent stops delivering to it until the process restarts
+([outbox.md](outbox.md#54-failures)), so the messages of its type wait. Other consumers, other
+controllers included, keep going.
+
+**Completing the work on demand.** The CLI, after a command, the e2e API server, after a mutating
+request, and the test harnesses deliver the outbox until no message is left
+([`BackgroundWorkFinalizer`](/src/domain/resources/services/src/background_work_finalizer.rs)).
+That runs the controllers on every message the command posted, and on the messages their own
+writes post. With an immediate outbox there is nothing left to deliver.
+
+**Limits.**
+
+- Nothing wakes a controller at a time: a step that must wait, such as a retry after a transient
+  failure, waits for the next message about the resource or the next start.
+- A resource whose transient failure persists is retried once per start, and stops its
+  controller's consumer each time.
+
+**Rejected approaches.**
+
+| Approach | Why |
+| --- | --- |
+| A controller runtime: loops per controller, bookkeeping rows per resource, retries with backoff and deadlines | Much more machinery than the simple controllers need; the outbox already delivers each change, and the startup scan covers what it does not |
+| Skipping a message whose resource is newer than the message | `process` reads the current state anyway: an outdated message costs one read and finds nothing due |
+| Reacting to `StatusUpdated` in the simple controller | Each failure record is a new status message, so a failed reconciliation would retry forever |
 
 ---
 
@@ -755,8 +992,8 @@ pub trait ResourceFacade: Send + Sync {
     async fn apply_manifests(&self, request: ApplyManifestBatchRequest)
         -> Result<ApplyManifestBatchResponse<ApplyManifestApplicationDecision>, BatchResourceError>;
 
-    // Each success carries the id and the phase: `Deleting`, or `Deleted` when the
-    // controllers cleaned up within the request
+    // Each success carries the id and the phase when the response was made:
+    // `Deleting`, or `Deleted` once the controllers cleaned up
     async fn delete(&self, resource_refs: Vec<ResourceRef>)
         -> Result<BatchResourceResponse<ResourceDeletion, ResourceLookupProblem>, ...>;
 }
@@ -765,8 +1002,8 @@ pub trait ResourceFacade: Send + Sync {
 **Resources being deleted are hidden unless asked for.** With `ResourceVisibility::IncludeDeleting`
 a ref by name may match several resources: each is a success at the same `request_index`, the live
 resource first. A ref by id finds a resource being deleted either way. `delete` takes no visibility:
-a name finds the live resource only, and a resource being deleted is deleted again by its id, which
-retries its cleanup.
+a name finds the live resource only, and a resource being deleted is deleted again by its id. That
+posts its message again, which retries a failed cleanup ([(c) Deletion](#c-deletion)).
 
 **The two families are deliberately asymmetric about which form is the
 primitive.** Ref-keyed reads and deletes (`get`, `get_handles`,
@@ -933,8 +1170,8 @@ query takes `[ResourceRefInput!]!` — there are no single-ref variants, matchin
 **Mutations (`ResourcesMut`):** `apply_manifest(manifest, format, dry_run?)`,
 `apply_manifests(manifests, dry_run?)`, `delete(resourceRefs)`. `dry_run` routes to
 `plan_apply_manifest`, otherwise `apply_manifest`. `delete` requests deletion, and each
-`ResourceDeleteSuccess` reports the `phase` the resource reached: `DELETING`, or `DELETED` when its
-controllers cleaned up within the request.
+`ResourceDeleteSuccess` reports the `phase` the resource had when the response was made:
+`DELETING`, or `DELETED` once its controllers cleaned up.
 
 **Per-item lookup problems.** The ref-keyed queries and `delete` report per-entry failures through
 the `ResourceLookupProblem` union: `ResourceIDNotFoundProblem`, `ResourceNameNotFoundProblem`,
@@ -1095,7 +1332,7 @@ themselves are agnostic. Selector grammar is specified below, after the semantic
 | Default secret visibility | n/a | **`Encrypted`** (ciphertext); `--revealed` to decrypt | secrets not expanded in list columns | n/a |
 | Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l` | `--force`, `--ignore-not-found`, `--dry-run`, `--label`/`-l` |
 | Label filtering | n/a | `-l` narrows the selector expansion | `-l` narrows the listing (incl. `list %`) | `-l` narrows what `--all`/patterns resolve to |
-| Resources being deleted | a manifest taking the name of one creates a new resource and warns | hidden; `--include-deleting` shows them, and a name may then match several | hidden; `--include-deleting` lists them, as does a list of ids alone | names select live resources only; an id selects a resource being deleted, retrying its cleanup |
+| Resources being deleted | a manifest taking the name of one creates a new resource and warns | hidden; `--include-deleting` shows them, and a name may then match several | hidden; `--include-deleting` lists them, as does a list of ids alone | names select live resources only; an id selects a resource being deleted again |
 | Flag semantics | default: whole batch is one transaction, a rejection/failure rolls back every manifest including earlier successes; `--continue-on-error`: apply each manifest independently so earlier successes survive a later failure; `--dry-run`: plan only, no writes | `--ignore-not-found`: skip missing selectors instead of erroring | — | `--force`: skip confirmation prompt; `--ignore-not-found`: exit OK if absent; `--dry-run`: preview resolved deletions |
 | Local vs remote | identical behavior; chosen by context (`--context` to override) | identical | identical | identical |
 
@@ -1316,104 +1553,110 @@ lines rather than two whole-object dumps — the property that motivated this de
 
 ```mermaid
 sequenceDiagram
-    participant UC as ReconcileResourceUseCase<R>
-    participant L as AggregateLoader<R>
-    participant Ctl as ResourceController<R>
-    participant ST as Event store + repo
-    participant OB as Outbox
+    participant A as SimpleResourceController<R> (process)
+    participant Ctl as SimpleResourceReconciler<R>
+    participant P as LifecycleService<R>
 
-    UC->>L: load(id)  %% needs_reconciliation()? generation not yet reconciled
-    UC->>ST: try_mark_reconciliation_started(statusGeneration) → StatusUpdated unless already Reconciling (status gen. N)
-    UC->>Ctl: reconcile(resource)  %% e.g. SecretSet builds encrypted projection
-    UC->>L: load(id) again
-    alt deletion requested or generation moved
-        UC->>UC: discard the outcome
-    else success
-        UC->>ST: try_mark_reconciliation_succeeded(generation, N) → StatusUpdated
-        UC->>OB: produce ResourceLifecycleMessage::ReconciliationSucceeded
-    else failure
-        UC->>ST: try_mark_reconciliation_failed(generation, N, error) → StatusUpdated
-        UC->>OB: produce ResourceLifecycleMessage::ReconciliationFailed
+    rect rgba(100, 150, 255, 0.15)
+        A->>P: begin_reconciliation(id) → StatusUpdated if the generation is not yet reconciled and not already Reconciling (status gen. N)
     end
+    rect rgba(100, 150, 255, 0.15)
+        A->>Ctl: reconcile(resource)  %% e.g. SecretSet builds encrypted projection
+        A->>P: complete_reconciliation(id, generation, N) → StatusUpdated (Ready)
+        Note over A,Ctl: a failed reconcile rolls its transaction back
+    end
+    opt reconcile failed
+        rect rgba(100, 150, 255, 0.15)
+            A->>P: fail_reconciliation(id, generation, N, error) → StatusUpdated (Failed or Degraded)
+        end
+    end
+    Note over A,P: deletion requested, generation or status moved: ConcurrentModification, phase 2 rolls back
 ```
 
-Reconciliation runs as **two separately-committed phases**
-([`use_cases/reconcile.rs`](/src/domain/resources/services/src/use_cases/reconcile.rs)), each writing
-the status at most once:
+Reconciliation is one `process` call of the type's [controller](#resource-controllers), in **two separately-committed phases**, each writing the
+status at most once through the [lifecycle service](#lifecycle-service).
+`SimpleResourceController::process_reconciliation` opens both transactions
+([`controllers/simple_resource_controller.rs`](/src/domain/resources/services/src/controllers/simple_resource_controller.rs)):
 
 - **Phase 1** commits the `Reconciling` status, a stable hand-off point, which brings
   `statusGeneration` to some N. A resource already `Reconciling` keeps its status, and N is its
   current `statusGeneration`.
-- **Phase 2** runs the `ResourceController<R>` on that resource, reloads it, and commits the outcome
-  (`Ready`, `Failed` or `Degraded`) in a separate transaction, conditional on `statusGeneration`
-  still being N.
-- **A changed generation between the phases** (any apply between them) discards the outcome without
-  saving or posting anything: it was computed for a superseded generation, and the newer `Applied`
-  message reconciles again. A `ReconciliationSucceeded` message for it would also make the
+- **Phase 2** runs the `SimpleResourceReconciler<R>` on that resource and commits `Ready` in a
+  separate transaction, conditional on the generation and `statusGeneration` still being the ones
+  phase 1 left.
+- **A failed reconcile rolls phase 2 back**, discarding whatever the reconciler wrote, and its
+  failure (`Failed` or `Degraded`, under the same conditions) is recorded in a transaction of its
+  own: after a failed statement Postgres refuses every further one in the same transaction, so
+  the failure could not be written there.
+- **A changed generation between the phases** (any apply between them) rolls phase 2 back without
+  saving or posting anything: the outcome was computed for a superseded generation, and the same
+  `process` call reconciles the new one. A `StatusUpdated` recording its reconciliation would also make the
   configuration consumer drop projection entries the new generation still needs.
 - **A resource whose deletion was requested before or between the phases** is not reconciled, or
-  its outcome is discarded: a resource being deleted never needs reconciliation.
-- **Another status writer between the phases** makes phase 2 fail with
-  `ReconcileResourceUseCaseError::StatusConflict`, which the lifecycle dispatcher logs and skips.
-- **Any other write racing a phase's save** is detected by the repository and surfaces as
-  `ReconcileResourceUseCaseError::ConcurrentModification`, which the dispatcher logs and skips too:
-  the other writer is an apply, which posts its own `Applied` message, a delete, or another
-  reconciliation.
-- **A resource left in `Reconciling`** (phase 2 never completed) is picked up by a later reconcile.
+  phase 2 rolls back: a resource being deleted never needs reconciliation. The same `process`
+  call then completes its deletion.
+- **Another status writer between the phases** rolls phase 2 back as well. These three cases and
+  **any other write racing a phase's save** all surface as `ConcurrentModification`, after which
+  `process` reads the resource again and does its next step ([Resource controllers](#resource-controllers)).
+- **A failed reconciliation** is recorded as `Failed` or `Degraded`. A failure the reconciler's
+  error marks transient (`ResourceReconcileError::is_transient`) is then returned as an error,
+  which stops the controller's consumer until the next start, whose scan retries it. Any other
+  failure returns `Ok`: it waits for a new spec.
+- **A resource left in `Reconciling`** (phase 2 never completed, say after a crash) is still not
+  reconciled, so the startup scan after a restart reconciles it.
 
 ### (c) Deletion
 
 ```mermaid
 sequenceDiagram
     participant RQ as RequestResourcesDeletionUseCase<R>
+    participant P as LifecycleService<R>
     participant OB as Outbox
-    participant CD as CompleteResourceDeletionUseCase<R>
-    participant Ctl as ResourceController<R>
-    participant ST as Event store + repo
+    participant A as SimpleResourceController<R> (process)
+    participant Ctl as SimpleResourceReconciler<R>
 
-    RQ->>ST: try_request_deletion → DeletionRequested (Deleting)
-    RQ->>OB: produce ResourceLifecycleMessage::DeletionRequested (one per batch)
-    OB->>CD: execute(ids), through the lifecycle dispatcher
-    loop each resource that needs cleanup, in a transaction of its own
-        CD->>Ctl: cleanup(resource)  %% e.g. VariableSet drops its projection entries
-        Note over CD,Ctl: a failed cleanup rolls its transaction back
+    RQ->>P: request_deletion(ids) → DeletionRequested (Deleting)
+    P->>OB: produce ResourceLifecycleMessage::DeletionRequested (one per batch)
+    OB-->>A: deliver DeletionRequested, process(id) for each resource it names
+    rect rgba(100, 150, 255, 0.15)
+        A->>Ctl: cleanup(resource)  %% e.g. VariableSet drops its projection entries
+        Note over A,Ctl: a failed cleanup rolls its transaction back
     end
-    loop each cleanup outcome, all in one transaction
+    rect rgba(100, 150, 255, 0.15)
         alt cleaned up
-            CD->>CD: try_complete_deletion → Deleted (tombstone name)
+            A->>P: complete_deletion(id) → Deleted (tombstone name)
+            P->>OB: produce ResourceLifecycleMessage::Deleted
         else cleanup failed
-            CD->>CD: try_mark_cleanup_failed → StatusUpdated (cleanup-failed)
+            A->>P: record_cleanup_failure(id) → StatusUpdated (cleanup-failed)
         end
     end
-    CD->>ST: save the batch
-    CD->>OB: produce ResourceLifecycleMessage::Deleted (completed deletions)
 ```
 
 Deletion runs in two steps, as the ODF resource framework defines them
 ([`use_cases/request_deletion.rs`](/src/domain/resources/services/src/use_cases/request_deletion.rs),
-[`use_cases/complete_deletion.rs`](/src/domain/resources/services/src/use_cases/complete_deletion.rs)):
+[`controllers/simple_resource_controller.rs`](/src/domain/resources/services/src/controllers/simple_resource_controller.rs)):
 
 - **Requesting deletion** moves the resource to `Deleting` and frees its name
   ([§6](#6-persistence-model)). Its headers and spec can no longer change, and it is no longer
   reconciled. Requesting the deletion of a resource already being deleted, by its id, posts the
-  message again, which retries its cleanup.
-- **Completing the deletion** runs the main controller's `cleanup`, then appends `Deleted`, which
-  renames the resource to its tombstone. Resources that do not wait for cleanup are skipped, so a
-  message delivered twice completes a deletion once.
-- **Each cleanup runs in a transaction of its own**, so a failing one, a database error included,
-  holds back only its resource and discards whatever the controller wrote before failing. The
-  outcomes are then recorded in one transaction, so one `Deleted` message covers the batch. A
-  concurrent modification of any resource in it rolls that transaction back; the outcomes are then
-  recorded one by one, and a conflict there is logged and skipped: the other writer completes the
-  deletion or requests it again. The orchestration lives in `CompleteResourceDeletionPhases`, which
-  each generated use case implements with its two transactional phases.
-- **A failed cleanup is an outcome, not an error.** The resource stays `Deleting` with a
-  `ReconciliationError` condition, code `cleanup-failed`, unless another writer updated its status since
-  the cleanup started; that status then stands. Nothing retries it automatically; deleting the
-  resource again by its id does. Since the failure never reaches the outbox consumer, it cannot
-  stall the processing of other resource messages.
-- **The phase a delete reports** is the one at the time of the response: `Deleted` only if the
-  controllers cleaned up within the request. A local workspace processes a command's messages once
+  message again.
+- **Completing the deletion** is one `process` call per resource: it runs the reconciler's
+  `cleanup`, then appends `Deleted`, which renames the resource to its tombstone and posts a
+  `Deleted` message of its own. A resource that no longer waits for cleanup is skipped, so
+  processing it twice completes its deletion once.
+- **The cleanup runs in a transaction of its own**, so a failure, a database error included,
+  discards whatever the reconciler wrote before failing; the outcome is recorded in the next one.
+  A concurrent modification while completing the deletion makes `process` read the resource again
+  and do its next step. One while recording a cleanup failure leaves the
+  other writer's status, and the cleanup error is still returned.
+- **A failed cleanup is retried.** The resource stays `Deleting` with a `ReconciliationError`
+  condition, code `cleanup-failed`, unless another writer updated its status since the cleanup
+  started; that status then stands. `process` then returns the error, which stops the
+  controller's consumer until the next start; the startup scan then retries the cleanup, as does
+  deleting the resource again by its id. A resource left `Deleting` by a crash is found by the same
+  scan.
+- **The phase a delete reports** is the one at the time of the response: `Deleting` unless the
+  controller completed the deletion before it. A local workspace processes a command's messages once
   its transaction has committed, so `kamu delete` there reports afterwards, through a
   `PostCommandActions` step: a resource still found by its id is `Deleting`, one gone is `Deleted`.
   A resource still `Deleting` there gets a hint to retry by id. The command runs in one
@@ -1422,18 +1665,19 @@ Deletion runs in two steps, as the ODF resource framework defines them
 ### Outbox connections
 
 Producer: **`MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE`** (`dev.kamu.domain.resources.ResourceService`).
-The use cases publish `ResourceLifecycleMessage` variants:
+The apply use case and the lifecycle service that the other use cases call publish
+`ResourceLifecycleMessage` variants:
 
 ```mermaid
 flowchart LR
     APPLY["apply.rs"] -->|Applied| MSG[["ResourceLifecycleMessage"]]
-    REC["reconcile.rs"] -->|ReconciliationSucceeded / ReconciliationFailed| MSG
     DEL["request_deletion.rs"] -->|DeletionRequested| MSG
-    COMP["complete_deletion.rs"] -->|Deleted| MSG
+    COMP["resource controllers"] -->|Deleted| MSG
+    LCS["lifecycle service:<br/>every status write"] -->|StatusUpdated| MSG
 
     MSG --> OB[("Outbox")]
 
-    OB --> BRIDGE["ResourceLifecycleMessageConsumer<br/>(MESSAGE_CONSUMER_..._RESOURCE_LIFECYCLE_EVENT_BRIDGE)<br/>→ ResourceLifecycleEventDispatcher (per-type)"]
+    OB --> CTLS["SimpleResourceController&lt;S&gt;<br/>one consumer per type (S::NAME)"]
     OB --> CFG["configuration crate:<br/>ConfigurationResourceLifecycleMessageConsumer"]
 
     ACC[["AccountLifecycleMessage::Deleted"]] --> OB2[("Outbox")]
@@ -1443,11 +1687,11 @@ flowchart LR
     OB3 --> DSH["configuration crate:<br/>ConfigurationDatasetLifecycleMessageConsumer<br/>→ retracts legacy-config-target-dataset"]
 ```
 
-- **Resource lifecycle** — `Applied` (from `use_cases/apply.rs`), `ReconciliationSucceeded` /
-  `ReconciliationFailed` (`use_cases/reconcile.rs`), `DeletionRequested`
-  (`use_cases/request_deletion.rs`), `Deleted` (`use_cases/complete_deletion.rs`). Consumed by
-  the **event bridge** (routes to the per-type `ResourceLifecycleEventDispatcher` — this is what
-  schedules reconciliation and completes deletions) and by the configuration crate's
+- **Resource lifecycle** — `Applied` (from `use_cases/apply.rs`), `DeletionRequested`
+  (`use_cases/request_deletion.rs`), `Deleted` (a controller completing a deletion), and
+  `StatusUpdated` for every status write of the [lifecycle service](#lifecycle-service): a
+  reconciliation started, succeeded or failed, a cleanup failed, or a condition patch. Consumed by
+  each type's [resource controller](#resource-controllers), and by the configuration crate's
   projection-maintenance consumer. See
   [How reconciliation is scheduled](#how-reconciliation-is-scheduled) for the split of duties.
 - **Account cascade** — when an account is deleted, `AccountLifecycleMessage::Deleted` is consumed by
@@ -1463,31 +1707,30 @@ flowchart LR
 
 ### How reconciliation is scheduled
 
-Reconciliation is **not** synchronous within `apply` — it is driven by the outbox (see the diagram
-above). `apply` produces `Applied`; the generic **event bridge**
-`ResourceLifecycleMessageConsumer` (`MESSAGE_CONSUMER_KAMU_RESOURCE_LIFECYCLE_EVENT_BRIDGE`,
-[`resource_lifecycle_message_consumer.rs`](/src/domain/resources/services/src/message_handlers/resource_lifecycle_message_consumer.rs))
-consumes it, looks up the per-type `ResourceLifecycleEventDispatcher` by descriptor, and its
-`handle_applied` calls `ReconcileResourceUseCase::execute(id)` (which loads the aggregate, marks
-reconciliation started, runs the type's `ResourceController<R>`, records the outcome in the status, and
-posts `ReconciliationSucceeded`/`Failed`). `handle_deletion_requested` calls
-`CompleteResourceDeletionUseCase::execute(ids)` with the whole batch ([(c) Deletion](#c-deletion)).
-The other `handle_*` are no-ops. The dispatcher + reconcile use case are generated together by the
-`declare_resource_service_layer!` macro and registered from the type's crate.
+Reconciliation is **not** synchronous within `apply`: the type's
+[resource controller](#resource-controllers) runs it. `apply` produces `Applied`, and the outbox
+delivers it to the controller of the resource's type, which reads the resource and does its next
+step. For `VariableSet`, `SecretSet` and `Storage` that controller is the type's
+`SimpleResourceController<S>`, registered with the rest of the service layer by
+`register_resource_service_layer::<S>`
+([(b) Reconciliation](#b-reconciliation), [(c) Deletion](#c-deletion)).
 
 The **second consumer**, `ConfigurationResourceLifecycleMessageConsumer` (configuration crate),
-reacts to `ReconciliationSucceeded` to **garbage-collect read-side projections** (drop superseded
-generations) — it does *not* reconcile. The projection entries of a resource being deleted are
-removed by its controller's `cleanup`. So the bridge
-**schedules reconciliation**, the configuration consumer **maintains projections**.
+reacts to the `StatusUpdated` that records the reconciliation of the current generation to
+**garbage-collect read-side projections** (drop superseded generations) — it does *not*
+reconcile. A later status update of the reconciled resource keeps its `reconciledAt` and does not
+trigger the cleanup again. The projection entries of a resource being deleted are removed by its
+reconciler's `cleanup`. So the controller **reconciles**, the configuration consumer
+**maintains projections**.
 
-> There is **no periodic/background reconcile loop** today — reconciliation fires once per `Applied`
-> message (i.e. per generation-changing apply). A failed reconcile is not automatically retried; a
-> subsequent re-apply that bumps the generation produces a new `Applied` and re-triggers the chain.
+> Storage, not the messages, decides what is reconciled: a message only tells the controller
+> where to look. A resource left `Reconciling` or `Deleting` by a crash, or one whose message the
+> controller failed on, is found by the startup scan after a restart. A failing controller stops
+> only its own consumer, so it holds back only its own type's resources.
 
 ### Lifecycle state machine
 
-Below is the machine as implemented for `VariableSet` / `SecretSet`. The controller's transitions
+Below is the machine as implemented for `VariableSet`, `SecretSet` and `Storage`. The status transitions
 come from `ResourceStatusExt` in
 [`state/resource_status.rs`](/src/domain/resources/domain/src/state/resource_status.rs)
 (`mark_reconciling` → `Reconciling`, `mark_ready` → `Ready`, `mark_failed_or_degraded` → `Failed`
@@ -1512,7 +1755,7 @@ stateDiagram-v2
     Degraded --> Deleting: delete
     Pending --> Deleting: delete
     Reconciling --> Deleting: delete<br/>(outcome discarded)
-    Deleting --> Deleting: cleanup failed<br/>(retried by another delete)
+    Deleting --> Deleting: cleanup failed<br/>(retried with a backoff)
     Deleting --> Deleted: controller cleaned up
     Deleted --> [*]
 ```
@@ -1520,15 +1763,15 @@ stateDiagram-v2
 **Notes on current behavior:**
 
 - **`Pending` is not written, it is derived.** A spec or header change bumps `generation` and leaves
-  the status as the controller wrote it, so the conditions of the previous reconciliation stay
+  the status as it was last written, so the conditions of the previous reconciliation stay
   visible while the phase shows `Pending` and then `Reconciling`. The outcome of that
   reconciliation replaces them: success clears `ReconciliationError`, a failure sets it again.
 - **`Failed` and `Degraded` are the unhealthy phases**, set by `mark_failed_or_degraded` with a
   `ReconciliationError` condition carrying the code and message: `Failed` when no generation was ever
   reconciled, `Degraded` when an earlier one was and is presumably still in effect.
-- **Neither is terminal, nor retried automatically.** There is no background reconcile worker or
-  scheduler yet. Recovery is driven by the user re-applying a changed manifest: the generation bumps
-  and an `Applied` message reconciles it again.
+- **Neither is terminal.** A failure the reconciler marks transient is retried at the next start
+  ([Resource controllers](#resource-controllers)). Any other failure waits for the user to re-apply
+  a changed manifest: the generation bumps and the controller reconciles it again.
 - An unchanged re-apply (`Untouched`) does not bump `generation` and so does not re-trigger
   reconciliation.
 - **Deletion phases take precedence** over every other phase, and are final: a resource being
@@ -1549,9 +1792,7 @@ all resolve without a separate alias entry; the registered aliases below add the
 lowercase-plural form and the short code. (A lowercase spelling of the canonical name itself is
 deliberately **not** registered as its own alias — it would collide with the canonical name under
 case-insensitive matching and trip the CLI's duplicate-selector check; see
-[`declare_resource_selector_constants!`](/src/domain/resources/domain/src/values/resource_type_selector.rs),
-which generates the raw `&'static str` consts and the typed [`ResourceSelectorName`] consts from one
-list of literals per type, so the two representations cannot drift.)
+[`ResourcePresentationDefinition::new`](/src/domain/resources/domain/src/core/resource_presentation.rs).)
 
 | Schema | Canonical selector | Aliases | Spec | Reconciliation |
 | --- | --- | --- | --- | --- |
@@ -1694,7 +1935,7 @@ on the way through; that still bumps the generation only once. The `aes256gcm` f
 the auto-managed sets (those are deleted, not stripped), and a normally-authored set is always
 already `jwe`.
 
-*Projection GC is inherited, not repeated.* Deleting runs the controller's `cleanup`, which drops
+*Projection GC is inherited, not repeated.* Deleting runs the reconciler's `cleanup`, which drops
 the read-side entries ([(c) Deletion](#c-deletion)).
 
 The bindings system had an equivalent consumer before the label replaced it, but it was strictly
@@ -1707,12 +1948,13 @@ orphaned binding rows.
 > read-side projection, logs, GraphQL responses, CLI output, diffs, or outbox payloads. `SecretSet`
 > input is converted to an encrypted canonical representation **before the first durable write.**
 
-Encryption happens in **two places — not (primarily) in the controller**, which is the easy wrong
+Encryption happens in **two places — not (primarily) in the reconciler**, which is the easy wrong
 assumption:
 
 1. **Spec sanitizer — the pre-persistence boundary** ([`sanitizers/secret_set.rs`](/src/domain/configuration/services/src/sanitizers/secret_set.rs)).
-   `SecretSetSpecSanitizer` runs as the **very first step** of both `plan` and `apply`, before the
-   planner and before any event/snapshot write. It encrypts each non-encrypted secret into a compact
+   `SecretSetSpecSanitizer` runs inside the planner of both `plan` and `apply`, right after it loads
+   the stored resource and before any validation or event/snapshot write; it receives the stored
+   spec from that same load. It encrypts each non-encrypted secret into a compact
    **JWE** token (`dir` + `A256GCM`, via `crypto_utils::SecretCryptor` / `crypto_utils::jwe`) and
    stores it as `Secret { value: <jwe>, contentEncoding: Some("jwe") }`, so the persisted `spec`
    **already holds ciphertext.**
@@ -1737,8 +1979,8 @@ assumption:
    `ResourceSpecSanitizer::sanitize_new_spec` returns `SanitizeSpecOutcome<R>` so sanitizers can
    report key-dependent business rejections without adding resource-specific `LifecycleError`
    variants; technical failures still return `InternalError`.
-2. **Controller — encrypted read-side projection** ([`controllers/secret_set.rs`](/src/domain/configuration/services/src/controllers/secret_set.rs)).
-   `SecretSetControllerImpl` re-encrypts into a *separate* projection (`SecretSetEntry` rows in
+2. **Reconciler — encrypted read-side projection** ([`reconcilers/secret_set.rs`](/src/domain/configuration/services/src/reconcilers/secret_set.rs)).
+   `SecretSetReconcilerImpl` re-encrypts into a *separate* projection (`SecretSetEntry` rows in
    `SecretSetProjectionRepository`) that downstream consumers read; ciphertext-only, and it does not
    rewrite the resource `spec`.
 
@@ -1753,39 +1995,46 @@ Each resource declares its identity and implements the core traits, e.g.:
 
 ```rust
 // variable_set/resource.rs
-impl VariableSetResource {
-    // Raw `*_STR`/`*_STRS` consts are the const dill-registry keys (`#[meta]` requires consts);
-    // the typed `CANONICAL_SELECTOR_NAME`/`SELECTOR_ALIASES` feed `ResourcePresentationDefinition`.
-    // `declare_resource_selector_constants!` generates both representations from one list of
-    // literals, so they cannot drift apart (no separate sync test needed). The canonical name is
-    // the schema `TypeName`; aliases cover the old lowercase-plural form and the short code (the
-    // singular "variableset" is not a separate alias — it already resolves case-insensitively
-    // against the canonical "VariableSet").
-    pub const SCHEMA_STR: &'static str = odf::metadata::config::VariableSet::type_uri_str();
-    kamu_resources::declare_resource_selector_constants!("VariableSet", ["variablesets", "vs"]);
-}
-// Typed schema identity is a TypeUri accessor (not a const); it and SCHEMA_STR share one
-// generated static, so they cannot drift.
+#[derive(Aggregate, Debug)]
+pub struct VariableSetResource(
+    pub(crate) Aggregate<VariableSetState, ResourceEventStore<VariableSetState>>,
+);
+
+// The canonical selector is the schema `TypeName`; aliases cover the old lowercase-plural form and
+// the short code. `ResourcePresentationDefinition::new` takes both.
+const SELECTOR_ALIASES: &[ResourceSelectorName] = &[
+    ResourceSelectorName::new_unchecked_static("variablesets"),
+    ResourceSelectorName::new_unchecked_static("vs"),
+];
+// `SCHEMA_STR` is the const dill-registry key of the type's generic components (`#[meta]`
+// requires a const); it and the typed `type_uri()` share one generated static, so they cannot
+// drift.
 impl ResourceSchemaProvider for VariableSetResource {
+    const SCHEMA_STR: &'static str = odf::metadata::config::VariableSet::type_uri_str();
     fn type_uri() -> &'static TypeUri { odf::metadata::config::VariableSet::type_uri() }
 }
 impl DeclarativeResource for VariableSetResource { /* … */ }
 impl ResourcePresentation for VariableSetResource { /* selector name/aliases + list columns */ }
 ```
 
-Registration is in `src/domain/configuration/services/src/resource_crud_dispatchers/<type>.rs`
-using the framework macros:
+The aggregate is saved to a `ResourceEventStore<State>`, an alias of `dyn EventStore<State>` that
+`ResourceEventStoreBridge<R>` implements over the shared raw event store; a type declares no event
+store trait of its own. The services crate names the type's controller with a marker type and
+registers the generic components in `dependencies.rs`:
 
 ```rust
-kamu_resources_services::declare_resource_crud_dispatcher!(
-    dispatcher = VariableSetResourceCrudDispatcher, resource = VariableSetResource);
-kamu_resources_services::declare_resource_presentation_dispatcher!(
-    dispatcher = VariableSetResourcePresentationDispatcher, resource = VariableSetResource);
+// resources/variable_set.rs
+pub struct VariableSetControllerSpec;
 
-pub fn register_variable_set_resource_crud_dispatcher(catalog_builder: &mut dill::CatalogBuilder) {
-    catalog_builder.add::<VariableSetResourceCrudDispatcher>();
-    catalog_builder.add::<VariableSetResourcePresentationDispatcher>();
+impl SimpleResourceControllerSpec for VariableSetControllerSpec {
+    type Resource = VariableSetResource;
+    const NAME: &'static str = "dev.kamu.domain.configuration.VariableSetController";
+    const REVISION: u32 = 1;
 }
+
+// dependencies.rs
+register_resource_service_layer::<VariableSetControllerSpec>(catalog_builder);
+catalog_builder.add::<VariableSetReconcilerImpl>();
 ```
 
 ### Recipe: how to add a new resource type
@@ -1794,22 +2043,21 @@ pub fn register_variable_set_resource_crud_dispatcher(catalog_builder: &mut dill
    (`#[serde(deny_unknown_fields)]`, with validation + lint), `state.rs`, `event.rs`,
    and `resource.rs` implementing `ResourceSchemaProvider`, `DeclarativeResource`,
    `ManagedResource`/`EventSourcedResource`, and `ResourcePresentation`
-   (implement `type_uri() -> &'static TypeUri`, and set `SCHEMA_STR` plus the selector consts via
-   `kamu_resources::declare_resource_selector_constants!("TypeName", ["alias1", "alias2", ...])` —
-   canonical should be the schema `TypeName`; include at least the singular and plural lowercase
-   forms and a short code as aliases). No `status.rs` is needed — status is inherited automatically
+   (implement `SCHEMA_STR` and `type_uri() -> &'static TypeUri`, and pass the selectors to
+   `ResourcePresentationDefinition::new`: the canonical one is the schema `TypeName`, the aliases
+   the plural lowercase form and a short code; the singular already matches the canonical name). No `status.rs` is needed — status is inherited automatically
    via the shared `ResourceStatus`/`ResourceStatusExt`, written through the generic
-   `StatusUpdated` event by the reconcile use case.
-2. **Implement a `ResourceController<R>`** in `configuration/services/src/controllers/` (no-op projection is
-   fine if there's nothing to do; transform the spec here if needed — see `SecretSet`).
-3. **Declare dispatchers** with `declare_resource_crud_dispatcher!` /
-   `declare_resource_presentation_dispatcher!` (and a spec-view dispatcher if the type has sensitive
-   fields) and add a `register_<type>_resource_crud_dispatcher(builder)` function.
-4. **Wire it into DI** — generate the per-type service layer (event-store bridge, loader,
-   persistence, typed query, all use cases, and the lifecycle controller dispatcher) with the
-   `declare_resource_service_layer!` umbrella macro, then call its
-   `register_<type>_resource_service_layer(builder)` plus your CRUD/presentation/spec-view
-   `register_*` from the crate's `dependencies.rs`, and `add` the `ResourceController<R>` impl.
+   `StatusUpdated` event by the type's controller.
+2. **Implement a `SimpleResourceReconciler<R>`** in `configuration/services/src/reconcilers/`
+   (no-op projection is fine if there's nothing to do; transform the spec here if needed — see
+   `SecretSet`).
+3. **Name the controller** with a `SimpleResourceControllerSpec` marker type: the resource type, a
+   controller name (persisted, see [gotchas](#17-extension-points--gotchas)).
+4. **Wire it into DI** from the crate's `dependencies.rs`: `register_resource_service_layer::<S>`
+   registers the service layer (the generic components and dispatchers of
+   [§9](#9-services-kamu-resources-services) and `SimpleResourceController<S>`, the type's
+   [controller](#resource-controllers)); then `add` a spec-view
+   dispatcher if the type has sensitive fields, and the `SimpleResourceReconciler<R>` impl.
 5. **Test all three tiers** (see [§15](#15-tests)): a controller/service unit test, a facade contract
    case, and an E2E lifecycle test (apply → list → get → update → delete) plus a golden-view test.
 
@@ -1819,19 +2067,48 @@ path** — a complete type still needs its DI registration, presentation metadat
 columns), facade contract coverage, CLI golden-output test, `cynic`/schema updates if the remote
 client depends on type-specific shapes, and any type-specific spec-view/sanitizer logic (+ tests).
 
+### Recipe: driving a type with a resource controller
+
+Instead of step 2's simple reconciler, and steps 3 and 4's simple controller:
+
+1. **Implement `ResourceController`**: `process(id)` does the next step through the
+   [lifecycle service](#lifecycle-service) in transactions of its own, records a problem of the
+   resource in its status, and returns an error only for a failure worth stopping on.
+2. **Make it a consumer and a startup job**, as `SimpleResourceController<S>` is: a
+   `TransactionalSelfManaged` consumer of `ResourceLifecycleMessage` at
+   `InitialConsumerBoundary::Latest` that calls `process` for `resource_ids_to_process`, telling
+   its own status writes from other writers', and an `InitOnStartup` job that runs
+   `UnsettledResourcesScan` ([Resource controllers](#resource-controllers)). Register the type's
+   service layer with `register_resource_service_layer_without_controller::<R>`, which leaves the
+   simple controller out.
+3. **Test it** on a harness with a dispatching outbox (see [§15](#15-tests)): write, then `settle`,
+   and run the startup job to model a restart.
+
 ---
 
 ## 15. Tests
 
-Three tiers, all exercising the real `VariableSet` / `SecretSet` types:
+Three tiers, all exercising the real `VariableSet` / `SecretSet` types. Writes only record desired
+state, so a test that reads reconciled state or a completed deletion first lets the controllers
+work: the harnesses' `settle` runs the `BackgroundWorkFinalizer`, as the CLI does after a command.
 
 **Service-level (unit/integration)** —
 [`src/domain/resources/services/tests`](/src/domain/resources/services/tests) and
 [`src/domain/configuration/services/tests`](/src/domain/configuration/services/tests). Cover the
-apply planner/executor, reconcile transitions, CRUD dispatch, persistence, the event-store bridge,
-and the message consumers. A `TestResource` mock and `BaseResourceServiceHarness`
-(`services/src/testing/`) provide a type-agnostic harness; configuration tests cover the real
-controllers (incl. the `SecretSet` spec sanitizer, encrypted projection, and `reveal_spec`).
+apply planner/executor, the simple controller's reconciliation, deletion and retries, CRUD
+dispatch, persistence, the event-store bridge, and the message consumers. Configuration tests also
+leave a real `VariableSet` `Reconciling`, as a crash would, and check that the startup scan
+reconciles it, and that a failing `SecretSet` holds back no `VariableSet`. A `TestResource` mock
+(`services/tests/tests/utils/`) and `BaseResourceServiceHarness` (`services/src/testing/`) provide
+a type-agnostic harness;
+configuration tests cover the real reconcilers (incl. the `SecretSet` spec sanitizer, encrypted projection, and `reveal_spec`).
+
+**Controllers** —
+[`services/tests/tests/controllers`](/src/domain/resources/services/tests/tests/controllers/).
+`ResourceServiceLayerTestHarness` drives the simple controller with a scripted reconciler over a
+dispatching outbox: `settle` delivers the messages, and `run_startup_scan` runs the startup job, as
+a restart would. `find_unsettled_resource_ids` has a storage-agnostic suite in
+`kamu-resources-repo-tests`, wired to all three storages.
 
 **Facade contract tests** —
 [`src/domain/resources/facade-tests`](/src/domain/resources/facade-tests). The key idea: a
@@ -1856,9 +2133,10 @@ context and a registered remote context. The `get_view.rs` helper parses `get -o
 queryable `ResourceView` (`ident()`, `variable()`, `has_secret()`, `id()`, …) so assertions are
 targeted rather than brittle; a golden-view test pins the whole-document shape once per type.
 
-**CLI E2E tests cannot observe `Deleting`.** The e2e server drains the outbox after every mutating
-request ([`e2e_middleware.rs`](/src/adapter/http/src/e2e/e2e_middleware.rs)), and the local CLI
-drains it before it reports, so a deletion has completed by the time a command returns. The window
+**CLI E2E tests cannot observe `Deleting`.** The e2e server delivers the outbox, which runs the
+resource controllers, after every mutating request
+([`e2e_middleware.rs`](/src/adapter/http/src/e2e/e2e_middleware.rs)), as the local CLI does before
+it reports, so a deletion has completed by the time a command returns. The window
 in between is covered by the facade contract tests, which hold messages back with
 `OutboxProvider::Dispatching`. Slowing cleanup down or sleeping in an e2e scenario was rejected:
 such tests depend on timing.
@@ -1890,13 +2168,13 @@ Otherwise the behavior is already guaranteed for both implementations by the con
 | --- | --- | --- | --- |
 | Domain model | `kamu-resources` | `src/domain/resources/domain/src` | `core/`, `state/`, `values/`, `manifests/`, `repo/`, `dispatchers/`, `messages/`, `use_cases/`, `views/` |
 | Domain schemas | `kamu-resources` | `src/domain/resources/schemas` | Informational JSON schemas for framework-owned resource extensions: built-in labels and annotations. ODF-defined extensions, such as the `ReconciliationError` condition, have none here. |
-| Services | `kamu-resources-services` | `src/domain/resources/services/src` | `use_cases/{apply,reconcile,request_deletion,complete_deletion}.rs`, `crud_dispatchers/resource_dispatcher_factory.rs`, `resource_extension_schemas/`, `message_handlers/`, `event_stores/`, `dependencies.rs` |
+| Services | `kamu-resources-services` | `src/domain/resources/services/src` | `use_cases/{apply,request_deletion}.rs`, `controllers/`, `background_work_finalizer.rs`, `crud_dispatchers/resource_dispatcher_factory.rs`, `resource_extension_schemas/`, `message_handlers/`, `event_stores/`, `dependencies.rs` |
 | Facade | `kamu-resources-facade` | `src/domain/resources/facade/src/facade` | `resource_facade.rs`, `local/` |
 | Remote facade | `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql/src` | `remote_graphql_resource_facade_impl.rs`, `cynic_api/`, `outcome_mapper/` |
 | GraphQL | (adapter) | `src/adapter/graphql/src` | `queries/resources/`, `mutations/resources_mut/` |
 | CLI commands | (app/cli) | `src/app/cli/src/commands` | `apply_command.rs`, `list_resources_command.rs`, `get_resource_command.rs`, `delete_resources_command.rs`, `context_*_command.rs` |
 | CLI services | (app/cli) | `src/app/cli/src/services/resources` | `resource_facade_factory.rs`, `resource_manifest_{discovery,execution}_service.rs`, `resource_type_lookup_service.rs`, `resource_selection_*_service.rs`, `resource_summary_service.rs`, `impl/` |
-| Concrete types | `kamu-configuration` / `-services` | `src/domain/configuration/{domain,services}/src` | `resources/{variable_set,secret_set}/`, `controllers/`, `resource_crud_dispatchers/`, `dependencies.rs` |
+| Concrete types | `kamu-configuration` / `-services` | `src/domain/configuration/{domain,services}/src` | `resources/{variable_set,secret_set}/`, `reconcilers/`, `resource_crud_dispatchers/`, `dependencies.rs` |
 | Concrete type (WIP) | `kamu-storage` / `-services` | `src/domain/storage/{domain,services}/src` | `Storage` type (`st`/`storage`) — registered in the CLI catalog but incomplete; same machinery as above |
 | Tests | several | see [§15](#15-tests) | `resources/services/tests`, `resources/facade-tests`, `e2e/app/cli/repo-tests/src/commands/resources` |
 
@@ -1929,11 +2207,17 @@ Otherwise the behavior is already guaranteed for both implementations by the con
   metadata, or same-tier short-name conflicts. Full URI keys are exact and strict; short names are
   human-authored aliases resolved through case-insensitive `TypeName` precedence tiers. Unknown short
   names stay free-form with warnings, while unknown full URIs reject.
+- **A controller's name is persisted.** It names the controller's outbox consumer, so renaming it
+  starts a new consumer at the newest message; the startup scan still finds every unsettled
+  resource ([Resource controllers](#resource-controllers)).
+- **A controller must not react to its own status writes**: each one posts `StatusUpdated`, so it
+  would loop on a failure it records ([Resource controllers](#resource-controllers)).
 - **Manifests are strict** — `#[serde(deny_unknown_fields)]` means a manifest cannot carry
   `status`, timestamps, or `generation`. Those are server-owned
   ([§5a](#5a-resource-anatomy--input-vs-auto-generated)).
 - **`spec` is stored as `serde_json::Value`** — the framework is schema-agnostic; per-type structure
-  and validation live in the type's `spec.rs`.
+  and validation live in the type's `spec.rs`. JSON is the storage and wire form only: code that
+  knows the type works on `R::Spec` and typed labels, annotations and conditions.
 - **Schema strings are validated, not normalized** — `ResourceSchemaId::parse` rejects malformed
   URLs, whitespace, query strings, fragments, trailing slashes, and too-few path segments, but it
   preserves the accepted string (stored as the inner `TypeUri`) and allows non-`opendatafabric.org`

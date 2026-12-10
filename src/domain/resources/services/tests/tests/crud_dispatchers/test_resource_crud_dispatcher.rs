@@ -20,8 +20,7 @@ use kamu_resources::{
 };
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 
-use crate::tests::use_cases::ResourceUseCaseBaseHarness;
-use crate::tests::utils::TestResource;
+use crate::tests::utils::{ResourceServiceLayerTestHarness, TestResource};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests — spec decoding / validation
@@ -243,15 +242,15 @@ async fn test_apply_untouched_returns_applied_untouched() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ResourceUseCaseBaseHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ResourceCrudDispatcherHarness {
-    base: ResourceUseCaseBaseHarness,
+    base: ResourceServiceLayerTestHarness,
 }
 
 impl ResourceCrudDispatcherHarness {
     fn new() -> Self {
         Self {
-            base: ResourceUseCaseBaseHarness::new(),
+            base: ResourceServiceLayerTestHarness::new(),
         }
     }
 

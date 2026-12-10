@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use dill::CatalogBuilder;
+use dill::{CatalogBuilder, Component, TypedBuilder};
 use event_sourcing::Aggregate;
 use internal_error::InternalError;
 use kamu_accounts_services::AccountServiceImpl;
@@ -33,11 +33,13 @@ use kamu_datasets::{
     DatasetEnvVarSpecResolver,
     DatasetEnvVarUpsertResult,
     DatasetEnvVarValue,
+    DeleteDatasetEnvVarError,
     GetDatasetEnvVarError,
     UpsertDatasetEnvVarError,
     UpsertDatasetEnvVarStatus,
 };
-use kamu_resources::{EventSourcedResource, ResourcePersistenceService};
+use kamu_resources::EventSourcedResource;
+use kamu_resources_services::testing::ResourcePersistenceService;
 use secrecy::SecretString;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -82,14 +84,10 @@ impl DatasetEnvVarServiceHarness {
             racing_write: Mutex::new(Some((key.to_string(), value))),
         };
 
-        Arc::new(DatasetEnvVarMutationAdapterImpl::new(
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            self.catalog.get_one().unwrap(),
-            Arc::new(racing_spec_resolver),
-            self.catalog.get_one().unwrap(),
-        ))
+        DatasetEnvVarMutationAdapterImpl::builder()
+            .with_spec_resolver(Arc::new(racing_spec_resolver))
+            .get(&self.catalog)
+            .unwrap()
     }
 
     /// The projection-backed resolver, as ingest resolves it.
@@ -217,14 +215,58 @@ impl DatasetEnvVarServiceHarness {
         persistence_service.create(&mut resource).await.unwrap();
     }
 
+    /// Upserts through the mutation adapter, then lets the resource controllers
+    /// reconcile the change
+    pub async fn upsert_env_var(
+        &self,
+        dataset_id: &odf::DatasetID,
+        key: &str,
+        value: &DatasetEnvVarValue,
+    ) -> Result<DatasetEnvVarUpsertResult, UpsertDatasetEnvVarError> {
+        let result = self
+            .mutation_adapter()
+            .upsert_env_var(dataset_id, key, value)
+            .await;
+        self.settle().await;
+        result
+    }
+
+    /// [`Self::upsert_env_var`] for a create
+    pub async fn create_env_var(
+        &self,
+        dataset_id: &odf::DatasetID,
+        key: &str,
+        value: &DatasetEnvVarValue,
+    ) -> Result<DatasetEnvVar, CreateDatasetEnvVarError> {
+        let result = self
+            .mutation_adapter()
+            .create_env_var(dataset_id, key, value)
+            .await;
+        self.settle().await;
+        result
+    }
+
+    /// [`Self::upsert_env_var`] for a delete
+    pub async fn delete_env_var(
+        &self,
+        dataset_id: &odf::DatasetID,
+        key: &str,
+    ) -> Result<(), DeleteDatasetEnvVarError> {
+        let result = self
+            .mutation_adapter()
+            .delete_env_var(dataset_id, key)
+            .await;
+        self.settle().await;
+        result
+    }
+
     pub async fn upsert_variable(
         &self,
         dataset_id: &odf::DatasetID,
         key: &str,
         value: &str,
     ) -> Result<DatasetEnvVarUpsertResult, UpsertDatasetEnvVarError> {
-        self.mutation_adapter()
-            .upsert_env_var(dataset_id, key, &DatasetEnvVarValue::Regular(value.into()))
+        self.upsert_env_var(dataset_id, key, &DatasetEnvVarValue::Regular(value.into()))
             .await
     }
 
@@ -234,13 +276,12 @@ impl DatasetEnvVarServiceHarness {
         key: &str,
         value: &str,
     ) -> Result<DatasetEnvVarUpsertResult, UpsertDatasetEnvVarError> {
-        self.mutation_adapter()
-            .upsert_env_var(
-                dataset_id,
-                key,
-                &DatasetEnvVarValue::Secret(SecretString::from(value.to_string())),
-            )
-            .await
+        self.upsert_env_var(
+            dataset_id,
+            key,
+            &DatasetEnvVarValue::Secret(SecretString::from(value.to_string())),
+        )
+        .await
     }
 
     pub async fn create_variable(
@@ -249,8 +290,7 @@ impl DatasetEnvVarServiceHarness {
         key: &str,
         value: &str,
     ) -> Result<DatasetEnvVar, CreateDatasetEnvVarError> {
-        self.mutation_adapter()
-            .create_env_var(dataset_id, key, &DatasetEnvVarValue::Regular(value.into()))
+        self.create_env_var(dataset_id, key, &DatasetEnvVarValue::Regular(value.into()))
             .await
     }
 

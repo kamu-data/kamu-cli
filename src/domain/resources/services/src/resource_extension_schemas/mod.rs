@@ -7,12 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-#[macro_use]
-mod declare_resource_extension_schema_dispatcher;
 mod built_in_dispatchers;
 mod resolver;
+mod resource_extension_schema_dispatcher_impl;
 mod resource_extension_schema_registry;
 
 pub use built_in_dispatchers::*;
 pub use resolver::*;
+pub use resource_extension_schema_dispatcher_impl::*;
 pub use resource_extension_schema_registry::*;

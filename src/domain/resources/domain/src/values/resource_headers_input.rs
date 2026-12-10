@@ -20,32 +20,22 @@ pub type ResourceHeadersInput = odf::metadata::resources::ResourceHeadersInput;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub trait ResourceHeadersInputExt {
-    /// Removes a label, if present. Spares read-modify-write callers an
-    /// `Option` dance, since `into_input` always populates `labels`.
-    fn remove_label(&mut self, key: &TypeRef);
-
     fn try_new(
         account: Option<auth::ResourceOwnerRef>,
         name: &str,
-        labels: Vec<(TypeRef, serde_json::Value)>,
-        annotations: Vec<(TypeRef, serde_json::Value)>,
+        labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
+        annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     ) -> Result<Self, ResourceHeadersValidationError>
     where
         Self: Sized;
 }
 
 impl ResourceHeadersInputExt for ResourceHeadersInput {
-    fn remove_label(&mut self, key: &TypeRef) {
-        if let Some(labels) = self.labels.as_mut() {
-            labels.entries.remove(key);
-        }
-    }
-
     fn try_new(
         account: Option<auth::ResourceOwnerRef>,
         name: &str,
-        labels: Vec<(TypeRef, serde_json::Value)>,
-        annotations: Vec<(TypeRef, serde_json::Value)>,
+        labels: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
+        annotations: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     ) -> Result<Self, ResourceHeadersValidationError> {
         if name.is_empty() {
             return Err(ResourceHeadersValidationError::EmptyName);
@@ -60,7 +50,7 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
         let headers = Self {
             id: None,
             account,
-            name,
+            name: Some(name),
             labels: Some(odf::metadata::resources::ResourceLabels {
                 entries: entries_to_map(labels, ResourceHeaderField::Labels)?,
             }),
@@ -77,9 +67,12 @@ impl ResourceHeadersInputExt for ResourceHeadersInput {
 }
 
 fn entries_to_map(
-    entries: Vec<(TypeRef, serde_json::Value)>,
+    entries: Vec<(TypeRef, odf::metadata::resources::ResourceExtensionValue)>,
     field: ResourceHeaderField,
-) -> Result<BTreeMap<TypeRef, serde_json::Value>, ResourceHeadersValidationError> {
+) -> Result<
+    BTreeMap<TypeRef, odf::metadata::resources::ResourceExtensionValue>,
+    ResourceHeadersValidationError,
+> {
     let mut map = BTreeMap::new();
 
     for (key, value) in entries {
@@ -117,14 +110,20 @@ pub const MAX_ANNOTATIONS: usize = 128;
 impl ResourceValidateHeaders for ResourceHeadersInput {
     type ValidationError = ResourceHeadersValidationError;
 
+    /// The name is required: this node does not generate names, so an omitted
+    /// name is reported as an empty one
     fn validate(&self) -> Result<(), Self::ValidationError> {
-        if self.name.is_empty() {
+        let Some(name) = &self.name else {
+            return Err(ResourceHeadersValidationError::EmptyName);
+        };
+
+        if name.is_empty() {
             return Err(ResourceHeadersValidationError::EmptyName);
         }
 
-        if self.name.len() > MAX_NAME_LEN {
+        if name.len() > MAX_NAME_LEN {
             return Err(ResourceHeadersValidationError::NameTooLong {
-                actual: self.name.len(),
+                actual: name.len(),
                 max: MAX_NAME_LEN,
             });
         }
@@ -194,8 +193,11 @@ mod tests {
         }
     }
 
-    fn entry(key: &str, value: serde_json::Value) -> (TypeRef, serde_json::Value) {
-        (key.parse().unwrap(), value)
+    fn entry(
+        key: &str,
+        value: serde_json::Value,
+    ) -> (TypeRef, odf::metadata::resources::ResourceExtensionValue) {
+        (key.parse().unwrap(), value.into())
     }
 
     #[test]
@@ -303,7 +305,7 @@ mod tests {
 
         assert_eq!(
             headers.labels.unwrap().entries.get(&"big".parse().unwrap()),
-            Some(&large_value)
+            Some(&large_value.into())
         );
     }
 }
