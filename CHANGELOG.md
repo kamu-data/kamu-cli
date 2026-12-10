@@ -13,7 +13,7 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
-## [Unreleased]
+## [0.274.0] - 2026-12-10
 ### Added
 - Prometheus metrics of `kamu system api-server`'s background agents: `background_agent_running`,
   `background_agent_restarts_total` by reason and `background_agent_last_failure_timestamp_seconds`
