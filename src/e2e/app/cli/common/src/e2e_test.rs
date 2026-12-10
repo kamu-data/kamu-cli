@@ -10,18 +10,16 @@
 use std::future::Future;
 use std::path::PathBuf;
 
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::ResultIntoInternal;
 use kamu_cli_puppet::extensions::ServerOutput;
 use reqwest::Url;
-use tokio_retry::Retry;
-use tokio_retry::strategy::FixedInterval;
 
 use crate::KamuApiServerClient;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn api_server_e2e_test<ServerRunFut, Fixture, FixtureFut>(
-    e2e_data_file_path: PathBuf,
+    base_url: Url,
     workspace_path: PathBuf,
     server_run_fut: ServerRunFut,
     fixture: Fixture,
@@ -31,7 +29,6 @@ pub async fn api_server_e2e_test<ServerRunFut, Fixture, FixtureFut>(
     FixtureFut: Future<Output = ()> + Send + 'static,
 {
     let test_fut = async move {
-        let base_url = get_server_api_base_url(e2e_data_file_path).await?;
         let kamu_api_server_client = KamuApiServerClient::new(base_url, workspace_path);
 
         kamu_api_server_client.e2e().ready().await?;
@@ -61,24 +58,6 @@ pub async fn api_server_e2e_test<ServerRunFut, Fixture, FixtureFut>(
 
         panic!("{panic_message}");
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub(crate) async fn get_server_api_base_url(
-    e2e_data_file_path: PathBuf,
-) -> Result<Url, InternalError> {
-    let retry_strategy = FixedInterval::from_millis(500).take(10);
-    let base_url = Retry::start(retry_strategy, || async {
-        let data = tokio::fs::read_to_string(e2e_data_file_path.clone())
-            .await
-            .int_err()?;
-
-        Url::parse(data.as_str()).int_err()
-    })
-    .await?;
-
-    Ok(base_url)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

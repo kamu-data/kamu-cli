@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::fs;
 use std::future::{Future, IntoFuture, pending};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -89,10 +88,6 @@ impl APIServer {
 
             Url::parse(&format!("http://{base_addr_rest}")).expect("URL failed to parse")
         };
-
-        if let Some(path) = e2e_output_data_path {
-            fs::write(path, base_url_rest.to_string()).unwrap();
-        }
 
         let default_protocols = Protocols::default();
 

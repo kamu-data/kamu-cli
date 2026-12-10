@@ -8983,6 +8983,7 @@ dependencies = [
  "async-trait",
  "bon",
  "chrono",
+ "container-runtime",
  "datafusion",
  "indoc 2.0.8",
  "opendatafabric",

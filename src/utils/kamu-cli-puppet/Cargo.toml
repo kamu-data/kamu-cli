@@ -41,6 +41,7 @@ bon = { version = "3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = [
     "alloc",
 ] }
+container-runtime = { workspace = true }
 regex = { version = "1", default-features = false }
 tempfile = "3"
 tokio = { version = "1", default-features = false, features = [
