@@ -712,7 +712,8 @@ when the deletion completes, so a resource still being deleted has none.
 `purge_at` has passed: on the API server as an agent of its own, after a CLI command one batch at a
 time. It never runs controller logic. Each batch is one transaction:
 
-1. Find at most `batchSize` due resources (`find_resources_due_for_purge`).
+1. Find at most `batchSize` due resources, earliest deadline first (`find_resources_due_for_purge`).
+   The query reads one more, which is not purged, to tell whether more are due.
 2. Claim them: `claim_resources_for_purge(ids, now)` clears `purge_at` where it is still set and
    not after `now`, a compare-and-set in the `UPDATE`'s own `WHERE`. Of two purgers that
    found the same resources, the second waits for the first's rows and claims none of them, so
