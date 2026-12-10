@@ -47,8 +47,6 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 - On Postgres, creating a resource whose name another apply took at the same time failed with
   "current transaction is aborted". It is now applied as an update
-- `SecretSet`: an update or deletion by another writer while a spec was being prepared was
-  overwritten; the apply now fails as a concurrent modification
 
 ## [0.274.0] - 2026-12-10
 ### Added
