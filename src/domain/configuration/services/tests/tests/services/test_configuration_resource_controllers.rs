@@ -20,12 +20,7 @@ use kamu_configuration::{
 };
 use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
 use kamu_configuration_services::{SecretSetControllerSpec, VariableSetControllerSpec};
-use kamu_resources::{
-    EventSourcedResource,
-    ResourceID,
-    ResourceLifecycleService,
-    ResourcePhase,
-};
+use kamu_resources::{EventSourcedResource, ResourceID, ResourceLifecycleService, ResourcePhase};
 use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 use kamu_resources_services::{SimpleResourceController, SimpleResourceControllerSpec};
 
