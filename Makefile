@@ -171,12 +171,12 @@ sqlx-local-clean: sqlx-local-clean-postgres sqlx-local-clean-sqlite
 .PHONY: sqlx-local-clean-postgres
 sqlx-local-clean-postgres:
 	$(KAMU_CONTAINER_RUNTIME_TYPE) stop kamu-postgres || true && $(KAMU_CONTAINER_RUNTIME_TYPE) rm kamu-postgres || true
-	$(foreach crate,$(POSTGRES_CRATES),rm $(crate)/.env -f ;)
+	$(foreach crate,$(POSTGRES_CRATES),rm -f $(crate)/.env ;)
 
 .PHONY: sqlx-local-clean-sqlite
 sqlx-local-clean-sqlite:
 	sqlx database drop -y --database-url sqlite://kamu.sqlite.db
-	$(foreach crate,$(SQLITE_CRATES),rm $(crate)/.env -f ;)
+	$(foreach crate,$(SQLITE_CRATES),rm -f $(crate)/.env ;)
 
 ###############################################################################
 # Sqlx Prepare (update data for offline compilation)
