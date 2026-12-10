@@ -14,8 +14,8 @@ use crate::domain::{EventSourcedResource, ResourceSchemaProvider};
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Names the main lifecycle controller of a resource type whose
-/// `SimpleResourceReconciler` the runtime drives through
-/// [`crate::SimpleResourceController`]. Implemented by a marker type in the
+/// `SimpleResourceReconciler` runs through [`crate::SimpleResourceController`],
+/// an outbox consumer. Implemented by a marker type in the
 /// services crate of the resource type.
 pub trait SimpleResourceControllerSpec: Send + Sync + 'static {
     type Resource: EventSourcedResource<LifecycleError: Error + Send + Sync + 'static>
