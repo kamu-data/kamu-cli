@@ -28,7 +28,7 @@
 
 You can think of it as:
 - ***Local-first lakehouse*** - a free alternative to Databricks / Snowflake / Microsoft Fabric that can run on your laptop without any accounts, and scale to a large on-prem cluster
-- ***Kubernetes for data pipelines*** - an *infrastructure-as-code* framework for building ETL pipelines using [wide range of open-source SQL engines](https://docs.kamu.dev/cli/supported-engines/)
+- ***Kubernetes for data pipelines*** - an *infrastructure-as-code* framework for building ETL pipelines using [wide range of open-source SQL engines](https://docs.kamu.dev/general/supported-engines)
 - ***Git for data*** - a tamper-proof ledger that handles data ownership and preserves full history of changes to source data
 - ***Smart contracts for SQL*** - a verifiable computing system for transforming data and recording fine-grain provenance and lineage
 - ***Peer-to-peer data network*** - a set of [open data formats and protocols](https://github.com/open-data-fabric/open-data-fabric/) for:
@@ -44,7 +44,7 @@ curl -s "https://get.kamu.dev" | sh
 ```
 
 * Watch [introductory videos](https://www.youtube.com/watch?v=oUTiWW6W78A&list=PLV91cS45lwVG20Hicztbv7hsjN6x69MJk) to see `kamu` in action
-* Follow the ["Getting Started"](https://docs.kamu.dev/welcome/) guide through an online demo and installation instructions.
+* Follow the ["Getting Started"](https://docs.kamu.dev/start/welcome) guide through an online demo and installation instructions.
 
 
 ## How it Works
@@ -71,7 +71,7 @@ Unlike Iceberg and Delta that encourage continuous loss of history through Chang
 
 
 ### Explore, query, document
-`kamu` offers a wide range of [integrations](https://docs.kamu.dev/cli/integrations/), including:
+`kamu` offers a wide range of [integrations](https://docs.kamu.dev/integrations/overview), including:
 - Embedded SQL shell for quick EDA
 - Integrated Jupyter notebooks for ML/AI
 - Embedded Web UI with SQL editor and metadata explorer
@@ -87,7 +87,7 @@ Unlike Iceberg and Delta that encourage continuous loss of history through Chang
 ### Build enterprise-grade ETL pipelines
 Data in `kamu` can only be [transformed through code](https://docs.kamu.dev/cli/transform/). An SQL query that cleans one dataset or combines two via JOIN can be used to create a **derivative dataset**.
 
-`kamu` doesn't implement data processing itself - it integrates [many popular data engines](https://docs.kamu.dev/cli/supported-engines/) *(Flink, Spark, DataFusion...)* as plugins, so you can build an ETL flow that uses the strengths of different engines at different steps of the pipeline:
+`kamu` doesn't implement data processing itself - it integrates [many popular data engines](https://docs.kamu.dev/general/supported-engines) *(Flink, Spark, DataFusion...)* as plugins, so you can build an ETL flow that uses the strengths of different engines at different steps of the pipeline:
 
 <div align="center">
 <img alt="Complex ETL pipeline in Kamu Web UI" src="docs/readme_files/web-ui.png" width="65%"/>
@@ -144,7 +144,7 @@ Every query result is accompanied by a **cryptographic commitment** that you can
 
 
 ### Get data to and from blockchains
-Using `kamu` you can easily [read on-chain data](https://docs.kamu.dev/cli/ingest/blockchain-source/) to run analytics on smart contracts, and provide data to blockchains via novel [Open Data Fabric oracle](https://docs.kamu.dev/node/protocols/oracle/).
+Using `kamu` you can easily [read on-chain data](https://docs.kamu.dev/cli/ingest/blockchain-source/) to run analytics on smart contracts, and provide data to blockchains via novel [Open Data Fabric oracle](https://docs.kamu.dev/odf/rfcs/022-batch-query-commitments#effects-on-odf-oracle).
 
 
 ## Community
@@ -154,7 +154,7 @@ Subscribe to our [YouTube channel](https://www.youtube.com/channel/UCWciDIWI_HsJ
 
 Stop by and say "hi" in our [Discord Server](https://discord.gg/nU6TXRQNXC) - we're always happy to chat about data.
 
-If you'd like to contribute [start here](https://docs.kamu.dev/contrib/).
+If you'd like to contribute [start here](https://docs.kamu.dev/general/contrib).
 
 ---
 
@@ -167,13 +167,13 @@ If you'd like to contribute [start here](https://docs.kamu.dev/contrib/).
 
 </div>
 
-[Tutorials]: https://docs.kamu.dev/cli/learn/learning-materials/
-[Examples]: https://docs.kamu.dev/cli/learn/examples/
-[Docs]: https://docs.kamu.dev/welcome/
+[Tutorials]: https://docs.kamu.dev/start/learning-materials
+[Examples]: https://docs.kamu.dev/examples/index#guided-examples
+[Docs]: https://docs.kamu.dev/start/welcome
 [Demo]: https://demo.kamu.dev/
-[FAQ]: https://docs.kamu.dev/cli/get-started/faq/
+[FAQ]: https://docs.kamu.dev/start/faq
 [Chat]: https://discord.gg/nU6TXRQNXC
-[Contributing]: https://docs.kamu.dev/contrib/
+[Contributing]: https://docs.kamu.dev/general/contrib
 [Developer Guide]: ./DEVELOPER.md
-[License]: https://docs.kamu.dev/contrib/license/
+[License]: https://docs.kamu.dev/general/licensing
 [Website]: https://kamu.dev
