@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use container_runtime::ContainerRuntime;
 use datafusion::prelude::{ParquetReadOptions, SessionContext};
 use odf::metadata::serde::yaml::{YamlDatasetSnapshotSerializer, YamlMetadataBlockDeserializer};
 use odf::metadata::serde::{DatasetSnapshotSerializer, MetadataBlockDeserializer};
@@ -102,7 +103,10 @@ pub trait KamuCliPuppetExt {
     where
         T: Into<String> + Send;
 
-    async fn start_api_server(self, e2e_data_file_path: PathBuf) -> ServerOutput;
+    fn start_api_server(
+        self,
+        e2e_data_file_path: PathBuf,
+    ) -> (Url, impl Future<Output = ServerOutput>);
 
     async fn assert_player_scores_dataset_data(&self, expected_player_scores_table: &str);
 
@@ -324,29 +328,40 @@ impl KamuCliPuppetExt for KamuCliPuppet {
         String::from_utf8(assert.get_output().stdout.clone()).unwrap()
     }
 
-    async fn start_api_server(self, e2e_data_file_path: PathBuf) -> ServerOutput {
-        let host = Ipv4Addr::LOCALHOST.to_string();
+    fn start_api_server(
+        self,
+        e2e_data_file_path: PathBuf,
+    ) -> (Url, impl Future<Output = ServerOutput>) {
+        let host = Ipv4Addr::LOCALHOST;
+        let port = ContainerRuntime::default().get_random_free_port().unwrap();
 
-        let assert = self
-            .execute([
-                "--e2e-output-data-path",
-                e2e_data_file_path.to_str().unwrap(),
-                "system",
-                "api-server",
-                "--address",
-                host.as_str(),
-            ])
-            .await
-            .success();
+        let run_fut = async move {
+            let assert = self
+                .execute([
+                    "--e2e-output-data-path",
+                    e2e_data_file_path.to_str().unwrap(),
+                    "system",
+                    "api-server",
+                    "--address",
+                    &host.to_string(),
+                    "--http-port",
+                    &port.to_string(),
+                ])
+                .await
+                .success();
 
-        let stdout = std::str::from_utf8(&assert.get_output().stdout)
-            .unwrap()
-            .to_owned();
-        let stderr = std::str::from_utf8(&assert.get_output().stderr)
-            .unwrap()
-            .to_owned();
+            let stdout = std::str::from_utf8(&assert.get_output().stdout)
+                .unwrap()
+                .to_owned();
+            let stderr = std::str::from_utf8(&assert.get_output().stderr)
+                .unwrap()
+                .to_owned();
 
-        ServerOutput { stdout, stderr }
+            ServerOutput { stdout, stderr }
+        };
+
+        let base_url = Url::parse(&format!("http://{host}:{port}")).unwrap();
+        (base_url, run_fut)
     }
 
     async fn assert_player_scores_dataset_data(&self, expected_player_scores_table: &str) {

@@ -7,12 +7,14 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::{env, ffi, fs};
 
 use chrono::{DateTime, Utc};
-
+use container_runtime::ContainerRuntime;
+use url::Url;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub type ExecuteCommandResult = assert_cmd::assert::Assert;
@@ -174,12 +176,15 @@ impl KamuCliPuppet {
     }
 
     /// Starts `kamu system api-server` as a child process, killed when dropped.
-    /// It writes its base URL to [`Self::get_e2e_output_data_path()`] and its
-    /// log to `api-server.log` next to it
-    pub fn spawn_api_server(&self) -> tokio::process::Child {
+    /// Returns its base URL along with the child process handle, and writes its
+    /// log to `api-server.log` next to [`Self::get_e2e_output_data_path()`].
+    pub fn spawn_api_server(&self) -> (Url, tokio::process::Child) {
         let e2e_data_file_path = self.get_e2e_output_data_path();
         let log_file =
             fs::File::create(e2e_data_file_path.with_file_name("api-server.log")).unwrap();
+
+        let host = Ipv4Addr::LOCALHOST;
+        let port = ContainerRuntime::default().get_random_free_port().unwrap();
 
         let mut command = tokio::process::Command::new(kamu_cli_bin_path());
         command
@@ -189,12 +194,20 @@ impl KamuCliPuppet {
             .args(self.common_args())
             .arg("--e2e-output-data-path")
             .arg(&e2e_data_file_path)
-            .args(["system", "api-server", "--address", "127.0.0.1"])
+            .args([
+                "system",
+                "api-server",
+                "--address",
+                &host.to_string(),
+                "--http-port",
+                &port.to_string(),
+            ])
             .stdout(Stdio::null())
             .stderr(log_file)
             .kill_on_drop(true);
 
-        command.spawn().unwrap()
+        let base_url = Url::parse(&format!("http://{host}:{port}")).unwrap();
+        (base_url, command.spawn().unwrap())
     }
 
     /// Arguments every command gets from the puppet's settings

@@ -18,7 +18,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use crate::{KamuApiServerClient, KamuApiServerClientExt, get_server_api_base_url};
+use crate::{KamuApiServerClient, KamuApiServerClientExt};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -32,10 +32,7 @@ pub struct KamuApiServerProcess {
 impl KamuApiServerProcess {
     /// Starts the server in the puppet's workspace and waits until it serves
     pub async fn start(kamu: &KamuCliPuppet) -> Self {
-        let child = kamu.spawn_api_server();
-        let base_url = get_server_api_base_url(kamu.get_e2e_output_data_path())
-            .await
-            .unwrap();
+        let (base_url, child) = kamu.spawn_api_server();
         let client = KamuApiServerClient::new(base_url, kamu.workspace_path().to_path_buf());
         client.e2e().ready().await.unwrap();
 
