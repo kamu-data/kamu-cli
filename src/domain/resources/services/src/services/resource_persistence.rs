@@ -18,11 +18,14 @@ use crate::domain::{
     DeclarativeResourceState,
     EventSourcedResource,
     InvariantViolationOf,
+    ResourceID,
     ResourceLabelProjectionRepository,
+    ResourceOwnerProjectionRepository,
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSnapshotUpdate,
     UpdateResourceError,
+    owner_ids,
     string_label_entries,
 };
 use crate::{
@@ -55,6 +58,7 @@ pub trait ResourcePersistenceService<R: EventSourcedResource>: Send + Sync {
 pub struct ResourcePersistenceServiceImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     resource_repository: Arc<dyn ResourceRepository>,
     label_projection_repository: Arc<dyn ResourceLabelProjectionRepository>,
+    owner_projection_repository: Arc<dyn ResourceOwnerProjectionRepository>,
     event_store: Arc<dyn EventStore<R::ResourceState>>,
     extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
 }
@@ -89,24 +93,24 @@ where
     async fn sync_snapshot(
         &self,
         resource: &R,
-        expected_last_event_id: Option<EventID>,
+        stored: StoredBeforeSave,
     ) -> Result<(), ResourcePersistenceError> {
-        self.sync_snapshots(std::slice::from_ref(resource), vec![expected_last_event_id])
+        self.sync_snapshots(std::slice::from_ref(resource), vec![stored])
             .await
     }
 
     async fn sync_snapshots(
         &self,
         resources: &[R],
-        expected_last_event_ids: Vec<Option<EventID>>,
+        stored: Vec<StoredBeforeSave>,
     ) -> Result<(), ResourcePersistenceError> {
         let updates = resources
             .iter()
-            .zip(expected_last_event_ids)
-            .map(|(resource, expected_last_event_id)| {
+            .zip(&stored)
+            .map(|(resource, stored)| {
                 Ok(ResourceSnapshotUpdate {
                     snapshot: resource.make_resource_snapshot()?,
-                    expected_last_event_id,
+                    expected_last_event_id: stored.last_event_id,
                 })
             })
             .collect::<Result<Vec<_>, ResourcePersistenceError>>()?;
@@ -128,19 +132,23 @@ where
             }
         }
 
-        for update in &updates {
-            // Tombstones keep no live projection rows. Keyed off the snapshot,
-            // not the call site, since every save shares this path.
-            let entries = if update.snapshot.headers.deleted_at.is_some() {
-                Vec::new()
-            } else {
-                string_label_entries(&update.snapshot.headers.labels)
-            };
-
+        for (update, stored) in updates.iter().zip(stored) {
             self.label_projection_repository
-                .replace_entries(&update.snapshot.id, &entries)
+                .replace_entries(
+                    &update.snapshot.id,
+                    &string_label_entries(&update.snapshot.headers.labels),
+                )
                 .await
                 .map_err(ResourcePersistenceError::Internal)?;
+
+            // Rarely change, unlike the statuses most saves are about
+            let owner_ids = owner_ids(update.snapshot.headers.owner_references.as_ref());
+            if owner_ids != stored.owner_ids {
+                self.owner_projection_repository
+                    .replace_owners(&update.snapshot.id, &owner_ids)
+                    .await
+                    .map_err(ResourcePersistenceError::Internal)?;
+            }
         }
 
         Ok(())
@@ -157,6 +165,7 @@ where
     async fn create(&self, resource: &mut R) -> Result<(), ResourcePersistenceError> {
         self.validate(resource)?;
         let snapshot = resource.make_resource_snapshot()?;
+        let stored = StoredBeforeSave::of(resource);
 
         match self.resource_repository.create_resource(&snapshot).await {
             Ok(()) => {}
@@ -173,11 +182,11 @@ where
             .save(self.event_store.as_ref())
             .await?;
 
-        self.sync_snapshot(resource, None).await
+        self.sync_snapshot(resource, stored).await
     }
 
     async fn save(&self, resource: &mut R) -> Result<(), ResourcePersistenceError> {
-        let expected_last_event_id = resource.aggregate().last_stored_event_id();
+        let stored = StoredBeforeSave::of(resource);
         self.validate(resource)?;
 
         resource
@@ -185,22 +194,44 @@ where
             .save(self.event_store.as_ref())
             .await?;
 
-        self.sync_snapshot(resource, expected_last_event_id).await
+        self.sync_snapshot(resource, stored).await
     }
 
     async fn save_many(&self, resources: &mut [R]) -> Result<(), ResourcePersistenceError> {
         for resource in resources.iter() {
             self.validate(resource)?;
         }
-        let expected_last_event_ids = resources
+        let stored = resources
             .iter()
-            .map(|resource| resource.aggregate().last_stored_event_id())
+            .map(StoredBeforeSave::of)
             .collect::<Vec<_>>();
 
         event_sourcing::Aggregate::save_multi(resources, self.event_store.as_ref()).await?;
 
-        self.sync_snapshots(resources, expected_last_event_ids)
-            .await
+        self.sync_snapshots(resources, stored).await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What is stored of a resource about to be saved, which makes the new state
+/// the stored one
+struct StoredBeforeSave {
+    last_event_id: Option<EventID>,
+    owner_ids: Vec<ResourceID>,
+}
+
+impl StoredBeforeSave {
+    fn of<R: EventSourcedResource>(resource: &R) -> Self {
+        let aggregate = resource.aggregate();
+        Self {
+            last_event_id: aggregate.last_stored_event_id(),
+            owner_ids: owner_ids(
+                aggregate
+                    .stored_state()
+                    .and_then(|stored| stored.headers().owner_references.as_ref()),
+            ),
+        }
     }
 }
 

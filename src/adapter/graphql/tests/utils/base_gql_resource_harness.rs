@@ -7,15 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use background_agent_host::BackgroundWorkFinalizer;
 use kamu_accounts::AccountLifecycleMessage;
-use kamu_configuration_inmem::{
-    InMemorySecretSetProjectionRepository,
-    InMemoryVariableSetProjectionRepository,
-};
 use kamu_core::TenancyConfig;
 use kamu_datasets::SecretsEncryptionConfig;
-use kamu_resources::ResourceLifecycleMessage;
-use kamu_resources_services::BackgroundWorkFinalizer;
+use kamu_resources::{ResourceLifecycleMessage, ResourceRetentionConfig};
 use messaging_outbox::{MessageDispatcherT, OutboxAgent, OutboxProvider};
 use wakeup_listener::WakeupListenerMetrics;
 
@@ -71,12 +67,12 @@ impl BaseGQLResourceHarness {
         let mut b = dill::CatalogBuilder::new();
 
         kamu_resources_inmem::register_dependencies(&mut b);
-        b.add::<InMemoryVariableSetProjectionRepository>()
-            .add::<InMemorySecretSetProjectionRepository>()
-            .add_value(SecretsEncryptionConfig::sample());
+        kamu_configuration_inmem::register_dependencies(&mut b);
+        b.add_value(SecretsEncryptionConfig::sample());
 
         kamu_resources_services::register_dependencies(&mut b);
         kamu_configuration_services::register_dependencies(&mut b);
+        b.add_value(ResourceRetentionConfig::default());
 
         b.add::<MessageDispatcherT<ResourceLifecycleMessage>>()
             .add::<MessageDispatcherT<AccountLifecycleMessage>>();
@@ -90,7 +86,8 @@ impl BaseGQLResourceHarness {
         b.build()
     }
 
-    /// See [`BackgroundWorkFinalizer`]
+    /// Completes the background work the test's writes left behind, such as
+    /// Outbox deliveries
     pub async fn settle(&self) {
         self.finalizer.finalize(&self.catalog_base).await.unwrap();
     }

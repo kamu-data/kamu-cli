@@ -13,7 +13,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use crypto_utils::{AesGcmEncryptor, Encryptor};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::AccountService;
+use kamu_accounts::{AccountService, Principal, RequestOrigin};
 use kamu_configuration::{
     LegacyConfigTargetDataset,
     Secret,
@@ -45,6 +45,8 @@ use kamu_datasets::{
     UpsertDatasetEnvVarStatus,
 };
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
@@ -59,11 +61,13 @@ use kamu_resources::{
     ResourceHeadersInput,
     ResourceID,
     ResourceName,
+    ResourceRef,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
     TypeUri,
     TypedResourceQueryService,
 };
+use kamu_resources_services::request_creation_provenance;
 use secrecy::ExposeSecret;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -84,6 +88,8 @@ pub struct DatasetEnvVarMutationAdapterImpl {
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
     spec_resolver: Arc<dyn DatasetEnvVarSpecResolver>,
     secrets_encryption_config: Arc<SecretsEncryptionConfig>,
+    principal: Arc<Principal>,
+    request_origin: Arc<RequestOrigin>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -205,16 +211,29 @@ impl DatasetEnvVarMutationAdapterImpl {
     }
 
     /// Writes a set read earlier, as long as it is still in the state
-    /// `precondition` describes, so a concurrent write is never overwritten
+    /// `precondition` describes, so a concurrent write is never overwritten.
+    /// The caller has checked access; the set is created on its behalf
     async fn apply_set<R>(
+        &self,
         apply_use_case: &dyn ApplyResourceUseCase<R>,
-        params: ApplyResourceParams<R>,
+        id: Option<ResourceID>,
+        headers: ResourceHeadersInput,
+        spec: R::SpecInput,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ResourceID, EnvVarSetWriteError>
     where
         R: EventSourcedResource + ResourceSchemaProvider,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
+        let params = ApplyResourceParams {
+            account_source: ApplyResourceAccountSource::Manifest,
+            access_check: ApplyResourceAccessCheck::CheckedByCaller,
+            id,
+            headers,
+            spec,
+            provenance: request_creation_provenance(&self.principal, &self.request_origin)?,
+        };
+
         let decision = match apply_use_case
             .apply_with_precondition(params, precondition)
             .await
@@ -224,9 +243,11 @@ impl DatasetEnvVarMutationAdapterImpl {
                 return Err(EnvVarSetWriteError::ConcurrentModification);
             }
             Err(
-                err @ (ApplyResourceUseCaseError::LoadFailed(_)
+                err @ (ApplyResourceUseCaseError::InvalidHeaders(_)
+                | ApplyResourceUseCaseError::LoadFailed(_)
                 | ApplyResourceUseCaseError::ResourceIDNotFound(_)
                 | ApplyResourceUseCaseError::ResourceTypeMismatch(_)
+                | ApplyResourceUseCaseError::Access(_)
                 | ApplyResourceUseCaseError::Internal(_)),
             ) => return Err(err.int_err().into()),
         };
@@ -290,6 +311,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             id: existing_id,
             precondition,
             entries: mut variables,
+            owner_references,
         } = self.load_variable_set(account_did, &resource_name).await?;
 
         let exists_as_variable = variables.contains_key(key);
@@ -338,16 +360,15 @@ impl DatasetEnvVarMutationAdapterImpl {
                 account_name.clone(),
                 resource_name,
                 dataset_id,
+                owner_references,
             )
             .await?;
 
-        Self::apply_set(
+        self.apply_set(
             self.apply_variable_set_use_case.as_ref(),
-            ApplyResourceParams {
-                id: existing_id,
-                headers,
-                spec: new_spec,
-            },
+            existing_id,
+            headers,
+            new_spec,
             precondition,
         )
         .await?;
@@ -385,6 +406,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             id: existing_id,
             precondition,
             entries: mut secrets,
+            owner_references,
         } = self.load_secret_set(account_did, &resource_name).await?;
 
         let exists_as_secret = secrets.contains_key(key);
@@ -434,16 +456,15 @@ impl DatasetEnvVarMutationAdapterImpl {
                 account_name.clone(),
                 resource_name,
                 dataset_id,
+                owner_references,
             )
             .await?;
 
-        Self::apply_set(
+        self.apply_set(
             self.apply_secret_set_use_case.as_ref(),
-            ApplyResourceParams {
-                id: existing_id,
-                headers,
-                spec: new_spec,
-            },
+            existing_id,
+            headers,
+            new_spec,
             precondition,
         )
         .await?;
@@ -502,13 +523,11 @@ impl DatasetEnvVarMutationAdapterImpl {
                 .await
                 .int_err()?;
         } else {
-            Self::apply_set(
+            self.apply_set(
                 self.apply_variable_set_use_case.as_ref(),
-                ApplyResourceParams {
-                    id: Some(resource_id),
-                    headers: headers.into_input(),
-                    spec: spec.into_input(),
-                },
+                Some(resource_id),
+                headers.into_input(),
+                spec.into_input(),
                 precondition,
             )
             .await?;
@@ -556,13 +575,11 @@ impl DatasetEnvVarMutationAdapterImpl {
                         .collect(),
                 },
             });
-            Self::apply_set(
+            self.apply_set(
                 self.apply_secret_set_use_case.as_ref(),
-                ApplyResourceParams {
-                    id: Some(resource_id),
-                    headers: headers.into_input(),
-                    spec: new_spec,
-                },
+                Some(resource_id),
+                headers.into_input(),
+                new_spec,
                 precondition,
             )
             .await?;
@@ -715,11 +732,13 @@ impl DatasetEnvVarMutationAdapterImpl {
 
         let (headers, spec) =
             Self::load_set(self.variable_set_query_service.as_ref(), account_id, &id).await?;
+        let owner_references = Self::make_owner_references(&headers);
 
         Ok(LoadedEnvVarSet {
             id: Some(id),
             precondition: ApplyResourcePrecondition::Generation(headers.generation),
             entries: spec.into_dto().variables.entries,
+            owner_references,
         })
     }
 
@@ -738,6 +757,7 @@ impl DatasetEnvVarMutationAdapterImpl {
 
         let (headers, spec) =
             Self::load_set(self.secret_set_query_service.as_ref(), account_id, &id).await?;
+        let owner_references = Self::make_owner_references(&headers);
 
         let entries = self
             .decrypt_secret_entries(spec.into_dto())?
@@ -757,6 +777,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             id: Some(id),
             precondition: ApplyResourcePrecondition::Generation(headers.generation),
             entries,
+            owner_references,
         })
     }
 
@@ -776,6 +797,19 @@ impl DatasetEnvVarMutationAdapterImpl {
         Ok(decrypted)
     }
 
+    /// The owners by ID, which keeps the references as they are
+    fn make_owner_references(headers: &ResourceHeaders) -> Option<Vec<ResourceRef>> {
+        headers.owner_references.as_ref().map(|owners| {
+            owners
+                .iter()
+                .map(|owner| ResourceRef {
+                    id: Some(owner.id),
+                    ..ResourceRef::default()
+                })
+                .collect()
+        })
+    }
+
     /// Builds headers for an auto-managed legacy resource, stamped with the
     /// `legacy-config-target-dataset` label that associates it with its
     /// dataset. The label is what the resolver reads; without it the resource
@@ -786,6 +820,7 @@ impl DatasetEnvVarMutationAdapterImpl {
         account_name: odf::AccountName,
         resource_name: ResourceName,
         dataset_id: &odf::DatasetID,
+        owner_references: Option<Vec<ResourceRef>>,
     ) -> Result<ResourceHeadersInput, InternalError> {
         let account = self.account_service.get_account_by_id(&account_did).await;
         let account_resource_id = match account {
@@ -812,7 +847,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             annotations: Some(kamu_resources::ResourceAnnotations {
                 entries: BTreeMap::new(),
             }),
-            owner_references: None,
+            owner_references,
         })
     }
 }
@@ -825,6 +860,8 @@ struct LoadedEnvVarSet<T> {
     id: Option<ResourceID>,
     precondition: ApplyResourcePrecondition,
     entries: BTreeMap<String, T>,
+    /// Carried over by a write, which rebuilds the headers
+    owner_references: Option<Vec<ResourceRef>>,
 }
 
 impl<T> LoadedEnvVarSet<T> {
@@ -833,6 +870,7 @@ impl<T> LoadedEnvVarSet<T> {
             id: None,
             precondition: ApplyResourcePrecondition::Absent,
             entries: BTreeMap::new(),
+            owner_references: None,
         }
     }
 }

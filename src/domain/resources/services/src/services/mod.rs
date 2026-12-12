@@ -9,7 +9,10 @@
 
 mod apply_resource_plan_executor;
 mod apply_resource_planner;
+mod default_resource_operation_guard;
 mod generic_resource_query;
+mod owner_reference_resolver;
+mod request_creation_provenance;
 mod resource_durable_state_validator;
 mod resource_lifecycle_service;
 pub(crate) mod resource_persistence;
@@ -18,7 +21,10 @@ mod typed_resource_query;
 
 pub use apply_resource_plan_executor::*;
 pub use apply_resource_planner::*;
+pub use default_resource_operation_guard::*;
 pub use generic_resource_query::*;
+pub(crate) use owner_reference_resolver::*;
+pub use request_creation_provenance::*;
 pub use resource_durable_state_validator::*;
 pub use resource_lifecycle_service::*;
 pub(crate) use resource_persistence::*;

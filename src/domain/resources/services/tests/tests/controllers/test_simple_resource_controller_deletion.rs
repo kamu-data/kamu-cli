@@ -10,14 +10,14 @@
 use std::assert_matches;
 
 use kamu_resources::{DeclarativeResource, ResourcePhase};
-use kamu_resources_services::testing::BaseResourceServiceHarness;
-use messaging_outbox::MockOutbox;
-
-use crate::tests::utils::{
-    ResourceServiceLayerTestHarness,
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
     TestPayloadCondition,
     TestResourceReconcilerProvider,
 };
+use messaging_outbox::MockOutbox;
+
+use crate::tests::utils::ResourceServiceLayerTestHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -32,9 +32,9 @@ async fn test_cleanup_completes_requested_deletion() {
 
     let resource = harness.load(&id).await;
     assert!(resource.headers().deleted_at.is_some());
-    assert_eq!(resource.headers().name.as_str(), format!("deleted-{id}"));
+    assert_eq!(resource.headers().name.as_str(), "res-a");
     assert_eq!(resource.status().phase, ResourcePhase::Deleted);
-    assert!(harness.get_snapshot_by_id(&id).await.is_none());
+    harness.assert_deleted(&[id]).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -78,7 +78,7 @@ async fn test_failed_cleanup_is_retried_by_the_startup_scan() {
 
     let resource = harness.load(&id).await;
     assert_eq!(resource.status().phase, ResourcePhase::Deleted);
-    assert_eq!(resource.headers().name.as_str(), format!("deleted-{id}"));
+    assert_eq!(resource.headers().name.as_str(), "res-a");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

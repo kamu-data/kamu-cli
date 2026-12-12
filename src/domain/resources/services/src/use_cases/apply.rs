@@ -9,37 +9,58 @@
 
 use std::sync::Arc;
 
-use event_sourcing::EventStore;
-use internal_error::InternalError;
+use internal_error::{ErrorIntoInternal, InternalError};
 use messaging_outbox::Outbox;
 use serde::Serialize;
 use time_source::SystemTimeSource;
 
 use crate::domain::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePlanningDecision,
     ApplyResourcePrecondition,
+    ApplyResourceRejection,
+    ApplyResourceRejectionCategory,
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
+    DeclarativeResource,
     EventSourcedResource,
     GenericResourceQueryService,
     IntoApplyResourceRejection,
     InvariantViolationOf,
+    ResourceEventStore,
+    ResourceHeadersInputExt,
     ResourceHeadersValidationError,
     ResourceLinterSpec,
+    ResourceOperation,
+    ResourceOperationError,
+    ResourceOperationGuard,
+    ResourceOperationRequest,
+    ResourcePlacement,
+    ResourcePlacementOutcome,
     ResourceSchemaProvider,
     ResourceSpecFromInput,
-    ResourceSpecSanitizer,
+    ResourceSpecPreApply,
     ResourceValidateSpec,
     TypedResourceQueryService,
 };
 use crate::{
+    ApplyResourceExecution,
     ApplyResourcePlanExecutor,
     ApplyResourcePlanner,
+    DefaultResourceOperationGuard,
+    ExistingResource,
     PlannedApplyResourceDecision,
+    ResourceDispatcherFactory,
     ResourcePersistenceService,
 };
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// One apply and one more after losing a race for the name
+const MAX_APPLY_ATTEMPTS: usize = 2;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -48,9 +69,13 @@ use crate::{
 pub struct ApplyResourceUseCaseImpl<R: EventSourcedResource + ResourceSchemaProvider> {
     generic_resource_query_service: Arc<dyn GenericResourceQueryService>,
     typed_resource_query_service: Arc<dyn TypedResourceQueryService<R>>,
-    event_store: Arc<dyn EventStore<R::ResourceState>>,
+    event_store: Arc<ResourceEventStore<R::ResourceState>>,
     resource_persistence_service: Arc<dyn ResourcePersistenceService<R>>,
-    resource_spec_sanitizer: Option<Arc<dyn ResourceSpecSanitizer<R>>>,
+    resource_dispatcher_factory: Arc<ResourceDispatcherFactory>,
+    maybe_resource_spec_pre_apply: Option<Arc<dyn ResourceSpecPreApply<R>>>,
+    maybe_resource_placement: Option<Arc<dyn ResourcePlacement<R>>>,
+    maybe_resource_operation_guard: Option<Arc<dyn ResourceOperationGuard<R>>>,
+    default_resource_operation_guard: Arc<DefaultResourceOperationGuard>,
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
 }
@@ -65,14 +90,235 @@ where
         + From<ResourceHeadersValidationError>
         + From<<R::SpecInput as ResourceValidateSpec>::ValidationError>,
 {
-    /// `headers.account` must arrive fully resolved: resolving an id or name
-    /// selector is the caller's job (the facade's `ResourceAccountResolver`,
-    /// or a handle the caller already has). Checked rather than trusted,
-    /// since the projector downstream is synchronous and cannot resolve
-    /// accounts itself.
-    fn ensure_params_account_resolved(
+    async fn try_apply(
+        &self,
         params: &ApplyResourceParams<R>,
+        precondition: ApplyResourcePrecondition,
+    ) -> Result<ApplyResourceExecution<R>, ApplyResourceUseCaseError<R>> {
+        let prepared = match self.prepare_with_access(params.clone()).await? {
+            PreparedApplyResource::Prepared(prepared) => prepared,
+            PreparedApplyResource::Rejected(rejection) => {
+                return Ok(ApplyResourceExecution::rejected(rejection));
+            }
+        };
+
+        let plan = match self
+            .planner()
+            .plan_internal(prepared.params, prepared.maybe_existing, precondition)
+            .await?
+        {
+            PlannedApplyResourceDecision::Planned(plan) => plan,
+            PlannedApplyResourceDecision::Rejected(rejection) => {
+                return Ok(ApplyResourceExecution::rejected(rejection));
+            }
+        };
+
+        ApplyResourcePlanExecutor::new(
+            self.resource_persistence_service.as_ref(),
+            self.outbox.as_ref(),
+        )
+        .execute(plan)
+        .await
+    }
+
+    /// Places and prepares the resource, then checks that the principal may
+    /// apply it there.
+    ///
+    /// A type with neither a placement nor a guard of its own is applied in
+    /// the account the params name under the default rule, which needs no
+    /// current resource: it is checked first, so a principal who may not use
+    /// the account never has a resource there loaded or prepared for them
+    async fn prepare_with_access(
+        &self,
+        params: ApplyResourceParams<R>,
+    ) -> Result<PreparedApplyResource<R>, ApplyResourceUseCaseError<R>> {
+        let checked_by_account_rule = match params.access_check {
+            ApplyResourceAccessCheck::ByGuard => {
+                self.maybe_resource_placement.is_none()
+                    && self.maybe_resource_operation_guard.is_none()
+            }
+            ApplyResourceAccessCheck::CheckedByCaller => false,
+        };
+        if checked_by_account_rule {
+            let account = params.headers.resolved_account_handle();
+            self.default_resource_operation_guard
+                .check_account_rule(&params.provenance.principal, &account)
+                .await
+                .map_err(|err| Self::apply_access_error(&account, err))?;
+        }
+
+        let (prepared, existing) = match self.place_and_prepare(params).await? {
+            PlacedApplyResource::Prepared(prepared, existing) => (prepared, existing),
+            PlacedApplyResource::Rejected(rejection) => {
+                return Ok(PreparedApplyResource::Rejected(rejection));
+            }
+        };
+
+        match prepared.access_check {
+            ApplyResourceAccessCheck::ByGuard if checked_by_account_rule => {}
+            ApplyResourceAccessCheck::ByGuard => {
+                let account = prepared.headers.resolved_account_handle();
+                let operation = match &existing {
+                    ExistingResource::Found(current) => ResourceOperation::Update {
+                        current: current.aggregate().as_state(),
+                        new_spec: &prepared.spec,
+                    },
+                    ExistingResource::Absent | ExistingResource::Unavailable(_) => {
+                        ResourceOperation::Create {
+                            spec: &prepared.spec,
+                        }
+                    }
+                };
+                self.check_operation(
+                    &prepared.provenance.principal,
+                    &ResourceOperationRequest {
+                        account: &account,
+                        operation,
+                    },
+                )
+                .await?;
+            }
+            ApplyResourceAccessCheck::CheckedByCaller => {}
+        }
+
+        let maybe_existing = match existing {
+            ExistingResource::Absent => None,
+            ExistingResource::Found(resource) => Some(resource),
+            // Reported only to a principal who may apply in the account, so a
+            // denial does not reveal what the ID names there
+            ExistingResource::Unavailable(err) => return Err(err),
+        };
+
+        Ok(PreparedApplyResource::Prepared(PreparedApply {
+            params: prepared,
+            maybe_existing,
+        }))
+    }
+
+    async fn check_operation(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        request: &ResourceOperationRequest<'_, R>,
     ) -> Result<(), ApplyResourceUseCaseError<R>> {
+        let guard = DefaultResourceOperationGuard::or_default(
+            self.maybe_resource_operation_guard.as_deref(),
+            self.default_resource_operation_guard.as_ref(),
+        );
+
+        guard
+            .check_operation(principal, request)
+            .await
+            .map_err(|err| Self::apply_access_error(request.account, err))
+    }
+
+    fn apply_access_error(
+        account: &odf::ResourceOwnerHandle,
+        err: ResourceOperationError,
+    ) -> ApplyResourceUseCaseError<R> {
+        match err {
+            ResourceOperationError::Access(err) => err.into(),
+            // Applying a resource the principal may not read is applying in an
+            // account they may not use
+            ResourceOperationError::NotFound(_) => odf::AccessError::Unauthorized(
+                format!(
+                    "Current subject is not allowed to apply resources of account '{}'",
+                    account.name
+                )
+                .into(),
+            )
+            .into(),
+            ResourceOperationError::Internal(err) => err.into(),
+        }
+    }
+
+    /// Prepares the spec in the account of the apply, then places it. A
+    /// manifest naming no account moves to the placed one, where the current
+    /// spec is looked up and the spec is prepared again
+    async fn place_and_prepare(
+        &self,
+        params: ApplyResourceParams<R>,
+    ) -> Result<PlacedApplyResource<R>, ApplyResourceUseCaseError<R>> {
+        let (prepared, existing) = match self.planner().find_and_prepare(&params).await? {
+            Ok(found) => found,
+            Err(rejection) => return Ok(PlacedApplyResource::Rejected(rejection)),
+        };
+
+        let placed_account = match self.place(&prepared).await? {
+            Ok(None) => return Ok(PlacedApplyResource::Prepared(prepared, existing)),
+            Ok(Some(account)) if account.did == *prepared.headers.resolved_account_id() => {
+                return Ok(PlacedApplyResource::Prepared(prepared, existing));
+            }
+            Ok(Some(account)) => account,
+            Err(rejection) => return Ok(PlacedApplyResource::Rejected(rejection)),
+        };
+
+        match params.account_source {
+            ApplyResourceAccountSource::Manifest => {
+                return Ok(PlacedApplyResource::Rejected(ApplyResourceRejection {
+                    category: ApplyResourceRejectionCategory::BusinessValidationFailed,
+                    message: format!(
+                        "A {} resource with this spec belongs to account '{}', not to account \
+                         '{}' that the manifest names",
+                        R::type_uri(),
+                        placed_account.name,
+                        prepared.headers.resolved_account_handle().name,
+                    ),
+                }));
+            }
+            ApplyResourceAccountSource::PrincipalDefault => {}
+        }
+
+        let mut params = params;
+        params.headers.account = Some(placed_account.clone().into());
+
+        let (prepared, existing) = match self.planner().find_and_prepare(&params).await? {
+            Ok(found) => found,
+            Err(rejection) => return Ok(PlacedApplyResource::Rejected(rejection)),
+        };
+
+        match self.place(&prepared).await? {
+            Ok(Some(account)) if account.did == placed_account.did => {
+                Ok(PlacedApplyResource::Prepared(prepared, existing))
+            }
+            Ok(other) => Err(ApplyResourceUseCaseError::Internal(
+                "Placing a prepared spec again gave another account"
+                    .int_err()
+                    .with_context(format!(
+                        "schema='{}', first='{}', then={:?}",
+                        R::type_uri(),
+                        placed_account.name,
+                        other.map(|account| account.name),
+                    )),
+            )),
+            Err(rejection) => Ok(PlacedApplyResource::Rejected(rejection)),
+        }
+    }
+
+    /// `Ok(None)` for the default placement
+    async fn place(
+        &self,
+        prepared: &ApplyResourceParams<R>,
+    ) -> Result<Result<Option<odf::ResourceOwnerHandle>, ApplyResourceRejection>, InternalError>
+    {
+        let Some(placement) = self.maybe_resource_placement.as_deref() else {
+            return Ok(Ok(None));
+        };
+
+        Ok(
+            match placement
+                .place(&prepared.provenance.principal, &prepared.spec)
+                .await?
+            {
+                ResourcePlacementOutcome::Default => Ok(None),
+                ResourcePlacementOutcome::Account(account) => Ok(Some(account)),
+                ResourcePlacementOutcome::Rejected(rejection) => Err(rejection),
+            },
+        )
+    }
+
+    /// Fails unless `headers.account` is a resolved handle: callers resolve
+    /// selectors (the facade's `ResourceAccountResolver`), the projection cannot
+    fn ensure_account_resolved(params: &ApplyResourceParams<R>) -> Result<(), InternalError> {
         match &params.headers.account {
             Some(odf::metadata::auth::ResourceOwnerRef {
                 r#type: Some(_),
@@ -80,11 +326,9 @@ where
                 did: Some(_),
                 name: Some(_),
             }) => Ok(()),
-            other => Err(ApplyResourceUseCaseError::Internal(InternalError::new(
-                format!(
-                    "resource headers must carry a resolved account handle by the time it reaches \
-                     the apply use case, got: {other:?}"
-                ),
+            other => Err(InternalError::new(format!(
+                "resource headers must carry a resolved account handle by the time it reaches the \
+                 apply use case, got: {other:?}"
             ))),
         }
     }
@@ -94,7 +338,8 @@ where
             self.generic_resource_query_service.as_ref(),
             self.typed_resource_query_service.as_ref(),
             self.event_store.as_ref(),
-            self.resource_spec_sanitizer.as_deref(),
+            self.resource_dispatcher_factory.as_ref(),
+            self.maybe_resource_spec_pre_apply.as_deref(),
             self.time_source.as_ref(),
         )
     }
@@ -115,8 +360,18 @@ where
         &self,
         params: ApplyResourceParams<R>,
     ) -> Result<ApplyResourcePlanningDecision<R>, ApplyResourceUseCaseError<R>> {
-        Self::ensure_params_account_resolved(&params)?;
-        self.planner().plan(params).await
+        Self::ensure_account_resolved(&params)?;
+
+        match self.prepare_with_access(params).await? {
+            PreparedApplyResource::Prepared(prepared) => {
+                self.planner()
+                    .plan(prepared.params, prepared.maybe_existing)
+                    .await
+            }
+            PreparedApplyResource::Rejected(rejection) => {
+                Ok(ApplyResourcePlanningDecision::Rejected(rejection))
+            }
+        }
     }
 
     async fn apply(
@@ -132,25 +387,47 @@ where
         params: ApplyResourceParams<R>,
         precondition: ApplyResourcePrecondition,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        Self::ensure_params_account_resolved(&params)?;
-        let planner = self.planner();
-        let plan = planner.plan_internal(params, precondition).await?;
+        Self::ensure_account_resolved(&params)?;
 
-        let plan = match plan {
-            PlannedApplyResourceDecision::Planned(plan) => plan,
-            PlannedApplyResourceDecision::Rejected(rejection) => {
-                return Ok(ApplyResourceApplicationDecision::Rejected(rejection));
+        // Another writer may create the resource after it was looked for. The
+        // next attempt does what it would have done coming second: the spec is
+        // prepared anew, with the one stored by that writer as the current spec
+        for _ in 0..MAX_APPLY_ATTEMPTS {
+            match self.try_apply(&params, precondition).await? {
+                ApplyResourceExecution::Decided(decision) => return Ok(decision),
+                ApplyResourceExecution::NameTaken => {}
             }
-        };
+        }
 
-        let executor = ApplyResourcePlanExecutor::new(
-            planner,
-            self.resource_persistence_service.as_ref(),
-            self.outbox.as_ref(),
-        );
-
-        executor.execute(plan, precondition).await
+        Err(ApplyResourceUseCaseError::Internal(
+            "Resource name is taken by other writers repeatedly"
+                .int_err()
+                .with_context(format!(
+                    "schema='{}', name={:?}",
+                    R::type_uri(),
+                    params.headers.name
+                )),
+        ))
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+enum PreparedApplyResource<R: DeclarativeResource> {
+    Prepared(PreparedApply<R>),
+    Rejected(ApplyResourceRejection),
+}
+
+struct PreparedApply<R: DeclarativeResource> {
+    params: ApplyResourceParams<R>,
+    maybe_existing: Option<R>,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+enum PlacedApplyResource<R: EventSourcedResource> {
+    Prepared(ApplyResourceParams<R>, ExistingResource<R>),
+    Rejected(ApplyResourceRejection),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

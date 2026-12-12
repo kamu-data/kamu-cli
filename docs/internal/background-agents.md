@@ -9,8 +9,10 @@
 ## Quick-start
 
 **One-paragraph mental model.** A **background agent** is a loop that runs for the whole life of
-the server: the outbox agent, the flow agent, the flow system event agent and the task agent. Each implements `BackgroundAgent`, and `BackgroundAgentHost` runs them
-all (crate `background-agent-host`). The host supervises every agent on its own: a run that fails,
+the server: the outbox agent, the flow agent, the flow system event agent, the task agent, and one
+agent per housekeeping job ([housekeeping.md](housekeeping.md)). Each implements `BackgroundAgent`,
+and `BackgroundAgentHost` runs them all (crate `background-agent-host`). The host supervises every
+agent on its own: a run that fails,
 panics or returns early is restarted after a growing backoff while the other agents keep running.
 On a shutdown, the host cancels a token every agent watches, gives them a bounded time to finish
 their current step, then aborts the ones still running.
@@ -20,6 +22,7 @@ their current step, then aborts the ones still running.
 | Write a new agent | [§1 The contract](#1-the-contract) and [§5 Recipe](#5-recipe-adding-an-agent) |
 | Know what happens when an agent fails | [§3 Supervision](#3-supervision) |
 | Know what a shutdown waits for | [§4 Shutdown](#4-shutdown) |
+| Know what runs after a CLI command | [§2 Where agents run](#2-where-agents-run) |
 | Tune restarts or the shutdown bound | [§4 Shutdown](#4-shutdown), [wakeup-listeners.md](wakeup-listeners.md#7-configuration) |
 
 ---
@@ -40,7 +43,7 @@ their current step, then aborts the ones still running.
 
 | Part | Contract |
 | --- | --- |
-| `agent_name()` | A stable name: the `agent` label of the host's metrics and of `wakeup_listener_last_heartbeat_timestamp_seconds` |
+| `agent_name()` | A stable name: the `agent` label of the host's metrics and of `wakeup_listener_last_heartbeat_timestamp_seconds`; a housekeeping agent, which has no wakeup listener, carries its job's name as the `job` label |
 | `run(&self, shutdown: CancellationToken)` | Runs until `shutdown` is cancelled, then returns `Ok`. The agent checks the token between steps and stops waiting for work when it is cancelled; it never cuts a step short itself |
 | Returning `Ok` before a shutdown | An unexpected completion: the host restarts the agent |
 | Returning `Err`, or panicking | A failure: the host restarts the agent, unless the failure is fatal |
@@ -57,6 +60,7 @@ read; `CancellationToken::run_until_cancelled` wraps them.
 | Flow system event agent | each projector batch of a catch-up: the initial one, then one per wakeup | between batches, and while waiting for events |
 | Flow agent | activating the due flows | while waiting for the next activation moment |
 | Task agent | taking a task, and running it | while waiting for a task; never between taking and running one |
+| Housekeeping agent | each batch of a pass ([housekeeping.md](housekeeping.md#3-the-agent)) | between batches, in the pause between them, and in the sleep after a pass |
 
 For example, the task agent requeues tasks left `Running` on every run
 ([task-system.md](task-system.md#startup-recovery)).
@@ -69,10 +73,31 @@ For example, the task agent requeues tasks left `Running` on every run
 | --- | --- |
 | `kamu system api-server` | all of them, on `BackgroundAgentHost` (`src/app/cli/src/explore/api_server.rs`) |
 | `kamu ui` | none: flows, tasks and resource controllers do not run there |
-| One-shot CLI commands | none: the outbox messages a command causes, and the resource controller work they bring, are delivered before it exits (`BackgroundWorkFinalizer`, [resources-framework.md](resources-framework.md#resource-controllers)) |
+| One-shot CLI commands | none: `BackgroundWorkFinalizer` completes the work the command caused before it exits, below |
 
-Nothing is drained after the API server stops (`command_needs_outbox_processing` excludes it), so
+Nothing is finalized after the API server stops (`command_needs_background_work` excludes it), so
 a shutdown stays within its bound; the next start picks up what is left.
+
+### Finalizing background work without agents
+
+`BackgroundWorkFinalizer` (crate `background-agent-host`) does, on demand, what the agents would do
+for a caller that does not run them or does not wait for them. It has two phases with different
+contracts. The delivery is behind the `BackgroundWorkDelivery` port, which the Outbox agent
+implements, as the Outbox crate depends on this one:
+
+| Phase | What it does | A failure |
+| --- | --- | --- |
+| **Delivery** | Delivers the Outbox messages until none is left (`BackgroundWorkDelivery`, implemented by `OutboxAgent::run_while_has_tasks`). Resource controllers are consumers, so this also completes the reconciliations and deletions the messages bring ([resources-framework.md](resources-framework.md#resource-controllers)). Skipped for an immediate outbox, which delivered every message already | Is returned, as the caller's effects are incomplete; it fails a command that succeeded |
+| **Housekeeping** | One batch of each enabled housekeeping job ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) | A failed batch is logged as a warning ([housekeeping.md](housekeeping.md#4-after-a-cli-command)) |
+
+| Caller | Delivery | Housekeeping |
+| --- | --- | --- |
+| A CLI command (`finalize_background_work_after_command`), whether it succeeded or failed, as a failed command may have committed work of its own | yes | yes |
+| The e2e API server, after a mutating request (`e2e_middleware.rs`) | yes | no: the agents run in the server |
+| Test harnesses, after a write (`settle`) | with a dispatching outbox | when the test asks for it |
+
+The outbox agent finds the consumers of the catalog it is registered in, so callers finalize the
+catalog that has both the agent and the housekeeping jobs.
 
 Agents run in the background catalog, as `Principal::Node` ([identity.md](identity.md)).
 
@@ -185,4 +210,6 @@ sequenceDiagram
 | `BackgroundAgentHostConfig` | `src/utils/background-agent-host/src/background_agent_host_config.rs`, mapped from `backgroundAgents` in `src/app/cli/src/services/config/models.rs` |
 | `BackgroundAgentHostMetrics`, `BackgroundAgentRestartReason` | `src/utils/background-agent-host/src/background_agent_host_metrics.rs`, `background_agent_restart_reason.rs` |
 | Shutdown sources, HTTP server bound | `src/app/cli/src/explore/api_server.rs` |
+| `BackgroundWorkFinalizer`, `BackgroundWorkDelivery` | `src/utils/background-agent-host/src/background_work_finalizer.rs`, `background_work_delivery.rs`; the CLI's call in `src/app/cli/src/background_work.rs` |
+| `HousekeepingAgent` and the jobs | [housekeeping.md](housekeeping.md#12-file-reference-map) |
 | Host tests | `src/utils/background-agent-host/tests/tests/test_background_agent_host.rs` |

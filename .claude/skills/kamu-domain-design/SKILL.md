@@ -115,7 +115,7 @@ Do not re-propose these without new evidence.
 | A public service returning the aggregate it changed | Hands callers the mutators the service exists to guard; return the state ([Aggregates And Services](#aggregates-and-services)). |
 | Naming a service for how it is called (`ResourceLifecyclePrimitives`, "it joins the caller's transaction") | Every transactional component joins the caller's transaction; the name hid that it is the service owning the lifecycle transitions. |
 | Database foreign keys across bounded contexts | Couples schemas and blocks splitting contexts into services. Use lifecycle-message cleanup. |
-| Modelling transactions (rollback) in every `*-inmem` repository | They are test-only; the fidelity gain does not justify the complexity. The dataset and resource repositories and the outbox bridge have an opt-in emulation where a test needs rollback (AGENTS.md). |
+| Modelling transactions (rollback) in every `*-inmem` repository | They are test-only; the fidelity gain does not justify the complexity. A few repositories have an opt-in emulation where a test needs rollback (AGENTS.md, "In-memory repositories review context"). |
 | Catch-all `_ =>` arms in error conversions | A new variant then compiles silently into the wrong mapping. List variants explicitly. |
 | Passing `serde_json::Value` between services and re-validating it in each layer | Resource conditions went typed DTO → JSON → registry decode → JSON string for a size check on every write; typing the patch removed all but the storage serialization. |
 | A `validate(&Value) -> Result<()>` that discards the parsed value | Invites the caller to keep the JSON and parse again later; return the typed value instead. |

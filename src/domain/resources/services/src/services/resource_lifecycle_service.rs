@@ -22,6 +22,7 @@ use crate::domain::{
     EventSourcedResource,
     InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     ResourceBatchTransition,
     ResourceCleanupFailure,
@@ -39,6 +40,9 @@ use crate::domain::{
     ResourceLifecycleService,
     ResourceLifecycleTransitionError,
     ResourceLoadError,
+    ResourcePurgeDeadline,
+    ResourceRepository,
+    ResourceRetentionConfig,
     ResourceSchemaId,
     ResourceSchemaProvider,
     ResourceStatus,
@@ -48,12 +52,22 @@ use crate::domain::{
     StatusConflictOf,
     TypeRef,
     TypeUri,
+    resource_type_name,
 };
 use crate::{
     ResourceExtensionSchemaRegistry,
     ResourcePersistenceError,
     ResourcePersistenceService,
 };
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Conditions only the framework writes, which no condition patch may set or
+/// remove
+const FRAMEWORK_OWNED_CONDITIONS: &[&str] = &[
+    RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
+];
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -65,6 +79,8 @@ pub struct ResourceLifecycleServiceImpl<R: EventSourcedResource + ResourceSchema
     outbox: Arc<dyn Outbox>,
     time_source: Arc<dyn SystemTimeSource>,
     extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
+    resource_repository: Arc<dyn ResourceRepository>,
+    retention_config: Arc<ResourceRetentionConfig>,
 }
 
 type TransitionResult<T, R> = Result<T, ResourceLifecycleTransitionError<R>>;
@@ -249,7 +265,7 @@ where
         resource_schema: &ResourceSchemaId,
     ) -> Result<(), ResourceConditionPatchError> {
         for (key, change) in patch.changes() {
-            if key.as_str() == RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI {
+            if FRAMEWORK_OWNED_CONDITIONS.contains(&key.as_str()) {
                 return Err(ResourceConditionPatchError::FrameworkOwned { key: key.clone() });
             }
 
@@ -340,6 +356,27 @@ where
                 .collect(),
             skipped: transition.skipped,
         }
+    }
+
+    /// Starts the retention of the resources whose deletion completed
+    async fn set_purge_deadlines(&self, resources: &[R]) -> Result<(), InternalError> {
+        let policy = self
+            .retention_config
+            .policy_for(&resource_type_name(R::type_uri())?, R::RETENTION_POLICY);
+        let deadlines = resources
+            .iter()
+            .filter_map(|resource| {
+                let purge_at = policy.purge_at(resource.headers().deleted_at?)?;
+                Some(ResourcePurgeDeadline {
+                    id: *resource.id(),
+                    purge_at,
+                })
+            })
+            .collect::<Vec<_>>();
+
+        self.resource_repository
+            .set_purge_deadlines(&deadlines)
+            .await
     }
 
     async fn post(&self, message: ResourceLifecycleMessage) -> TransitionResult<(), R> {
@@ -466,6 +503,8 @@ where
                     .map_err(TransitionStep::from_lifecycle_error)
             })
             .await?;
+
+        self.set_purge_deadlines(&transition.transitioned).await?;
 
         let deleted = transition
             .transitioned

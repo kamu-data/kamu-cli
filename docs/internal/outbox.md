@@ -293,13 +293,15 @@ run_while_has_tasks(): loop { held = has_held_back_messages(); drain; if !held b
 
 Waking is described in [wakeup-listeners.md](wakeup-listeners.md) (channel `outbox_messages_ready`).
 The same drain is callable as `run_while_has_tasks()`. With a database configured, the CLI calls it
-after every command that `command_needs_outbox_processing` selects, whether the command succeeded or
-failed: a failed command may still have committed work in transactions of its own. Resource
-controllers are consumers too, so the drain also completes the reconciliations and deletions the
-command requested ([resources-framework.md](resources-framework.md#resource-controllers)). The HTTP E2E
-middleware does the same after every successful mutating request (a REST `POST` or a GraphQL
-`mutation`), with the same `BackgroundWorkFinalizer`, so E2E tests observe consumers'
-and controllers' effects synchronously. A `run_lock` keeps these entrances from overlapping with the main loop.
+through `BackgroundWorkFinalizer` after every command that `command_needs_background_work` selects,
+whether the command succeeded or failed: a failed command may still have committed work in
+transactions of its own. Resource controllers are consumers too, so the drain also completes the
+reconciliations and deletions the command requested
+([resources-framework.md](resources-framework.md#resource-controllers)). The HTTP E2E middleware
+does the same after every successful mutating request (a REST `POST` or a GraphQL `mutation`), so
+E2E tests observe consumers' and controllers' effects synchronously. Who finalizes when is in
+[background-agents.md](background-agents.md#finalizing-background-work-without-agents). A
+`run_lock` keeps these entrances from overlapping with the main loop.
 
 `run_while_has_tasks()` does not stop at the first empty iteration. Committed messages can be held
 back while an older transaction runs ([§6](#reading-below-the-oldest-running-transaction)), anywhere
@@ -550,7 +552,9 @@ Recommended alerts on these metrics are in [metrics.md](metrics.md#4-recommended
 `messaging_outbox::testing` module need feature `testing`. The agent's own tests
 (`src/utils/messaging-outbox/tests/tests/test_outbox_agent.rs`) cover routing, `Latest`/`All`
 boundaries, failure isolation, self-managed consumers, batching and concurrency limits;
-`src/infra/messaging-outbox/postgres/tests/agent` covers `tx_id` ordering on a real database.
+`src/infra/messaging-outbox/postgres/tests/agent` covers `tx_id` ordering on a real database;
+`outbox_agent_test_suite.rs` in `src/infra/messaging-outbox/repo-tests` runs the agent over
+held-back messages on Postgres and in memory.
 
 ---
 
@@ -586,4 +590,4 @@ boundaries, failure isolation, self-managed consumers, batching and concurrency 
 | Testing helpers | `messaging-outbox` (`testing`) | `src/utils/messaging-outbox/src/services/testing`, `src/utils/messaging-outbox/src/testing` | `test_outbox_provider.rs`, `dummy_outbox_impl.rs`, `recording_message_consumer.rs`, `failing_message_consumer.rs`; `MockOutbox` is generated from `services/outbox.rs` |
 | Schema | — | `migrations/{postgres,sqlite}` | `*_outbox_messages_consumptions.sql`, `*_outbox_message_version.sql`, `*_outbox_listen_notify.sql`, `*_outbox_wipe*.sql` |
 | App wiring | `kamu-cli` | `src/app/cli/src` | `outbox.rs` (outbox components, dispatchers), `services/config/models.rs` (`BackgroundAgentsConfig`) |
-| Flushing | `kamu-cli`, `kamu-resources-services`, `kamu-adapter-http` | `src/app/cli/src`, `src/domain/resources/services/src`, `src/adapter/http/src/e2e` | `outbox.rs` (`process_outbox_after_command`), `background_work_finalizer.rs` (the outbox drain), `e2e_middleware.rs` (after e2e requests) |
+| Flushing | `kamu-cli`, `kamu-resources-services`, `kamu-adapter-http` | `src/app/cli/src`, `src/domain/resources/services/src`, `src/adapter/http/src/e2e` | `background_work.rs` (`finalize_background_work_after_command`), `background_work_finalizer.rs` (delivery and housekeeping), `e2e_middleware.rs` (after e2e requests) |

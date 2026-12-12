@@ -10,33 +10,44 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use background_agent_host::BackgroundWorkFinalizer;
 use chrono::Utc;
 use database_common::{InMemoryTransactionManager, NoOpDatabasePlugin};
 use dill::CatalogBuilder;
 use event_sourcing::EventStore;
-use kamu_accounts::{Account, AccountRepository, AccountType};
+use kamu_accounts::{Account, AccountRepository, AccountType, Principal, RequestOrigin};
 use kamu_accounts_inmem::InMemoryAccountRepository;
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
+    ApplyResourceParams,
+    CreationProvenance,
+    DeclarativeResource,
     EventSourcedResource,
     GenericResourceQueryService,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     ReconciliationError,
+    ResourceHeadersExt,
     ResourceHeadersInput,
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
     ResourcePhase,
     ResourceRepository,
+    ResourceRetentionConfig,
     ResourceSnapshot,
     ResourceStatus,
     TypeRef,
     TypeUri,
 };
 use messaging_outbox::{MessageDispatcherT, MockOutbox, Outbox, OutboxAgent, OutboxProvider};
+use odf::metadata::resources::ResourceExtensionValue;
 use time_source::{FakeSystemTimeSource, SystemTimeSource, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerMetrics;
 
-use crate::{BackgroundWorkFinalizer, CanonicalResourceExtensionEntries};
+use crate::testing::OwnAccountResourceAccess;
+use crate::{CanonicalResourceExtensionEntries, request_creation_provenance};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -61,6 +72,8 @@ pub struct BaseResourceServiceHarnessOpts {
     /// Time stands still until `FakeSystemTimeSource::advance`, and sleeps on
     /// it end only then. Otherwise `SystemTimeSourceStub`, whose sleeps are real.
     pub fake_time: bool,
+    /// `None` leaves the retention configuration to a chained catalog
+    pub retention: Option<ResourceRetentionConfig>,
 }
 
 impl Default for BaseResourceServiceHarnessOpts {
@@ -71,6 +84,7 @@ impl Default for BaseResourceServiceHarnessOpts {
             outbox_provider: OutboxProvider::Dispatching,
             transactional: false,
             fake_time: false,
+            retention: Some(ResourceRetentionConfig::default()),
         }
     }
 }
@@ -118,6 +132,10 @@ impl BaseResourceServiceHarness {
 
         kamu_resources_inmem::register_dependencies(&mut b);
         b.add::<InMemoryAccountRepository>();
+        b.add::<OwnAccountResourceAccess>();
+        if let Some(retention) = opts.retention {
+            b.add_value(retention);
+        }
 
         if opts.transactional {
             assert!(
@@ -174,7 +192,8 @@ impl BaseResourceServiceHarness {
             .unwrap();
     }
 
-    /// The finalizer for the outbox of this harness
+    /// The finalizer for the outbox of this harness, which leaves
+    /// housekeeping to the tests that run it
     pub fn background_work_finalizer(&self) -> BackgroundWorkFinalizer {
         if self.dispatching_outbox {
             BackgroundWorkFinalizer::for_dispatching_outbox()
@@ -212,7 +231,7 @@ impl BaseResourceServiceHarness {
     /// (e.g. `InMemoryResourceRepository`'s per-read account-name resolution)
     /// find a match instead of falling back to the deleted-account sentinel.
     /// Idempotent: registering the same handle twice is a no-op.
-    pub async fn register_test_account(&self, account: &odf::ResourceOwnerHandle) {
+    async fn register_test_account(&self, account: &odf::ResourceOwnerHandle) {
         let account_repository = self.catalog.get_one::<dyn AccountRepository>().unwrap();
 
         if account_repository
@@ -271,8 +290,74 @@ impl BaseResourceServiceHarness {
         }
     }
 
+    /// Provenance of a resource created by the node in a test, for tests that
+    /// do not look at it
+    pub fn make_provenance() -> CreationProvenance {
+        request_creation_provenance(
+            &Principal::Node,
+            &RequestOrigin::Internal {
+                producer: "dev.kamu.test".to_string(),
+                detail: None,
+            },
+        )
+        .unwrap()
+    }
+
+    /// The condition entry [`Self::make_provenance`] is recorded as
+    pub fn make_provenance_entry() -> (TypeRef, ResourceExtensionValue) {
+        (
+            TypeRef::Uri(TypeUri::new_unchecked(
+                RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
+            )),
+            ResourceExtensionValue::condition(Self::make_provenance()),
+        )
+    }
+
+    /// Like [`Self::make_headers_input`], with the name left to the resource
+    /// type
+    fn make_nameless_headers(account: odf::ResourceOwnerHandle) -> ResourceHeadersInput {
+        ResourceHeadersInput {
+            name: None,
+            ..Self::make_headers_input(account, "unused")
+        }
+    }
+
+    /// Params of an apply in `account` that the guard checks, with
+    /// [`Self::make_provenance`]; a `None` name is left to the resource type
+    pub fn make_apply_params<R: DeclarativeResource>(
+        account: odf::ResourceOwnerHandle,
+        name: Option<&str>,
+        spec: R::SpecInput,
+    ) -> ApplyResourceParams<R> {
+        let headers = match name {
+            Some(name) => Self::make_headers_input(account, name),
+            None => Self::make_nameless_headers(account),
+        };
+        Self::make_apply_params_with_headers(headers, spec)
+    }
+
+    /// [`Self::make_apply_params`] with the given headers
+    pub fn make_apply_params_with_headers<R: DeclarativeResource>(
+        headers: ResourceHeadersInput,
+        spec: R::SpecInput,
+    ) -> ApplyResourceParams<R> {
+        ApplyResourceParams {
+            id: None,
+            headers,
+            account_source: ApplyResourceAccountSource::Manifest,
+            access_check: ApplyResourceAccessCheck::ByGuard,
+            spec,
+            provenance: Self::make_provenance(),
+        }
+    }
+
     pub async fn get_snapshot_by_id(&self, id: &ResourceID) -> Option<ResourceSnapshot> {
         self.generic_query_svc.get_snapshot_by_id(id).await.unwrap()
+    }
+
+    pub async fn is_deleted(&self, id: &ResourceID) -> bool {
+        let snapshot = self.get_snapshot_by_id(id).await.unwrap();
+        snapshot.headers.is_deleted()
     }
 
     pub async fn resource_id_by_name(
@@ -354,10 +439,6 @@ impl BaseResourceServiceHarness {
                     )
             })
             .returning(|_, _, _| Ok(()));
-    }
-
-    pub fn expect_deleted_message(mock_outbox: &mut MockOutbox, expected_resource_count: usize) {
-        Self::expect_deleted_messages(mock_outbox, 1, expected_resource_count);
     }
 
     /// Expects `n` `Deleted` messages, each of `expected_resource_count`

@@ -13,9 +13,11 @@ pub use kamu_resources as domain;
 mod dependencies;
 mod postgres_raw_resource_event_store;
 mod postgres_resource_label_projection_repository;
+mod postgres_resource_owner_projection_repository;
 mod postgres_resource_repository;
 
 pub use dependencies::*;
 pub use postgres_raw_resource_event_store::*;
 pub use postgres_resource_label_projection_repository::*;
+pub use postgres_resource_owner_projection_repository::*;
 pub use postgres_resource_repository::*;
