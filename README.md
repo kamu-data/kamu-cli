@@ -144,7 +144,7 @@ Every query result is accompanied by a **cryptographic commitment** that you can
 
 
 ### Get data to and from blockchains
-Using `kamu` you can easily [read on-chain data](https://docs.kamu.dev/cli/ingest/blockchain-source/) to run analytics on smart contracts, and provide data to blockchains via novel [Open Data Fabric oracle](https://docs.kamu.dev/odf/rfcs/022-batch-query-commitments#effects-on-odf-oracle).
+Using `kamu` you can easily [read on-chain data](https://docs.kamu.dev/cli/ingest/blockchain-source/) to run analytics on smart contracts, and execute SQL directly from smart contracs via novel [Open Data Fabric oracle](https://docs.kamu.dev/api/oracle).
 
 
 ## Community
