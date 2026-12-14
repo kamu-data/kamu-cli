@@ -3,7 +3,7 @@
   "$id": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngestInput",
   "canonicalType": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest",
   "title": "Polling ingest task",
-  "description": "Fetches data from the polling source defined in the dataset's metadata and appends it. One task is one iteration.",
+  "description": "Fetches data from the polling source defined in the dataset's metadata and appends it. One task is one iteration. The same operation as ODF's `Ingest`, which names the source as a `Source` resource instead; this kind stands in for it until datasets and their sources become resources.",
   "allOf": [
     {
       "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpecInput#/$defs/Transform"

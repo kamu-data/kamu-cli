@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery",
   "title": "Webhook delivery task",
-  "description": "Delivers one event to one webhook subscription.",
+  "description": "Delivers one event to one webhook subscription. Kamu's webhook subscriptions, which ODF does not model: ODF's `WebhookCall` sends a payload to a `WebhookEndpoint` as a step of a flow. This kind stays until flows and webhooks move to resources.",
   "allOf": [
     {
       "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpec#/$defs/Transform"

@@ -15,7 +15,11 @@ use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Drops all data of a dataset and keeps its metadata, so a derivative can be
-/// recomputed from scratch
+/// recomputed from scratch.
+///
+/// Not ODF's `Reset`: that moves a reference back to an earlier block and
+/// drops the metadata after it too, while this rewrites the chain without its
+/// data blocks.
 pub type TaskSpecResetToMetadata = KamuTaskSpec<TaskSpecCommon, ResetToMetadataParams>;
 
 pub type TaskSpecInputResetToMetadata =
