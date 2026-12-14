@@ -50,6 +50,9 @@ pub trait ResourceSpecPreApply<R: DeclarativeResource>: Send + Sync {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct ResourceSpecPreApplyContext<'a, R: DeclarativeResource> {
+    /// Who applies the resource. The step runs before the operation guard:
+    /// what it reveals about objects the spec refers to, it reveals to them.
+    pub principal: &'a odf::metadata::auth::PrincipalHandle,
     /// The account the resource is applied in
     pub account_id: &'a odf::AccountID,
     /// `None` for a resource to create

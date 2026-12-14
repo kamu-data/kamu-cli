@@ -9,10 +9,9 @@
 
 use std::sync::Arc;
 
-use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::Principal;
-use kamu_auth_rebac::{RebacService, RebacServiceExt};
-use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionError};
+use internal_error::InternalError;
+use kamu_auth_rebac::RebacService;
+use kamu_datasets::{DatasetPermission, DatasetPermissionChecker};
 use kamu_resources::{
     DeclarativeResourceState,
     ResourceAccountAccess,
@@ -26,39 +25,27 @@ use kamu_resources::{
 use kamu_resources_services::DefaultResourceOperationGuard;
 use kamu_task_system::{TaskResource, TaskResourceState};
 
+use crate::{TaskTargetAccess, TaskTargetCheck};
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Access to a task follows access to its target dataset:
-///
-/// | Operation | Allowed to |
-/// | --- | --- |
-/// | Create, update | Administrators, until execution identity is enforced |
-/// | Read | Anyone who reads the target, and the account's own principal |
-/// | Delete (cancel) | Anyone who maintains the target, and the account's own principal |
-/// | List another account | Administrators |
-///
-/// A task without a dataset target is visible to its account and to
-/// administrators only. Administrators and the node pass every check.
-#[dill::component]
-#[dill::interface(dyn ResourceOperationGuard<TaskResource>)]
 pub struct TaskResourceOperationGuard {
     default_guard: Arc<DefaultResourceOperationGuard>,
-    dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
-    rebac_service: Arc<dyn RebacService>,
+    target_access: TaskTargetAccess,
 }
 
+#[dill::component(pub)]
+#[dill::interface(dyn ResourceOperationGuard<TaskResource>)]
 impl TaskResourceOperationGuard {
-    async fn is_administrator(
-        &self,
-        principal: &odf::metadata::auth::PrincipalHandle,
-    ) -> Result<bool, InternalError> {
-        if principal.is_node() {
-            return Ok(true);
+    pub fn new(
+        default_guard: Arc<DefaultResourceOperationGuard>,
+        dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+        rebac_service: Arc<dyn RebacService>,
+    ) -> Self {
+        Self {
+            default_guard,
+            target_access: TaskTargetAccess::new(dataset_permission_checker, rebac_service),
         }
-        let Some(did) = principal.user_account_did() else {
-            return Ok(false);
-        };
-        self.rebac_service.is_account_admin(&did).await.int_err()
     }
 
     /// Whether the principal acts in the account itself, or as an administrator
@@ -94,39 +81,21 @@ impl TaskResourceOperationGuard {
         let Some(target) = resource.spec().target() else {
             return Err(hidden());
         };
-        let Ok(principal) = Principal::try_from(principal) else {
-            return Err(hidden());
-        };
-
-        let check = |permission| {
-            self.dataset_permission_checker
-                .check_permission(&principal, &target.did, permission)
-        };
-        match check(permission).await {
-            Ok(()) => Ok(()),
-            Err(DatasetPermissionError::Internal(err)) => {
-                Err(ResourceOperationError::Internal(err))
-            }
-            Err(DatasetPermissionError::NotFound(_)) => Err(hidden()),
-            Err(DatasetPermissionError::Access(_)) if permission == DatasetPermission::Read => {
-                Err(hidden())
-            }
-            Err(DatasetPermissionError::Access(_)) => match check(DatasetPermission::Read).await {
-                Ok(()) => Err(odf::AccessError::Unauthorized(
-                    format!(
-                        "{permission} permission on dataset '{}' is required",
-                        target.name
-                    )
-                    .into(),
+        match self
+            .target_access
+            .check(principal, target, permission)
+            .await?
+        {
+            TaskTargetCheck::Allowed => Ok(()),
+            TaskTargetCheck::Hidden => Err(hidden()),
+            TaskTargetCheck::MissingPermission => Err(odf::AccessError::Unauthorized(
+                format!(
+                    "{permission} permission on dataset '{}' is required",
+                    target.name
                 )
-                .into()),
-                Err(DatasetPermissionError::Internal(err)) => {
-                    Err(ResourceOperationError::Internal(err))
-                }
-                Err(DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_)) => {
-                    Err(hidden())
-                }
-            },
+                .into(),
+            )
+            .into()),
         }
     }
 
@@ -135,6 +104,8 @@ impl TaskResourceOperationGuard {
             .into()
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[async_trait::async_trait]
 impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
@@ -155,7 +126,7 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
         principal: &odf::metadata::auth::PrincipalHandle,
         request: &ResourceOperationRequest<'_, TaskResource>,
     ) -> Result<(), ResourceOperationError> {
-        if self.is_administrator(principal).await? {
+        if self.target_access.is_administrator(principal).await? {
             return Ok(());
         }
 

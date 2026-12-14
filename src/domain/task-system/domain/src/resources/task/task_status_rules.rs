@@ -59,9 +59,63 @@ impl TaskStatusRules {
                 rewritten.join(", ")
             )));
         }
-        if new_timing != old_timing && new_status == old_status {
+        Self::check_timing_transitions((old_status, &old_timing), (new_status, &new_timing))?;
+
+        Ok(())
+    }
+
+    /// `queuedAt`, `startedAt` and `finishedAt` are recorded by the first
+    /// transition into `Queued`, `Running` and `Finished`, and by no other
+    /// change. `cancellationRequestedAt` is recorded only by the transition
+    /// into `Finished`, whose writer sees whether deletion was requested before
+    /// the task finished.
+    fn check_timing_transitions(
+        (old_status, old_timing): (TaskStatus, &TaskTiming),
+        (new_status, new_timing): (TaskStatus, &TaskTiming),
+    ) -> Result<(), ResourceStatusChangeRejectedError> {
+        let recorded_by_transition = [
+            (
+                "queuedAt",
+                TaskStatus::Queued,
+                old_timing.queued_at,
+                new_timing.queued_at,
+            ),
+            (
+                "startedAt",
+                TaskStatus::Running,
+                old_timing.started_at,
+                new_timing.started_at,
+            ),
+            (
+                "finishedAt",
+                TaskStatus::Finished,
+                old_timing.finished_at,
+                new_timing.finished_at,
+            ),
+        ];
+        for (field, status, old, new) in recorded_by_transition {
+            let entering = new_status == status && old_status != status;
+            if old.is_none() && new.is_some() && !entering {
+                return Err(Self::rejected(format!(
+                    "TaskTiming {field} is recorded only when TaskStatus becomes {status:?}"
+                )));
+            }
+            if entering && new.is_none() {
+                return Err(Self::rejected(format!(
+                    "TaskStatus {status:?} needs TaskTiming {field}"
+                )));
+            }
+        }
+
+        let entering_finished =
+            new_status == TaskStatus::Finished && old_status != TaskStatus::Finished;
+        if old_timing.cancellation_requested_at.is_none()
+            && new_timing.cancellation_requested_at.is_some()
+            && !entering_finished
+        {
             return Err(Self::rejected(
-                "TaskTiming changes only with the TaskStatus transition it records",
+                "TaskTiming cancellationRequestedAt is recorded only when TaskStatus becomes \
+                 Finished",
             ));
         }
 
@@ -165,6 +219,33 @@ mod tests {
         }
     }
 
+    /// The timing a task in `status` has after the usual way there
+    fn history(status: TaskStatus) -> TaskTiming {
+        match status {
+            Pending => TaskTiming::default(),
+            Queued => entering(history(Pending), Queued),
+            Running => entering(history(Queued), Running),
+            Finished => entering(history(Running), Finished),
+        }
+    }
+
+    /// `timing` with the field recorded by entering `status`
+    fn entering(mut timing: TaskTiming, status: TaskStatus) -> TaskTiming {
+        match status {
+            Pending => {}
+            Queued => {
+                timing.queued_at.get_or_insert(at(1));
+            }
+            Running => {
+                timing.started_at.get_or_insert(at(2));
+            }
+            Finished => {
+                timing.finished_at.get_or_insert(at(3));
+            }
+        }
+        timing
+    }
+
     fn check(old: Status, new: Status) -> Result<(), String> {
         TaskStatusRules::validate(&old.build(), &new.build()).map_err(|err| err.reason)
     }
@@ -184,8 +265,18 @@ mod tests {
         for from in all {
             for to in all {
                 let expected = from == to || allowed.contains(&(from, to));
+                let old_timing = history(from);
+                let new_timing = if from == to {
+                    old_timing.clone()
+                } else {
+                    entering(old_timing.clone(), to)
+                };
                 assert_eq!(
-                    check(Status::of(from), Status::of(to)).is_ok(),
+                    check(
+                        Status::of(from).timing(old_timing),
+                        Status::of(to).timing(new_timing)
+                    )
+                    .is_ok(),
                     expected,
                     "{from:?} -> {to:?}"
                 );
@@ -257,46 +348,104 @@ mod tests {
     }
 
     #[test]
-    fn test_timing_is_written_once_and_only_with_a_transition() {
-        let queued = TaskTiming {
-            queued_at: Some(at(1)),
-            ..Default::default()
+    fn test_each_timestamp_is_recorded_by_its_own_transition() {
+        let queued = history(Queued);
+        let started = history(Running);
+        let cases = [
+            (
+                Status::of(Pending),
+                Status::of(Queued).timing(queued.clone()),
+                Ok(()),
+            ),
+            (
+                Status::of(Queued).timing(queued.clone()),
+                Status::of(Running).timing(started.clone()),
+                Ok(()),
+            ),
+            (
+                Status::of(Running).timing(started.clone()),
+                Status::of(Queued).timing(started.clone()),
+                Ok(()),
+            ),
+            (
+                Status::of(Pending),
+                Status::of(Queued).timing(TaskTiming {
+                    finished_at: Some(at(3)),
+                    ..Default::default()
+                }),
+                Err("TaskStatus Queued needs TaskTiming queuedAt"),
+            ),
+            (
+                Status::of(Pending),
+                Status::of(Queued).timing(TaskTiming {
+                    finished_at: Some(at(3)),
+                    ..queued.clone()
+                }),
+                Err("TaskTiming finishedAt is recorded only when TaskStatus becomes Finished"),
+            ),
+            (
+                Status::of(Queued).timing(queued.clone()),
+                Status::of(Queued).timing(started.clone()),
+                Err("TaskTiming startedAt is recorded only when TaskStatus becomes Running"),
+            ),
+            (
+                Status::of(Running).timing(started.clone()),
+                Status::of(Finished).timing(started.clone()),
+                Err("TaskStatus Finished needs TaskTiming finishedAt"),
+            ),
+            (
+                Status::of(Running).timing(started.clone()),
+                Status::of(Queued).timing(TaskTiming {
+                    queued_at: Some(at(4)),
+                    ..Default::default()
+                }),
+                Err("TaskTiming queuedAt, startedAt cannot change once set"),
+            ),
+        ];
+
+        for (old, new, expected) in cases {
+            assert_eq!(check(old, new), expected.map_err(str::to_string));
+        }
+    }
+
+    #[test]
+    fn test_a_cancellation_request_is_recorded_by_the_finishing_transition() {
+        let requested = |timing: TaskTiming| TaskTiming {
+            cancellation_requested_at: Some(at(5)),
+            ..timing
         };
-        let started = TaskTiming {
-            started_at: Some(at(2)),
-            ..queued.clone()
-        };
+        let expected = Err(
+            "TaskTiming cancellationRequestedAt is recorded only when TaskStatus becomes Finished"
+                .to_string(),
+        );
 
         assert_eq!(
             check(
+                Status::of(Running).timing(history(Running)),
+                Status::of(Finished).timing(requested(history(Finished)))
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            check(
                 Status::of(Pending),
-                Status::of(Queued).timing(queued.clone())
+                Status::of(Finished).timing(requested(entering(history(Pending), Finished)))
             ),
             Ok(())
         );
         assert_eq!(
             check(
-                Status::of(Queued).timing(queued.clone()),
-                Status::of(Running).timing(started.clone())
+                Status::of(Running).timing(history(Running)),
+                Status::of(Running).timing(requested(history(Running)))
             ),
-            Ok(())
+            expected
         );
         assert_eq!(
             check(
-                Status::of(Queued).timing(queued.clone()),
-                Status::of(Queued).timing(started.clone())
+                Status::of(Finished).timing(history(Finished)),
+                Status::of(Finished).timing(requested(history(Finished)))
             ),
-            Err("TaskTiming changes only with the TaskStatus transition it records".to_string())
-        );
-        assert_eq!(
-            check(
-                Status::of(Running).timing(started),
-                Status::of(Queued).timing(TaskTiming {
-                    queued_at: Some(at(3)),
-                    ..Default::default()
-                })
-            ),
-            Err("TaskTiming queuedAt, startedAt cannot change once set".to_string())
+            expected
         );
     }
 }

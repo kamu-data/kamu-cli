@@ -149,25 +149,44 @@ async fn test_changed_spec_is_rejected_in_plan_and_apply() {
 }
 
 #[tokio::test]
-async fn test_reference_by_id_keeps_matching_after_rename() {
+async fn test_reference_by_identity_keeps_matching_after_rename() {
     let harness = BaseTaskServiceHarness::new().await;
     let dataset = harness.add_dataset("alice", "foo").await;
-    let spec = json!({"kind": "Transform", "target": {"id": dataset.id}});
-    harness
-        .apply_task(ADMIN, None, Some("t1"), spec.clone())
-        .await
-        .unwrap()
-        .expect_applied();
+    let references = [
+        json!({"id": dataset.id}),
+        json!({"id": dataset.id, "name": "foo"}),
+        json!({"id": dataset.id, "name": "bar"}),
+        json!({"did": dataset.did, "account": {"name": "alice"}, "name": "foo"}),
+    ];
+    let cases = references.iter().enumerate().flat_map(|(i, reference)| {
+        [None, Some("alice")].map(|account| {
+            let name = format!("t{i}-{}", account.unwrap_or("default"));
+            let spec = json!({"kind": "Transform", "target": reference});
+            (name, account, spec)
+        })
+    });
+    let cases = cases.collect::<Vec<_>>();
+
+    for (name, account, spec) in &cases {
+        let applied = harness
+            .apply_task(ADMIN, *account, Some(name), spec.clone())
+            .await
+            .unwrap()
+            .expect_applied();
+        assert_eq!(applied.state.spec().target(), Some(&dataset), "{name}");
+    }
 
     harness.rename_dataset(&dataset, "bar").await;
-    let reapplied = harness
-        .apply_task(ADMIN, None, Some("t1"), spec)
-        .await
-        .unwrap()
-        .expect_applied();
 
-    assert_eq!(reapplied.outcome, ApplyResourceOutcome::Untouched);
-    assert_eq!(reapplied.state.spec().target(), Some(&dataset));
+    for (name, account, spec) in cases {
+        let reapplied = harness
+            .apply_task(ADMIN, account, Some(&name), spec)
+            .await
+            .unwrap()
+            .expect_applied();
+        assert_eq!(reapplied.outcome, ApplyResourceOutcome::Untouched, "{name}");
+        assert_eq!(reapplied.state.spec().target(), Some(&dataset), "{name}");
+    }
 }
 
 #[tokio::test]

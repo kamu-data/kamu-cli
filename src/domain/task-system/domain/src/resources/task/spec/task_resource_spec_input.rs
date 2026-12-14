@@ -91,9 +91,16 @@ impl<'de> Deserialize<'de> for TaskResourceSpecInput {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl ResourceSpecFromInput<TaskResourceSpecInput> for TaskResourceSpec {
+    /// Accepts only a spec that apply would store: canonical, and valid
     fn try_from_input(input: TaskResourceSpecInput) -> Result<Self, InternalError> {
+        input.validate().int_err()?;
         match input {
-            TaskResourceSpecInput::Canonical(spec) => Ok(spec),
+            TaskResourceSpecInput::Canonical(spec) if spec.is_canonical() => Ok(spec),
+            TaskResourceSpecInput::Canonical(spec) => Err(format!(
+                "Task spec of kind '{}' is not in its canonical form",
+                spec.kind()
+            ))
+            .int_err(),
             TaskResourceSpecInput::Manifest(spec) => Err(format!(
                 "Task spec of kind '{}' was not canonicalized before it was stored",
                 spec.kind()
@@ -313,9 +320,108 @@ mod tests {
             TaskResourceSpecInput::Manifest(_)
         );
         assert_matches!(
-            parse(json!({"kind": "Transform", "target": stored_target()})).unwrap(),
+            parse(json!({
+                "kind": "Transform",
+                "target": stored_target(),
+                "onNoOp": "Continue",
+                "onFailure": "Fail",
+            }))
+            .unwrap(),
             TaskResourceSpecInput::Canonical(_)
         );
+    }
+
+    #[test]
+    fn test_a_stored_spec_breaking_the_canonical_rules_does_not_convert() {
+        let kamu = "https://kamu.dev/schemas/tasks/v1alpha1/";
+        let cases = [
+            // No target
+            json!({
+                "kind": format!("{kamu}PollingIngest"),
+                "fetchUncacheable": false,
+                "onNoOp": "Continue",
+                "onFailure": "Fail",
+            }),
+            json!({"kind": "Transform", "onNoOp": "Continue", "onFailure": "Fail"}),
+            // Defaults not filled
+            json!({
+                "kind": format!("{kamu}Probe"),
+                "onNoOp": "Continue",
+                "onFailure": "Fail",
+            }),
+            // A service account
+            json!({
+                "kind": format!("{kamu}Probe"),
+                "outcome": "Success",
+                "recoverable": false,
+                "serviceAccount": "User:bot",
+                "onNoOp": "Continue",
+                "onFailure": "Fail",
+            }),
+        ];
+
+        for stored in cases {
+            let converted = parse(stored.clone()).map(TaskResourceSpec::try_from_input);
+            assert_matches!(converted, Err(_) | Ok(Err(_)), "{stored}");
+        }
+    }
+
+    #[test]
+    fn test_a_stored_spec_failing_validation_does_not_convert() {
+        let stored = parse(json!({
+            "kind": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest",
+            "target": stored_target(),
+            "fetchUncacheable": false,
+            "targetRecordsPerSlice": 0,
+            "onNoOp": "Continue",
+            "onFailure": "Fail",
+        }))
+        .unwrap();
+        assert!(TaskResourceSpec::try_from_input(stored).is_err());
+    }
+
+    #[test]
+    fn test_a_full_target_handle_without_defaults_is_accepted_on_input() {
+        let kamu = "https://kamu.dev/schemas/tasks/v1alpha1/";
+        let cases = [
+            json!({"kind": "Reset", "target": stored_target()}),
+            json!({"kind": format!("{kamu}PollingIngest"), "target": stored_target()}),
+            json!({"kind": format!("{kamu}ResetToMetadata"), "target": stored_target()}),
+        ];
+
+        for manifest in cases {
+            let stored = canonical_round_trip(manifest.clone());
+            assert_eq!(stored["target"], stored_target(), "{manifest}");
+        }
+    }
+
+    #[test]
+    fn test_a_probe_duration_over_the_limit_is_refused() {
+        let probe = |duration: &str| {
+            parse(json!({
+                "kind": "https://kamu.dev/schemas/tasks/v1alpha1/Probe",
+                "duration": duration,
+            }))
+            .unwrap()
+            .into_unresolved()
+            .unwrap()
+            .canonicalized(None)
+        };
+
+        assert_matches!(
+            probe("20000000000s1ns"),
+            Err(TaskSpecCanonicalizationError::ProbeDurationTooLong { .. })
+        );
+        assert_matches!(
+            probe("24h1ns"),
+            Err(TaskSpecCanonicalizationError::ProbeDurationTooLong { .. })
+        );
+
+        let longest = canonical_round_trip(json!({
+            "kind": "https://kamu.dev/schemas/tasks/v1alpha1/Probe",
+            "duration": "24h",
+        }));
+        assert_eq!(longest["duration"], json!("1d"));
     }
 
     #[test]

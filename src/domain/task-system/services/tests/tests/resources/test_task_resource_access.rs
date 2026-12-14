@@ -9,6 +9,8 @@
 
 use kamu_datasets::DatasetPermission;
 use kamu_resources::{
+    ApplyResourcePlanningDecision,
+    ApplyResourceRejectionCategory,
     ApplyResourceUseCaseError,
     DeclarativeResourceState,
     ResourceListScope,
@@ -57,6 +59,37 @@ async fn test_only_administrators_create_tasks() {
 
     let state = harness.apply_task_as_admin(spec).await;
     assert_eq!(state.headers().account, dataset.account);
+}
+
+#[tokio::test]
+async fn test_an_unreadable_target_is_reported_as_missing() {
+    let harness = BaseTaskServiceHarness::new().await;
+    harness.add_dataset("alice", "foo").await;
+
+    for (dataset, account) in [("foo", None), ("missing", None), ("foo", Some("alice"))] {
+        let spec = json!({"kind": "Transform", "target": format!("Dataset:alice/{dataset}")});
+        let expected = (
+            ApplyResourceRejectionCategory::ReferencedObjectMissing,
+            format!("target dataset 'alice/{dataset}' not found"),
+        );
+
+        let applied = harness
+            .apply_task("carol", account, None, spec.clone())
+            .await
+            .unwrap();
+        let rejection = BaseTaskServiceHarness::expect_rejected(applied);
+        assert_eq!(
+            (rejection.category, rejection.message),
+            expected,
+            "{dataset}, {account:?}"
+        );
+        assert_matches!(
+            harness.plan_task("carol", account, None, spec).await.unwrap(),
+            ApplyResourcePlanningDecision::Rejected(rejection)
+                if (rejection.category, rejection.message.clone()) == expected,
+            "{dataset}, {account:?}"
+        );
+    }
 }
 
 #[tokio::test]
