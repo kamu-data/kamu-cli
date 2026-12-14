@@ -19,14 +19,14 @@ use kamu_task_system::{ConcurrencyKey, TaskQueueEntry};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub(crate) struct InMemoryTaskQueueState {
+pub struct InMemoryTaskQueueState {
     pub(crate) entries: InMemoryTransactionalMap<odf::ResourceID, TaskQueueEntry>,
     /// The unique index on the concurrency keys of claimed entries
     pub(crate) claimed_keys: InMemoryTransactionalMap<ConcurrencyKey, odf::ResourceID>,
     pub(crate) last_sequence: AtomicI64,
 }
 
-#[component(pub(crate))]
+#[component(pub)]
 #[interface(dyn InMemoryTransactionParticipant)]
 #[scope(Singleton)]
 impl InMemoryTaskQueueState {

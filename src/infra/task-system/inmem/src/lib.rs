@@ -19,7 +19,7 @@ mod inmem_task_worker_wakeup_source;
 
 pub use dependencies::*;
 pub use inmem_task_event_store::*;
-pub(crate) use inmem_task_queue_repository::*;
-pub(crate) use inmem_task_queue_state::*;
+pub use inmem_task_queue_repository::*;
+pub use inmem_task_queue_state::*;
 pub use inmem_task_queue_wakeup_source::*;
 pub use inmem_task_worker_wakeup_source::*;

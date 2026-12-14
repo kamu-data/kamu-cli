@@ -16,6 +16,7 @@ mod probe_task_runner;
 mod task_agent_impl;
 mod task_agent_metrics;
 mod task_scheduler_impl;
+mod workers;
 
 pub use dependencies::*;
 pub use probe_task_planner::*;
@@ -23,3 +24,4 @@ pub use probe_task_runner::*;
 pub use task_agent_impl::*;
 pub use task_agent_metrics::*;
 pub use task_scheduler_impl::*;
+pub use workers::*;

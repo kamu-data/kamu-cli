@@ -89,6 +89,14 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = inmem_with_transaction,
+    fixture = kamu_task_system_repo_tests::test_claim_skips_skipped_entries,
+    harness = InMemoryTaskQueueRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = inmem_with_transaction,
     fixture = kamu_task_system_repo_tests::test_verify_claim,
     harness = InMemoryTaskQueueRepositoryHarness
 );
