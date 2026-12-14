@@ -13,11 +13,19 @@ use crate::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The task worker runtime, for every process: admission asks the registry
+/// in a CLI command too. Only the API server runs the workers' agents
+pub fn register_worker_runtime_dependencies(catalog_builder: &mut CatalogBuilder) {
+    catalog_builder.add::<TaskWorkerMetrics>();
+    catalog_builder.add::<TaskWorkerRegistry>();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<TaskAgentImpl>();
     catalog_builder.add::<TaskAgentMetrics>();
     catalog_builder.add::<TaskSchedulerImpl>();
-    catalog_builder.add::<TaskWorkerMetrics>();
 
     catalog_builder.add::<ProbeTaskPlanner>();
     catalog_builder.add::<ProbeTaskRunner>();

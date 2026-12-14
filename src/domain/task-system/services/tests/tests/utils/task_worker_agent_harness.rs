@@ -25,7 +25,7 @@ use dill::{Catalog, CatalogBuilder};
 use internal_error::InternalError;
 use kamu_task_system::*;
 use kamu_task_system_inmem::{InMemoryTaskQueueState, InMemoryTaskWorkerWakeupSource};
-use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics};
+use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics, TaskWorkerRegistry};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use retry_backoff::{RetryBackoff, RetryBackoffType};
 use time_source::SystemTimeSourceDefault;
@@ -84,6 +84,7 @@ impl TaskWorkerAgentHarness {
             ..TaskWorkersConfig::default()
         });
         b.add::<TaskWorkerMetrics>();
+        b.add::<TaskWorkerRegistry>();
         b.add_value(WorkerScript::default());
         b.add_value(LifecycleRecorder::default());
         b.add::<RecordingTaskClaimLifecycle>();
@@ -120,6 +121,10 @@ impl TaskWorkerAgentHarness {
 
     pub fn recorder(&self) -> &LifecycleRecorder {
         &self.recorder
+    }
+
+    pub fn registry(&self) -> Arc<TaskWorkerRegistry> {
+        self.catalog.get_one().unwrap()
     }
 
     pub fn races(&self) -> &ClaimRaces {

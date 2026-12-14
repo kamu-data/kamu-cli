@@ -888,6 +888,7 @@ at the cost of a reschedule attempt each.
 
 | Detail | Rule |
 | --- | --- |
+| Served kinds | `TaskWorkerRegistry`: one kind per registered worker, read by admission. Every process registers the workers, a CLI command included, though only the API server hosts their agents, so both admit the same kinds. Two workers of one kind are a misconfiguration |
 | Attempt identity | The claim token: an attempt stages its output only under destinations derived from it |
 | `worker_id` | `{process}/{kind}/{slot}`, `process` generated once per process; a label, never compared |
 | Metrics | [metrics.md](metrics.md#task-workers) |
@@ -917,9 +918,9 @@ at the cost of a reschedule attempt each.
 | Task queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Task queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskScheduler`, `TaskAgent`, `TaskDefinitionPlanner`, `TaskRunner` | `src/domain/task-system/domain/src/services/` |
-| `TaskWorker`, `TaskClaimLifecycle`, `TaskExecutionEnd`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
+| `TaskWorker`, `TaskWorkerDescriptor`, `TaskClaimLifecycle`, `TaskExecutionEnd`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
 | Scheduler, agent, metrics, probe planner and runner | `src/domain/task-system/services/src/` |
-| `TaskWorkerAgent`, its executions and metrics | `src/domain/task-system/services/src/workers/` |
+| `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry` | `src/domain/task-system/services/src/workers/` |
 | Worker runtime tests, scripted worker and lifecycle | `src/domain/task-system/services/tests/tests/test_task_worker_agent.rs`, `tests/tests/utils/` |
 | Store and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Store and queue test suites | `src/infra/task-system/repo-tests/src/` |

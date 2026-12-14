@@ -51,6 +51,7 @@ pub struct TaskWorkerAgent<W: TaskWorker> {
 
 #[component(pub)]
 #[interface(dyn BackgroundAgent)]
+#[interface(dyn TaskWorkerDescriptor)]
 #[scope(Singleton)]
 impl<W: TaskWorker> TaskWorkerAgent<W> {
     /// # Panics
@@ -278,6 +279,12 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
     fn on_loop_error(&self, error: &InternalError, message: &'static str) {
         tracing::warn!(error = ?error, error_msg = %error, "{message}");
         self.metrics.on_loop_error(&self.task_kind);
+    }
+}
+
+impl<W: TaskWorker> TaskWorkerDescriptor for TaskWorkerAgent<W> {
+    fn task_kind(&self) -> &TaskKind {
+        &self.task_kind
     }
 }
 

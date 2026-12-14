@@ -20,6 +20,7 @@ use kamu_adapter_oauth::GithubAuthenticationConfig;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
+use kamu_task_system_services::TaskWorkerRegistry;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -90,6 +91,13 @@ fn test_di_cli_graph_validates(
     let validate_result = harness.cli_catalog_builder().validate();
 
     assert!(validate_result.is_ok(), "{}", validate_result.unwrap_err());
+
+    // Admission asks it in CLI commands too
+    harness
+        .cli_catalog_builder()
+        .build()
+        .get_one::<TaskWorkerRegistry>()
+        .unwrap();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
