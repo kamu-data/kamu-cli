@@ -8,5 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod base_task_service_harness;
+mod fake_task_worker_descriptor;
 
 pub use base_task_service_harness::*;
+pub use fake_task_worker_descriptor::*;

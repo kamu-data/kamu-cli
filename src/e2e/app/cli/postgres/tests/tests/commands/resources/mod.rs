@@ -30,4 +30,5 @@ mod test_resources_output_formats;
 mod test_resources_owner_references;
 mod test_resources_retention;
 mod test_resources_secretset;
+mod test_resources_task_admission;
 mod test_resources_variableset;

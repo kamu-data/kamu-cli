@@ -17,6 +17,7 @@ mod resource;
 mod schema_documents_tests;
 mod spec;
 mod state;
+mod task_lifecycle_conditions;
 mod task_status_rules;
 
 pub use conditions::*;
@@ -27,4 +28,5 @@ pub use reconciliation::*;
 pub use resource::*;
 pub use spec::*;
 pub use state::*;
+pub use task_lifecycle_conditions::*;
 pub use task_status_rules::*;

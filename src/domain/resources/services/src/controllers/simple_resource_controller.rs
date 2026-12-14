@@ -47,6 +47,7 @@ use crate::domain::{
     SimpleResourceReconciler,
 };
 use crate::{
+    ResourceControllerStep,
     SimpleResourceControllerSpec,
     SimpleResourceDeletionError,
     SimpleResourceReconciliationError,
@@ -141,24 +142,12 @@ impl<S: SimpleResourceControllerSpec> InitOnStartup for SimpleResourceController
 #[async_trait::async_trait]
 impl<S: SimpleResourceControllerSpec> ResourceController for SimpleResourceController<S> {
     async fn process(&self, id: &ResourceID) -> Result<(), InternalError> {
-        for _ in 0..Self::MAX_ATTEMPTS {
-            match self.process_step(*id).await? {
-                StepOutcome::Done => return Ok(()),
-                StepOutcome::Interrupted => {}
-            }
-        }
-        InternalError::bail(format!(
-            "Resource {id} changed during each of {} attempts to process it",
-            Self::MAX_ATTEMPTS
-        ))
+        ResourceControllerStep::run(id, || self.process_step(*id)).await
     }
 }
 
 impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
-    /// Steps another writer may interrupt in a row before `process` gives up
-    const MAX_ATTEMPTS: usize = 10;
-
-    async fn process_step(&self, id: ResourceID) -> Result<StepOutcome, InternalError> {
+    async fn process_step(&self, id: ResourceID) -> Result<ResourceControllerStep, InternalError> {
         let resource = transaction!(|event_store: Arc<
             dyn EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
         >|
@@ -173,7 +162,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             }
         })?;
         let Some(resource) = resource else {
-            return Ok(StepOutcome::Done);
+            return Ok(ResourceControllerStep::Done);
         };
 
         if resource.needs_cleanup() {
@@ -181,11 +170,14 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         } else if resource.needs_reconciliation() {
             self.process_reconciliation(id).await
         } else {
-            Ok(StepOutcome::Done)
+            Ok(ResourceControllerStep::Done)
         }
     }
 
-    async fn process_reconciliation<R>(&self, id: ResourceID) -> Result<StepOutcome, InternalError>
+    async fn process_reconciliation<R>(
+        &self,
+        id: ResourceID,
+    ) -> Result<ResourceControllerStep, InternalError>
     where
         S: SimpleResourceControllerSpec<Resource = R>,
         R: EventSourcedResource + 'static,
@@ -205,8 +197,8 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         );
         let started = match started {
             Ok(Some(started)) => started,
-            Ok(None) => return Ok(StepOutcome::Done),
-            Err(E::ConcurrentModification(_)) => return Ok(StepOutcome::Interrupted),
+            Ok(None) => return Ok(ResourceControllerStep::Done),
+            Err(E::ConcurrentModification(_)) => return Ok(ResourceControllerStep::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_))) => {
                 return Err(err.int_err());
             }
@@ -247,15 +239,18 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         match finished {
             // Retried at the next start
             Ok(Outcome::Failed { error }) if error.is_transient() => Err(error.int_err()),
-            Ok(Outcome::Reconciled | Outcome::Failed { .. }) => Ok(StepOutcome::Done),
-            Err(Failure::ConcurrentModification(_)) => Ok(StepOutcome::Interrupted),
+            Ok(Outcome::Reconciled | Outcome::Failed { .. }) => Ok(ResourceControllerStep::Done),
+            Err(Failure::ConcurrentModification(_)) => Ok(ResourceControllerStep::Interrupted),
             Err(err @ (Failure::LoadFailed(_) | Failure::Internal(_) | Failure::Lifecycle(_))) => {
                 Err(err.int_err())
             }
         }
     }
 
-    async fn process_deletion<R>(&self, id: ResourceID) -> Result<StepOutcome, InternalError>
+    async fn process_deletion<R>(
+        &self,
+        id: ResourceID,
+    ) -> Result<ResourceControllerStep, InternalError>
     where
         S: SimpleResourceControllerSpec<Resource = R>,
         R: EventSourcedResource + 'static,
@@ -273,7 +268,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         match cleaned_up {
             Ok(CleanupOutcome::CleanedUp) => {}
             // The deletion completed meanwhile
-            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(StepOutcome::Done),
+            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(ResourceControllerStep::Done),
             Err(Cleanup::CleanupFailed(failure)) => {
                 let error = failure.error.clone();
 
@@ -314,8 +309,8 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         );
         match completed {
             // Completed now or meanwhile
-            Ok(()) => Ok(StepOutcome::Done),
-            Err(E::ConcurrentModification(_)) => Ok(StepOutcome::Interrupted),
+            Ok(()) => Ok(ResourceControllerStep::Done),
+            Err(E::ConcurrentModification(_)) => Ok(ResourceControllerStep::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Internal(_) | E::Lifecycle(_))) => Err(err.int_err()),
         }
     }
@@ -370,17 +365,6 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             }
         }
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// How one step of `process` ended
-enum StepOutcome {
-    /// Nothing more is due until the resource changes
-    Done,
-    /// Another writer changed the resource during the step, which is to be
-    /// done again on the current state
-    Interrupted,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

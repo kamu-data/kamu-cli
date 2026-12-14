@@ -35,7 +35,7 @@ webhooks.
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
 | Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
 | Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
-| Find the file for X | [§17 Reference map](#17-filecrate-reference-map) |
+| Find the file for X | [§18 Reference map](#18-filecrate-reference-map) |
 
 ---
 
@@ -907,9 +907,9 @@ at the cost of a reschedule attempt each.
 A task is also an ordinary resource of type `Task` (`TaskResource`, schema
 `https://opendatafabric.org/schemas/tasks/v1alpha1/Task`), following RFC-019 and ODF's Tasks and Flows
 spec: an immutable spec holds the intent, and status conditions hold everything learned while
-executing it. The type has no controller of its own yet, so an applied task stays `Pending` and a
-deleted one stays `Deleting`. It is registered in every process (`register_task_resource_dependencies`),
-because a CLI command applies tasks too.
+executing it. Its lifecycle controller (§17) admits, rejects, cancels and finalizes tasks. The type
+and its controller are registered in every process (`register_task_resource_dependencies`), because a
+CLI command applies tasks too.
 
 **Spec.** `kind` is one of ODF's kinds, or a Kamu kind named by its schema URI
 (`https://kamu.dev/schemas/tasks/v1alpha1/<Kind>`: `PollingIngest`, `ResetToMetadata`,
@@ -1001,7 +1001,57 @@ document in step with its Rust type.
 
 ---
 
-## 17. File/crate reference map
+## 17. Task controller
+
+`TaskController` is the main lifecycle controller of `Task`: an outbox consumer of resource lifecycle
+messages (`TransactionalSelfManaged`, starting at the newest message) and a startup job that runs
+`UnsettledResourcesScan` over the type. Workers write task status too, so it is not a
+`SimpleResourceController`.
+
+**Messages.** It processes the tasks named by `Applied`, `DeletionRequested` and a `StatusUpdated`
+that sets `TaskStatus` to `Finished`, read from the carried condition. It ignores every other status
+update: a recorded rejection changes the status, so reacting to its own echo would repeat it. Its own
+`Finished` writes do come back, and find the deletion already completed. Each step reads the task
+anew; a step another writer interrupts is redone (`ResourceControllerStep`, shared with the simple
+controller).
+
+**Admission** of a `Pending` task, in two transactions:
+
+1. Begin the reconciliation, committed first: a restart resumes from it, since the startup scan finds
+   the task not reconciled.
+2. Decide and record, in one transaction:
+   - **Admit**, when a worker serves the kind (`TaskWorkerRegistry`): the queue entry (kind and
+     concurrency key from the spec), `TaskStatus: Queued` with `queuedAt` and `TaskExecutionIdentity`,
+     then `Ready`. The identity is the creator's principal from `CreationProvenance`, or the node for
+     an internal producer. The queue's own wakeup reaches the workers.
+   - **Reject** otherwise: a `ReconciliationError`, then `Finished` with an unrecoverable `Failed`
+     outcome whose `error` is `UnsupportedTaskKind`, then a deletion request. The outcome is the
+     lasting record: completing the deletion removes the `ReconciliationError`.
+
+A task past `Pending` that needs reconciliation again, such as after a label edit, only gets its
+generation recorded as reconciled.
+
+Admission checks no permissions and does not look the target up again. Apply checks the caller, and
+the operation job checks the execution identity when the task runs, with the permission the operation
+needs; a change in between is seen there. Admission runs right after apply, so a check there would
+catch nothing these two miss.
+
+**Cancellation and finalization** of a task whose deletion was requested:
+
+| `TaskStatus` | Step |
+| --- | --- |
+| `Pending` | One transaction: `Finished` with `Cancelled` and `cancellationRequestedAt`, then complete the deletion |
+| `Queued` | One transaction: remove the queue entry, record the same, then complete the deletion |
+| `Running` | Wait: the worker records its outcome, whose status update brings the task back |
+| `Finished` | Complete the deletion |
+
+A queue change and the status change that records it are made together by `TaskQueueTransitions`, in
+the caller's transaction: enqueue with `Queued`, and removal with `Cancelled`. An entry already queued,
+or claimed meanwhile, interrupts the step, which is redone on the current state.
+
+---
+
+## 18. File/crate reference map
 
 | Concern | Path |
 | --- | --- |
@@ -1028,7 +1078,7 @@ document in step with its Rust type.
 | Flow controllers building plans | `src/adapter/flow-dataset/src/flow_controllers/`, `src/adapter/flow-webhook/src/flow_controllers/` |
 | GraphQL task types, failure reasons | `src/adapter/graphql/src/queries/tasks/`, `src/adapter/graphql/src/scalars/task_{id,status}.rs` |
 | `Task` resource: spec forms, conditions, payloads, status rules | `src/domain/task-system/domain/src/resources/task/` |
-| `Task` pre-apply, placement, guard, condition schemas | `src/domain/task-system/services/src/resources/task/` |
+| `Task` pre-apply, placement, guard, condition schemas, controller, queue transitions | `src/domain/task-system/services/src/resources/task/` |
 | `Task` schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
 | `Task` test harness and tests | `src/domain/task-system/services/src/testing/`, `services/tests/tests/resources/` |
 | App wiring | `src/app/cli/src/app.rs`, `src/app/cli/src/database.rs` |

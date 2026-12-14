@@ -308,6 +308,64 @@ mod tests {
     }
 
     #[test]
+    fn test_each_kind_queues_under_its_name_and_concurrency_key() {
+        let kamu = "https://kamu.dev/schemas/tasks/v1alpha1/";
+        let subscription = uuid::Uuid::from_u128(3);
+        let target_key = target().id.to_string();
+
+        let cases = [
+            (
+                json!({"kind": "Transform", "target": "Dataset:foo"}),
+                "Transform",
+                Some(target_key.clone()),
+            ),
+            (
+                json!({"kind": "Verify", "target": "Dataset:foo"}),
+                "Verify",
+                None,
+            ),
+            (
+                json!({"kind": format!("{kamu}PollingIngest"), "target": "Dataset:foo"}),
+                "PollingIngest",
+                Some(target_key),
+            ),
+            (
+                json!({
+                    "kind": format!("{kamu}WebhookDelivery"),
+                    "subscription": subscription,
+                    "eventType": "DATASET.REF.UPDATED",
+                    "payload": {},
+                }),
+                "WebhookDelivery",
+                Some(subscription.to_string()),
+            ),
+            (
+                json!({"kind": format!("{kamu}Probe"), "concurrencyKey": "k"}),
+                "Probe",
+                Some("k".to_string()),
+            ),
+            (json!({"kind": format!("{kamu}Probe")}), "Probe", None),
+        ];
+
+        for (manifest, task_kind, concurrency_key) in cases {
+            let input = parse(manifest).unwrap();
+            let has_target = input.target_ref().is_some();
+            let spec = input
+                .into_unresolved()
+                .unwrap()
+                .canonicalized(has_target.then(target))
+                .unwrap();
+
+            assert_eq!(spec.task_kind().as_ref(), task_kind);
+            assert_eq!(
+                spec.concurrency_key().map(|key| key.as_ref().to_string()),
+                concurrency_key,
+                "{task_kind}"
+            );
+        }
+    }
+
+    #[test]
     fn test_canonicalizing_a_stored_spec_again_changes_nothing() {
         let stored = canonical_round_trip(json!({"kind": "Transform", "target": "Dataset:foo"}));
         assert_eq!(canonical_round_trip(stored.clone()), stored);

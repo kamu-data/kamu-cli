@@ -1241,7 +1241,9 @@ controller that acts on status must tell its own status writes from other writer
 (a new generation, a deletion request, a status write, any concurrent modification), the step's
 outcome is not recorded, and `process` reads the resource again and does its next step. A status
 write therefore cannot leave a resource `Reconciling`, although its message is ignored. After
-`MAX_ATTEMPTS` (10) interrupted steps in a row, `process` returns an error.
+10 interrupted steps in a row, `process` returns an error. The loop is
+`ResourceControllerStep::run`, which a controller of its own, such as the `Task` controller, uses
+too.
 
 **The startup scan** pages through `find_unsettled_resource_ids`
 ([Unsettled resources](#unsettled-resources)), one transaction per page, and processes each
@@ -1257,7 +1259,7 @@ logged and does not stop the startup.
 | Purged since its message was posted, such as by a consumer that fell behind | `Ok` | — |
 | A non-transient reconcile failure | `Ok`, with the failure in the status | a new spec |
 | Interrupted by another writer | what the step redone on the current state returns | — |
-| A transient reconcile failure, a failed cleanup, a storage error, `MAX_ATTEMPTS` interruptions | `Err` | the next startup scan |
+| A transient reconcile failure, a failed cleanup, a storage error, 10 interruptions in a row | `Err` | the next startup scan |
 
 An error fails the outbox consumer: the agent stops delivering to it until the process restarts
 ([outbox.md](outbox.md#54-failures)), so the messages of its type wait. Other consumers, other
