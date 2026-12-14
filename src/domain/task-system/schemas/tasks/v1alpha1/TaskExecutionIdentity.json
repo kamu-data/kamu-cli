@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opendatafabric.org/schemas/resources/v1alpha1/meta/ResourceCondition",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TaskExecutionIdentity",
+  "title": "Task execution identity",
+  "description": "The principal a task executes as, resolved at admission. Never writable through apply.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [
+    "principal"
+  ],
+  "properties": {
+    "principal": {
+      "$ref": "https://opendatafabric.org/schemas/auth/v1alpha1/PrincipalHandle",
+      "unevaluatedProperties": false
+    }
+  }
+}

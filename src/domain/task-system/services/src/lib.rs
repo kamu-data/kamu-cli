@@ -13,14 +13,18 @@ pub use kamu_task_system as domain;
 mod dependencies;
 mod probe_task_planner;
 mod probe_task_runner;
+mod resources;
 mod task_agent_impl;
 mod task_agent_metrics;
 mod task_scheduler_impl;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod workers;
 
 pub use dependencies::*;
 pub use probe_task_planner::*;
 pub use probe_task_runner::*;
+pub use resources::*;
 pub use task_agent_impl::*;
 pub use task_agent_metrics::*;
 pub use task_scheduler_impl::*;

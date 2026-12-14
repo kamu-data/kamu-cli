@@ -302,12 +302,15 @@ per-kind variation to parameterize over. `status()` returns the concrete `Resour
 request; it is validated and linted (`ResourceValidateSpec`/`ResourceLinterSpec` run against
 `SpecInput`, not `Spec`), carried unconverted through `ApplyResourceParams` and into the
 `Created`/`SpecUpdated` events, and converted to `Spec` exactly once — lazily, at projection/replay
-time (`ResourceSpecFromInput::from_input`, called from `project_resource_state` in
+time (`ResourceSpecFromInput::try_from_input`, called from `project_resource_state` in
 `core/resource_state_projector.rs`) — mirroring how `ResourceHeadersInput` is threaded through
 events and converted to `ResourceHeaders` via `ResourceHeaders::from_input` at the same projection
 step (see below). `VariableSet` and `SecretSet` declare `SpecInput` as a separate newtype,
 field-identical to `Spec`, so validation and linting attach to the write-path type. `Storage` uses
 one type for both, with the identity conversion from `declare_identity_resource_spec_from_input!`.
+The conversion may fail: `Task`'s `SpecInput` holds a manifest or the canonical form, and only its
+pre-apply produces the canonical one, so a stored spec that is not canonical fails to project as an
+invariant violation and the resource does not load.
 
 **Validating an update.** A create runs `ResourceValidateSpec::validate`; an update that
 [changes the spec](#spec-changes) runs `validate_update(current)`, where `current` is the stored spec in input form. Its default is
@@ -386,7 +389,7 @@ gets the account and the current spec, and it may reject.
 - **Preparing a prepared spec again changes nothing.**
 - **It has no side effects.** It runs for plans too, again when [placement](#per-type-guard-and-placement)
   moves the resource to another account, and again in an apply that loses a race for its name.
-- **Defaults are filled here, never in `ResourceSpecFromInput::from_input`.** That runs on every
+- **Defaults are filled here, never in `ResourceSpecFromInput::try_from_input`.** That runs on every
   replay, so changing a default there would change specs already stored.
 - **A default of a field the type does not allow to [change](#spec-changes) never changes.** Applying
   again a manifest that omits the field would be rejected.

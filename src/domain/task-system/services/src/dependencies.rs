@@ -8,6 +8,8 @@
 // by the Apache License, Version 2.0.
 
 use dill::CatalogBuilder;
+use kamu_resources_services::register_resource_service_layer_without_controller;
+use kamu_task_system::TaskResource;
 
 use crate::*;
 
@@ -18,6 +20,18 @@ use crate::*;
 pub fn register_worker_runtime_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<TaskWorkerMetrics>();
     catalog_builder.add::<TaskWorkerRegistry>();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The `Task` resource type, for every process: CLI commands apply tasks too.
+/// The task controller comes separately.
+pub fn register_task_resource_dependencies(catalog_builder: &mut CatalogBuilder) {
+    register_resource_service_layer_without_controller::<TaskResource>(catalog_builder);
+    register_task_condition_schema_dispatchers(catalog_builder);
+    catalog_builder.add::<TaskSpecPreApply>();
+    catalog_builder.add::<TaskResourcePlacement>();
+    catalog_builder.add::<TaskResourceOperationGuard>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

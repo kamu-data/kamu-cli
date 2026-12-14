@@ -171,12 +171,14 @@ where
     // even if its written form differs. The same spec is not validated: rules
     // added since it was accepted do not concern it
     let current_spec = resource.spec();
-    let new_stored_spec = R::Spec::from_input(new_spec.clone());
-    if current_spec == &new_stored_spec {
-        return Ok(());
+    match R::Spec::try_from_input(new_spec.clone()) {
+        Ok(new_stored_spec) if current_spec == &new_stored_spec => return Ok(()),
+        Ok(new_stored_spec) => R::validate_spec_change(current_spec, &new_stored_spec)?,
+        // Not in the form the type stores, so never the same: the event below
+        // fails to project, as such a spec would not load
+        Err(_) => {}
     }
 
-    R::validate_spec_change(current_spec, &new_stored_spec)?;
     new_spec.validate_update(&current_spec.clone().into_input())?;
 
     let event = resource.make_spec_updated_event(now, new_spec, new_generation);

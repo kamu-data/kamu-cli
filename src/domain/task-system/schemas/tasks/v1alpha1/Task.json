@@ -1,0 +1,24 @@
+{
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/Task",
+  "$schema": "https://opendatafabric.org/schemas/resources/v1alpha1/meta/ResourceInput",
+  "description": "ODF's Task with Kamu's task kinds added to its spec.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [
+    "$schema",
+    "headers"
+  ],
+  "properties": {
+    "$schema": {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/Task#/properties/$schema"
+    },
+    "headers": {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/Task#/properties/headers"
+    },
+    "spec": {
+      "$ref": "https://kamu.dev/schemas/tasks/v1alpha1/TaskSpecInput",
+      "description": "Specifies the desired state of the task.",
+      "unevaluatedProperties": false
+    }
+  }
+}

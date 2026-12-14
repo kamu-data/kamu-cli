@@ -10,6 +10,8 @@
 // TODO: Yep... all this to serde an Option<DateTime> in a slightly different
 // format. See: https://github.com/serde-rs/serde/issues/723
 
+use std::fmt::Display;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -87,6 +89,35 @@ where
             deserializer.deserialize_any(StructOrStringVisitor::<T>(std::marker::PhantomData))?;
 
         Ok(Self(inner))
+    }
+}
+
+/// Lets a DTO field take the struct or the string form through `serde_as`, as
+/// in `#[serde_as(as = "StructOrString<yaml::datasets::DatasetRef>")]`
+impl<T, P> serde_with::SerializeAs<T> for StructOrString<P>
+where
+    T: Clone,
+    StructOrString<P>: From<T> + Serialize,
+{
+    fn serialize_as<S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        Self::from(value.clone()).serialize(serializer)
+    }
+}
+
+impl<'de, T, P> serde_with::DeserializeAs<'de, T> for StructOrString<P>
+where
+    StructOrString<P>: Deserialize<'de>,
+    T: TryFrom<StructOrString<P>>,
+    <T as TryFrom<StructOrString<P>>>::Error: Display,
+{
+    fn deserialize_as<D>(deserializer: D) -> Result<T, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        T::try_from(Self::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 

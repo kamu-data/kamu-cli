@@ -342,7 +342,7 @@ impl SecretSetPreApplyHarness {
         current_spec: SecretSetSpecInput,
         new_spec: SecretSetSpecInput,
     ) -> Result<SecretSetSpecInput, InternalError> {
-        let current_spec = SecretSetSpec::from_input(current_spec);
+        let current_spec = SecretSetSpec::try_from_input(current_spec).unwrap();
         let outcome = self
             .base
             .catalog()

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadataInput",
+  "canonicalType": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata",
+  "title": "Reset to metadata task",
+  "description": "Drops all data of a dataset and keeps its metadata, so a derivative can be recomputed from scratch.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpecInput#/$defs/Transform"
+    }
+  ],
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata"
+    },
+    "target": {
+      "description": "Dataset to reset"
+    }
+  },
+  "unevaluatedProperties": false
+}

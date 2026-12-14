@@ -387,11 +387,29 @@ impl auth::PrincipalHandle {
 // DatasetRef
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The short form `Dataset:[account/]name`: a reference of any other type is
+/// not a dataset reference
 impl std::str::FromStr for datasets::DatasetRef {
     type Err = ::multiformats::ParseError<Self>;
 
-    fn from_str(_: &str) -> Result<Self, Self::Err> {
-        todo!()
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let Some((typ, account, name)) = Grammar::match_resource_ref(s) else {
+            return Err(::multiformats::ParseError::<Self>::new(s));
+        };
+
+        let is_dataset_type = datasets::Dataset::type_uri_str()
+            .rsplit_once('/')
+            .is_some_and(|(_, type_name)| typ.eq_ignore_ascii_case(type_name));
+        if !is_dataset_type {
+            return Err(::multiformats::ParseError::<Self>::new(s));
+        }
+
+        Ok(Self {
+            account: account.map(|s| AccountName::new_unchecked(s).into()),
+            id: None,
+            did: None,
+            name: Some(resources::ResourceName::new_unchecked(name)),
+        })
     }
 }
 

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/UnsupportedTaskKind",
+  "title": "Unsupported task kind",
+  "description": "A TaskError: no worker for the task's kind is enabled on the node. Not recoverable.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "taskKind"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "UnsupportedTaskKind"
+    },
+    "taskKind": {
+      "type": "string",
+      "description": "The task's kind, as its spec names it"
+    }
+  }
+}
