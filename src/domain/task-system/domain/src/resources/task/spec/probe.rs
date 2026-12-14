@@ -44,6 +44,10 @@ impl ProbeParams {
     /// back after they are written.
     pub const MAX_DURATION: Duration = Duration::from_hours(24);
 
+    /// The longest `concurrencyKey`, in characters. The queue indexes the key,
+    /// and an index entry has a size limit.
+    pub const MAX_CONCURRENCY_KEY_CHARS: usize = 256;
+
     pub(crate) fn canonicalized(mut self) -> Result<Self, TaskSpecCanonicalizationError> {
         if self
             .duration
@@ -51,6 +55,15 @@ impl ProbeParams {
         {
             return Err(TaskSpecCanonicalizationError::ProbeDurationTooLong {
                 max: DurationString::new(Self::MAX_DURATION),
+            });
+        }
+        if self
+            .concurrency_key
+            .as_ref()
+            .is_some_and(|key| key.chars().count() > Self::MAX_CONCURRENCY_KEY_CHARS)
+        {
+            return Err(TaskSpecCanonicalizationError::ProbeConcurrencyKeyTooLong {
+                max_chars: Self::MAX_CONCURRENCY_KEY_CHARS,
             });
         }
         self.outcome.get_or_insert(ProbeOutcome::Success);

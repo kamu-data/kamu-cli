@@ -170,6 +170,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::ProbeParams;
 
     fn target() -> DatasetHandle {
         DatasetHandle {
@@ -407,6 +408,15 @@ mod tests {
                 "onNoOp": "Continue",
                 "onFailure": "Fail",
             }),
+            // A concurrency key over the limit
+            json!({
+                "kind": format!("{kamu}Probe"),
+                "outcome": "Success",
+                "recoverable": false,
+                "concurrencyKey": "k".repeat(ProbeParams::MAX_CONCURRENCY_KEY_CHARS + 1),
+                "onNoOp": "Continue",
+                "onFailure": "Fail",
+            }),
             // A service account
             json!({
                 "kind": format!("{kamu}Probe"),
@@ -480,6 +490,26 @@ mod tests {
             "duration": "24h",
         }));
         assert_eq!(longest["duration"], json!("1d"));
+    }
+
+    #[test]
+    fn test_a_probe_concurrency_key_over_the_limit_is_refused() {
+        let probe = |chars: usize| {
+            parse(json!({
+                "kind": "https://kamu.dev/schemas/tasks/v1alpha1/Probe",
+                "concurrencyKey": "k".repeat(chars),
+            }))
+            .unwrap()
+            .into_unresolved()
+            .unwrap()
+            .canonicalized(None)
+        };
+
+        assert_matches!(
+            probe(ProbeParams::MAX_CONCURRENCY_KEY_CHARS + 1),
+            Err(TaskSpecCanonicalizationError::ProbeConcurrencyKeyTooLong { .. })
+        );
+        assert_matches!(probe(ProbeParams::MAX_CONCURRENCY_KEY_CHARS), Ok(_));
     }
 
     #[test]

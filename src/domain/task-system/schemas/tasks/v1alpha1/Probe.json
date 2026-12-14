@@ -39,6 +39,7 @@
     },
     "concurrencyKey": {
       "type": "string",
+      "maxLength": 256,
       "description": "Concurrency key, for tests of one running task per key"
     }
   },
