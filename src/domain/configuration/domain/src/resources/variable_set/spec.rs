@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use internal_error::InternalError;
 use kamu_resources::{ResourceLinterSpec, ResourceValidateSpec, ResourceWarning};
 
 use crate::resources::spec_lints;
@@ -41,10 +42,10 @@ kamu_resources::declare_rfc_spec_newtype!(
 );
 
 impl kamu_resources::ResourceSpecFromInput<VariableSetSpecInput> for VariableSetSpec {
-    fn from_input(input: VariableSetSpecInput) -> Self {
-        Self(odf::metadata::config::VariableSetSpec {
+    fn try_from_input(input: VariableSetSpecInput) -> Result<Self, InternalError> {
+        Ok(Self(odf::metadata::config::VariableSetSpec {
             variables: input.0.variables,
-        })
+        }))
     }
 
     fn into_input(self) -> VariableSetSpecInput {

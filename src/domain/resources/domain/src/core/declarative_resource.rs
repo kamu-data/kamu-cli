@@ -114,10 +114,13 @@ pub trait DeclarativeResourceState: Send + Sync + std::fmt::Debug {
 /// [`ResourceSpecPreApply`](crate::ResourceSpecPreApply). Mirrors
 /// `ResourceHeadersExt::from_input`. For resource types where `Spec` and
 /// `SpecInput` are the same type, this is the identity conversion.
-pub trait ResourceSpecFromInput<TInput> {
-    fn from_input(input: TInput) -> Self;
+pub trait ResourceSpecFromInput<TInput>: Sized {
+    /// Fails when the input is not in the form the type stores, e.g. a
+    /// reference its pre-apply hook should have resolved. A stored spec that
+    /// fails here does not load.
+    fn try_from_input(input: TInput) -> Result<Self, InternalError>;
 
-    /// Inverse of `from_input`, used to re-derive a `SpecInput` from
+    /// Inverse of `try_from_input`, used to re-derive a `SpecInput` from
     /// already-resolved server state. Not guaranteed lossless for types where
     /// `Spec` carries server-owned fields with no `SpecInput` counterpart.
     fn into_input(self) -> TInput;
@@ -133,8 +136,8 @@ pub trait ResourceSpecFromInput<TInput> {
 macro_rules! declare_identity_resource_spec_from_input {
     ($ty:ty) => {
         impl $crate::ResourceSpecFromInput<$ty> for $ty {
-            fn from_input(input: Self) -> Self {
-                input
+            fn try_from_input(input: Self) -> Result<Self, ::internal_error::InternalError> {
+                Ok(input)
             }
 
             fn into_input(self) -> Self {

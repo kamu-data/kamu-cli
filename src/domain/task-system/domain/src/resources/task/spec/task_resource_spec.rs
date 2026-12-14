@@ -1,0 +1,233 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use odf::metadata::tasks::TaskSpec as Odf;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::{
+    KamuTaskKind,
+    KamuTaskSpec,
+    TaskSpecCanonicalizationError,
+    TaskSpecFields,
+    TaskSpecPollingIngest,
+    TaskSpecProbe,
+    TaskSpecResetToMetadata,
+    TaskSpecWebhookDelivery,
+    fill_common_defaults,
+};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The stored spec of a task: references resolved to handles and defaults
+/// filled. Serializes with `kind` beside the other fields, the same for ODF and
+/// Kamu kinds
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskResourceSpec {
+    Odf(Odf),
+    PollingIngest(TaskSpecPollingIngest),
+    ResetToMetadata(TaskSpecResetToMetadata),
+    WebhookDelivery(TaskSpecWebhookDelivery),
+    Probe(TaskSpecProbe),
+}
+
+impl TaskResourceSpec {
+    /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Odf(spec) => Self::odf_kind(spec),
+            Self::PollingIngest(_) => KamuTaskKind::PollingIngest.uri(),
+            Self::ResetToMetadata(_) => KamuTaskKind::ResetToMetadata.uri(),
+            Self::WebhookDelivery(_) => KamuTaskKind::WebhookDelivery.uri(),
+            Self::Probe(_) => KamuTaskKind::Probe.uri(),
+        }
+    }
+
+    fn odf_kind(spec: &Odf) -> &'static str {
+        match spec {
+            Odf::Ingest(_) => "Ingest",
+            Odf::Transform(_) => "Transform",
+            Odf::SyncFrom(_) => "SyncFrom",
+            Odf::SyncTo(_) => "SyncTo",
+            Odf::Compaction(_) => "Compaction",
+            Odf::Reset(_) => "Reset",
+            Odf::GarbageCollection(_) => "GarbageCollection",
+            Odf::Verify(_) => "Verify",
+            Odf::WebhookCall(_) => "WebhookCall",
+        }
+    }
+
+    /// The dataset the task works on, for kinds that have one
+    pub fn target(&self) -> Option<&odf::metadata::datasets::DatasetHandle> {
+        match self {
+            Self::Odf(Odf::Ingest(s)) => s.target.as_ref(),
+            Self::Odf(Odf::Transform(s)) => s.target.as_ref(),
+            Self::Odf(Odf::SyncFrom(s)) => s.target.as_ref(),
+            Self::Odf(Odf::SyncTo(s)) => s.target.as_ref(),
+            Self::Odf(Odf::Compaction(s)) => s.target.as_ref(),
+            Self::Odf(Odf::Reset(s)) => s.target.as_ref(),
+            Self::Odf(Odf::GarbageCollection(s)) => s.target.as_ref(),
+            Self::Odf(Odf::Verify(s)) => s.target.as_ref(),
+            Self::PollingIngest(s) => s.params.target.as_ref(),
+            Self::ResetToMetadata(s) => s.params.target.as_ref(),
+            Self::Odf(Odf::WebhookCall(_)) | Self::WebhookDelivery(_) | Self::Probe(_) => None,
+        }
+    }
+
+    /// Whether the kind works on a dataset
+    pub fn has_target_field(&self) -> bool {
+        match self {
+            Self::Odf(
+                Odf::Ingest(_)
+                | Odf::Transform(_)
+                | Odf::SyncFrom(_)
+                | Odf::SyncTo(_)
+                | Odf::Compaction(_)
+                | Odf::Reset(_)
+                | Odf::GarbageCollection(_)
+                | Odf::Verify(_),
+            )
+            | Self::PollingIngest(_)
+            | Self::ResetToMetadata(_) => true,
+            Self::Odf(Odf::WebhookCall(_)) | Self::WebhookDelivery(_) | Self::Probe(_) => false,
+        }
+    }
+
+    /// Sets the resolved target, where the kind has one, and fills the
+    /// defaults. Idempotent. Kinds whose other references the node cannot
+    /// resolve yet are refused.
+    pub fn canonicalized(
+        self,
+        target: Option<odf::metadata::datasets::DatasetHandle>,
+    ) -> Result<Self, TaskSpecCanonicalizationError> {
+        use TaskSpecCanonicalizationError as E;
+
+        macro_rules! odf_canonical {
+            ($variant:ident, $spec:ident) => {{
+                let mut s = $spec;
+                E::check_no_service_account(s.service_account.is_some())?;
+                s.target = target;
+                fill_common_defaults(&mut s.on_no_op, &mut s.on_failure);
+                Odf::$variant(s)
+            }};
+        }
+
+        Ok(match self {
+            Self::Odf(Odf::Transform(s)) => Self::Odf(odf_canonical!(Transform, s)),
+            Self::Odf(Odf::Compaction(s)) => Self::Odf(odf_canonical!(Compaction, s)),
+            Self::Odf(Odf::GarbageCollection(s)) => Self::Odf(odf_canonical!(GarbageCollection, s)),
+            Self::Odf(Odf::Verify(s)) => Self::Odf(odf_canonical!(Verify, s)),
+            Self::Odf(Odf::Reset(mut s)) => {
+                s.r#ref.get_or_insert_with(|| {
+                    odf::metadata::tasks::TaskSpecReset::default_ref().into()
+                });
+                Self::Odf(odf_canonical!(Reset, s))
+            }
+            Self::Odf(
+                spec @ (Odf::Ingest(_) | Odf::SyncFrom(_) | Odf::SyncTo(_) | Odf::WebhookCall(_)),
+            ) => {
+                return Err(E::KindNotSupported {
+                    kind: Self::odf_kind(&spec),
+                });
+            }
+            Self::PollingIngest(KamuTaskSpec { common, mut params }) => {
+                params.target = target;
+                params.fetch_uncacheable.get_or_insert(false);
+                Self::PollingIngest(KamuTaskSpec {
+                    common: common.canonicalized()?,
+                    params,
+                })
+            }
+            Self::ResetToMetadata(KamuTaskSpec { common, mut params }) => {
+                params.target = target;
+                Self::ResetToMetadata(KamuTaskSpec {
+                    common: common.canonicalized()?,
+                    params,
+                })
+            }
+            Self::WebhookDelivery(KamuTaskSpec { common, params }) => {
+                Self::WebhookDelivery(KamuTaskSpec {
+                    common: common.canonicalized()?,
+                    params,
+                })
+            }
+            Self::Probe(KamuTaskSpec { common, params }) => Self::Probe(KamuTaskSpec {
+                common: common.canonicalized()?,
+                params: params.with_defaults(),
+            }),
+        })
+    }
+
+    pub(crate) fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        let fields = match self {
+            Self::Odf(spec) => {
+                return serde_json::to_value(odf::metadata::serde::yaml::tasks::TaskSpec::from(
+                    spec.clone(),
+                ));
+            }
+            Self::PollingIngest(s) => s.to_fields(self.kind())?,
+            Self::ResetToMetadata(s) => s.to_fields(self.kind())?,
+            Self::WebhookDelivery(s) => s.to_fields(self.kind())?,
+            Self::Probe(s) => s.to_fields(self.kind())?,
+        };
+        Ok(serde_json::Value::Object(fields))
+    }
+
+    pub(crate) fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        use serde::de::Error as _;
+
+        match TaskSpecFields::split(value)? {
+            TaskSpecFields::Odf(value) => {
+                let proxy: odf::metadata::serde::yaml::tasks::TaskSpec =
+                    serde_json::from_value(value)?;
+                proxy
+                    .try_into()
+                    .map(Self::Odf)
+                    .map_err(serde_json::Error::custom)
+            }
+            TaskSpecFields::Kamu(kind, fields) => match kind {
+                KamuTaskKind::PollingIngest => {
+                    KamuTaskSpec::from_fields(fields).map(Self::PollingIngest)
+                }
+                KamuTaskKind::ResetToMetadata => {
+                    KamuTaskSpec::from_fields(fields).map(Self::ResetToMetadata)
+                }
+                KamuTaskKind::WebhookDelivery => {
+                    KamuTaskSpec::from_fields(fields).map(Self::WebhookDelivery)
+                }
+                KamuTaskKind::Probe => KamuTaskSpec::from_fields(fields).map(Self::Probe),
+            },
+        }
+    }
+}
+
+impl Serialize for TaskResourceSpec {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        use serde::ser::Error as _;
+
+        self.to_json()
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskResourceSpec {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+
+        Self::from_json(serde_json::Value::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

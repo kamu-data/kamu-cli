@@ -1,0 +1,162 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use kamu_datasets::DatasetPermission;
+use kamu_resources::{
+    ApplyResourceUseCaseError,
+    DeclarativeResourceState,
+    ResourceListScope,
+    ResourceOperation,
+    ResourceOperationError,
+    ResourceOperationRequest,
+};
+use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use pretty_assertions::{assert_eq, assert_matches};
+use serde_json::json;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+const ADMIN: &str = BaseTaskServiceHarness::ADMIN;
+
+#[derive(Debug, PartialEq)]
+enum Expected {
+    Allowed,
+    Denied,
+    Hidden,
+}
+
+fn outcome(result: Result<(), ResourceOperationError>) -> Expected {
+    match result {
+        Ok(()) => Expected::Allowed,
+        Err(ResourceOperationError::Access(_)) => Expected::Denied,
+        Err(ResourceOperationError::NotFound(_)) => Expected::Hidden,
+        Err(ResourceOperationError::Internal(err)) => panic!("{err:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_only_administrators_create_tasks() {
+    let harness = BaseTaskServiceHarness::new().await;
+    let dataset = harness.add_dataset("alice", "foo").await;
+    harness.grant("bob", &dataset, DatasetPermission::Maintain);
+    let spec = json!({"kind": "Transform", "target": "Dataset:alice/foo"});
+
+    for actor in ["alice", "bob"] {
+        assert_matches!(
+            harness.apply_task(actor, None, None, spec.clone()).await,
+            Err(ApplyResourceUseCaseError::Access(_)),
+            "{actor}"
+        );
+    }
+
+    let state = harness.apply_task_as_admin(spec).await;
+    assert_eq!(state.headers().account, dataset.account);
+}
+
+#[tokio::test]
+async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
+    let harness = BaseTaskServiceHarness::new().await;
+    harness.add_dataset("alice", "foo").await;
+
+    let decision = harness
+        .apply_task(
+            ADMIN,
+            Some("bob"),
+            None,
+            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+        )
+        .await
+        .unwrap();
+
+    BaseTaskServiceHarness::expect_rejected(decision);
+}
+
+#[tokio::test]
+async fn test_reading_and_cancelling_follow_access_to_the_target() {
+    let harness = BaseTaskServiceHarness::new().await;
+    let dataset = harness.add_dataset("alice", "foo").await;
+    harness.grant("bob", &dataset, DatasetPermission::Maintain);
+    harness.grant("carol", &dataset, DatasetPermission::Read);
+    let task = harness
+        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+        .await;
+    let account = &task.headers().account;
+
+    let cases = [
+        ("alice", Expected::Allowed, Expected::Allowed),
+        ("bob", Expected::Allowed, Expected::Allowed),
+        ("carol", Expected::Allowed, Expected::Denied),
+        ("dave", Expected::Hidden, Expected::Hidden),
+        (ADMIN, Expected::Allowed, Expected::Allowed),
+    ];
+
+    for (actor, read, delete) in cases {
+        let read_request = ResourceOperationRequest {
+            account,
+            operation: ResourceOperation::Read { resource: &task },
+        };
+        let delete_request = ResourceOperationRequest {
+            account,
+            operation: ResourceOperation::Delete { resource: &task },
+        };
+
+        assert_eq!(
+            outcome(harness.check_operation(actor, &read_request).await),
+            read,
+            "{actor}"
+        );
+        assert_eq!(
+            outcome(harness.check_operation(actor, &delete_request).await),
+            delete,
+            "{actor}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_listing_another_account_is_for_administrators() {
+    let harness = BaseTaskServiceHarness::new().await;
+    let dataset = harness.add_dataset("alice", "foo").await;
+    harness.grant("carol", &dataset, DatasetPermission::Read);
+    let scope = ResourceListScope::default();
+    let request = ResourceOperationRequest {
+        account: &dataset.account,
+        operation: ResourceOperation::List { scope: &scope },
+    };
+
+    for (actor, expected) in [
+        ("alice", Expected::Allowed),
+        ("carol", Expected::Denied),
+        (ADMIN, Expected::Allowed),
+    ] {
+        assert_eq!(
+            outcome(harness.check_operation(actor, &request).await),
+            expected,
+            "{actor}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_task_without_a_target_is_hidden_from_other_accounts() {
+    let harness = BaseTaskServiceHarness::new().await;
+    harness.add_dataset("alice", "foo").await;
+    let probe = harness.apply_probe_as_admin().await;
+    let request = ResourceOperationRequest {
+        account: &probe.headers().account,
+        operation: ResourceOperation::Read { resource: &probe },
+    };
+
+    assert_eq!(
+        outcome(harness.check_operation("alice", &request).await),
+        Expected::Hidden
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -35,7 +35,7 @@ webhooks.
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
 | Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
 | Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
-| Find the file for X | [§16 Reference map](#16-filecrate-reference-map) |
+| Find the file for X | [§17 Reference map](#17-filecrate-reference-map) |
 
 ---
 
@@ -902,9 +902,86 @@ at the cost of a reschedule attempt each.
 | Ending the run on any failure of the loop | A database blip would abort every healthy execution and charge each a reschedule attempt, though a failed claim or read leaves nothing to recover |
 | A supervisor of the workers' own | The agent host already restarts agents with backoff and isolates panics |
 
+## 16. Task resource
+
+A task is also an ordinary resource of type `Task` (`TaskResource`, schema
+`https://opendatafabric.org/schemas/tasks/v1alpha1/Task`), following RFC-019 and ODF's Tasks and Flows
+spec: an immutable spec holds the intent, and status conditions hold everything learned while
+executing it. The type has no controller of its own yet, so an applied task stays `Pending` and a
+deleted one stays `Deleting`. It is registered in every process (`register_task_resource_dependencies`),
+because a CLI command applies tasks too.
+
+**Spec.** `kind` is one of ODF's kinds, or a Kamu kind named by its schema URI
+(`https://kamu.dev/schemas/tasks/v1alpha1/<Kind>`: `PollingIngest`, `ResetToMetadata`,
+`WebhookDelivery`, `Probe`). Both sit beside the other fields, with no nesting level. Every kind takes
+ODF's common fields (`name`, `serviceAccount`, `onNoOp`, `onFailure`).
+
+| Form | Type | Target | Where |
+| --- | --- | --- | --- |
+| Manifest | `TaskManifestSpec` | `DatasetRef`: struct or the `Dataset:account/name` short form | What `apply` reads |
+| Stored | `TaskResourceSpec` | `DatasetHandle` | Events, `get`, workers |
+
+`TaskResourceSpecInput` holds either form: a manifest before apply, the stored form after. Reading
+JSON tries the stored form first. The projection refuses a manifest form
+(`ResourceSpecFromInput::try_from_input`), so a stored spec is always canonical.
+
+**Apply** (`TaskSpecPreApply`) canonicalizes the spec once, before anything is stored:
+
+- It resolves the target through `DatasetEntryService::resolve_dataset_handle`, in the account the
+  task is applied in. A missing dataset is `ReferencedObjectMissing`. A reference by ID or DID that
+  matches the stored target keeps it, so a re-apply stays identical after a rename.
+- It requires `target` for every kind that has one, since no flow run supplies it.
+- It refuses `serviceAccount` until service accounts exist.
+- It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`),
+  `SyncFrom` and `SyncTo` (secret references), and `WebhookCall` (`WebhookEndpoint`).
+- It fills every declared default.
+
+The spec is immutable: a changed spec is rejected in plan and apply, and an identical one is a no-op.
+
+**Conditions.** All are scoped to the `Task` type, with these size limits:
+
+| Condition | Owner | Writers | Carried | Limit |
+| --- | --- | --- | --- | --- |
+| `TaskStatus` | ODF | Apply (`Pending`), the controller, workers | yes | 1 KiB |
+| `TaskOutcome` | ODF | Workers; the controller for rejection and cancellation | yes | 16 KiB |
+| `TaskPlan` | ODF | Workers | no | 64 KiB |
+| `TaskTiming` | Kamu | Whoever writes a `TaskStatus` transition, in the same patch | yes | 1 KiB |
+| `TaskExecutionIdentity` | Kamu | The controller at admission | yes | 4 KiB |
+
+`TaskStatusRules` checks every condition patch:
+
+- `TaskStatus` is present and moves only `Pending → Queued | Finished`, `Queued → Running | Finished`
+  and `Running → Queued | Finished`.
+- `TaskOutcome` exists exactly when the status is `Finished`.
+- `TaskOutcome`, `TaskExecutionIdentity` and each `TaskTiming` field never change once set.
+- `TaskTiming` changes only with a status transition.
+
+Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`) implement
+`TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`.
+
+**Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
+owns its target, and an explicit account that differs is rejected. Administrators and the node pass
+every check.
+
+| Operation | Allowed to |
+| --- | --- |
+| Create, update | Administrators only, until execution identity is enforced |
+| Read | The account itself, and anyone who reads the target |
+| Delete (cancel) | The account itself, and anyone who maintains the target |
+| List another account | Administrators |
+
+A principal who cannot read the target does not see the task at all. A task without a target is
+visible to its own account only.
+
+**Schemas.** The documents are in `src/domain/task-system/schemas/tasks/v1alpha1/`. Each Kamu kind
+has a stored and an input schema. Both inherit the common fields from ODF's kind definitions and
+add only their own fields. Kamu's `TaskSpec`, `TaskSpecInput` and `Task` add the Kamu kinds to
+ODF's, and every spec valid against ODF's schema stays valid against Kamu's. Tests keep each
+document in step with its Rust type.
+
 ---
 
-## 16. File/crate reference map
+## 17. File/crate reference map
 
 | Concern | Path |
 | --- | --- |
@@ -930,4 +1007,8 @@ at the cost of a reschedule attempt each.
 | Flow side: scheduling, progress consumer, abort | `src/domain/flow-system/services/src/flow/flow_agent_impl.rs`, `flow_abort_helper.rs` |
 | Flow controllers building plans | `src/adapter/flow-dataset/src/flow_controllers/`, `src/adapter/flow-webhook/src/flow_controllers/` |
 | GraphQL task types, failure reasons | `src/adapter/graphql/src/queries/tasks/`, `src/adapter/graphql/src/scalars/task_{id,status}.rs` |
+| `Task` resource: spec forms, conditions, payloads, status rules | `src/domain/task-system/domain/src/resources/task/` |
+| `Task` pre-apply, placement, guard, condition schemas | `src/domain/task-system/services/src/resources/task/` |
+| `Task` schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
+| `Task` test harness and tests | `src/domain/task-system/services/src/testing/`, `services/tests/tests/resources/` |
 | App wiring | `src/app/cli/src/app.rs`, `src/app/cli/src/database.rs` |

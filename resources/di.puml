@@ -25,6 +25,7 @@ interface "AppendDatasetMetadataBatchUseCase" <<i>>
 interface "ApplyAccountDatasetRelationsUseCase" <<i>>
 interface "ApplyResourceUseCase<SecretSetResource>" <<i>>
 interface "ApplyResourceUseCase<StorageResource>" <<i>>
+interface "ApplyResourceUseCase<TaskResource>" <<i>>
 interface "ApplyResourceUseCase<VariableSetResource>" <<i>>
 interface "AuthenticationProvider" <<i>>
 interface "AuthenticationService" <<i>>
@@ -82,6 +83,7 @@ interface "EmbeddingsProvider" <<i>>
 interface "EngineProvisioner" <<i>>
 interface "EventStore<EventSourcedResourceState<SecretSetStateModel>>" <<i>>
 interface "EventStore<EventSourcedResourceState<StorageStateModel>>" <<i>>
+interface "EventStore<EventSourcedResourceState<TaskResourceStateModel>>" <<i>>
 interface "EventStore<EventSourcedResourceState<VariableSetStateModel>>" <<i>>
 interface "ExpensiveAccountRepository" <<i>>
 interface "ExportService" <<i>>
@@ -150,6 +152,7 @@ interface "RenameDatasetUseCase" <<i>>
 interface "RequestAccountResourcesDeletionUseCase" <<i>>
 interface "RequestResourcesDeletionUseCase<SecretSetResource>" <<i>>
 interface "RequestResourcesDeletionUseCase<StorageResource>" <<i>>
+interface "RequestResourcesDeletionUseCase<TaskResource>" <<i>>
 interface "RequestResourcesDeletionUseCase<VariableSetResource>" <<i>>
 interface "ResetExecutor" <<i>>
 interface "ResetJob" <<i>>
@@ -165,14 +168,18 @@ interface "ResourceFacadeFactory" <<i>>
 interface "ResourceLabelProjectionRepository" <<i>>
 interface "ResourceLifecycleService<SecretSetResource>" <<i>>
 interface "ResourceLifecycleService<StorageResource>" <<i>>
+interface "ResourceLifecycleService<TaskResource>" <<i>>
 interface "ResourceLifecycleService<VariableSetResource>" <<i>>
 interface "ResourceLoader" <<i>>
 interface "ResourceManifestDiscoveryService" <<i>>
 interface "ResourceManifestExecutionService" <<i>>
+interface "ResourceOperationGuard<TaskResource>" <<i>>
 interface "ResourceOwnerProjectionRepository" <<i>>
 interface "ResourcePersistenceService<SecretSetResource>" <<i>>
 interface "ResourcePersistenceService<StorageResource>" <<i>>
+interface "ResourcePersistenceService<TaskResource>" <<i>>
 interface "ResourcePersistenceService<VariableSetResource>" <<i>>
+interface "ResourcePlacement<TaskResource>" <<i>>
 interface "ResourcePresentationDispatcher" <<i>>
 interface "ResourceRawEventStore" <<i>>
 interface "ResourceRepository" <<i>>
@@ -180,6 +187,7 @@ interface "ResourceSelectionResolutionService" <<i>>
 interface "ResourceSelectionSyntaxService" <<i>>
 interface "ResourceSelectorResolutionService" <<i>>
 interface "ResourceSpecPreApply<SecretSetResource>" <<i>>
+interface "ResourceSpecPreApply<TaskResource>" <<i>>
 interface "ResourceSpecViewDispatcher" <<i>>
 interface "ResourceSummaryService" <<i>>
 interface "ResourceTypeLookupService" <<i>>
@@ -212,6 +220,7 @@ interface "TransformJob" <<i>>
 interface "TransformPlanner" <<i>>
 interface "TypedResourceQueryService<SecretSetResource>" <<i>>
 interface "TypedResourceQueryService<StorageResource>" <<i>>
+interface "TypedResourceQueryService<TaskResource>" <<i>>
 interface "TypedResourceQueryService<VariableSetResource>" <<i>>
 interface "UnsetDatasetAccountsRelationsUseCase" <<i>>
 interface "UpdateAccountUseCase" <<i>>
@@ -241,6 +250,7 @@ class "AppendDatasetMetadataBatchUseCaseImpl"
 class "ApplyAccountDatasetRelationsUseCaseImpl"
 class "ApplyResourceUseCaseImpl<SecretSetResource>"
 class "ApplyResourceUseCaseImpl<StorageResource>"
+class "ApplyResourceUseCaseImpl<TaskResource>"
 class "ApplyResourceUseCaseImpl<VariableSetResource>"
 class "AuthConfig" <<singleton>>
 class "AuthenticationServiceImpl"
@@ -416,6 +426,7 @@ class "RenameDatasetUseCaseImpl"
 class "RequestAccountResourcesDeletionUseCaseImpl"
 class "RequestResourcesDeletionUseCaseImpl<SecretSetResource>"
 class "RequestResourcesDeletionUseCaseImpl<StorageResource>"
+class "RequestResourcesDeletionUseCaseImpl<TaskResource>"
 class "RequestResourcesDeletionUseCaseImpl<VariableSetResource>"
 class "ResetExecutorImpl"
 class "ResetJobImpl"
@@ -428,30 +439,40 @@ class "ResourceContextResolver"
 class "ResourceContextTestService"
 class "ResourceCrudDispatcherImpl<SecretSetResource>"
 class "ResourceCrudDispatcherImpl<StorageResource>"
+class "ResourceCrudDispatcherImpl<TaskResource>"
 class "ResourceCrudDispatcherImpl<VariableSetResource>"
 class "ResourceDispatcherFactory"
 class "ResourceEventStoreBridge<SecretSetResource>"
 class "ResourceEventStoreBridge<StorageResource>"
+class "ResourceEventStoreBridge<TaskResource>"
 class "ResourceEventStoreBridge<VariableSetResource>"
 class "ResourceExtensionSchemaDispatcherImpl<CreationProvenanceConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<DescriptionAnnotationSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<LabelEnvironmentSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<LabelLegacyConfigTargetDatasetSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<ReconciliationErrorConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<TaskExecutionIdentityConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<TaskOutcomeConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<TaskPlanConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>"
 class "ResourceExtensionSchemaRegistry" <<singleton>>
 class "ResourceExtensionSchemaResolver"
 class "ResourceFacadeFactoryImpl"
 class "ResourceLifecycleServiceImpl<SecretSetResource>"
 class "ResourceLifecycleServiceImpl<StorageResource>"
+class "ResourceLifecycleServiceImpl<TaskResource>"
 class "ResourceLifecycleServiceImpl<VariableSetResource>"
 class "ResourceLoaderImpl"
 class "ResourceManifestDiscoveryServiceImpl"
 class "ResourceManifestExecutionServiceImpl"
 class "ResourcePersistenceServiceImpl<SecretSetResource>"
 class "ResourcePersistenceServiceImpl<StorageResource>"
+class "ResourcePersistenceServiceImpl<TaskResource>"
 class "ResourcePersistenceServiceImpl<VariableSetResource>"
 class "ResourcePresentationDispatcherImpl<SecretSetResource>"
 class "ResourcePresentationDispatcherImpl<StorageResource>"
+class "ResourcePresentationDispatcherImpl<TaskResource>"
 class "ResourcePresentationDispatcherImpl<VariableSetResource>"
 class "ResourceRetentionConfig" <<singleton>>
 class "ResourceRetentionJob" <<singleton>>
@@ -534,6 +555,9 @@ class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
 class "SystemTimeSourceDefault" <<agnostic>>
+class "TaskResourceOperationGuard"
+class "TaskResourcePlacement"
+class "TaskSpecPreApply"
 class "TaskWorkerMetrics" <<singleton>>
 class "TaskWorkerRegistry" <<singleton>>
 class "TaskWorkersConfig" <<singleton>>
@@ -545,6 +569,7 @@ class "TransformJobImpl"
 class "TransformPlannerImpl"
 class "TypedResourceQueryServiceImpl<SecretSetResource>"
 class "TypedResourceQueryServiceImpl<StorageResource>"
+class "TypedResourceQueryServiceImpl<TaskResource>"
 class "TypedResourceQueryServiceImpl<VariableSetResource>"
 class "UnsetDatasetAccountsRelationsUseCaseImpl"
 class "UpdateAccountUseCaseImpl"
@@ -1243,10 +1268,17 @@ class "WsSmartTransferProtocolClient"
 "ResourceCrudDispatcherImpl<StorageResource>"  --> "ApplyResourceUseCase<StorageResource>"
 "ResourceCrudDispatcherImpl<StorageResource>"  --> "RequestResourcesDeletionUseCase<StorageResource>"
 "ResourceCrudDispatcherImpl<StorageResource>"  --> "DefaultResourceOperationGuard"
+"ResourceCrudDispatcher" <|-- "ResourceCrudDispatcherImpl<TaskResource>"
+"ResourceCrudDispatcherImpl<TaskResource>"  --> "EventStore<EventSourcedResourceState<TaskResourceStateModel>>"
+"ResourceCrudDispatcherImpl<TaskResource>" "?" --> "ResourceOperationGuard<TaskResource>"
+"ResourceCrudDispatcherImpl<TaskResource>"  --> "ApplyResourceUseCase<TaskResource>"
+"ResourceCrudDispatcherImpl<TaskResource>"  --> "RequestResourcesDeletionUseCase<TaskResource>"
+"ResourceCrudDispatcherImpl<TaskResource>"  --> "DefaultResourceOperationGuard"
 "ResourceDispatcherFactory"  --> "Catalog"
 "ResourcePresentationDispatcher" <|-- "ResourcePresentationDispatcherImpl<SecretSetResource>"
 "ResourcePresentationDispatcher" <|-- "ResourcePresentationDispatcherImpl<VariableSetResource>"
 "ResourcePresentationDispatcher" <|-- "ResourcePresentationDispatcherImpl<StorageResource>"
+"ResourcePresentationDispatcher" <|-- "ResourcePresentationDispatcherImpl<TaskResource>"
 "EventStore<EventSourcedResourceState<SecretSetStateModel>>" <|-- "ResourceEventStoreBridge<SecretSetResource>"
 "ResourceEventStoreBridge<SecretSetResource>"  --> "ResourceRawEventStore"
 "ResourceEventStoreBridge<SecretSetResource>"  --> "ResourceExtensionSchemaRegistry"
@@ -1256,6 +1288,9 @@ class "WsSmartTransferProtocolClient"
 "EventStore<EventSourcedResourceState<StorageStateModel>>" <|-- "ResourceEventStoreBridge<StorageResource>"
 "ResourceEventStoreBridge<StorageResource>"  --> "ResourceRawEventStore"
 "ResourceEventStoreBridge<StorageResource>"  --> "ResourceExtensionSchemaRegistry"
+"EventStore<EventSourcedResourceState<TaskResourceStateModel>>" <|-- "ResourceEventStoreBridge<TaskResource>"
+"ResourceEventStoreBridge<TaskResource>"  --> "ResourceRawEventStore"
+"ResourceEventStoreBridge<TaskResource>"  --> "ResourceExtensionSchemaRegistry"
 "MessageConsumer" <|-- "AccountLifecycleMessageConsumer"
 "MessageConsumerT<AccountLifecycleMessage>" <|-- "AccountLifecycleMessageConsumer"
 "AccountLifecycleMessageConsumer"  --> "RequestAccountResourcesDeletionUseCase"
@@ -1265,6 +1300,11 @@ class "WsSmartTransferProtocolClient"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<CreationProvenanceConditionSchema>"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<ReconciliationErrorConditionSchema>"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<LabelEnvironmentSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskExecutionIdentityConditionSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskOutcomeConditionSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskPlanConditionSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>"
 "ResourceExtensionSchemaRegistry"  --> "Catalog"
 "HousekeepingJob" <|-- "ResourceRetentionJob"
 "ResourceRetentionJob"  --> "CatalogWeakRef"
@@ -1295,6 +1335,14 @@ class "WsSmartTransferProtocolClient"
 "ResourceLifecycleServiceImpl<StorageResource>"  --> "SystemTimeSource"
 "ResourceLifecycleServiceImpl<StorageResource>"  --> "ResourceRetentionConfig"
 "ResourceLifecycleServiceImpl<StorageResource>"  --> "ResourceExtensionSchemaRegistry"
+"ResourceLifecycleService<TaskResource>" <|-- "ResourceLifecycleServiceImpl<TaskResource>"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "EventStore<EventSourcedResourceState<TaskResourceStateModel>>"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "ResourceRepository"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "ResourcePersistenceService<TaskResource>"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "Outbox"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "SystemTimeSource"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "ResourceRetentionConfig"
+"ResourceLifecycleServiceImpl<TaskResource>"  --> "ResourceExtensionSchemaRegistry"
 "ResourcePersistenceService<SecretSetResource>" <|-- "ResourcePersistenceServiceImpl<SecretSetResource>"
 "ResourcePersistenceServiceImpl<SecretSetResource>"  --> "EventStore<EventSourcedResourceState<SecretSetStateModel>>"
 "ResourcePersistenceServiceImpl<SecretSetResource>"  --> "ResourceLabelProjectionRepository"
@@ -1313,12 +1361,20 @@ class "WsSmartTransferProtocolClient"
 "ResourcePersistenceServiceImpl<StorageResource>"  --> "ResourceOwnerProjectionRepository"
 "ResourcePersistenceServiceImpl<StorageResource>"  --> "ResourceRepository"
 "ResourcePersistenceServiceImpl<StorageResource>"  --> "ResourceExtensionSchemaRegistry"
+"ResourcePersistenceService<TaskResource>" <|-- "ResourcePersistenceServiceImpl<TaskResource>"
+"ResourcePersistenceServiceImpl<TaskResource>"  --> "EventStore<EventSourcedResourceState<TaskResourceStateModel>>"
+"ResourcePersistenceServiceImpl<TaskResource>"  --> "ResourceLabelProjectionRepository"
+"ResourcePersistenceServiceImpl<TaskResource>"  --> "ResourceOwnerProjectionRepository"
+"ResourcePersistenceServiceImpl<TaskResource>"  --> "ResourceRepository"
+"ResourcePersistenceServiceImpl<TaskResource>"  --> "ResourceExtensionSchemaRegistry"
 "TypedResourceQueryService<SecretSetResource>" <|-- "TypedResourceQueryServiceImpl<SecretSetResource>"
 "TypedResourceQueryServiceImpl<SecretSetResource>"  --> "ResourceRepository"
 "TypedResourceQueryService<VariableSetResource>" <|-- "TypedResourceQueryServiceImpl<VariableSetResource>"
 "TypedResourceQueryServiceImpl<VariableSetResource>"  --> "ResourceRepository"
 "TypedResourceQueryService<StorageResource>" <|-- "TypedResourceQueryServiceImpl<StorageResource>"
 "TypedResourceQueryServiceImpl<StorageResource>"  --> "ResourceRepository"
+"TypedResourceQueryService<TaskResource>" <|-- "TypedResourceQueryServiceImpl<TaskResource>"
+"TypedResourceQueryServiceImpl<TaskResource>"  --> "ResourceRepository"
 "ApplyResourceUseCase<SecretSetResource>" <|-- "ApplyResourceUseCaseImpl<SecretSetResource>"
 "ApplyResourceUseCaseImpl<SecretSetResource>"  --> "EventStore<EventSourcedResourceState<SecretSetStateModel>>"
 "ApplyResourceUseCaseImpl<SecretSetResource>" "?" --> "ResourceOperationGuard<SecretSetResource>"
@@ -1355,6 +1411,18 @@ class "WsSmartTransferProtocolClient"
 "ApplyResourceUseCaseImpl<StorageResource>"  --> "SystemTimeSource"
 "ApplyResourceUseCaseImpl<StorageResource>"  --> "ResourceDispatcherFactory"
 "ApplyResourceUseCaseImpl<StorageResource>"  --> "DefaultResourceOperationGuard"
+"ApplyResourceUseCase<TaskResource>" <|-- "ApplyResourceUseCaseImpl<TaskResource>"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "EventStore<EventSourcedResourceState<TaskResourceStateModel>>"
+"ApplyResourceUseCaseImpl<TaskResource>" "?" --> "ResourceOperationGuard<TaskResource>"
+"ApplyResourceUseCaseImpl<TaskResource>" "?" --> "ResourcePlacement<TaskResource>"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "GenericResourceQueryService"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "TypedResourceQueryService<TaskResource>"
+"ApplyResourceUseCaseImpl<TaskResource>" "?" --> "ResourceSpecPreApply<TaskResource>"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "ResourcePersistenceService<TaskResource>"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "Outbox"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "SystemTimeSource"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "ResourceDispatcherFactory"
+"ApplyResourceUseCaseImpl<TaskResource>"  --> "DefaultResourceOperationGuard"
 "RequestAccountResourcesDeletionUseCase" <|-- "RequestAccountResourcesDeletionUseCaseImpl"
 "RequestAccountResourcesDeletionUseCaseImpl"  --> "GenericResourceQueryService"
 "RequestAccountResourcesDeletionUseCaseImpl"  --> "ResourceDispatcherFactory"
@@ -1367,6 +1435,9 @@ class "WsSmartTransferProtocolClient"
 "RequestResourcesDeletionUseCase<StorageResource>" <|-- "RequestResourcesDeletionUseCaseImpl<StorageResource>"
 "RequestResourcesDeletionUseCaseImpl<StorageResource>"  --> "GenericResourceQueryService"
 "RequestResourcesDeletionUseCaseImpl<StorageResource>"  --> "ResourceLifecycleService<StorageResource>"
+"RequestResourcesDeletionUseCase<TaskResource>" <|-- "RequestResourcesDeletionUseCaseImpl<TaskResource>"
+"RequestResourcesDeletionUseCaseImpl<TaskResource>"  --> "GenericResourceQueryService"
+"RequestResourcesDeletionUseCaseImpl<TaskResource>"  --> "ResourceLifecycleService<TaskResource>"
 "ResourceLabelProjectionRepository" <|-- "SqliteResourceLabelProjectionRepository"
 "SqliteResourceLabelProjectionRepository"  --> "TransactionRefT<Sqlite>"
 "ResourceOwnerProjectionRepository" <|-- "SqliteResourceOwnerProjectionRepository"
@@ -1396,6 +1467,14 @@ class "WsSmartTransferProtocolClient"
 "SignEip712UseCaseImpl"  --> "Principal"
 "SignEip712UseCaseImpl"  --> "IdentityConfig"
 "SimpleResourceReconciler<StorageResource>" <|-- "StorageReconcilerImpl"
+"ResourceOperationGuard<TaskResource>" <|-- "TaskResourceOperationGuard"
+"TaskResourceOperationGuard"  --> "RebacService"
+"TaskResourceOperationGuard"  --> "DatasetPermissionChecker"
+"TaskResourceOperationGuard"  --> "DefaultResourceOperationGuard"
+"ResourcePlacement<TaskResource>" <|-- "TaskResourcePlacement"
+"ResourceSpecPreApply<TaskResource>" <|-- "TaskSpecPreApply"
+"TaskSpecPreApply"  --> "AccountService"
+"TaskSpecPreApply"  --> "DatasetEntryService"
 "MetricsProvider" <|-- "TaskWorkerMetrics"
 "TaskWorkerRegistry" "*" --> "TaskWorkerDescriptor"
 "TaskEventStore" <|-- "SqliteTaskEventStore"

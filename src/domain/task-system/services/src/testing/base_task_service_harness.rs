@@ -1,0 +1,330 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use kamu_accounts::{AccountHandle, Principal, RequestOrigin};
+use kamu_accounts_services::AccountServiceImpl;
+use kamu_auth_rebac::{AccountPropertyName, RebacService};
+use kamu_auth_rebac_inmem::InMemoryRebacRepository;
+use kamu_auth_rebac_services::{
+    DefaultAccountProperties,
+    DefaultDatasetProperties,
+    RebacServiceImpl,
+};
+use kamu_datasets::{
+    DatasetEntry,
+    DatasetEntryService,
+    DatasetPermission,
+    DatasetPermissionChecker,
+    DatasetPermissionError,
+    MockDatasetPermissionChecker,
+};
+use kamu_datasets_services::testing::FakeDatasetEntryService;
+use kamu_resources::{
+    ApplyResourceAccountSource,
+    ApplyResourceApplicationDecision,
+    ApplyResourceParams,
+    ApplyResourcePlanningDecision,
+    ApplyResourceRejection,
+    ApplyResourceUseCase,
+    ApplyResourceUseCaseError,
+    ResourceOperationError,
+    ResourceOperationGuard,
+    ResourceOperationRequest,
+};
+use kamu_resources_services::request_creation_provenance;
+use kamu_resources_services::testing::BaseResourceServiceHarness;
+use kamu_task_system::{KamuTaskKind, TaskResource, TaskResourceSpecInput, TaskResourceState};
+
+use crate::register_task_resource_dependencies;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+type Grants = Arc<Mutex<HashMap<(odf::AccountName, odf::DatasetID), DatasetPermission>>>;
+
+/// The `Task` resource type over in-memory accounts and datasets. Dataset
+/// permissions come from [`Self::grant`]: an owner holds every permission, and
+/// a higher permission implies the lower ones.
+#[oop::extend(BaseResourceServiceHarness, base)]
+pub struct BaseTaskServiceHarness {
+    base: BaseResourceServiceHarness,
+    catalog: dill::Catalog,
+    grants: Grants,
+}
+
+impl BaseTaskServiceHarness {
+    pub const ADMIN: &str = "admin";
+
+    /// With [`Self::ADMIN`] registered as an administrator
+    pub async fn new() -> Self {
+        let grants = Grants::default();
+        let permission_checker = Self::permission_checker(grants.clone());
+
+        let base = BaseResourceServiceHarness::new_with_additional_dependencies(|b| {
+            b.add::<FakeDatasetEntryService>();
+            b.add_value(permission_checker)
+                .bind::<dyn DatasetPermissionChecker, MockDatasetPermissionChecker>();
+            b.add::<AccountServiceImpl>();
+            b.add::<RebacServiceImpl>()
+                .add::<InMemoryRebacRepository>()
+                .add_value(DefaultAccountProperties::default())
+                .add_value(DefaultDatasetProperties::default());
+
+            register_task_resource_dependencies(b);
+        });
+        let catalog = base.catalog().clone();
+
+        let harness = Self {
+            base,
+            catalog,
+            grants,
+        };
+        harness.make_admin(Self::ADMIN).await;
+        harness
+    }
+
+    pub fn catalog(&self) -> &dill::Catalog {
+        &self.catalog
+    }
+
+    fn permission_checker(grants: Grants) -> MockDatasetPermissionChecker {
+        let mut checker = MockDatasetPermissionChecker::new();
+        checker
+            .expect_check_permission()
+            .returning(move |principal, dataset_id, permission| {
+                let allowed = match principal {
+                    Principal::Node => true,
+                    Principal::Anonymous => false,
+                    Principal::User(account) => grants
+                        .lock()
+                        .unwrap()
+                        .get(&(account.name.clone(), dataset_id.clone()))
+                        .is_some_and(|granted| Self::rank(*granted) >= Self::rank(permission)),
+                };
+                if allowed {
+                    Ok(())
+                } else {
+                    Err(DatasetPermissionError::Access(
+                        odf::AccessError::Unauthorized("not granted".into()),
+                    ))
+                }
+            });
+        checker
+    }
+
+    fn rank(permission: DatasetPermission) -> u8 {
+        match permission {
+            DatasetPermission::Read => 1,
+            DatasetPermission::Write => 2,
+            DatasetPermission::Maintain => 3,
+            DatasetPermission::Own => 4,
+        }
+    }
+
+    fn account_handle(account_name: &str) -> AccountHandle {
+        let handle = odf::ResourceOwnerHandle::new_test(account_name);
+        AccountHandle {
+            id: handle.id,
+            did: handle.did,
+            name: handle.name,
+        }
+    }
+
+    pub fn principal(account_name: &str) -> odf::metadata::auth::PrincipalHandle {
+        Principal::User(Self::account_handle(account_name))
+            .handle()
+            .unwrap()
+    }
+
+    pub async fn make_admin(&self, account_name: &str) {
+        self.ensure_test_account(account_name).await;
+        let (name, value) = AccountPropertyName::is_admin(true);
+        self.catalog
+            .get_one::<dyn RebacService>()
+            .unwrap()
+            .set_account_property(&Self::account_handle(account_name).did, name, &value)
+            .await
+            .unwrap();
+    }
+
+    /// A root dataset of `owner`, who holds every permission on it
+    pub async fn add_dataset(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> odf::metadata::datasets::DatasetHandle {
+        self.ensure_test_account(owner).await;
+        let owner_handle = Self::account_handle(owner);
+        let id = odf::DatasetID::new_seeded_ed25519(format!("{owner}/{name}").as_bytes());
+        self.put_dataset_entry(&id, &owner_handle, name);
+        self.grants
+            .lock()
+            .unwrap()
+            .insert((owner_handle.name, id.clone()), DatasetPermission::Own);
+        self.dataset_handle(&id).await
+    }
+
+    pub async fn rename_dataset(
+        &self,
+        dataset: &odf::metadata::datasets::DatasetHandle,
+        new_name: &str,
+    ) -> odf::metadata::datasets::DatasetHandle {
+        let owner = Self::account_handle(dataset.account.name.as_str());
+        self.put_dataset_entry(&dataset.did, &owner, new_name);
+        self.dataset_handle(&dataset.did).await
+    }
+
+    fn put_dataset_entry(&self, id: &odf::DatasetID, owner: &AccountHandle, name: &str) {
+        self.catalog
+            .get_one::<FakeDatasetEntryService>()
+            .unwrap()
+            .add_entry(DatasetEntry::new(
+                id.clone(),
+                odf::ResourceID::new(uuid::Uuid::new_v5(
+                    &uuid::Uuid::NAMESPACE_OID,
+                    id.to_string().as_bytes(),
+                )),
+                owner.did.clone(),
+                owner.name.clone(),
+                odf::DatasetName::new_unchecked(name),
+                Utc::now(),
+                odf::DatasetKind::Root,
+            ));
+    }
+
+    async fn dataset_handle(&self, id: &odf::DatasetID) -> odf::metadata::datasets::DatasetHandle {
+        let dataset_ref = odf::metadata::datasets::DatasetRef {
+            did: Some(id.clone()),
+            ..Default::default()
+        };
+        self.catalog
+            .get_one::<dyn DatasetEntryService>()
+            .unwrap()
+            .resolve_dataset_handle(&dataset_ref, None)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    pub fn grant(
+        &self,
+        account_name: &str,
+        dataset: &odf::metadata::datasets::DatasetHandle,
+        permission: DatasetPermission,
+    ) {
+        self.grants.lock().unwrap().insert(
+            (
+                odf::AccountName::new_unchecked(account_name),
+                dataset.did.clone(),
+            ),
+            permission,
+        );
+    }
+
+    /// Params of an apply by `actor`: in `account` as the manifest names it, or
+    /// without an account, which puts the task in the actor's own unless the
+    /// type places it elsewhere
+    async fn apply_params(
+        &self,
+        actor: &str,
+        account: Option<&str>,
+        name: Option<&str>,
+        spec: serde_json::Value,
+    ) -> ApplyResourceParams<TaskResource> {
+        let spec: TaskResourceSpecInput = serde_json::from_value(spec).unwrap();
+        let account_handle = self.ensure_test_account(account.unwrap_or(actor)).await;
+        let mut params = BaseResourceServiceHarness::make_apply_params::<TaskResource>(
+            account_handle,
+            name,
+            spec,
+        );
+        if account.is_none() {
+            params.account_source = ApplyResourceAccountSource::PrincipalDefault;
+        }
+        params.provenance = request_creation_provenance(
+            &Principal::User(Self::account_handle(actor)),
+            &RequestOrigin::Cli,
+        )
+        .unwrap();
+        params
+    }
+
+    fn apply_use_case(&self) -> Arc<dyn ApplyResourceUseCase<TaskResource>> {
+        self.catalog.get_one().unwrap()
+    }
+
+    pub async fn apply_task(
+        &self,
+        actor: &str,
+        account: Option<&str>,
+        name: Option<&str>,
+        spec: serde_json::Value,
+    ) -> Result<
+        ApplyResourceApplicationDecision<TaskResource>,
+        ApplyResourceUseCaseError<TaskResource>,
+    > {
+        let params = self.apply_params(actor, account, name, spec).await;
+        self.apply_use_case().apply(params).await
+    }
+
+    pub async fn plan_task(
+        &self,
+        actor: &str,
+        account: Option<&str>,
+        name: Option<&str>,
+        spec: serde_json::Value,
+    ) -> Result<ApplyResourcePlanningDecision<TaskResource>, ApplyResourceUseCaseError<TaskResource>>
+    {
+        let params = self.apply_params(actor, account, name, spec).await;
+        self.apply_use_case().plan(params).await
+    }
+
+    /// Applies `spec` as an administrator and returns the stored task
+    pub async fn apply_task_as_admin(&self, spec: serde_json::Value) -> TaskResourceState {
+        self.apply_task(Self::ADMIN, None, None, spec)
+            .await
+            .unwrap()
+            .expect_applied()
+            .state
+    }
+
+    /// Applies a `Probe` task, which has no target, as an administrator
+    pub async fn apply_probe_as_admin(&self) -> TaskResourceState {
+        self.apply_task_as_admin(serde_json::json!({"kind": KamuTaskKind::Probe.uri()}))
+            .await
+    }
+
+    pub fn expect_rejected(
+        decision: ApplyResourceApplicationDecision<TaskResource>,
+    ) -> ApplyResourceRejection {
+        match decision {
+            ApplyResourceApplicationDecision::Rejected(rejection) => rejection,
+            ApplyResourceApplicationDecision::Applied(result) => {
+                panic!("expected a rejection, the task was applied: {result:?}")
+            }
+        }
+    }
+
+    pub async fn check_operation(
+        &self,
+        actor: &str,
+        request: &ResourceOperationRequest<'_, TaskResource>,
+    ) -> Result<(), ResourceOperationError> {
+        self.catalog
+            .get_one::<dyn ResourceOperationGuard<TaskResource>>()
+            .unwrap()
+            .check_operation(&Self::principal(actor), request)
+            .await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
