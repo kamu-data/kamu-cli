@@ -33,7 +33,8 @@ webhooks.
 | Know how failures turn into retries | [§8 Failure handling](#8-failure-handling) |
 | See how tasks show up in the GraphQL API | [§11 GraphQL API](#11-graphql-api) |
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
-| Find the file for X | [§14 Reference map](#14-filecrate-reference-map) |
+| Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
+| Find the file for X | [§15 Reference map](#15-filecrate-reference-map) |
 
 ---
 
@@ -90,8 +91,8 @@ flowchart TD
 | --- | --- | --- |
 | `kamu-task-system` | `src/domain/task-system/domain` | aggregate, events, state projection, plan/definition/outcome types and their macros, service and repository traits, `TaskProgressMessage` |
 | `kamu-task-system-services` | `src/domain/task-system/services` | `TaskSchedulerImpl`, `TaskAgentImpl`, `TaskAgentMetrics`, `ProbeTaskPlanner`, `ProbeTaskRunner` |
-| `kamu-task-system-inmem` / `-postgres` / `-sqlite` | `src/infra/task-system/*` | `TaskEventStore` and `TaskQueueWakeupSource` per backend |
-| `kamu-task-system-repo-tests` | `src/infra/task-system/repo-tests` | the shared `TaskEventStore` suite run against every backend |
+| `kamu-task-system-inmem` / `-postgres` / `-sqlite` | `src/infra/task-system/*` | `TaskEventStore`, `TaskQueueWakeupSource`, `TaskQueueRepository` and `TaskWorkerWakeupSource` per backend |
+| `kamu-task-system-repo-tests` | `src/infra/task-system/repo-tests` | the shared `TaskEventStore` and `TaskQueueRepository` suites run against every backend |
 | `kamu-adapter-task-dataset` | `src/adapter/task-dataset` | dataset plans, definitions, results, errors, planners, runners |
 | `kamu-adapter-task-webhook` | `src/adapter/task-webhook` | webhook delivery plan, definition, error, planner, runner |
 
@@ -741,7 +742,103 @@ changes and failure reasons in flow histories, with the harness in
 
 ---
 
-## 14. File/crate reference map
+## 14. Task queue
+
+A second queue, `task_queue`, holds tasks for workers that run one task kind each. It is separate
+from the aggregate above: it knows a task only by its ID, its kind and an optional concurrency
+key, never its plan, status or history. Its rows are plain state, not events: an entry lives from
+enqueue until its task completes or is removed, and its **claim** (`claim_token`, `worker_id`,
+`claimed_at`) says which worker runs it now. The trait is `TaskQueueRepository`; every method
+changes at most one entry, in the caller's transaction.
+
+| Operation | Rule |
+| --- | --- |
+| `enqueue` | Adds an entry with the next `sequence`; a task is queued at most once (`AlreadyQueued`, which leaves the transaction usable) |
+| `claim(kind, worker, now)` | Sets a fresh claim on the best candidate of the kind, below; `None` when there is none |
+| `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim |
+| `requeue(token, count_attempt)` | Clears the claim; the entry is claimable again at once, keeping its `sequence`. `count_attempt` adds to `reschedule_attempts` |
+| `list_claimed(kind)` | Claimed entries of a kind, oldest first |
+| `complete(token)` | Deletes a claimed entry |
+| `remove(task_id)` | Deletes an unclaimed entry; `Claimed` if a worker holds it, `NotQueued` if it is gone |
+| `stats` | Per kind: queued and claimed entries, the oldest queued `enqueued_at` |
+
+A stale token fails `requeue` and `complete` with `ClaimNotHeld`, and `verify_claim` returns
+`false`.
+
+### Order
+
+- **Across keys:** highest `priority` first, then lowest `sequence`.
+- **One claim per concurrency key:** a partial unique index on `concurrency_key` over claimed
+  entries.
+- **Head of line:** an entry is a candidate only if no entry of its key is claimed and none older
+  is waiting, whatever their kinds. Within a key, enqueue order beats priority.
+- **No key:** the entry is independent of every other entry.
+
+A unique index alone would not give order: workers of two kinds could pick successive entries of
+one key. Head of line offers only the oldest; the index stays as the backstop for entries whose
+sequence order differs from their commit order.
+
+### Claims without locks
+
+`claim` reads the best candidate without a lock, then sets the claim with
+`UPDATE … WHERE task_id = $1 AND claim_token IS NULL`. Zero updated rows, or a unique violation
+on the key, is `ClaimLostRace`, and so is a write another process committed on SQLite since the
+transaction began reading (`SQLITE_BUSY_SNAPSHOT`) or is still writing past the busy timeout
+(`SQLITE_BUSY`). In Postgres a unique violation aborts the
+transaction, so the caller ends it and tries again in a fresh one. `verify_claim` is an `UPDATE` assigning the token
+its own value: Postgres re-checks the `WHERE` of a waiting writer, so a requeue racing a
+verification either waits for it or makes it fail.
+
+### Wakeups
+
+Each kind has its own channel, `task_queue_<kind>` (`task_queue_wakeup_channel`), which
+`TaskWorkerWakeupSource` listens on. A change signals every kind that may now have a candidate:
+
+| Change | Signals |
+| --- | --- |
+| Insert | the entry's kind |
+| Claim cleared (`requeue`) | the entry's kind, and every kind with an entry left on its key |
+| Delete (`complete`, `remove`) | every kind with an entry left on the deleted entry's key; nothing for an entry without a key |
+| Claim set | nothing |
+
+Signalling only the next head's kind would miss a kind: two transactions deleting entries of one
+key each see the other's entry as the next head, and an older entry committed after a younger one
+was claimed becomes claimable when the younger one's claim clears. An extra signal costs one
+claim query that finds nothing.
+
+**Known limit.** A signal can still be missed when an enqueue overlaps the completion of an entry
+of the same key: the completion's trigger runs before the new entry commits, so it does not see
+its kind, and if the enqueue commits first, its kind's worker wakes, still sees the old claim and
+sleeps again. That worker claims the entry at its fallback timeout. Closing the gap would take a
+signal to every kind on each completion, or row locks.
+
+Postgres notifies from row triggers; SQLite triggers bump a per-kind counter in
+`task_queue_wakeups`, which the polling hub reads; the in-memory repository signals as it writes.
+Details in [wakeup-listeners.md](wakeup-listeners.md#3-inventory).
+
+### Storage
+
+| Backend | Specifics |
+| --- | --- |
+| Postgres | `sequence` is an identity column; `task_id` the primary key |
+| SQLite | `sequence` is the `AUTOINCREMENT` primary key, so it never repeats; `task_id` is unique |
+| In-memory | `InMemoryTaskQueueState` over `InMemoryTransactionalMap`, with the claimed keys as a map of their own standing in for the unique index; claims, `verify_claim` and removals conflict at commit, as row locks order them in Postgres |
+
+The shared suite in `task_queue_repository_test_suite.rs` runs on every backend; its races run
+on Postgres and in memory, since SQLite serialises writers. `test_wakeups_per_kind` checks the
+signals on every backend.
+
+### Rejected approaches
+
+| Approach | Why |
+| --- | --- |
+| Row locks (`FOR UPDATE SKIP LOCKED`) to pick the next entry | Not used in this system: a compare-and-set and the unique index decide ([kamu-sqlx-database-work](../../.claude/skills/kamu-sqlx-database-work/SKILL.md#rejected-approaches)) |
+| A not-before time and backoff on entries | An entry is there to run as soon as possible; a head waiting for its delay would hold back its whole key. Delayed retries belong to whoever enqueues |
+| One wakeup channel for every kind | Every change would wake every kind's workers for a claim query that finds nothing |
+
+---
+
+## 15. File/crate reference map
 
 | Concern | Path |
 | --- | --- |
@@ -751,12 +848,14 @@ changes and failure reasons in flow histories, with the harness in
 | Task definition envelope and macro | `src/domain/task-system/domain/src/entities/task_definition/` |
 | Outcome, result, error and their macros | `src/domain/task-system/domain/src/entities/task_outcome/` |
 | `TaskProgressMessage`, producer name | `src/domain/task-system/domain/src/messages/` |
-| `TaskEventStore`, `TaskQueueWakeupSource` | `src/domain/task-system/domain/src/repos/` |
+| `TaskEventStore`, `TaskQueueWakeupSource`, `TaskQueueRepository`, `TaskWorkerWakeupSource` | `src/domain/task-system/domain/src/repos/` |
+| Task queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
+| Task queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskScheduler`, `TaskAgent`, `TaskDefinitionPlanner`, `TaskRunner` | `src/domain/task-system/domain/src/services/` |
 | Scheduler, agent, metrics, probe planner and runner | `src/domain/task-system/services/src/` |
 | Store and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
-| Store test suite | `src/infra/task-system/repo-tests/src/task_system_repository_test_suite.rs` |
-| Schema | `migrations/{postgres,sqlite}/*_persistent_tasks.sql`, `*_last_stored_event_id.sql`, `migrations/postgres/*_tasks_listen_notify.sql` |
+| Store and queue test suites | `src/infra/task-system/repo-tests/src/` |
+| Schema | `migrations/{postgres,sqlite}/*_persistent_tasks.sql`, `*_last_stored_event_id.sql`, `*_task_queue.sql`, `migrations/postgres/*_tasks_listen_notify.sql` |
 | Dataset task types | `src/adapter/task-dataset/src/` |
 | Webhook task type | `src/adapter/task-webhook/src/` |
 | Flow side: scheduling, progress consumer, abort | `src/domain/flow-system/services/src/flow/flow_agent_impl.rs`, `flow_abort_helper.rs` |

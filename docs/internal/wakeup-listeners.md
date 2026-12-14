@@ -207,14 +207,15 @@ Agent-specific metrics and recommended alerts are in [metrics.md](metrics.md).
 | Outbox (`OutboxAgentImpl`) | `outbox_messages_ready` | `outbox_messages` → `outbox_notify` (statement-level, `AFTER INSERT`) | `SELECT MAX(message_id) FROM outbox_messages` | `InMemoryOutboxMessageBridge` on commit, or on push outside a transaction |
 | Flow system events (`FlowSystemEventAgentImpl`) | `flow_system_events_ready` | `flow_events` → `fe_notify`, `flow_trigger_events` → `fte_notify`, `flow_configuration_events` → `fce_notify` (statement-level, `AFTER INSERT`) | `SELECT MAX(event_id) FROM flow_system_events` | `InMemoryFlowSystemEventBridge::save_events` |
 | Task queue (`TaskAgentImpl`) | `tasks_queued` | `tasks` → `tasks_insert_notify` (statement-level, `AFTER INSERT`), `tasks_requeue_notify` (row-level, `AFTER UPDATE OF task_status WHEN NEW = 'queued'`) | latest `event_id` among `TaskEventCreated` / `TaskEventRequeued` in `task_events` | `InMemoryTaskEventStore::save_events` when a task becomes `Queued` |
+| Task workers, per kind | `task_queue_<kind>` | `task_queue` → `task_queue_insert_notify`, `task_queue_requeue_notify` (`AFTER UPDATE OF claim_token WHEN` cleared), `task_queue_delete_notify` (all row-level) | `change_id` of the kind's row in `task_queue_wakeups`, bumped by triggers on `task_queue` | `InMemoryTaskQueueRepository` on enqueue, requeue, `complete` and `remove` |
 | Flow activation (`FlowAgentImpl`) | `flow_activation_scheduled` | `flows` → `flows_activation_notify` (row-level, `AFTER UPDATE OF scheduled_for_activation_at WHEN` set to a new non-NULL value) | latest `event_id` among `FlowEventScheduledForActivation` and `FlowEventTaskFinished` with a `next_attempt_at` in `flow_events` | `InMemoryFlowEventStore::save_events` when an event sets an activation time |
 
 Resource controllers have no wakeup source of their own: they are outbox consumers, woken by the
 outbox agent ([resources-framework.md](resources-framework.md#resource-controllers)).
 
 Each agent obtains its handle through a domain-level trait exposing `new_wakeup_listener()`:
-`OutboxMessageBridge`, `FlowSystemEventBridge`, `TaskQueueWakeupSource` and
-`FlowActivationWakeupSource`.
+`OutboxMessageBridge`, `FlowSystemEventBridge`, `TaskQueueWakeupSource`,
+`TaskWorkerWakeupSource` (which also takes the task kind) and `FlowActivationWakeupSource`.
 Every call returns an independent handle, labelled with the agent the source serves.
 
 Notes:
@@ -224,6 +225,11 @@ Notes:
   cheap regardless of table size. The same holds for the flow activation query: nearly every flow
   emits `FlowEventScheduledForActivation`, and the `next_attempt_at` JSON check runs only on
   `FlowEventTaskFinished` rows within that short window.
+- A task worker channel is per kind, and a deletion or requeue also signals every kind with an
+  entry left on the entry's concurrency key ([task-system.md](task-system.md#wakeups)). Hubs take static channel names, so each kind's
+  channel name and SQLite query are built once and kept; there are only a few kinds. The
+  SQLite query wraps its lookup in a scalar subquery, since the hub reads exactly one row and a
+  kind has no counter row before its first enqueue.
 - The flow activation trigger fires on the `flows` projection: every flow update rewrites
   `scheduled_for_activation_at`, and the `WHEN` clause drops resets to NULL and unchanged values.
 

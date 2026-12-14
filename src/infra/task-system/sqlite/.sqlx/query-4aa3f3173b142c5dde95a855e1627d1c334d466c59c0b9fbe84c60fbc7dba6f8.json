@@ -1,0 +1,47 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT task_kind AS \"task_kind!\",\n                   COUNT(*) FILTER (WHERE claim_token IS NULL) AS \"queued!: i64\",\n                   COUNT(*) FILTER (WHERE claim_token IS NOT NULL) AS \"claimed!: i64\",\n                   MIN(enqueued_at) FILTER (WHERE claim_token IS NULL)\n                       AS \"oldest_queued_at?: DateTime<Utc>\"\n                FROM task_queue\n                GROUP BY task_kind\n                ORDER BY task_kind\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_kind!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_kind"
+          }
+        }
+      },
+      {
+        "name": "queued!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "claimed!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "oldest_queued_at?: DateTime<Utc>",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "4aa3f3173b142c5dde95a855e1627d1c334d466c59c0b9fbe84c60fbc7dba6f8"
+}

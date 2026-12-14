@@ -233,6 +233,36 @@ END $$;
 
 
 --
+-- Name: notify_task_queue_changed(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_task_queue_changed() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    changed_key TEXT;
+BEGIN
+    IF TG_OP <> 'DELETE' THEN
+        PERFORM pg_notify('task_queue_' || NEW.task_kind, '');
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        changed_key := OLD.concurrency_key;
+    ELSIF TG_OP = 'UPDATE' THEN
+        changed_key := NEW.concurrency_key;
+    END IF;
+
+    IF changed_key IS NOT NULL THEN
+        PERFORM pg_notify('task_queue_' || kinds.task_kind, '')
+            FROM (
+                SELECT DISTINCT task_kind FROM task_queue WHERE concurrency_key = changed_key
+            ) AS kinds;
+    END IF;
+    RETURN NULL;
+END $$;
+
+
+--
 -- Name: notify_tasks_queued(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -951,6 +981,39 @@ CREATE SEQUENCE public.task_id_seq
 
 
 --
+-- Name: task_queue; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.task_queue (
+    task_id uuid NOT NULL,
+    task_kind text NOT NULL,
+    concurrency_key text,
+    priority integer NOT NULL,
+    sequence bigint NOT NULL,
+    enqueued_at timestamp with time zone NOT NULL,
+    reschedule_attempts integer DEFAULT 0 NOT NULL,
+    claim_token uuid,
+    worker_id text,
+    claimed_at timestamp with time zone,
+    CONSTRAINT task_queue_claim_columns_together CHECK ((((claim_token IS NULL) = (worker_id IS NULL)) AND ((claim_token IS NULL) = (claimed_at IS NULL))))
+);
+
+
+--
+-- Name: task_queue_sequence_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.task_queue ALTER COLUMN sequence ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.task_queue_sequence_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: tasks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1245,6 +1308,22 @@ ALTER TABLE ONLY public.resources
 
 ALTER TABLE ONLY public.task_events
     ADD CONSTRAINT task_events_pkey PRIMARY KEY (event_id);
+
+
+--
+-- Name: task_queue task_queue_claim_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_queue
+    ADD CONSTRAINT task_queue_claim_token_key UNIQUE (claim_token);
+
+
+--
+-- Name: task_queue task_queue_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_queue
+    ADD CONSTRAINT task_queue_pkey PRIMARY KEY (task_id);
 
 
 --
@@ -1823,6 +1902,27 @@ CREATE INDEX idx_task_events_task_id ON public.task_events USING btree (task_id)
 
 
 --
+-- Name: idx_task_queue_claim_candidates; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_task_queue_claim_candidates ON public.task_queue USING btree (task_kind, priority DESC, sequence) WHERE (claim_token IS NULL);
+
+
+--
+-- Name: idx_task_queue_claimed_concurrency_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_task_queue_claimed_concurrency_key ON public.task_queue USING btree (concurrency_key) WHERE (claim_token IS NOT NULL);
+
+
+--
+-- Name: idx_task_queue_concurrency_key_sequence; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_task_queue_concurrency_key_sequence ON public.task_queue USING btree (concurrency_key, sequence) WHERE (concurrency_key IS NOT NULL);
+
+
+--
 -- Name: idx_tasks_dataset_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1911,6 +2011,27 @@ CREATE TRIGGER fte_notify AFTER INSERT ON public.flow_trigger_events REFERENCING
 --
 
 CREATE TRIGGER outbox_notify AFTER INSERT ON public.outbox_messages REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.notify_outbox_messages();
+
+
+--
+-- Name: task_queue task_queue_delete_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_queue_delete_notify AFTER DELETE ON public.task_queue FOR EACH ROW EXECUTE FUNCTION public.notify_task_queue_changed();
+
+
+--
+-- Name: task_queue task_queue_insert_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_queue_insert_notify AFTER INSERT ON public.task_queue FOR EACH ROW EXECUTE FUNCTION public.notify_task_queue_changed();
+
+
+--
+-- Name: task_queue task_queue_requeue_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_queue_requeue_notify AFTER UPDATE OF claim_token ON public.task_queue FOR EACH ROW WHEN (((old.claim_token IS NOT NULL) AND (new.claim_token IS NULL))) EXECUTE FUNCTION public.notify_task_queue_changed();
 
 
 --

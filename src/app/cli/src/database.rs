@@ -128,8 +128,7 @@ pub fn configure_database_components(
             b.add::<kamu_flow_system_postgres::PostgresFlowActivationLinkRepository>();
             b.add::<kamu_flow_system_postgres::PostgresFlowActivationWakeupSource>();
 
-            b.add::<kamu_task_system_postgres::PostgresTaskEventStore>();
-            b.add::<kamu_task_system_postgres::PostgresTaskQueueWakeupSource>();
+            kamu_task_system_postgres::register_dependencies(b);
 
             b.add::<kamu_messaging_outbox_postgres::PostgresOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_postgres::PostgresNotificationHub>();
@@ -169,8 +168,7 @@ pub fn configure_database_components(
             b.add::<kamu_flow_system_sqlite::SqliteFlowActivationLinkRepository>();
             b.add::<kamu_flow_system_sqlite::SqliteFlowActivationWakeupSource>();
 
-            b.add::<kamu_task_system_sqlite::SqliteTaskEventStore>();
-            b.add::<kamu_task_system_sqlite::SqliteTaskQueueWakeupSource>();
+            kamu_task_system_sqlite::register_dependencies(b);
 
             b.add::<kamu_messaging_outbox_sqlite::SqliteOutboxMessageBridge>();
             b.add::<kamu_wakeup_listener_sqlite::SqlitePollingHub>();
@@ -213,8 +211,7 @@ pub fn configure_in_memory_components(b: &mut CatalogBuilder) {
     b.add::<kamu_flow_system_inmem::InMemoryFlowActivationLinkRepository>();
     b.add::<kamu_flow_system_inmem::InMemoryFlowActivationWakeupSource>();
 
-    b.add::<kamu_task_system_inmem::InMemoryTaskEventStore>();
-    b.add::<kamu_task_system_inmem::InMemoryTaskQueueWakeupSource>();
+    kamu_task_system_inmem::register_dependencies(b);
 
     kamu_datasets_inmem::register_dependencies(b);
 

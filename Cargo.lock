@@ -10088,6 +10088,7 @@ dependencies = [
  "internal-error",
  "messaging-outbox",
  "mockall",
+ "nutype",
  "opendatafabric",
  "serde",
  "serde_json",
@@ -10104,10 +10105,12 @@ name = "kamu-task-system-inmem"
 version = "0.275.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "database-common",
  "database-common-macros",
  "dill",
  "futures",
+ "internal-error",
  "kamu-task-system",
  "kamu-task-system-repo-tests",
  "kamu-wakeup-listener-inmem",
@@ -10153,7 +10156,10 @@ dependencies = [
  "futures",
  "kamu-task-system",
  "opendatafabric",
+ "pretty_assertions",
  "serde_json",
+ "uuid",
+ "wakeup-listener",
 ]
 
 [[package]]
@@ -10215,6 +10221,7 @@ dependencies = [
  "test-group",
  "test-log",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 
