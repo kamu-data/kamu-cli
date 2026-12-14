@@ -534,6 +534,7 @@ class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
 class "SystemTimeSourceDefault" <<agnostic>>
+class "TaskWorkersConfig" <<singleton>>
 class "TenancyConfig" <<singleton>>
 class "TransactionRef" <<singleton>>
 class "TransactionRefT<Sqlite>" <<singleton>>

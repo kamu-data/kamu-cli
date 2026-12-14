@@ -10328,14 +10328,18 @@ dependencies = [
  "mockall",
  "observability",
  "opendatafabric",
+ "pretty_assertions",
  "prometheus",
+ "retry-backoff",
  "serde_json",
  "strum 0.28.0",
  "tempfile",
  "test-log",
+ "thiserror 2.0.21",
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 

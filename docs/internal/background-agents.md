@@ -60,6 +60,7 @@ read; `CancellationToken::run_until_cancelled` wraps them.
 | Flow system event agent | each projector batch of a catch-up: the initial one, then one per wakeup | between batches, and while waiting for events |
 | Flow agent | activating the due flows | while waiting for the next activation moment |
 | Task agent | taking a task, and running it | while waiting for a task; never between taking and running one |
+| Task worker agent, one per task kind | claiming an entry; each execution runs in a task of its own | between claims, and while waiting; executions are cancelled and waited for ([task-system.md](task-system.md#15-worker-runtime)) |
 | Housekeeping agent | each batch of a pass ([housekeeping.md](housekeeping.md#3-the-agent)) | between batches, in the pause between them, and in the sleep after a pass |
 
 For example, the task agent requeues tasks left `Running` on every run

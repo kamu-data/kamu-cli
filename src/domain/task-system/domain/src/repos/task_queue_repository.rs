@@ -37,13 +37,16 @@ pub trait TaskQueueRepository: Send + Sync {
     /// Claims the next entry of the kind: highest priority, then first in.
     /// Only the oldest entry of a concurrency key is a candidate, and only
     /// while no entry of its key is claimed. `None` when there is no
-    /// candidate. A lost race leaves the transaction unusable on some
-    /// backends: the caller ends it and tries again in a fresh one
+    /// candidate. Entries whose sequence is in `skipped_sequences` are not
+    /// candidates, though they still hold back later entries of their key. A
+    /// lost race leaves the transaction unusable on some backends: the caller
+    /// ends it and tries again in a fresh one
     async fn claim(
         &self,
         task_kind: &TaskKind,
         worker_id: &WorkerId,
         claimed_at: DateTime<Utc>,
+        skipped_sequences: &[i64],
     ) -> Result<Option<TaskQueueEntry>, ClaimTaskError>;
 
     /// Whether the claim is still held. A held claim stays held until the
@@ -113,6 +116,7 @@ pub enum ClaimTaskError {
 #[error("Another worker claimed task {task_id} or its concurrency key first")]
 pub struct ClaimLostRaceError {
     pub task_id: odf::ResourceID,
+    pub sequence: i64,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

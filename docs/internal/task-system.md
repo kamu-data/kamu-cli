@@ -34,7 +34,8 @@ webhooks.
 | See how tasks show up in the GraphQL API | [§11 GraphQL API](#11-graphql-api) |
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
 | Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
-| Find the file for X | [§15 Reference map](#15-filecrate-reference-map) |
+| Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
+| Find the file for X | [§16 Reference map](#16-filecrate-reference-map) |
 
 ---
 
@@ -754,7 +755,7 @@ changes at most one entry, in the caller's transaction.
 | Operation | Rule |
 | --- | --- |
 | `enqueue` | Adds an entry with the next `sequence`; a task is queued at most once (`AlreadyQueued`, which leaves the transaction usable) |
-| `claim(kind, worker, now)` | Sets a fresh claim on the best candidate of the kind, below; `None` when there is none |
+| `claim(kind, worker, now, skipped_sequences)` | Sets a fresh claim on the best candidate of the kind, below, other than the skipped entries; `None` when there is none. A skipped entry still holds back the later entries of its key |
 | `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim |
 | `requeue(token, count_attempt)` | Clears the claim; the entry is claimable again at once, keeping its `sequence`. `count_attempt` adds to `reschedule_attempts` |
 | `list_claimed(kind)` | Claimed entries of a kind, oldest first |
@@ -838,7 +839,71 @@ signals on every backend.
 
 ---
 
-## 15. File/crate reference map
+## 15. Worker runtime
+
+A **task worker** runs the queue entries of one kind (`TaskWorker`, with the kind and its agent's
+name as associated constants). Each worker gets an agent of its own, the generic
+`TaskWorkerAgent<W>`, registered once per worker as a `BackgroundAgent`
+([background-agents.md](background-agents.md)), so the agent host restarts a failing kind alone.
+The runtime knows nothing of what a task is: it only claims, and every other change to a claimed
+entry belongs to the integration, a `TaskClaimLifecycle` resolved from a transaction the runtime
+opens for each call.
+
+| Moment | Runtime | Lifecycle hook |
+| --- | --- | --- |
+| A claim | `claim` in a fresh transaction, then the hook in the same one | `on_claim`: `Accept` commits; `Refuse` rolls back |
+| `execute` returns `Finished` | nothing: the worker ended the claim itself | — |
+| `execute` returns `Cancelled` | after a shutdown, with the claim still held | `on_shutdown` |
+| `execute` returns an error | an answer, not a crash | `on_error` |
+| `execute` panics | caught in the execution's task | `on_panic` |
+| The agent starts | every claim of the kind, once the previous run's executions have ended | `on_abandoned` |
+
+**The loop.** While a slot is free (`backgroundAgents.taskWorkers.concurrency`, overridden per kind
+by `concurrencyByKind`), the agent claims, and starts each accepted entry in a task of its own. An
+entry that is refused or lost to another claimer goes on a skip list, which the next wakeup
+clears, so that the agent moves on to other candidates without retrying it in a loop; a
+shutdown stops the claiming before the next claim. Then it waits for whichever comes first: an
+execution ending, whose hook it calls, a queue wakeup of its kind ([§14](#wakeups)) or the
+fallback timeout, or a shutdown. One wakeup wait lasts across the executions ending meanwhile, so
+that frequent completions neither push its timeout back nor drop a signal; it is served before
+them, so that completions always ready cannot starve it, and it runs with every slot busy too,
+keeping the heartbeat and the queue metrics going.
+
+**Executions end with their run.** The executions' tasks outlive one run of the agent. When a run
+ends early, by an error, a panic or the host's abort after the shutdown bound, they are cancelled
+and aborted with it, and the next run waits until they have ended before it hands the claims of
+its kind to `on_abandoned`. One process runs every worker, so no claim belongs to an execution
+elsewhere, and no lease or reaper is needed. A graceful shutdown cancels the executions instead and
+waits for them, calling their hooks. The runtime waits only for an execution's own future, so a
+worker must not use `spawn_blocking` or detach any other work: such work outlives an abort of the
+future awaiting it and would run next to the attempt that replaces it. A tracked helper for
+blocking work comes with the first worker that needs one; until then, the ban holds.
+
+**Failures of the runtime.** A failed claim transaction, including an `on_claim` error, or a
+failed read of the queue's statistics leaves no claim behind: the agent logs it, counts it
+(`task_worker_loop_errors_total`) and tries again at its next wakeup, keeping its executions. Any
+other hook's error leaves its entry claimed, so it ends the run: the host restarts the agent, and
+the restart's abandoned pass recovers the claims the run left, its healthy executions' included,
+at the cost of a reschedule attempt each.
+
+| Detail | Rule |
+| --- | --- |
+| Attempt identity | The claim token: an attempt stages its output only under destinations derived from it |
+| `worker_id` | `{process}/{kind}/{slot}`, `process` generated once per process; a label, never compared |
+| Metrics | [metrics.md](metrics.md#task-workers) |
+
+### Rejected approaches
+
+| Approach | Why |
+| --- | --- |
+| Pausing the kind after a refused claim until the next wakeup | Every other entry of the kind would wait for the fallback timeout, as a refused entry's removal does not always signal its kind |
+| Logging a hook's failure and running on | The entry stays claimed and holds back its key until the process restarts |
+| Ending the run on any failure of the loop | A database blip would abort every healthy execution and charge each a reschedule attempt, though a failed claim or read leaves nothing to recover |
+| A supervisor of the workers' own | The agent host already restarts agents with backoff and isolates panics |
+
+---
+
+## 16. File/crate reference map
 
 | Concern | Path |
 | --- | --- |
@@ -852,7 +917,10 @@ signals on every backend.
 | Task queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Task queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskScheduler`, `TaskAgent`, `TaskDefinitionPlanner`, `TaskRunner` | `src/domain/task-system/domain/src/services/` |
+| `TaskWorker`, `TaskClaimLifecycle`, `TaskExecutionEnd`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
 | Scheduler, agent, metrics, probe planner and runner | `src/domain/task-system/services/src/` |
+| `TaskWorkerAgent`, its executions and metrics | `src/domain/task-system/services/src/workers/` |
+| Worker runtime tests, scripted worker and lifecycle | `src/domain/task-system/services/tests/tests/test_task_worker_agent.rs`, `tests/tests/utils/` |
 | Store and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Store and queue test suites | `src/infra/task-system/repo-tests/src/` |
 | Schema | `migrations/{postgres,sqlite}/*_persistent_tasks.sql`, `*_last_stored_event_id.sql`, `*_task_queue.sql`, `migrations/postgres/*_tasks_listen_notify.sql` |

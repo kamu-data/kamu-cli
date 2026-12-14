@@ -83,8 +83,17 @@ impl<'a> Entry<'a> {
 }
 
 pub(crate) async fn claim(catalog: &Catalog, task_kind: &str) -> Option<TaskQueueEntry> {
+    claim_skipping(catalog, task_kind, &[]).await
+}
+
+pub(crate) async fn claim_skipping(
+    catalog: &Catalog,
+    task_kind: &str,
+    skipped: &[&TaskQueueEntry],
+) -> Option<TaskQueueEntry> {
+    let skipped_sequences: Vec<_> = skipped.iter().map(|entry| entry.sequence).collect();
     repo(catalog)
-        .claim(&kind(task_kind), &worker(), at(30))
+        .claim(&kind(task_kind), &worker(), at(30), &skipped_sequences)
         .await
         .unwrap()
 }

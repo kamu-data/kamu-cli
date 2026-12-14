@@ -20,7 +20,18 @@ use dill::Catalog;
 use kamu_task_system::*;
 use pretty_assertions::assert_eq;
 
-use crate::{Entry, at, claim, claim_all, claimed_task_ids, kind, repo, token, worker};
+use crate::{
+    Entry,
+    at,
+    claim,
+    claim_all,
+    claim_skipping,
+    claimed_task_ids,
+    kind,
+    repo,
+    token,
+    worker,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Enqueue and claim
@@ -195,6 +206,28 @@ pub async fn test_claim_other_keys_and_keyless_entries(catalog: &Catalog) {
     assert_eq!(
         claim_all(catalog, "Probe").await,
         vec![keyless.task_id, other_key.task_id, keyless_too.task_id]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_claim_skips_skipped_entries(catalog: &Catalog) {
+    let skipped_head = Entry::of("Probe").key("dataset-1").enqueue(catalog).await;
+    Entry::of("Probe").key("dataset-1").enqueue(catalog).await;
+    let skipped_keyless = Entry::of("Probe").enqueue(catalog).await;
+    let other_key = Entry::of("Probe").key("dataset-2").enqueue(catalog).await;
+
+    let claimed = claim_skipping(catalog, "Probe", &[&skipped_head, &skipped_keyless]).await;
+    assert_eq!(claimed.map(|entry| entry.task_id), Some(other_key.task_id));
+
+    // A skipped head still holds back the later entries of its key
+    assert_eq!(
+        claim_skipping(catalog, "Probe", &[&skipped_head, &skipped_keyless]).await,
+        None
+    );
+    assert_eq!(
+        claim(catalog, "Probe").await.map(|entry| entry.task_id),
+        Some(skipped_head.task_id)
     );
 }
 
@@ -564,7 +597,7 @@ pub async fn test_requeue_after_verified_claim_in_concurrent_transactions(catalo
 /// A claim for a racing transaction, which reports a lost race as its error
 async fn claim_in(catalog: &Catalog, task_kind: &str) -> Result<(), ClaimTaskError> {
     let claimed = repo(catalog)
-        .claim(&kind(task_kind), &worker(), at(30))
+        .claim(&kind(task_kind), &worker(), at(30), &[])
         .await?;
     assert!(claimed.is_some());
     Ok(())

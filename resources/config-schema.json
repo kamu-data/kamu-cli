@@ -230,6 +230,14 @@
           "$ref": "#/$defs/DurationString",
           "default": "10s",
           "description": "How long background agents and in-flight API requests get to finish\non a shutdown, before they are aborted"
+        },
+        "taskWorkers": {
+          "$ref": "#/$defs/BackgroundAgentsTaskWorkersConfig",
+          "default": {
+            "concurrency": 1,
+            "concurrencyByKind": {}
+          },
+          "description": "Agents running queued tasks, one per task kind, in the API server"
         }
       },
       "type": "object"
@@ -246,6 +254,30 @@
             "pauseBetweenBatches": "100ms"
           },
           "description": "Purge of deleted resources whose retention (`resources.retention`)\nended"
+        }
+      },
+      "type": "object"
+    },
+    "BackgroundAgentsTaskWorkersConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "concurrency": {
+          "default": 1,
+          "description": "Tasks of one kind running at once, unless `concurrencyByKind` names\nthe kind. 0 is treated as 1",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "concurrencyByKind": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "combine": "merge",
+          "default": {},
+          "description": "Tasks running at once, by task kind. 0 is treated as 1",
+          "type": "object"
         }
       },
       "type": "object"
@@ -1385,7 +1417,11 @@
           "maxDelay": "1m",
           "minDelay": "1s"
         },
-        "shutdownTimeout": "10s"
+        "shutdownTimeout": "10s",
+        "taskWorkers": {
+          "concurrency": 1,
+          "concurrencyByKind": {}
+        }
       },
       "description": "Background agents configuration (outbox, flow system events, tasks)"
     },

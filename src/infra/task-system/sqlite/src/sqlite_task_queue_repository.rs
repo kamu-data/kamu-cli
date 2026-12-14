@@ -95,18 +95,21 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
         task_kind: &TaskKind,
         worker_id: &WorkerId,
         claimed_at: DateTime<Utc>,
+        skipped_sequences: &[i64],
     ) -> Result<Option<TaskQueueEntry>, ClaimTaskError> {
         let mut tr = self.transaction.lock().await;
 
         // Head of line: an entry is a candidate only while no entry of its key
         // is claimed and none older is waiting. A `NULL` key matches nothing
         let task_kind = task_kind.as_ref();
-        let candidate = sqlx::query_scalar!(
+        let skipped_sequences = serde_json::to_string(skipped_sequences).int_err()?;
+        let candidate = sqlx::query!(
             r#"
-            SELECT q.task_id AS "task_id!: uuid::Uuid"
+            SELECT q.task_id AS "task_id!: uuid::Uuid", q.sequence AS "sequence!"
                 FROM task_queue q
                 WHERE q.task_kind = $1
                     AND q.claim_token IS NULL
+                    AND q.sequence NOT IN (SELECT value FROM json_each($2))
                     AND NOT EXISTS (
                         SELECT 1 FROM task_queue o
                             WHERE o.concurrency_key = q.concurrency_key
@@ -116,6 +119,7 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
                 LIMIT 1
             "#,
             task_kind,
+            skipped_sequences,
         )
         .fetch_optional(tr.connection_mut().await?)
         .await
@@ -124,7 +128,10 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
         let Some(candidate) = candidate else {
             return Ok(None);
         };
-        let task_id = odf::ResourceID::new(candidate);
+        let lost_race = || ClaimLostRaceError {
+            task_id: odf::ResourceID::new(candidate.task_id),
+            sequence: candidate.sequence,
+        };
 
         // `concurrency_key` is the only unique index a claim can violate
         let claim_token = ClaimToken::new_random();
@@ -147,7 +154,7 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
                           worker_id AS "worker_id?",
                           claimed_at AS "claimed_at?: DateTime<Utc>"
             "#,
-            candidate,
+            candidate.task_id,
             claim_token,
             worker_id,
             claimed_at,
@@ -156,14 +163,14 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
         .await
         .map_err(|e| {
             if Self::is_lost_claim_race(&e) {
-                ClaimTaskError::LostRace(ClaimLostRaceError { task_id })
+                ClaimTaskError::LostRace(lost_race())
             } else {
                 ClaimTaskError::Internal(e.int_err())
             }
         })?;
 
         let Some(row) = row else {
-            return Err(ClaimLostRaceError { task_id }.into());
+            return Err(lost_race().into());
         };
         Ok(Some(row.try_into()?))
     }

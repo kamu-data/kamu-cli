@@ -28,16 +28,16 @@ type Entries<'a> = InMemoryMapView<'a, odf::ResourceID, TaskQueueEntry>;
 /// Signals wakeups as it writes, before the commit: unlike a database it
 /// cannot wait for it. A worker woken too early finds nothing and waits for
 /// its fallback timeout
-pub(crate) struct InMemoryTaskQueueRepository {
+pub struct InMemoryTaskQueueRepository {
     state: Arc<InMemoryTaskQueueState>,
     wakeup_hub: Arc<InMemoryWakeupHub>,
     transaction_id: Option<TransactionId>,
 }
 
-#[component(pub(crate))]
+#[component(pub)]
 #[interface(dyn TaskQueueRepository)]
 impl InMemoryTaskQueueRepository {
-    pub(crate) fn new(
+    pub fn new(
         state: Arc<InMemoryTaskQueueState>,
         wakeup_hub: Arc<InMemoryWakeupHub>,
         transaction_ref: Option<TransactionRef>,
@@ -160,6 +160,7 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
         task_kind: &TaskKind,
         worker_id: &WorkerId,
         claimed_at: DateTime<Utc>,
+        skipped_sequences: &[i64],
     ) -> Result<Option<TaskQueueEntry>, ClaimTaskError> {
         self.state
             .claimed_keys
@@ -170,6 +171,7 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
                         .iter()
                         .map(|(_, entry)| entry)
                         .filter(|entry| &entry.task_kind == task_kind)
+                        .filter(|entry| !skipped_sequences.contains(&entry.sequence))
                         .filter(|entry| Self::is_claim_candidate(&view, entry))
                         .min_by_key(|entry| (Reverse(entry.priority), entry.sequence))
                         .cloned();
@@ -181,6 +183,7 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
                         if claimed_keys.view().contains_key(key) {
                             return Err(ClaimLostRaceError {
                                 task_id: entry.task_id,
+                                sequence: entry.sequence,
                             }
                             .into());
                         }

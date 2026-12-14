@@ -93,6 +93,14 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = sqlite,
+    fixture = kamu_task_system_repo_tests::test_claim_skips_skipped_entries,
+    harness = SqliteTaskQueueRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = sqlite,
     fixture = kamu_task_system_repo_tests::test_verify_claim,
     harness = SqliteTaskQueueRepositoryHarness
 );

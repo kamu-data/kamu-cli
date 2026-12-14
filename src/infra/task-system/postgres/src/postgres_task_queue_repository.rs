@@ -81,17 +81,19 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         task_kind: &TaskKind,
         worker_id: &WorkerId,
         claimed_at: DateTime<Utc>,
+        skipped_sequences: &[i64],
     ) -> Result<Option<TaskQueueEntry>, ClaimTaskError> {
         let mut tr = self.transaction.lock().await;
 
         // Head of line: an entry is a candidate only while no entry of its key
         // is claimed and none older is waiting. A `NULL` key matches nothing
-        let candidate = sqlx::query_scalar!(
+        let candidate = sqlx::query!(
             r#"
-            SELECT q.task_id
+            SELECT q.task_id, q.sequence
                 FROM task_queue q
                 WHERE q.task_kind = $1
                     AND q.claim_token IS NULL
+                    AND q.sequence <> ALL($2::bigint[])
                     AND NOT EXISTS (
                         SELECT 1 FROM task_queue o
                             WHERE o.concurrency_key = q.concurrency_key
@@ -101,6 +103,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
                 LIMIT 1
             "#,
             task_kind.as_ref(),
+            skipped_sequences,
         )
         .fetch_optional(tr.connection_mut().await?)
         .await
@@ -109,7 +112,10 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         let Some(candidate) = candidate else {
             return Ok(None);
         };
-        let task_id = odf::ResourceID::new(candidate);
+        let lost_race = || ClaimLostRaceError {
+            task_id: odf::ResourceID::new(candidate.task_id),
+            sequence: candidate.sequence,
+        };
 
         // The compare-and-set is the `WHERE` Postgres re-checks after waiting for
         // a concurrent claim of the entry
@@ -123,7 +129,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
                 RETURNING task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,
                           reschedule_attempts, claim_token, worker_id, claimed_at
             "#,
-            candidate,
+            candidate.task_id,
             claim_token.as_ref(),
             worker_id.as_ref(),
             claimed_at,
@@ -132,14 +138,14 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         .await
         .map_err(|e| {
             if Self::is_unique_violation_of(&e, CLAIMED_CONCURRENCY_KEY_INDEX) {
-                ClaimTaskError::LostRace(ClaimLostRaceError { task_id })
+                ClaimTaskError::LostRace(lost_race())
             } else {
                 ClaimTaskError::Internal(e.int_err())
             }
         })?;
 
         let Some(row) = row else {
-            return Err(ClaimLostRaceError { task_id }.into());
+            return Err(lost_race().into());
         };
         Ok(Some(row.try_into()?))
     }
