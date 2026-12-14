@@ -916,6 +916,15 @@ because a CLI command applies tasks too.
 `WebhookDelivery`, `Probe`). Both sit beside the other fields, with no nesting level. Every kind takes
 ODF's common fields (`name`, `serviceAccount`, `onNoOp`, `onFailure`).
 
+Three Kamu kinds sit next to ODF kinds of similar names. Each covers what this node cannot yet express
+with ODF's, and the differences go away as more of the system becomes resources:
+
+| Kamu kind | ODF kind | Difference | Until |
+| --- | --- | --- | --- |
+| `PollingIngest` | `Ingest` | The same operation; reads the polling source from the dataset's metadata, where `Ingest` names a `Source` resource | Datasets and sources become resources, then `Ingest` replaces it |
+| `ResetToMetadata` | `Reset` | A different operation: drops the data blocks and keeps all metadata; `Reset` moves a reference back and drops everything after it | Stays a Kamu kind |
+| `WebhookDelivery` | `WebhookCall` | Delivers a dataset event to a subscription, in order; `WebhookCall` sends a payload to a `WebhookEndpoint` as a flow step | Flows and webhooks move to resources |
+
 | Form | Type | Target | Where |
 | --- | --- | --- | --- |
 | Manifest | `TaskManifestSpec` | `DatasetRef`: struct or the `Dataset:account/name` short form | What `apply` reads |
