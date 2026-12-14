@@ -10316,6 +10316,7 @@ dependencies = [
  "database-common",
  "database-common-macros",
  "dill",
+ "event-sourcing",
  "futures",
  "init-on-startup",
  "internal-error",

@@ -42,10 +42,31 @@ use kamu_resources::{
     ResourceOperationRequest,
 };
 use kamu_resources_services::request_creation_provenance;
-use kamu_resources_services::testing::BaseResourceServiceHarness;
-use kamu_task_system::{KamuTaskKind, TaskResource, TaskResourceSpecInput, TaskResourceState};
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
+    BaseResourceServiceHarnessOpts,
+};
+use kamu_task_system::{
+    KamuTaskKind,
+    TaskResource,
+    TaskResourceSpecInput,
+    TaskResourceState,
+    TaskWorkerDescriptor,
+};
+use kamu_task_system_inmem::{InMemoryTaskQueueRepository, InMemoryTaskQueueState};
 
-use crate::register_task_resource_dependencies;
+use crate::testing::FakeTaskWorkerDescriptor;
+use crate::{TaskWorkerRegistry, register_task_resource_dependencies};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Default)]
+pub struct BaseTaskServiceHarnessOpts {
+    /// Kinds a worker is registered for, so their tasks are admitted
+    pub served_task_kinds: Vec<&'static str>,
+    /// See `BaseResourceServiceHarnessOpts::transactional`
+    pub transactional: bool,
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -64,23 +85,42 @@ pub struct BaseTaskServiceHarness {
 impl BaseTaskServiceHarness {
     pub const ADMIN: &str = "admin";
 
-    /// With [`Self::ADMIN`] registered as an administrator
+    /// With [`Self::ADMIN`] registered as an administrator, and no kind served
     pub async fn new() -> Self {
+        Self::new_with_opts(BaseTaskServiceHarnessOpts::default()).await
+    }
+
+    pub async fn new_with_opts(opts: BaseTaskServiceHarnessOpts) -> Self {
         let grants = Grants::default();
         let permission_checker = Self::permission_checker(grants.clone());
 
-        let base = BaseResourceServiceHarness::new_with_additional_dependencies(|b| {
-            b.add::<FakeDatasetEntryService>();
-            b.add_value(permission_checker)
-                .bind::<dyn DatasetPermissionChecker, MockDatasetPermissionChecker>();
-            b.add::<AccountServiceImpl>();
-            b.add::<RebacServiceImpl>()
-                .add::<InMemoryRebacRepository>()
-                .add_value(DefaultAccountProperties::default())
-                .add_value(DefaultDatasetProperties::default());
+        let resource_opts = BaseResourceServiceHarnessOpts {
+            transactional: opts.transactional,
+            ..BaseResourceServiceHarnessOpts::default()
+        };
+        let base = BaseResourceServiceHarness::new_with_opts_and_additional_dependencies(
+            resource_opts,
+            |b| {
+                b.add::<FakeDatasetEntryService>();
+                b.add_value(permission_checker)
+                    .bind::<dyn DatasetPermissionChecker, MockDatasetPermissionChecker>();
+                b.add::<AccountServiceImpl>();
+                b.add::<RebacServiceImpl>()
+                    .add::<InMemoryRebacRepository>()
+                    .add_value(DefaultAccountProperties::default())
+                    .add_value(DefaultDatasetProperties::default());
 
-            register_task_resource_dependencies(b);
-        });
+                b.add::<InMemoryTaskQueueState>();
+                b.add::<InMemoryTaskQueueRepository>();
+                b.add::<TaskWorkerRegistry>();
+                for task_kind in opts.served_task_kinds {
+                    b.add_value(FakeTaskWorkerDescriptor::new(task_kind))
+                        .bind::<dyn TaskWorkerDescriptor, FakeTaskWorkerDescriptor>();
+                }
+
+                register_task_resource_dependencies(b);
+            },
+        );
         let catalog = base.catalog().clone();
 
         let harness = Self {
@@ -233,7 +273,7 @@ impl BaseTaskServiceHarness {
     /// Params of an apply by `actor`: in `account` as the manifest names it, or
     /// without an account, which puts the task in the actor's own unless the
     /// type places it elsewhere
-    async fn apply_params(
+    pub async fn apply_params(
         &self,
         actor: &str,
         account: Option<&str>,
@@ -258,7 +298,7 @@ impl BaseTaskServiceHarness {
         params
     }
 
-    fn apply_use_case(&self) -> Arc<dyn ApplyResourceUseCase<TaskResource>> {
+    pub fn apply_use_case(&self) -> Arc<dyn ApplyResourceUseCase<TaskResource>> {
         self.catalog.get_one().unwrap()
     }
 

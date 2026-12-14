@@ -8,12 +8,16 @@
 // by the Apache License, Version 2.0.
 
 mod task_condition_schemas;
+mod task_controller;
+mod task_queue_transitions;
 mod task_resource_operation_guard;
 mod task_resource_placement;
 mod task_spec_pre_apply;
 mod task_target_access;
 
 pub(crate) use task_condition_schemas::*;
+pub use task_controller::*;
+pub use task_queue_transitions::*;
 pub use task_resource_operation_guard::*;
 pub use task_resource_placement::*;
 pub use task_spec_pre_apply::*;

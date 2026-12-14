@@ -11,8 +11,10 @@ use odf::metadata::tasks::TaskSpec as Odf;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
+    ConcurrencyKey,
     KamuTaskKind,
     KamuTaskSpec,
+    TaskKind,
     TaskSpecCanonicalizationError,
     TaskSpecFields,
     TaskSpecPollingIngest,
@@ -59,6 +61,42 @@ impl TaskResourceSpec {
             Odf::GarbageCollection(_) => "GarbageCollection",
             Odf::Verify(_) => "Verify",
             Odf::WebhookCall(_) => "WebhookCall",
+        }
+    }
+
+    /// The kind's name in the task queue: an ODF kind's short name, or a Kamu
+    /// kind's name without its URI
+    pub fn task_kind(&self) -> TaskKind {
+        let kind = self.kind();
+        let name = kind.rsplit('/').next().unwrap_or(kind);
+        TaskKind::try_new(name).expect("Every task kind's name is a valid queue kind")
+    }
+
+    /// Tasks of one key run one at a time, in the order they were queued:
+    /// those moving one dataset's `HEAD`, the deliveries of one webhook
+    /// subscription, and probes that name a key
+    pub fn concurrency_key(&self) -> Option<ConcurrencyKey> {
+        match self {
+            Self::Odf(
+                Odf::Transform(_)
+                | Odf::Compaction(_)
+                | Odf::Reset(_)
+                | Odf::GarbageCollection(_)
+                | Odf::SyncFrom(_),
+            )
+            | Self::PollingIngest(_)
+            | Self::ResetToMetadata(_) => self
+                .target()
+                .map(|target| ConcurrencyKey::new(target.id.to_string())),
+            Self::WebhookDelivery(spec) => {
+                Some(ConcurrencyKey::new(spec.params.subscription.to_string()))
+            }
+            Self::Probe(spec) => spec.params.concurrency_key.clone().map(ConcurrencyKey::new),
+            // Refused at apply, but for `Verify`: read-only, it never waits for
+            // writers nor blocks them
+            Self::Odf(Odf::Verify(_) | Odf::Ingest(_) | Odf::SyncTo(_) | Odf::WebhookCall(_)) => {
+                None
+            }
         }
     }
 

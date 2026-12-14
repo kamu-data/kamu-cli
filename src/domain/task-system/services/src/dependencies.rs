@@ -24,14 +24,16 @@ pub fn register_worker_runtime_dependencies(catalog_builder: &mut CatalogBuilder
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The `Task` resource type, for every process: CLI commands apply tasks too.
-/// The task controller comes separately.
+/// The `Task` resource type and its lifecycle controller, for every process:
+/// CLI commands apply tasks too, and admit them before they return.
 pub fn register_task_resource_dependencies(catalog_builder: &mut CatalogBuilder) {
     register_resource_service_layer_without_controller::<TaskResource>(catalog_builder);
     register_task_condition_schema_dispatchers(catalog_builder);
     catalog_builder.add::<TaskSpecPreApply>();
     catalog_builder.add::<TaskResourcePlacement>();
     catalog_builder.add::<TaskResourceOperationGuard>();
+    catalog_builder.add::<TaskController>();
+    catalog_builder.add::<TaskQueueTransitions>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
