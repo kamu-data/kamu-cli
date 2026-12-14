@@ -949,7 +949,8 @@ one, and nothing left for canonicalization to change) and valid.
 - It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`),
   `SyncFrom` and `SyncTo` (secret references), and `WebhookCall` (`WebhookEndpoint`).
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
-  of the duration format do not read back once written.
+  of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
+  256 characters, since the queue indexes the key and an index entry has a size limit.
 
 The spec is immutable: a changed spec is rejected in plan and apply, and an identical one is a no-op.
 
@@ -1011,7 +1012,10 @@ messages (`TransactionalSelfManaged`, starting at the newest message) and a star
 **Messages.** It processes the tasks named by `Applied`, `DeletionRequested` and a `StatusUpdated`
 that sets `TaskStatus` to `Finished`, read from the carried condition. It ignores every other status
 update: a recorded rejection changes the status, so reacting to its own echo would repeat it. Its own
-`Finished` writes do come back, and find the deletion already completed. Each step reads the task
+`Finished` writes do come back. After a cancellation, which completes the deletion in the same
+transaction, they find the task deleted. A rejection writes `Finished` before its deletion request,
+so that echo is the message that completes the deletion, and the later `DeletionRequested` finds the
+task deleted. Each step reads the task
 anew; a step another writer interrupts is redone (`ResourceControllerStep`, shared with the simple
 controller).
 

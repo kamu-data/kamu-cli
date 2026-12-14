@@ -22,6 +22,9 @@ pub enum TaskSpecCanonicalizationError {
 
     #[error("a probe's duration must be at most {max}")]
     ProbeDurationTooLong { max: DurationString },
+
+    #[error("a probe's concurrencyKey must be at most {max_chars} characters")]
+    ProbeConcurrencyKeyTooLong { max_chars: usize },
 }
 
 impl TaskSpecCanonicalizationError {
