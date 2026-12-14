@@ -9,9 +9,11 @@
 mod task_claim_lifecycle;
 mod task_execution_end;
 mod task_worker;
+mod task_worker_descriptor;
 mod task_workers_config;
 
 pub use task_claim_lifecycle::*;
 pub use task_execution_end::*;
 pub use task_worker::*;
+pub use task_worker_descriptor::*;
 pub use task_workers_config::*;

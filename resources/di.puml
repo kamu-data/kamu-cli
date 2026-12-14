@@ -534,6 +534,8 @@ class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
 class "SystemTimeSourceDefault" <<agnostic>>
+class "TaskWorkerMetrics" <<singleton>>
+class "TaskWorkerRegistry" <<singleton>>
 class "TaskWorkersConfig" <<singleton>>
 class "TenancyConfig" <<singleton>>
 class "TransactionRef" <<singleton>>
@@ -1394,6 +1396,8 @@ class "WsSmartTransferProtocolClient"
 "SignEip712UseCaseImpl"  --> "Principal"
 "SignEip712UseCaseImpl"  --> "IdentityConfig"
 "SimpleResourceReconciler<StorageResource>" <|-- "StorageReconcilerImpl"
+"MetricsProvider" <|-- "TaskWorkerMetrics"
+"TaskWorkerRegistry" "*" --> "TaskWorkerDescriptor"
 "TaskEventStore" <|-- "SqliteTaskEventStore"
 "SqliteTaskEventStore"  --> "TransactionRefT<Sqlite>"
 "TaskQueueRepository" <|-- "SqliteTaskQueueRepository"

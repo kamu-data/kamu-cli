@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 use std::time::Duration;
 
+use kamu_task_system::TaskKind;
 use pretty_assertions::assert_eq;
 
 use crate::tests::utils::{
@@ -334,6 +335,17 @@ async fn test_host_restarts_agent_after_panic() {
     TaskWorkerAgentHarness::new(2)
         .check_host_restarts_failed_agent(AgentFailure::ClaimPanic)
         .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test]
+fn test_registry_serves_registered_kinds() {
+    let registry = TaskWorkerAgentHarness::new(1).registry();
+
+    let task_kinds: Vec<_> = registry.task_kinds().map(AsRef::as_ref).collect();
+    assert_eq!(task_kinds, vec!["Probe", "Transform"]);
+    assert!(!registry.serves(&TaskKind::try_new("Compaction").unwrap()));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
