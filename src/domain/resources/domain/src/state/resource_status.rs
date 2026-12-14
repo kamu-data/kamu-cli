@@ -16,6 +16,7 @@ use crate::{
     ResourceHeaders,
     ResourcePhase,
     empty_resource_conditions,
+    new_reconciliation_error,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -178,17 +179,15 @@ impl ResourceStatusExt for ResourceStatus {
     }
 
     fn mark_failed_or_degraded(&mut self, code: impl Into<String>, message: impl Into<String>) {
-        self.conditions.set(ReconciliationError {
-            code: code.into(),
-            message: message.into(),
-        });
+        self.conditions
+            .set(new_reconciliation_error(code.into(), message.into()));
     }
 
     fn mark_cleanup_failed(&mut self, message: impl Into<String>) {
-        self.conditions.set(ReconciliationError {
-            code: RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
-            message: message.into(),
-        });
+        self.conditions.set(new_reconciliation_error(
+            RECONCILIATION_ERROR_CODE_CLEANUP_FAILED.to_string(),
+            message.into(),
+        ));
     }
 
     fn mark_deleted(&mut self) {

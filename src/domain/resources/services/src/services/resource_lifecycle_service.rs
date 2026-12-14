@@ -255,27 +255,35 @@ where
         Ok(changes)
     }
 
-    /// A set condition must be registered for the resource type; its value is
-    /// valid by construction. A removed one only needs to be outside the
-    /// framework's own conditions, so a condition whose schema is no longer
-    /// registered can still be removed
+    /// A set condition must be registered for the resource type and fit its
+    /// size limit; its value is valid by construction. Persistence checks the
+    /// size of every write too: checking here gives the writer a typed error.
+    /// A removed one only needs to be outside the framework's own conditions,
+    /// so a condition whose schema is no longer registered can still be
+    /// removed
     fn check_condition_patch(
         &self,
         patch: &ResourceConditionsPatch,
         resource_schema: &ResourceSchemaId,
-    ) -> Result<(), ResourceConditionPatchError> {
+    ) -> Result<(), ResourceConditionUpdateError<R>> {
         for (key, change) in patch.changes() {
             if FRAMEWORK_OWNED_CONDITIONS.contains(&key.as_str()) {
-                return Err(ResourceConditionPatchError::FrameworkOwned { key: key.clone() });
+                return Err(
+                    ResourceConditionPatchError::FrameworkOwned { key: key.clone() }.into(),
+                );
             }
 
             match change {
-                ResourceConditionPatchChange::Set(_) => {
-                    self.extension_schema_registry.resolve_uri(
-                        ResourceExtensionKind::Condition,
-                        key,
-                        resource_schema,
-                    )?;
+                ResourceConditionPatchChange::Set(value) => {
+                    let registration = self
+                        .extension_schema_registry
+                        .resolve_uri(ResourceExtensionKind::Condition, key, resource_schema)
+                        .map_err(ResourceConditionPatchError::from)?;
+                    if let Some(condition) = registration.condition() {
+                        condition
+                            .check_serialized_size(key, &value.extension_to_json().int_err()?)
+                            .map_err(ResourceConditionPatchError::from)?;
+                    }
                 }
                 ResourceConditionPatchChange::Remove => {}
             }

@@ -14,13 +14,19 @@ use std::sync::Arc;
 
 use database_common::testing::{in_committed_transaction, in_rolled_back_transaction};
 use dill::Catalog;
+use event_sourcing::{AggregateAccess, EventStore};
 use internal_error::InternalError;
 use kamu_resources::{
+    ApplyResourceApplicationDecision,
     ApplyResourceParams,
+    ApplyResourceUseCaseError,
     DeclarativeResource,
     DeclarativeResourceState,
+    EventSourcedResource,
     ManagedResource,
+    RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
+    RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     ResourceBatchTransition,
@@ -40,7 +46,9 @@ use kamu_resources::{
     ResourceLifecycleTransitionError,
     ResourcePhase,
     ResourceRawEventStore,
+    ResourceRepository,
     ResourceSchemaProvider,
+    ResourceSnapshotUpdate,
     ResourceTransitionSkip,
     ResourceTransitionSkipReason,
     ResourceVersion,
@@ -68,6 +76,7 @@ use kamu_resources_services::testing::{
     UnknownConditionUri,
 };
 use messaging_outbox::OutboxProvider;
+use odf::metadata::resources::ResourceConditionType;
 
 use crate::tests::utils::{ResourceServiceLayerTestHarness, ResourceServiceLayerTestHarnessOpts};
 
@@ -572,6 +581,131 @@ async fn test_spec_over_the_status_event_size_limit_is_saved() {
 }
 
 #[test_log::test(tokio::test)]
+async fn test_condition_over_its_size_limit_changes_nothing() {
+    let cases = [
+        (
+            payload_patch(
+                serde_json::json!({ "data": "x".repeat(2 * RESOURCE_STATUS_EVENT_MAX_SIZE) }),
+            ),
+            TEST_PAYLOAD_CONDITION_URI,
+            2 * RESOURCE_STATUS_EVENT_MAX_SIZE,
+        ),
+        (
+            TestStageCondition::patch(&"x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE)),
+            TEST_STAGE_CONDITION_URI,
+            RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE,
+        ),
+    ];
+
+    for (patch, key, limit) in cases {
+        let harness = LifecycleServiceHarness::new().await;
+        let id = harness.apply("res-a").await;
+        let version = harness.version(&id).await;
+        let events = harness.event_count().await;
+        let messages = harness.message_count().await;
+
+        let result = harness
+            .update_conditions(id, version.status_generation, patch)
+            .await;
+
+        assert_matches!(
+            &result,
+            Err(ResourceConditionUpdateError::InvalidPatch(ResourceConditionPatchError::TooLarge(
+                error
+            ))) if error.key == uri(key) && error.limit == limit && error.size > limit,
+            "{key}"
+        );
+        pretty_assertions::assert_eq!(harness.version(&id).await, version, "{key}");
+        pretty_assertions::assert_eq!(harness.event_count().await, events, "{key}");
+        pretty_assertions::assert_eq!(harness.message_count().await, messages, "{key}");
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn test_condition_at_its_size_limit_is_recorded() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let version = harness.version(&id).await;
+    // A string condition: its value and two quotes
+    let stage = "x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE - 2);
+
+    let result = harness
+        .update_conditions(
+            id,
+            version.status_generation,
+            TestStageCondition::patch(&stage),
+        )
+        .await;
+
+    assert_matches!(result, Ok(_));
+}
+
+#[test_log::test(tokio::test)]
+async fn test_initial_condition_over_its_size_limit_fails_the_apply() {
+    let harness = LifecycleServiceHarness::new().await;
+    let events = harness.event_count().await;
+
+    let result = harness
+        .apply_with_value(
+            "res-a",
+            &format!(
+                "staged:{}",
+                "x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE)
+            ),
+        )
+        .await;
+
+    assert_matches!(
+        &result,
+        Err(ApplyResourceUseCaseError::Internal(err))
+            if std::error::Error::source(err)
+                .is_some_and(|source| source.to_string().contains("more than its limit"))
+    );
+    pretty_assertions::assert_eq!(harness.event_count().await, events);
+}
+
+#[test_log::test(tokio::test)]
+async fn test_stored_condition_over_its_size_limit_still_loads_and_takes_patches() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let stage = "x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE);
+    harness
+        .write_condition_unchecked(&id, TestStageCondition::new(&stage))
+        .await;
+    let version = harness.version(&id).await;
+
+    let result = harness
+        .update_conditions(
+            id,
+            version.status_generation,
+            payload_patch(serde_json::json!({ "data": "small" })),
+        )
+        .await;
+
+    assert_matches!(result, Ok(_));
+    pretty_assertions::assert_eq!(
+        harness.conditions(&id).await[&condition_key(TEST_STAGE_CONDITION_URI)],
+        serde_json::json!(stage)
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn test_long_failure_message_is_truncated_to_fit() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply_and_begin("res-a").await;
+    let version = harness.version(&id).await;
+    let error = TestResourceReconcileError::Rejected(
+        "x".repeat(2 * RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE),
+    );
+
+    harness
+        .commit(|p| async move { p.fail_reconciliation(&id, version, &error).await })
+        .await
+        .unwrap();
+    harness.assert_truncated_reconciliation_error(&id).await;
+}
+
+#[test_log::test(tokio::test)]
 async fn test_change_rejected_by_status_rules_changes_nothing() {
     let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply("res-a").await;
@@ -1026,6 +1160,61 @@ impl LifecycleServiceHarness {
             .unwrap();
     }
 
+    async fn apply_with_value(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<
+        ApplyResourceApplicationDecision<TestResource>,
+        ApplyResourceUseCaseError<TestResource>,
+    > {
+        self.apply_test_uc()
+            .apply(BaseResourceServiceHarness::make_apply_params(
+                self.account.clone(),
+                Some(name),
+                TestResourceSpec {
+                    value: value.to_string(),
+                },
+            ))
+            .await
+    }
+
+    /// Sets a condition the way an older version of a schema allowed: the
+    /// write skips the checks persistence makes
+    async fn write_condition_unchecked(
+        &self,
+        id: &ResourceID,
+        condition: impl ResourceConditionType,
+    ) {
+        let mut resource = self.load(id).await;
+        let mut new_status = resource.status().clone();
+        new_status.conditions.set(condition);
+        let status_generation = resource.headers().status_generation;
+        resource
+            .try_update_status(self.time_source().now(), status_generation, new_status)
+            .unwrap();
+
+        let expected_last_event_id = resource.aggregate().last_stored_event_id();
+        let event_store = self
+            .catalog()
+            .get_one::<dyn EventStore<TestResourceState>>()
+            .unwrap();
+        resource
+            .aggregate_mut()
+            .save(event_store.as_ref())
+            .await
+            .unwrap();
+        self.catalog()
+            .get_one::<dyn ResourceRepository>()
+            .unwrap()
+            .update_resources(&[ResourceSnapshotUpdate {
+                snapshot: resource.make_resource_snapshot().unwrap(),
+                expected_last_event_id,
+            }])
+            .await
+            .unwrap();
+    }
+
     async fn update_conditions(
         &self,
         id: ResourceID,
@@ -1066,6 +1255,13 @@ impl LifecycleServiceHarness {
             resource.status(),
             Some("cleanup-failed"),
         );
+    }
+
+    async fn assert_truncated_reconciliation_error(&self, id: &ResourceID) {
+        let error = &self.conditions(id).await
+            [&condition_key(RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI)];
+        assert!(error.to_string().len() <= RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE);
+        assert!(error["message"].as_str().unwrap().ends_with('…'), "{error}");
     }
 
     async fn event_count(&self) -> usize {
