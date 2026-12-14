@@ -173,6 +173,7 @@ where
             .pre_apply(
                 params.spec.clone(),
                 ResourceSpecPreApplyContext {
+                    principal: &params.provenance.principal,
                     account_id: params.headers.resolved_account_id(),
                     maybe_current_spec: maybe_existing.map(R::spec),
                 },

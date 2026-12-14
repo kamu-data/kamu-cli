@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::AccountService;
-use kamu_datasets::{DatasetEntryService, ResolveDatasetHandleError};
+use kamu_auth_rebac::RebacService;
+use kamu_datasets::{DatasetEntryService, DatasetPermissionChecker, ResolveDatasetHandleError};
 use kamu_resources::{
     ApplyResourceRejection,
     ApplyResourceRejectionCategory,
@@ -21,19 +22,32 @@ use kamu_resources::{
 };
 use kamu_task_system::{TaskResource, TaskResourceSpec, TaskResourceSpecInput};
 
+use crate::TaskTargetAccess;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Canonicalizes a task spec before anything is stored: resolves the target
-/// reference to a handle, refuses what the node cannot run yet, and fills the
-/// defaults. The stored spec is never rewritten afterwards.
-#[dill::component]
-#[dill::interface(dyn ResourceSpecPreApply<TaskResource>)]
 pub struct TaskSpecPreApply {
     account_service: Arc<dyn AccountService>,
     dataset_entry_service: Arc<dyn DatasetEntryService>,
+    target_access: TaskTargetAccess,
 }
 
+#[dill::component(pub)]
+#[dill::interface(dyn ResourceSpecPreApply<TaskResource>)]
 impl TaskSpecPreApply {
+    pub fn new(
+        account_service: Arc<dyn AccountService>,
+        dataset_entry_service: Arc<dyn DatasetEntryService>,
+        dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+        rebac_service: Arc<dyn RebacService>,
+    ) -> Self {
+        Self {
+            account_service,
+            dataset_entry_service,
+            target_access: TaskTargetAccess::new(dataset_permission_checker, rebac_service),
+        }
+    }
+
     fn rejected(
         category: ApplyResourceRejectionCategory,
         message: impl Into<String>,
@@ -44,44 +58,83 @@ impl TaskSpecPreApply {
         })
     }
 
-    /// A reference by ID or DID that matches the stored target keeps it, so a
-    /// re-apply stays identical after the dataset is renamed; a reference by
-    /// name is resolved again
+    /// Resolves the target as the applying principal sees it: a dataset they
+    /// cannot read is reported missing, the same as one that does not exist
     async fn resolve_target(
         &self,
         target_ref: &odf::metadata::datasets::DatasetRef,
         context: &ResourceSpecPreApplyContext<'_, TaskResource>,
     ) -> Result<Result<odf::metadata::datasets::DatasetHandle, ApplyResourceRejection>, InternalError>
     {
-        let stored_target = context
-            .maybe_current_spec
-            .and_then(TaskResourceSpec::target)
-            .filter(|stored| {
-                (target_ref.id.is_some() || target_ref.did.is_some()) && target_ref.matches(stored)
-            });
-        if let Some(stored) = stored_target {
-            return Ok(Ok(stored.clone()));
-        }
-
         let account = self
             .account_service
             .get_account_by_id(context.account_id)
             .await
             .int_err()?;
 
+        let maybe_handle = match self
+            .find_target(target_ref, context, &account.account_name)
+            .await?
+        {
+            Ok(maybe_handle) => maybe_handle,
+            Err(rejection) => return Ok(Err(rejection)),
+        };
+        if let Some(handle) = maybe_handle
+            && self
+                .target_access
+                .may_read(context.principal, &handle)
+                .await?
+        {
+            return Ok(Ok(handle));
+        }
+
+        Ok(Err(ApplyResourceRejection {
+            category: ApplyResourceRejectionCategory::ReferencedObjectMissing,
+            message: format!(
+                "target dataset {} not found",
+                Self::describe(target_ref, &account.account_name)
+            ),
+        }))
+    }
+
+    /// A reference with an ID or DID picks the dataset by that alone, as its
+    /// name and account go stale when the dataset is renamed. While it picks
+    /// the stored target, the stored target is kept, so a re-apply stays
+    /// identical. A reference by name is resolved again.
+    async fn find_target(
+        &self,
+        target_ref: &odf::metadata::datasets::DatasetRef,
+        context: &ResourceSpecPreApplyContext<'_, TaskResource>,
+        bare_name_account: &odf::AccountName,
+    ) -> Result<
+        Result<Option<odf::metadata::datasets::DatasetHandle>, ApplyResourceRejection>,
+        InternalError,
+    > {
+        let by_identity = target_ref.id.is_some() || target_ref.did.is_some();
+        let lookup_ref = if by_identity {
+            odf::metadata::datasets::DatasetRef {
+                account: None,
+                name: None,
+                ..target_ref.clone()
+            }
+        } else {
+            target_ref.clone()
+        };
+
+        let stored_target = context
+            .maybe_current_spec
+            .and_then(TaskResourceSpec::target)
+            .filter(|stored| by_identity && lookup_ref.matches(stored));
+        if let Some(stored) = stored_target {
+            return Ok(Ok(Some(stored.clone())));
+        }
+
         match self
             .dataset_entry_service
-            .resolve_dataset_handle(target_ref, Some(&account.account_name))
+            .resolve_dataset_handle(&lookup_ref, Some(bare_name_account))
             .await
         {
-            Ok(Some(handle)) => Ok(Ok(handle)),
-            Ok(None) => Ok(Err(ApplyResourceRejection {
-                category: ApplyResourceRejectionCategory::ReferencedObjectMissing,
-                message: format!(
-                    "target dataset {} not found",
-                    Self::describe(target_ref, &account.account_name)
-                ),
-            })),
+            Ok(maybe_handle) => Ok(Ok(maybe_handle)),
             Err(ResolveDatasetHandleError::InvalidRef(err)) => Ok(Err(ApplyResourceRejection {
                 category: ApplyResourceRejectionCategory::BusinessValidationFailed,
                 message: err.to_string(),

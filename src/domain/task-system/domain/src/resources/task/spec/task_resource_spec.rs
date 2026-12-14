@@ -158,9 +158,16 @@ impl TaskResourceSpec {
             }
             Self::Probe(KamuTaskSpec { common, params }) => Self::Probe(KamuTaskSpec {
                 common: common.canonicalized()?,
-                params: params.with_defaults(),
+                params: params.canonicalized()?,
             }),
         })
+    }
+
+    /// Whether this is a spec as the pre-apply step stores it: the target set
+    /// where the kind has one, and nothing left for canonicalization to change
+    pub(crate) fn is_canonical(&self) -> bool {
+        (!self.has_target_field() || self.target().is_some())
+            && self.clone().canonicalized(self.target().cloned()).as_ref() == Ok(self)
     }
 
     pub(crate) fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {

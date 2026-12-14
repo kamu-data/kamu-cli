@@ -922,19 +922,25 @@ ODF's common fields (`name`, `serviceAccount`, `onNoOp`, `onFailure`).
 | Stored | `TaskResourceSpec` | `DatasetHandle` | Events, `get`, workers |
 
 `TaskResourceSpecInput` holds either form: a manifest before apply, the stored form after. Reading
-JSON tries the stored form first. The projection refuses a manifest form
-(`ResourceSpecFromInput::try_from_input`), so a stored spec is always canonical.
+JSON tries the stored form first. The projection (`ResourceSpecFromInput::try_from_input`) accepts
+only a spec that apply would store: in the stored form, canonical (the target set where the kind has
+one, and nothing left for canonicalization to change) and valid.
 
 **Apply** (`TaskSpecPreApply`) canonicalizes the spec once, before anything is stored:
 
 - It resolves the target through `DatasetEntryService::resolve_dataset_handle`, in the account the
-  task is applied in. A missing dataset is `ReferencedObjectMissing`. A reference by ID or DID that
-  matches the stored target keeps it, so a re-apply stays identical after a rename.
+  task is applied in. A reference with an ID or DID picks the dataset by that alone, since its name
+  and account go stale on a rename; while it picks the stored target, the stored target is kept, so
+  a re-apply stays identical.
+- It runs before the operation guard, so it answers a dataset the applying principal cannot read
+  with the same `ReferencedObjectMissing` as a missing one (`TaskTargetAccess`, shared with the
+  guard).
 - It requires `target` for every kind that has one, since no flow run supplies it.
 - It refuses `serviceAccount` until service accounts exist.
 - It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`),
   `SyncFrom` and `SyncTo` (secret references), and `WebhookCall` (`WebhookEndpoint`).
-- It fills every declared default.
+- It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
+  of the duration format do not read back once written.
 
 The spec is immutable: a changed spec is rejected in plan and apply, and an identical one is a no-op.
 
@@ -954,7 +960,10 @@ The spec is immutable: a changed spec is rejected in plan and apply, and an iden
   and `Running → Queued | Finished`.
 - `TaskOutcome` exists exactly when the status is `Finished`.
 - `TaskOutcome`, `TaskExecutionIdentity` and each `TaskTiming` field never change once set.
-- `TaskTiming` changes only with a status transition.
+- `queuedAt`, `startedAt` and `finishedAt` are written by the first transition into `Queued`,
+  `Running` and `Finished`, which must write them, and by no other patch.
+- `cancellationRequestedAt` is written only by the transition into `Finished`, whose writer sees
+  whether deletion was requested before the task finished.
 
 Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`) implement
 `TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`.
@@ -976,7 +985,9 @@ visible to its own account only.
 **Schemas.** The documents are in `src/domain/task-system/schemas/tasks/v1alpha1/`. Each Kamu kind
 has a stored and an input schema. Both inherit the common fields from ODF's kind definitions and
 add only their own fields. Kamu's `TaskSpec`, `TaskSpecInput` and `Task` add the Kamu kinds to
-ODF's, and every spec valid against ODF's schema stays valid against Kamu's. Tests keep each
+ODF's, and every spec valid against ODF's schema stays valid against Kamu's. RFC-019 names a custom
+kind by its schema URI, but ODF's `TaskSpecInput` lists only ODF's kinds, so a manifest of a Kamu
+kind validates against Kamu's `Task.json`, not the ODF schema its `$schema` names. Tests keep each
 document in step with its Rust type.
 
 ---

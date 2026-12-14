@@ -7,10 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use setty::types::DurationString;
 
-use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
+use crate::{KamuTaskSpec, TaskSpecCanonicalizationError, TaskSpecCommon, TaskSpecCommonInput};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -37,10 +39,23 @@ pub struct ProbeParams {
 }
 
 impl ProbeParams {
-    pub(crate) fn with_defaults(mut self) -> Self {
+    /// The longest `duration` a probe may wait. Longer values gain nothing in
+    /// tests, and values near the limit of the duration format do not read
+    /// back after they are written.
+    pub const MAX_DURATION: Duration = Duration::from_hours(24);
+
+    pub(crate) fn canonicalized(mut self) -> Result<Self, TaskSpecCanonicalizationError> {
+        if self
+            .duration
+            .is_some_and(|duration| *duration > Self::MAX_DURATION)
+        {
+            return Err(TaskSpecCanonicalizationError::ProbeDurationTooLong {
+                max: DurationString::new(Self::MAX_DURATION),
+            });
+        }
         self.outcome.get_or_insert(ProbeOutcome::Success);
         self.recoverable.get_or_insert(false);
-        self
+        Ok(self)
     }
 }
 

@@ -378,8 +378,11 @@ A type may have one `ResourceSpecPreApply`
 ([`use_cases/resource_spec_pre_apply.rs`](/src/domain/resources/domain/src/use_cases/resource_spec_pre_apply.rs)),
 a DI component that the apply planner runs first in both plan and apply, before validation. It may use
 other services, so it fills defaults, resolves references to identities, and encrypts secrets. It
-gets the account and the current spec, and it may reject.
+gets the applying principal, the account and the current spec, and it may reject.
 
+- **It runs before the [operation guard](#per-type-guard-and-placement).** What its answers reveal
+  about the objects a spec refers to, they reveal to a principal the guard may still refuse. A
+  reference to an object the principal cannot read is answered as missing (`TaskSpecPreApply`).
 - **What is equivalent comes back in its stored form.** Otherwise applying the same manifest again
   would change the resource, or, for an immutable spec, be rejected. A reference by ID or DID that
   matches the stored one is kept without being resolved, so it is a no-op even after its object was
