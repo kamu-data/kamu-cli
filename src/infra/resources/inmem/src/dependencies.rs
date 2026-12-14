@@ -21,7 +21,9 @@ pub fn register_dependencies(b: &mut CatalogBuilder) {
     b.add::<InMemoryResourceRepository>();
 
     b.add::<InMemoryResourceLabelProjectionState>();
+    b.add::<InMemoryResourceOwnerProjectionState>();
     b.add::<InMemoryResourceLabelProjectionRepository>();
+    b.add::<InMemoryResourceOwnerProjectionRepository>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -8,36 +8,26 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use event_sourcing::ConcurrentModificationError;
-use internal_error::ErrorIntoInternal;
+use internal_error::InternalError;
 use messaging_outbox::{Outbox, OutboxExt};
 use serde::Serialize;
 
 use crate::domain::{
     ApplyResourceAction,
     ApplyResourceApplicationDecision,
-    ApplyResourceParams,
-    ApplyResourcePrecondition,
+    ApplyResourceRejection,
     ApplyResourceResult,
     ApplyResourceUseCaseError,
     DeclarativeResource,
     EventSourcedResource,
-    IntoApplyResourceRejection,
-    InvariantViolationOf,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
-    ResourceHeadersExt,
-    ResourceHeadersValidationError,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageOutcome,
-    ResourceLinterSpec,
     ResourceSchemaProvider,
-    ResourceSpecFromInput,
-    ResourceValidateSpec,
 };
 use crate::{
-    ApplyResourcePlanner,
     PlannedApplyResource,
-    PlannedApplyResourceDecision,
+    ResourceNaming,
     ResourcePersistenceError,
     ResourcePersistenceService,
 };
@@ -48,8 +38,6 @@ pub struct ApplyResourcePlanExecutor<'a, R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
 {
-    /// Replans a create that lost a race to a create of the same name
-    planner: ApplyResourcePlanner<'a, R>,
     resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
     outbox: &'a dyn Outbox,
 }
@@ -57,20 +45,13 @@ where
 impl<'a, R> ApplyResourcePlanExecutor<'a, R>
 where
     R: EventSourcedResource + ResourceSchemaProvider,
-    R::Spec: Serialize + PartialEq + Clone + ResourceSpecFromInput<R::SpecInput>,
-    R::SpecInput: ResourceValidateSpec + ResourceLinterSpec + Clone,
-    R::LifecycleError: InvariantViolationOf<<R as DeclarativeResource>::ResourceState>
-        + From<ResourceHeadersValidationError>
-        + From<<R::SpecInput as ResourceValidateSpec>::ValidationError>
-        + IntoApplyResourceRejection,
+    R::Spec: Serialize,
 {
     pub fn new(
-        planner: ApplyResourcePlanner<'a, R>,
         resource_persistence_service: &'a dyn ResourcePersistenceService<R>,
         outbox: &'a dyn Outbox,
     ) -> Self {
         Self {
-            planner,
             resource_persistence_service,
             outbox,
         }
@@ -79,12 +60,11 @@ where
     pub async fn execute(
         &self,
         plan: PlannedApplyResource<R>,
-        precondition: ApplyResourcePrecondition,
-    ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
+    ) -> Result<ApplyResourceExecution<R>, ApplyResourceUseCaseError<R>> {
         match plan.action {
-            ApplyResourceAction::Create => self.execute_create(plan, precondition).await,
+            ApplyResourceAction::Create => self.execute_create(plan).await,
             ApplyResourceAction::Update => self.execute_update(plan).await,
-            ApplyResourceAction::Untouched => Ok(ApplyResourceApplicationDecision::Applied(
+            ApplyResourceAction::Untouched => Ok(ApplyResourceExecution::applied(
                 self.make_apply_result(plan),
             )),
         }
@@ -93,27 +73,39 @@ where
     async fn execute_create(
         &self,
         mut plan: PlannedApplyResource<R>,
-        precondition: ApplyResourcePrecondition,
-    ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        match self
+    ) -> Result<ApplyResourceExecution<R>, ApplyResourceUseCaseError<R>> {
+        if let Err(err) = self
             .resource_persistence_service
             .create(&mut plan.resource)
             .await
         {
-            Ok(()) => {}
-            // Someone created the resource first; replanning as an update would
-            // overwrite what they wrote
-            Err(ResourcePersistenceError::Duplicate(_))
-                if precondition == ApplyResourcePrecondition::Absent =>
-            {
-                return Err(ApplyResourceUseCaseError::ConcurrentModification(
-                    ConcurrentModificationError {},
-                ));
+            match err {
+                ResourcePersistenceError::Duplicate(_) => {}
+                err @ (ResourcePersistenceError::ConcurrentModification(_)
+                | ResourcePersistenceError::InvalidDurableState(_)
+                | ResourcePersistenceError::Internal(_)) => {
+                    return Err(ApplyResourceUseCaseError::from(err));
+                }
             }
-            Err(ResourcePersistenceError::Duplicate(_)) => {
-                return self.retry_apply_after_duplicate_create(plan).await;
+
+            match plan.naming {
+                // Named after its new ID: only a manifest giving that name
+                // explicitly holds it
+                ResourceNaming::Generated => {
+                    return Err(ApplyResourceUseCaseError::Internal(InternalError::new(
+                        format!(
+                            "Generated resource name '{}' is taken",
+                            plan.resource.headers().name
+                        ),
+                    )));
+                }
+                // The plan's spec was prepared without that of the resource
+                // holding the name, so it can't become an update here
+                ResourceNaming::Given => return Ok(ApplyResourceExecution::NameTaken),
+                ResourceNaming::Pending => {
+                    unreachable!("a plan with a pending name is never executed")
+                }
             }
-            Err(err) => return Err(ApplyResourceUseCaseError::from(err)),
         }
 
         self.notify_resource_applied(
@@ -123,7 +115,7 @@ where
         )
         .await?;
 
-        Ok(ApplyResourceApplicationDecision::Applied(
+        Ok(ApplyResourceExecution::applied(
             self.make_apply_result(plan),
         ))
     }
@@ -131,7 +123,7 @@ where
     async fn execute_update(
         &self,
         mut plan: PlannedApplyResource<R>,
-    ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
+    ) -> Result<ApplyResourceExecution<R>, ApplyResourceUseCaseError<R>> {
         self.resource_persistence_service
             .save(&mut plan.resource)
             .await
@@ -144,70 +136,9 @@ where
         )
         .await?;
 
-        Ok(ApplyResourceApplicationDecision::Applied(
+        Ok(ApplyResourceExecution::applied(
             self.make_apply_result(plan),
         ))
-    }
-
-    async fn retry_apply_after_duplicate_create(
-        &self,
-        plan: PlannedApplyResource<R>,
-    ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>> {
-        let headers = plan.resource.headers();
-
-        let headers_input = headers.to_input();
-
-        let Some(existing_resource) = self
-            .planner
-            .find_existing_resource(None, &headers_input)
-            .await?
-        else {
-            return Err(ApplyResourceUseCaseError::Internal(
-                "Resource create hit duplicate constraint, but no existing resource was found"
-                    .int_err()
-                    .with_context(format!(
-                        "account_id={:?}, schema='{}', name='{}'",
-                        headers_input.account,
-                        R::type_uri(),
-                        headers.name
-                    )),
-            ));
-        };
-
-        let id = *existing_resource.id();
-        let spec = plan.resource.spec().clone();
-
-        let replanned = self.planner.plan_update_resource(
-            existing_resource,
-            ApplyResourceParams {
-                id: Some(id),
-                headers: headers_input,
-                spec: spec.into_input(),
-            },
-            plan.planned_at,
-        )?;
-
-        match replanned {
-            PlannedApplyResourceDecision::Planned(replanned) => match replanned.action {
-                ApplyResourceAction::Create => Err(ApplyResourceUseCaseError::Internal(
-                    "Resource duplicate create retry unexpectedly produced a create plan"
-                        .int_err()
-                        .with_context(format!(
-                            "account_id={:?}, schema='{}', name='{}'",
-                            plan.resource.headers().account,
-                            R::type_uri(),
-                            plan.resource.headers().name
-                        )),
-                )),
-                ApplyResourceAction::Update => self.execute_update(replanned).await,
-                ApplyResourceAction::Untouched => Ok(ApplyResourceApplicationDecision::Applied(
-                    self.make_apply_result(replanned),
-                )),
-            },
-            PlannedApplyResourceDecision::Rejected(rejection) => {
-                Ok(ApplyResourceApplicationDecision::Rejected(rejection))
-            }
-        }
     }
 
     fn make_apply_result(&self, plan: PlannedApplyResource<R>) -> ApplyResourceResult<R> {
@@ -237,6 +168,27 @@ where
             )
             .await
             .map_err(ApplyResourceUseCaseError::Internal)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What became of a plan
+#[derive(Debug)]
+pub enum ApplyResourceExecution<R: DeclarativeResource> {
+    Decided(ApplyResourceApplicationDecision<R>),
+    /// Another writer took the name given to the resource to create; nothing is
+    /// written
+    NameTaken,
+}
+
+impl<R: DeclarativeResource> ApplyResourceExecution<R> {
+    pub(crate) fn applied(result: ApplyResourceResult<R>) -> Self {
+        Self::Decided(ApplyResourceApplicationDecision::Applied(result))
+    }
+
+    pub(crate) fn rejected(rejection: ApplyResourceRejection) -> Self {
+        Self::Decided(ApplyResourceApplicationDecision::Rejected(rejection))
     }
 }
 

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use dill::{Catalog, component, interface, meta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use kamu_accounts::{Principal, RequestOrigin};
 use kamu_configuration::{
     LegacyConfigTargetDataset,
     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
@@ -19,6 +20,8 @@ use kamu_configuration::{
 };
 use kamu_datasets::{DatasetLifecycleMessage, MESSAGE_PRODUCER_KAMU_DATASET_SERVICE};
 use kamu_resources::{
+    ApplyResourceAccessCheck,
+    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
@@ -34,6 +37,7 @@ use kamu_resources::{
     ResourceSchemaProvider,
     ResourceSpecFromInput,
 };
+use kamu_resources_services::request_creation_provenance;
 use messaging_outbox::{
     InitialConsumerBoundary,
     MessageConsumer,
@@ -103,12 +107,12 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
             return Ok(());
         }
 
-        // Skips anything concurrently deleted, so this may be shorter than
-        // `ids` -- in which case there is nothing left to clean up.
+        // Anything concurrently deleted has nothing left to clean up
         let states = resource_repo
             .find_resource_snapshots_by_schema_and_ids(schema, &ids)
             .await?
             .into_iter()
+            .filter(|snapshot| !snapshot.headers.is_deleted())
             .map(R::ResourceState::try_from)
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -181,7 +185,7 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
     /// once and so reconciles the resource again.
     ///
     /// The exception is a `SecretSet` still in the migration's `aes256gcm`
-    /// form, which the sanitizer upgrades to `jwe` -- a real spec change in the
+    /// form, which the pre-apply hook upgrades to `jwe` -- a real spec change in the
     /// same apply. Only reachable here, since auto-managed sets are deleted
     /// rather than stripped.
     ///
@@ -197,6 +201,16 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
         R::Spec: ResourceSpecFromInput<R::SpecInput>,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
+        // Only a create records its provenance, and this edits existing
+        // resources only
+        let provenance = request_creation_provenance(
+            &Principal::Node,
+            &RequestOrigin::Internal {
+                producer: MESSAGE_CONSUMER_KAMU_CONFIGURATION_DATASET_LIFECYCLE_HANDLER.to_string(),
+                detail: Some(dataset_id.to_string()),
+            },
+        )?;
+
         for state in states {
             let (id, headers, spec, _) = state.into_parts();
 
@@ -220,9 +234,12 @@ impl ConfigurationDatasetLifecycleMessageConsumer {
             let decision = apply_use_case
                 .apply_with_precondition(
                     ApplyResourceParams {
+                        account_source: ApplyResourceAccountSource::Manifest,
+                        access_check: ApplyResourceAccessCheck::ByGuard,
                         id: Some(id),
                         headers,
                         spec: spec.into_input(),
+                        provenance: provenance.clone(),
                     },
                     precondition,
                 )

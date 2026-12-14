@@ -352,6 +352,12 @@ backgroundAgents:
     flowActivations: 20     # FlowAgentActivationConfig::batch_size
   concurrency:
     outboxConsumers: 1      # OutboxAgentConfig::consumer_concurrency
+  housekeeping:             # HousekeepingConfig, see housekeeping.md
+    resourceRetention:
+      enabled: true
+      batchSize: 100
+      interval: 5m
+      pauseBetweenBatches: 100ms
   restartBackoff:           # BackgroundAgentHostConfig::restart_backoff
     backoffType: Exponential
     minDelay: 1s
@@ -373,6 +379,8 @@ backgroundAgents:
   concurrency, not batching).
 - `batching.outboxMessages` and `concurrency.outboxConsumers` — see
   [outbox.md](outbox.md#8-configuration--metrics).
+- `housekeeping` — the housekeeping jobs, which have no wakeup listener: each sleeps until its
+  next deadline, at most its `interval` ([housekeeping.md](housekeeping.md#6-configuration)).
 - `restartBackoff` and `shutdownTimeout` — the agent host: the delay before an agent that failed is
   restarted, by consecutive failures (`backoffType` is one of `Fixed`, `Linear`, `Exponential`,
   `ExponentialWithJitter`), and how long agents and in-flight API requests get on a shutdown. See

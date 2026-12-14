@@ -11,10 +11,12 @@ use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
+use background_agent_host::BackgroundWorkFinalizer;
 use http::Method;
 use http_common::ApiError;
-use kamu_resources_services::BackgroundWorkFinalizer;
 use serde::Deserialize;
+
+use crate::GRAPHQL_PATH;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -52,7 +54,7 @@ async fn analyze_request_for_mutability(request: Request) -> Result<(bool, Reque
         }
     }
     {
-        let is_rest_api_post_request = request.uri().path() != "/graphql";
+        let is_rest_api_post_request = request.uri().path() != GRAPHQL_PATH;
 
         if is_rest_api_post_request {
             return Ok((true, request));

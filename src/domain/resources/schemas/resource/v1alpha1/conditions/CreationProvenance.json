@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/resource/v1alpha1/conditions/CreationProvenance",
+  "title": "Creation Provenance Resource Condition",
+  "description": "Who created a resource, and through which boundary. Recorded by the server when the resource is created and never changed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["principal", "origin"],
+  "properties": {
+    "principal": {
+      "description": "The acting principal",
+      "$ref": "https://opendatafabric.org/schemas/auth/v1alpha1/PrincipalHandle"
+    },
+    "origin": {
+      "description": "The boundary the resource was created through",
+      "oneOf": [
+        {
+          "description": "A request to the node's API",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "api"],
+          "properties": {
+            "kind": { "const": "Api" },
+            "api": { "enum": ["GraphQl", "Rest", "FlightSql"] }
+          }
+        },
+        {
+          "description": "A local CLI command",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "Cli" }
+          }
+        },
+        {
+          "description": "Work of the node itself",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "producer"],
+          "properties": {
+            "kind": { "const": "Internal" },
+            "producer": { "description": "Stable name of the producing component", "type": "string" },
+            "detail": { "description": "Defined by the producer", "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}

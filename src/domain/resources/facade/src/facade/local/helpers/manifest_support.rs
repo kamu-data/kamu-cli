@@ -13,7 +13,9 @@ use kamu_resources::{
     ResourceHeadersInput,
     ResourceHeadersInputExt,
     ResourceManifest,
+    ResourceRef,
     ResourceWarning,
+    TypeRef,
     description_annotation_type_ref,
     resource_label_not_indexed_warning,
     resource_missing_description_warning,
@@ -44,25 +46,27 @@ pub(crate) fn parse_manifest(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub(crate) fn make_headers_input(
-    name: &str,
+pub(crate) fn make_apply_headers(
+    name: Option<&str>,
     target_account: &odf::ResourceOwnerHandle,
-    labels: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
-    annotations: Vec<(kamu_resources::TypeRef, ResourceExtensionValue)>,
+    labels: Vec<(TypeRef, ResourceExtensionValue)>,
+    annotations: Vec<(TypeRef, ResourceExtensionValue)>,
+    owner_references: Vec<ResourceRef>,
 ) -> Result<ResourceHeadersInput, ApplyManifestError> {
-    ResourceHeadersInputExt::try_new(
+    ResourceHeadersInput::try_new(
         Some(target_account.clone().into()),
         name,
         labels,
         annotations,
     )
+    .and_then(|headers| headers.try_with_owner_references(owner_references))
     .map_err(Into::into)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) fn collect_manifest_header_warnings(
-    annotations: &[(kamu_resources::TypeRef, ResourceExtensionValue)],
+    annotations: &[(TypeRef, ResourceExtensionValue)],
 ) -> Vec<ResourceWarning> {
     let mut warnings = Vec::new();
 
@@ -81,7 +85,7 @@ pub(crate) fn collect_manifest_header_warnings(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) fn collect_non_indexable_label_warnings(
-    labels: &[(kamu_resources::TypeRef, ResourceExtensionValue)],
+    labels: &[(TypeRef, ResourceExtensionValue)],
 ) -> Vec<ResourceWarning> {
     labels
         .iter()

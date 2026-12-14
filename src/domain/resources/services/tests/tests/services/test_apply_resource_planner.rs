@@ -10,31 +10,28 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use event_sourcing::EventStore;
 use kamu_resources::{
     ApplyResourceAction,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
+    ApplyResourcePlan,
     ApplyResourcePlanningDecision,
+    ApplyResourceUseCase,
     ApplyResourceUseCaseError,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceID,
     ResourceSnapshot,
-    TypedResourceQueryService,
 };
-use kamu_resources_services::ApplyResourcePlanner;
-use kamu_resources_services::testing::BaseResourceServiceHarness;
-use odf::metadata::resources::TypeUri;
-
-use crate::tests::utils::{
-    ResourceServiceLayerTestHarness,
+use kamu_resources_services::testing::{
+    BaseResourceServiceHarness,
+    BaseResourceServiceHarnessOpts,
     TestResource,
     TestResourceSpec,
-    TestResourceState,
-    make_id,
-    make_resource_params,
 };
+use odf::metadata::resources::TypeUri;
+
+use crate::tests::utils::{ApplyResourcePlanningHarness, make_id, make_resource_params};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -181,40 +178,62 @@ async fn test_plan_type_mismatch_rejects() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_plan_without_name_leaves_it_pending() {
+    let harness = ApplyResourcePlannerHarness::new();
+
+    let plan = harness.plan_nameless(None, "something").await;
+
+    assert_eq!(plan.action, ApplyResourceAction::Create);
+    assert!(plan.name_pending);
+    assert_eq!(
+        plan.state.headers.name.as_str(),
+        format!("testresource-{}", plan.id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_plan_with_id_and_without_name_keeps_the_name() {
+    let harness = ApplyResourcePlannerHarness::new();
+    let id = harness.apply_and_get_id("res-a").await;
+
+    for (value, action) in [
+        ("res-a", ApplyResourceAction::Untouched),
+        ("changed", ApplyResourceAction::Update),
+    ] {
+        let plan = harness.plan_nameless(Some(id), value).await;
+
+        assert_eq!(plan.id, id);
+        assert_eq!(plan.action, action);
+        assert!(!plan.name_pending);
+        assert_eq!(plan.state.headers.name.as_str(), "res-a");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ResourceServiceLayerTestHarness, base)]
+#[oop::extend(ApplyResourcePlanningHarness, base)]
 struct ApplyResourcePlannerHarness {
-    base: ResourceServiceLayerTestHarness,
-    typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
-    event_store: Arc<dyn EventStore<TestResourceState>>,
+    base: ApplyResourcePlanningHarness,
+    apply_svc: Arc<dyn ApplyResourceUseCase<TestResource>>,
     account_handle: odf::ResourceOwnerHandle,
 }
 
 impl ApplyResourcePlannerHarness {
     fn new() -> Self {
-        let base = ResourceServiceLayerTestHarness::new();
-
-        let typed_query_svc = base.catalog().get_one().unwrap();
-        let event_store = base.catalog().get_one().unwrap();
+        let base = ApplyResourcePlanningHarness::new(BaseResourceServiceHarnessOpts::default());
+        let apply_svc = base.catalog().get_one().unwrap();
 
         Self {
             base,
-            typed_query_svc,
-            event_store,
+            apply_svc,
             account_handle: odf::ResourceOwnerHandle::new_test("test"),
         }
-    }
-
-    fn make_planner(&self) -> ApplyResourcePlanner<'_, TestResource> {
-        ApplyResourcePlanner::new(
-            self.generic_query_svc(),
-            self.typed_query_svc.as_ref(),
-            self.event_store.as_ref(),
-            None,
-            self.time_source(),
-        )
     }
 
     async fn plan(
@@ -229,7 +248,9 @@ impl ApplyResourcePlannerHarness {
         params: ApplyResourceParams<TestResource>,
     ) -> Result<ApplyResourcePlanningDecision<TestResource>, ApplyResourceUseCaseError<TestResource>>
     {
-        self.make_planner().plan(params).await
+        let planner = self.make_planner();
+        let maybe_existing = planner.find_existing_resource(&params).await?;
+        planner.plan(params, maybe_existing).await
     }
 
     fn make_apply_params(
@@ -240,19 +261,47 @@ impl ApplyResourcePlannerHarness {
     ) -> ApplyResourceParams<TestResource> {
         ApplyResourceParams {
             id,
-            headers: BaseResourceServiceHarness::make_headers_input(
+            ..BaseResourceServiceHarness::make_apply_params(
                 self.account_handle.clone(),
-                name,
-            ),
-            spec: TestResourceSpec {
-                value: value.into(),
-            },
+                Some(name),
+                TestResourceSpec {
+                    value: value.into(),
+                },
+            )
+        }
+    }
+
+    fn make_nameless_params(
+        &self,
+        id: Option<ResourceID>,
+        value: &str,
+    ) -> ApplyResourceParams<TestResource> {
+        ApplyResourceParams {
+            id,
+            ..BaseResourceServiceHarness::make_apply_params(
+                self.account_handle.clone(),
+                None,
+                TestResourceSpec {
+                    value: value.to_string(),
+                },
+            )
+        }
+    }
+
+    async fn plan_nameless(
+        &self,
+        id: Option<ResourceID>,
+        value: &str,
+    ) -> ApplyResourcePlan<TestResource> {
+        match self.plan(self.make_nameless_params(id, value)).await {
+            ApplyResourcePlanningDecision::Planned(plan) => plan,
+            ApplyResourcePlanningDecision::Rejected(r) => panic!("plan rejected: {}", r.message),
         }
     }
 
     async fn apply_and_get_id(&self, name: &str) -> ResourceID {
         let params = make_resource_params(self.account_handle.clone(), name);
-        match self.apply_test_uc().apply(params).await.unwrap() {
+        match self.apply_svc.apply(params).await.unwrap() {
             ApplyResourceApplicationDecision::Applied(result) => result.id,
             ApplyResourceApplicationDecision::Rejected(r) => {
                 panic!("apply rejected: {:?}", r.message)

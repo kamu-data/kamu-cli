@@ -9,6 +9,8 @@
 
 use std::sync::Arc;
 
+use chrono::TimeDelta;
+use event_sourcing::GetEventsOpts;
 use init_on_startup::InitOnStartup;
 use internal_error::InternalError;
 use kamu_resources::{
@@ -16,35 +18,48 @@ use kamu_resources::{
     ApplyResourceParams,
     ApplyResourceUseCase,
     DeclarativeResource,
+    ManagedResource,
     RequestAccountResourcesDeletionUseCase,
     RequestResourcesDeletionUseCase,
     ResourceController,
+    ResourceEvent,
+    ResourceEventCreated,
+    ResourceEventStore,
     ResourceID,
+    ResourceLifecycleMessage,
     ResourcePhase,
-    ResourceSpecSanitizer,
+    ResourceSpecPreApply,
 };
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     BaseResourceServiceHarnessOpts,
-};
-use kamu_resources_services::{SimpleResourceController, register_resource_service_layer};
-use messaging_outbox::{MockOutbox, OutboxProvider};
-
-use crate::tests::utils::{
+    ResourcePersistenceService,
     TestResource,
+    TestResourceAppendingPreApply,
+    TestResourceClearingPreApply,
     TestResourceControllerSpec,
     TestResourceReconcilerProvider,
     TestResourceSpec,
-    TestResourceSpecClearingSanitizer,
-    TestResourceSpecSanitizer,
-    make_resource_params,
+    TestResourceState,
     register_test_condition_schema_dispatchers,
 };
+use kamu_resources_services::{SimpleResourceController, register_resource_service_layer};
+use messaging_outbox::{
+    Message,
+    MockOutbox,
+    OutboxMessageBoundary,
+    OutboxMessageBridge,
+    OutboxProvider,
+};
+use time_source::FakeSystemTimeSource;
+use tokio_stream::StreamExt;
+
+use crate::tests::utils::make_resource_params;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Default)]
-pub enum SanitizerKind {
+pub enum SpecPreApplyKind {
     #[default]
     None,
     Appending,
@@ -56,7 +71,7 @@ pub enum SanitizerKind {
 pub struct ResourceServiceLayerTestHarnessOpts {
     pub base_opts: BaseResourceServiceHarnessOpts,
     pub reconciler_provider: TestResourceReconcilerProvider,
-    pub sanitizer: SanitizerKind,
+    pub spec_pre_apply: SpecPreApplyKind,
 }
 
 impl Default for ResourceServiceLayerTestHarnessOpts {
@@ -64,7 +79,7 @@ impl Default for ResourceServiceLayerTestHarnessOpts {
         Self {
             base_opts: BaseResourceServiceHarnessOpts::default(),
             reconciler_provider: TestResourceReconcilerProvider::default(),
-            sanitizer: SanitizerKind::None,
+            spec_pre_apply: SpecPreApplyKind::None,
         }
     }
 }
@@ -133,6 +148,7 @@ impl ResourceServiceLayerTestHarness {
                 outbox_provider: OutboxProvider::Dispatching,
                 transactional,
                 fake_time,
+                ..Default::default()
             },
             reconciler_provider,
             ..Default::default()
@@ -148,18 +164,18 @@ impl ResourceServiceLayerTestHarness {
                 register_test_condition_schema_dispatchers(b);
                 opts.reconciler_provider.embed_into_catalog(b);
 
-                match opts.sanitizer {
-                    SanitizerKind::None => {}
-                    SanitizerKind::Appending => {
-                        b.add_value(TestResourceSpecSanitizer {
-                            suffix: "-sanitized".to_string(),
+                match opts.spec_pre_apply {
+                    SpecPreApplyKind::None => {}
+                    SpecPreApplyKind::Appending => {
+                        b.add_value(TestResourceAppendingPreApply {
+                            suffix: "-prepared".to_string(),
                         })
-                        .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecSanitizer>(
+                        .bind::<dyn ResourceSpecPreApply<TestResource>, TestResourceAppendingPreApply>(
                         );
                     }
-                    SanitizerKind::Clearing => {
-                        b.add_value(TestResourceSpecClearingSanitizer)
-                            .bind::<dyn ResourceSpecSanitizer<TestResource>, TestResourceSpecClearingSanitizer>();
+                    SpecPreApplyKind::Clearing => {
+                        b.add_value(TestResourceClearingPreApply)
+                            .bind::<dyn ResourceSpecPreApply<TestResource>, TestResourceClearingPreApply>();
                     }
                 }
             },
@@ -171,6 +187,14 @@ impl ResourceServiceLayerTestHarness {
 
     pub fn catalog(&self) -> &dill::Catalog {
         &self.catalog
+    }
+
+    /// Needs `fake_time`
+    pub fn advance_time(&self, delta: TimeDelta) {
+        self.catalog()
+            .get_one::<FakeSystemTimeSource>()
+            .unwrap()
+            .advance(delta);
     }
 
     pub async fn load(&self, id: &ResourceID) -> TestResource {
@@ -211,7 +235,8 @@ impl ResourceServiceLayerTestHarness {
             .unwrap();
     }
 
-    /// See [`kamu_resources_services::BackgroundWorkFinalizer`]
+    /// Completes the background work the test left behind, housekeeping aside
+    /// ([`background_agent_host::BackgroundWorkFinalizer`])
     pub async fn settle(&self) {
         self.base.settle().await;
     }
@@ -256,10 +281,13 @@ impl ResourceServiceLayerTestHarness {
     ) {
         let params = ApplyResourceParams {
             id: Some(id),
-            headers: BaseResourceServiceHarness::make_headers_input(account_handle.clone(), name),
-            spec: TestResourceSpec {
-                value: value.to_string(),
-            },
+            ..BaseResourceServiceHarness::make_apply_params(
+                account_handle.clone(),
+                Some(name),
+                TestResourceSpec {
+                    value: value.to_string(),
+                },
+            )
         };
 
         self.apply_test_uc()
@@ -304,20 +332,94 @@ impl ResourceServiceLayerTestHarness {
         );
     }
 
-    pub async fn assert_gone(&self, ids: &[ResourceID]) {
+    pub async fn assert_deleted(&self, ids: &[ResourceID]) {
         for id in ids {
-            assert!(
-                self.get_snapshot_by_id(id).await.is_none(),
-                "expected snapshot for {id} to be gone"
-            );
+            assert!(self.is_deleted(id).await, "expected {id} to be deleted");
         }
     }
 
-    pub async fn assert_exists(&self, id: &ResourceID) {
+    pub async fn assert_live(&self, id: &ResourceID) {
+        let snapshot = self.get_snapshot_by_id(id).await.unwrap();
         assert!(
-            self.get_snapshot_by_id(id).await.is_some(),
-            "expected snapshot for {id} to exist"
+            snapshot.headers.deletion_requested_at.is_none(),
+            "expected {id} to be live"
         );
+    }
+
+    async fn save(&self, resource: &mut TestResource) {
+        self.catalog()
+            .get_one::<dyn ResourcePersistenceService<TestResource>>()
+            .unwrap()
+            .save(resource)
+            .await
+            .unwrap();
+    }
+
+    /// Stores the resource as being deleted through its aggregate, with no
+    /// lifecycle message
+    pub async fn request_deletion_of(&self, id: ResourceID) {
+        let mut resource = self.load(&id).await;
+        resource
+            .try_request_deletion(self.time_source().now())
+            .unwrap();
+        self.save(&mut resource).await;
+    }
+
+    /// Stores the resource being deleted as deleted through its aggregate,
+    /// with no lifecycle message
+    pub async fn complete_deletion_of(&self, id: ResourceID) {
+        let mut resource = self.load(&id).await;
+        resource
+            .try_complete_deletion(self.time_source().now())
+            .unwrap();
+        self.save(&mut resource).await;
+    }
+
+    pub async fn events(&self, id: ResourceID) -> Vec<ResourceEvent<TestResourceSpec>> {
+        self.catalog()
+            .get_one::<ResourceEventStore<TestResourceState>>()
+            .unwrap()
+            .get_events(&id, GetEventsOpts::default())
+            .map(|result| result.unwrap().1)
+            .collect()
+            .await
+    }
+
+    /// The first event of the resource, which creates it
+    pub async fn created_event(&self, id: ResourceID) -> ResourceEventCreated<TestResourceSpec> {
+        match self.events(id).await.into_iter().next() {
+            Some(ResourceEvent::Created(created)) => created,
+            other => panic!("unexpected first event: {other:?}"),
+        }
+    }
+
+    /// Needs `OutboxProvider::Dispatching`, whose messages stay in the outbox
+    pub async fn lifecycle_messages(&self) -> Vec<ResourceLifecycleMessage> {
+        self.raw_messages_since(0)
+            .await
+            .into_iter()
+            .map(|content| serde_json::from_value(content).unwrap())
+            .collect()
+    }
+
+    /// The JSON of every lifecycle message posted after the first `mark`, as
+    /// the outbox stores it. Needs `OutboxProvider::Dispatching`
+    pub async fn raw_messages_since(&self, mark: usize) -> Vec<serde_json::Value> {
+        self.catalog()
+            .get_one::<dyn OutboxMessageBridge>()
+            .unwrap()
+            .get_messages_by_producer(
+                self.catalog(),
+                ResourceLifecycleMessage::PRODUCER_NAME,
+                OutboxMessageBoundary::default(),
+                usize::MAX,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .skip(mark)
+            .map(|message| message.content_json)
+            .collect()
     }
 
     pub async fn apply_and_get_id(

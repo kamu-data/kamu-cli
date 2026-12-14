@@ -30,18 +30,14 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
     ResourcePersistenceError,
     ResourcePersistenceService,
-};
-use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
-
-use crate::tests::utils::{
-    ResourceServiceLayerTestHarness,
     TestResource,
     TestResourceReconcileError,
     TestResourceSpec,
     TestResourceState,
-    make_fresh_aggregate,
-    make_id,
 };
+use odf::metadata::resources::{ResourceExtensionType as _, ResourceExtensionValue};
+
+use crate::tests::utils::{ResourceServiceLayerTestHarness, make_fresh_aggregate, make_id};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -628,6 +624,7 @@ impl ResourceDurableStateValidatorHarness {
             TestResourceSpec {
                 value: name.to_string(),
             },
+            &BaseResourceServiceHarness::make_provenance(),
         )
         .unwrap()
     }
