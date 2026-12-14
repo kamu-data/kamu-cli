@@ -13,6 +13,7 @@ use odf::metadata::resources::ResourceExtensionValue;
 
 use crate::ResourceExtensionSchemaRegistry;
 use crate::domain::{
+    ResourceConditionSchemaMeta,
     ResourceDurableStateValidationError,
     ResourceExtensionKind,
     ResourceExtensionSchemaDispatcher,
@@ -152,9 +153,32 @@ impl<'a> ResourceDurableStateValidator<'a> {
                 value,
                 registration.dispatcher().as_ref(),
             )?;
+            if let Some(condition) = registration.condition() {
+                Self::validate_condition_size(condition, key, uri, value)?;
+            }
         }
 
         Ok(())
+    }
+
+    fn validate_condition_size(
+        condition: &ResourceConditionSchemaMeta,
+        key: &TypeRef,
+        uri: &TypeUri,
+        value: &ResourceExtensionValue,
+    ) -> Result<(), ResourceDurableStateValidationError> {
+        let json = match value {
+            ResourceExtensionValue::Typed(typed) => typed.extension_to_json().map_err(|error| {
+                ResourceDurableStateValidationError::InvalidExtensionValue {
+                    kind: ResourceExtensionKind::Condition,
+                    key: key.clone(),
+                    error: ResourceExtensionValueError::from_error(error),
+                }
+            })?,
+            ResourceExtensionValue::Unresolved(json) => json.clone(),
+        };
+
+        Ok(condition.check_serialized_size(uri, &json)?)
     }
 
     /// A typed value is valid by construction, but only under the key of its

@@ -170,7 +170,9 @@ long-term goal. This page documents what exists now.
   `Pending`, with the conditions its `Created` event carries ([Events](#events)). Only the persisted
   `ResourceSnapshot` row holds an `Option` (`None` before the first write completes).
 - The built-in ODF `ReconciliationError` condition (`code`, `message`) is present while the latest
-  reconciliation or cleanup has failed; only the framework writes it.
+  reconciliation or cleanup has failed; only the framework writes it. Its message is cut, with a
+  trailing `…`, to fit the condition's size limit (`new_reconciliation_error`), so a failure can
+  always be recorded.
 - The Kamu `CreationProvenance` condition records who created the resource and through which
   boundary ([§5, Creation provenance](#creation-provenance)).
 
@@ -1081,7 +1083,9 @@ the entries the write adds or changes, compared with the aggregate's stored stat
 change never blocks a write that leaves an entry alone, the deletion that removes it included.
 Registered label/annotation URIs and all condition URIs must resolve, apply to the resource
 schema, and validate through their dispatcher; registered short aliases are rejected as
-noncanonical durable state; unknown short label/annotation names remain free-form. The validator
+noncanonical durable state; unknown short label/annotation names remain free-form. Each added or
+changed condition must also fit its registration's size limit
+([Condition size limits](#condition-size-limits)); loading never checks it. The validator
 reports `ResourceDurableStateValidationError`, composed from existing domain errors such as
 `ParseResourceSchemaError`, `ResourceExtensionResolutionError`, and `ResourceExtensionValueError`.
 Persistence carries it as `ResourcePersistenceError::InvalidDurableState`; public use-case
@@ -1150,21 +1154,42 @@ write through `update_conditions`, which sets or removes the conditions a
    never parsed from JSON here. A set condition must be registered for the resource type.
    `ReconciliationError` and `CreationProvenance` belong to the framework and cannot be patched
    (`FrameworkOwned`). A removed condition needs no registration, so one whose schema is gone can
-   still be removed. A failure is `InvalidPatch`.
+   still be removed. A set condition must fit its size limit
+   ([below](#condition-size-limits)), or the patch fails with `TooLarge`. A failure is
+   `InvalidPatch`.
 3. **Nothing changed.** A patch that only repeats the current values records and posts nothing.
 4. **The type's rules.** `ResourceStatusRules::validate_status_change` sees the old and new status
    and may reject the change (`Rejected`): schemas check values, this checks transitions and
    combinations of conditions.
 5. **The write.** One `StatusUpdated` event, announced by a `StatusUpdated` message as every status
-   write is. Every status event stores the whole status, so condition types keep their values
-   small, and the event store refuses a status event over `RESOURCE_STATUS_EVENT_MAX_SIZE` (256 KiB
-   of JSON) as an internal error. A patch is accepted while the deletion is in progress, so a
+   write is. Every status event stores the whole status, so each condition has a size limit, and
+   the event store also refuses a whole status event over `RESOURCE_STATUS_EVENT_MAX_SIZE`
+   (256 KiB of JSON) as an internal error. A patch is accepted while the deletion is in progress, so a
    writer can still record an outcome, and rejected once the resource is deleted.
 
 A type can also start every new resource with conditions of its own
 (`ResourceStatusRules::initial_conditions`), recorded in the `Created` event. They are checked
 against their schemas as any persisted condition, but not against the type's status rules, which
 apply to patches.
+
+### Condition size limits
+
+A condition's value is copied into every later status event of its resource, so each registered
+condition schema bounds it: `ResourceConditionSchemaMeta::max_serialized_size`, in bytes of compact
+JSON, or `RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE` (16 KiB) when the schema declares none.
+`ResourceConditionSchemaMeta::check_serialized_size` measures a value and fails with
+`ResourceConditionTooLargeError`, naming the condition, its size and the limit.
+
+| Write | Checked by | Failure |
+|---|---|---|
+| A condition patch | `update_conditions`, before anything is written | `InvalidPatch(TooLarge)` |
+| Every save, initial conditions and framework writes included | `ResourceDurableStateValidator`, for added or changed conditions | `InvalidDurableState(ConditionTooLarge)`, an internal error at the use-case boundary |
+
+- **Never on load.** A stored value over a later, lower limit still loads, and the resource still
+  takes patches of its other conditions: only changed entries are checked.
+- **Built-in limits.** `ReconciliationError` 8 KiB (`RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE`),
+  with its message truncated to fit; `CreationProvenance` 4 KiB. A registered limit of 0 fails the
+  registry's construction.
 
 **Condition ownership.** Each type documents which writer owns which of its conditions. For
 `VariableSet`, `SecretSet` and `Storage` the framework writes their only conditions,
