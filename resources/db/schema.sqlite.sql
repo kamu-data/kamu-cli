@@ -237,6 +237,18 @@ CREATE INDEX idx_resources_summary_projection
 
 CREATE INDEX idx_task_events_task_id ON task_events (task_id);
 
+CREATE INDEX idx_task_queue_claim_candidates
+    ON task_queue (task_kind, priority DESC, sequence)
+    WHERE claim_token IS NULL;
+
+CREATE UNIQUE INDEX idx_task_queue_claimed_concurrency_key
+    ON task_queue (concurrency_key)
+    WHERE claim_token IS NOT NULL;
+
+CREATE INDEX idx_task_queue_concurrency_key_sequence
+    ON task_queue (concurrency_key, sequence)
+    WHERE concurrency_key IS NOT NULL;
+
 CREATE INDEX idx_tasks_dataset_id ON tasks (dataset_id) WHERE dataset_id IS NOT NULL;
 
 CREATE INDEX idx_tasks_task_status ON tasks (task_status) WHERE task_status != 'finished';
@@ -635,6 +647,30 @@ CREATE TABLE task_ids (
     created_time timestamptz NOT NULL
 );
 
+CREATE TABLE task_queue (
+    sequence            INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id             CHAR(36) NOT NULL UNIQUE,
+    task_kind           TEXT NOT NULL,
+    concurrency_key     TEXT NULL,
+    priority            INTEGER NOT NULL,
+    enqueued_at         TIMESTAMPTZ NOT NULL,
+    reschedule_attempts INTEGER NOT NULL DEFAULT 0,
+
+    claim_token         CHAR(36) NULL UNIQUE,
+    worker_id           TEXT NULL,
+    claimed_at          TIMESTAMPTZ NULL,
+
+    CONSTRAINT task_queue_claim_columns_together CHECK (
+        (claim_token IS NULL) = (worker_id IS NULL)
+        AND (claim_token IS NULL) = (claimed_at IS NULL)
+    )
+);
+
+CREATE TABLE task_queue_wakeups (
+    task_kind TEXT PRIMARY KEY NOT NULL,
+    change_id INTEGER NOT NULL
+);
+
 CREATE TABLE tasks
 (
     task_id BIGINT NOT NULL PRIMARY KEY REFERENCES task_ids(task_id),
@@ -750,6 +786,36 @@ BEGIN
     UPDATE flow_trigger_events
         SET event_id = (SELECT val FROM flow_event_global_counter WHERE name = 'global')
         WHERE rowid = NEW.rowid;
+END;
+
+CREATE TRIGGER task_queue_delete_wakeup
+    AFTER DELETE ON task_queue
+    WHEN OLD.concurrency_key IS NOT NULL
+BEGIN
+    UPDATE task_queue_wakeups SET change_id = change_id + 1
+        WHERE task_kind IN (
+            SELECT task_kind FROM task_queue WHERE concurrency_key = OLD.concurrency_key
+        );
+END;
+
+CREATE TRIGGER task_queue_insert_wakeup
+    AFTER INSERT ON task_queue
+BEGIN
+    INSERT OR IGNORE INTO task_queue_wakeups (task_kind, change_id)
+        VALUES (NEW.task_kind, 0);
+    UPDATE task_queue_wakeups SET change_id = change_id + 1
+        WHERE task_kind = NEW.task_kind;
+END;
+
+CREATE TRIGGER task_queue_requeue_wakeup
+    AFTER UPDATE OF claim_token ON task_queue
+    WHEN OLD.claim_token IS NOT NULL AND NEW.claim_token IS NULL
+BEGIN
+    UPDATE task_queue_wakeups SET change_id = change_id + 1
+        WHERE task_kind = NEW.task_kind
+            OR task_kind IN (
+                SELECT task_kind FROM task_queue WHERE concurrency_key = NEW.concurrency_key
+            );
 END;
 
 CREATE VIEW flow_system_events AS

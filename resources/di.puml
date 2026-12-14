@@ -204,7 +204,9 @@ interface "SyncService" <<i>>
 interface "SyncToJob" <<i>>
 interface "SystemTimeSource" <<i>>
 interface "TaskEventStore" <<i>>
+interface "TaskQueueRepository" <<i>>
 interface "TaskQueueWakeupSource" <<i>>
+interface "TaskWorkerWakeupSource" <<i>>
 interface "TransformExecutor" <<i>>
 interface "TransformJob" <<i>>
 interface "TransformPlanner" <<i>>
@@ -517,7 +519,9 @@ class "SqliteResourceRawEventStore"
 class "SqliteResourceRepository"
 class "SqliteSecretSetProjectionRepository"
 class "SqliteTaskEventStore"
+class "SqliteTaskQueueRepository"
 class "SqliteTaskQueueWakeupSource" <<agnostic>>
+class "SqliteTaskWorkerWakeupSource" <<agnostic>>
 class "SqliteTransactionManager"
 class "SqliteVariableSetProjectionRepository"
 class "SqliteWeb3AuthEip4361NonceRepository"
@@ -1396,8 +1400,12 @@ class "WsSmartTransferProtocolClient"
 "SimpleResourceReconciler<StorageResource>" <|-- "StorageReconcilerImpl"
 "TaskEventStore" <|-- "SqliteTaskEventStore"
 "SqliteTaskEventStore"  --> "TransactionRefT<Sqlite>"
+"TaskQueueRepository" <|-- "SqliteTaskQueueRepository"
+"SqliteTaskQueueRepository"  --> "TransactionRefT<Sqlite>"
 "TaskQueueWakeupSource" <|-- "SqliteTaskQueueWakeupSource"
 "SqliteTaskQueueWakeupSource"  --> "SqlitePollingHub"
+"TaskWorkerWakeupSource" <|-- "SqliteTaskWorkerWakeupSource"
+"SqliteTaskWorkerWakeupSource"  --> "SqlitePollingHub"
 "SqlitePollingHub"  --> "Pool<Sqlite>"
 "SqlitePollingHub"  --> "WakeupListenerConfig"
 "SqlitePollingHub"  --> "WakeupListenerMetrics"

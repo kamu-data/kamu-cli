@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE task_queue SET claim_token = claim_token WHERE claim_token = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6358b4748798fb10f256bfd4ddbc9073431fbfaba1ba176d01f0a9639163bef3"
+}

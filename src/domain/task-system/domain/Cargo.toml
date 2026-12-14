@@ -37,6 +37,7 @@ wakeup-listener = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
 chrono = { version = "0.4", default-features = false }
+nutype = { version = "0.8", default-features = false }
 serde = { version = "1", features = [
     "derive",
 ] }
@@ -53,6 +54,7 @@ thiserror = { version = "2", default-features = false, features = [
 tokio-stream = { version = "0.1", default-features = false }
 uuid = { version = "1", default-features = false, features = [
     "serde",
+    "v4",
 ] }
 
 # Optional

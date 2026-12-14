@@ -1,0 +1,139 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE task_queue\n                SET claim_token = $2, worker_id = $3, claimed_at = $4\n                WHERE task_id = $1 AND claim_token IS NULL\n                RETURNING task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,\n                          reschedule_attempts, claim_token, worker_id, claimed_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "task_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "task_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "concurrency_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "concurrency_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "priority",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sequence",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "sequence"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "enqueued_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "enqueued_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "reschedule_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "reschedule_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "claim_token",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "claim_token"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "worker_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "claimed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "claimed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "07707bbe02b1c4d4f3547a060bb85f5ecc66a342c656e129cc11a0cc514c67c1"
+}

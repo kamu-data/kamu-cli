@@ -10,8 +10,14 @@
 // Re-exports
 pub use kamu_task_system as domain;
 
+mod dependencies;
 mod postgres_task_event_store;
+mod postgres_task_queue_repository;
 mod postgres_task_queue_wakeup_source;
+mod postgres_task_worker_wakeup_source;
 
+pub use dependencies::*;
 pub use postgres_task_event_store::*;
+pub use postgres_task_queue_repository::*;
 pub use postgres_task_queue_wakeup_source::*;
+pub use postgres_task_worker_wakeup_source::*;
