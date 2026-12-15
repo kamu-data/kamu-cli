@@ -17,6 +17,7 @@ use chrono::DateTime;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use strum::IntoEnumIterator;
+use uuid::Uuid;
 
 use crate::{
     ExecutionAttemptsExhausted,
@@ -150,7 +151,7 @@ fn full_manifest(kind: KamuTaskKind) -> Value {
         }),
         KamuTaskKind::ResetToMetadata => json!({"target": "Dataset:alice/foo"}),
         KamuTaskKind::WebhookDelivery => json!({
-            "subscription": uuid::Uuid::from_u128(1),
+            "subscription": Uuid::from_u128(1),
             "eventType": "DATASET.REF.UPDATED",
             "payload": {},
             "watermark": {"head": "f1"},

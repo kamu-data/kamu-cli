@@ -9,6 +9,7 @@
 
 use chrono::DateTime;
 use kamu_resources::{ResourceID, ResourcePhase, ResourceStatusSummaryView, ResourceSummaryView};
+use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -21,7 +22,7 @@ pub(crate) fn task_summary_view(
     let updated_at = DateTime::from_timestamp(updated_at, 0).unwrap();
     ResourceSummaryView {
         schema: odf::metadata::tasks::Task::type_uri().clone(),
-        id: ResourceID::new(uuid::Uuid::new_v4()),
+        id: ResourceID::new(Uuid::new_v4()),
         name: name.parse().unwrap(),
         description: None,
         generation: 1,

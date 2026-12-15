@@ -649,6 +649,7 @@ mod tests {
         ResourceStatus,
         empty_resource_conditions,
     };
+    use uuid::Uuid;
 
     use super::*;
 
@@ -680,11 +681,11 @@ mod tests {
     }
 
     fn resource(name: &str) -> (ResourceTarget, Resource) {
-        let id = ResourceID::new(uuid::Uuid::new_v4());
+        let id = ResourceID::new(Uuid::new_v4());
         let schema = odf::metadata::config::VariableSet::type_uri().clone();
         let account = odf::ResourceOwnerHandle {
             r#type: odf::metadata::auth::User::type_uri().clone(),
-            id: ResourceID::new(uuid::Uuid::new_v4()),
+            id: ResourceID::new(Uuid::new_v4()),
             did: odf::AccountID::new_seeded_ed25519(b"kamu"),
             name: odf::AccountName::new_unchecked("kamu"),
         };

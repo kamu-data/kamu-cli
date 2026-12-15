@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
+use uuid::Uuid;
 
 use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
 
@@ -30,7 +31,7 @@ pub type TaskSpecInputWebhookDelivery = KamuTaskSpec<TaskSpecCommonInput, Webhoo
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebhookDeliveryParams {
     /// Webhook subscription ID
-    pub subscription: uuid::Uuid,
+    pub subscription: Uuid,
     pub event_type: String,
     pub payload: serde_json::Map<String, serde_json::Value>,
     /// The subscription cursor this delivery reaches, opaque per event type

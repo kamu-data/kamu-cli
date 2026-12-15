@@ -75,6 +75,7 @@ use kamu_task_system_inmem::{
     InMemoryTaskQueueState,
     InMemoryTaskWorkerWakeupSource,
 };
+use uuid::Uuid;
 
 use crate::testing::FakeTaskWorkerDescriptor;
 use crate::{
@@ -267,8 +268,8 @@ impl BaseTaskServiceHarness {
             .unwrap()
             .add_entry(DatasetEntry::new(
                 id.clone(),
-                odf::ResourceID::new(uuid::Uuid::new_v5(
-                    &uuid::Uuid::NAMESPACE_OID,
+                odf::ResourceID::new(Uuid::new_v5(
+                    &Uuid::NAMESPACE_OID,
                     id.to_string().as_bytes(),
                 )),
                 owner.did.clone(),

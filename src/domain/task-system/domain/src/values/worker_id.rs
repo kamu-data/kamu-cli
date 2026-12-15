@@ -10,6 +10,7 @@
 use std::sync::LazyLock;
 
 use nutype::nutype;
+use uuid::Uuid;
 
 use crate::TaskKind;
 
@@ -25,7 +26,7 @@ impl WorkerId {
     /// generated once per process. A label for logs and metrics, never compared
     pub fn of_slot(task_kind: &TaskKind, slot: usize) -> Self {
         static PROCESS: LazyLock<String> = LazyLock::new(|| {
-            let mut process = uuid::Uuid::new_v4().simple().to_string();
+            let mut process = Uuid::new_v4().simple().to_string();
             process.truncate(8);
             process
         });

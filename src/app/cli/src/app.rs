@@ -1270,9 +1270,10 @@ fn configure_output_format(args: &cli::Cli, workspace_svc: &WorkspaceService) ->
         None
     };
 
-    let format = args.tabular_output_format().unwrap_or(if is_tty {
+    let tabular_output = args.tabular_output();
+    let format = tabular_output.format.unwrap_or(if is_tty {
         OutputFormat::Table
-    } else if args.is_watch() {
+    } else if tabular_output.is_growing {
         // A JSON array has no end while the watch runs
         OutputFormat::NdJson
     } else {

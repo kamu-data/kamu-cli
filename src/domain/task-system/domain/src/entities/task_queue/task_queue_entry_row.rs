@@ -9,6 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
+use uuid::Uuid;
 
 use crate::{
     ClaimToken,
@@ -25,14 +26,14 @@ use crate::{
 /// A `task_queue` row, as the Postgres and SQLite repositories read it
 #[derive(Debug, Clone)]
 pub struct TaskQueueEntryRow {
-    pub task_id: uuid::Uuid,
+    pub task_id: Uuid,
     pub task_kind: String,
     pub concurrency_key: Option<String>,
     pub priority: i32,
     pub sequence: i64,
     pub enqueued_at: DateTime<Utc>,
     pub reschedule_attempts: i32,
-    pub claim_token: Option<uuid::Uuid>,
+    pub claim_token: Option<Uuid>,
     pub worker_id: Option<String>,
     pub claimed_at: Option<DateTime<Utc>>,
 }

@@ -8,17 +8,18 @@
 // by the Apache License, Version 2.0.
 
 use nutype::nutype;
+use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Identifies one claim of a queue entry, and so one execution attempt.
 /// Every write of the execution proves the claim by it
 #[nutype(derive(Debug, Display, AsRef, Clone, Copy, PartialEq, Eq, Hash))]
-pub struct ClaimToken(uuid::Uuid);
+pub struct ClaimToken(Uuid);
 
 impl ClaimToken {
     pub fn new_random() -> Self {
-        Self::new(uuid::Uuid::new_v4())
+        Self::new(Uuid::new_v4())
     }
 }
 

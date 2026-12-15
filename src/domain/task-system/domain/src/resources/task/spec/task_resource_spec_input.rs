@@ -165,6 +165,7 @@ impl ResourceLinterSpec for TaskResourceSpecInput {
 mod tests {
     use pretty_assertions::{assert_eq, assert_matches};
     use serde_json::json;
+    use uuid::Uuid;
 
     use super::*;
     use crate::ProbeParams;
@@ -177,11 +178,11 @@ mod tests {
         DatasetHandle {
             account: ResourceOwnerHandle {
                 r#type: User::type_uri().clone(),
-                id: ResourceID::new(uuid::Uuid::from_u128(1)),
+                id: ResourceID::new(Uuid::from_u128(1)),
                 did: AccountDid::new_seeded_ed25519(b"alice"),
                 name: AccountName::new_unchecked("alice"),
             },
-            id: ResourceID::new(uuid::Uuid::from_u128(2)),
+            id: ResourceID::new(Uuid::from_u128(2)),
             did: DatasetDid::new_seeded_ed25519(b"foo"),
             name: ResourceName::new_unchecked("foo"),
             kind: DatasetKind::Root,
@@ -230,7 +231,7 @@ mod tests {
                 .extend(defaults.as_object().unwrap().clone());
             expected
         };
-        let subscription = uuid::Uuid::from_u128(3);
+        let subscription = Uuid::from_u128(3);
 
         let cases = [
             (
@@ -312,7 +313,7 @@ mod tests {
     #[test]
     fn test_each_kind_queues_under_its_name_and_concurrency_key() {
         let kamu = "https://kamu.dev/schemas/tasks/v1alpha1/";
-        let subscription = uuid::Uuid::from_u128(3);
+        let subscription = Uuid::from_u128(3);
         let target_key = target().id.to_string();
 
         let cases = [
