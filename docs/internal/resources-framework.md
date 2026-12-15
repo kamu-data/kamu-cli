@@ -13,11 +13,12 @@ Kubernetes-inspired subsystem for *declarative* management of arbitrary "resourc
 authors a **manifest** (`$schema` + `headers` + `spec`); the framework stores it as an event-sourced
 aggregate, fills in server-owned headers (id, timestamps, `generation`) and an **initial**
 server-owned `status`, then **asynchronously reconciles** it toward the desired state (the status
-progresses `Pending → Reconciling → Ready`, or `Failed`/`Degraded`). Every type (today: `VariableSet`, `SecretSet`, `Storage`)
-implements a small set of traits and registers a **dispatcher** keyed by its canonical schema URL.
+progresses `Pending → Reconciling → Ready`, or `Failed`/`Degraded`). Every type (today: `VariableSet`,
+`SecretSet`, `Storage`, `Task`) implements a small set of traits and registers a **dispatcher** keyed
+by its canonical schema URL.
 All callers — the CLI and the GraphQL API — go through a single seam, the **`ResourceFacade`** trait,
-which has an in-process (`Local`) implementation and a `RemoteGraphql` implementation that talks to
-a remote server.
+which has an in-process implementation (`LocalResourceFacadeImpl`) and one that talks to a remote
+server (`RemoteGraphqlResourceFacadeImpl`).
 
 **Where to start reading, by intent:**
 
@@ -30,6 +31,8 @@ a remote server.
 | Understand account scoping & permissions | [§7 Account resolution & authorization](#7-account-resolution--authorization) |
 | Trace an `apply` / reconcile end-to-end | [§13 Data flow](#13-data-flow-walkthroughs) |
 | Understand how a resource is deleted and purged | [(c) Deletion](#c-deletion), [Purge](#purge) |
+| Know how `--wait` and `--watch` follow resources | [(d) Waiting and watching](#d-waiting-and-watching) |
+| Work on the `Task` type | [Task system, §16](task-system.md#16-task-resource) |
 | Add a new resource type | [§14 Concrete types + recipe](#14-concrete-resource-types-kamu-configuration) |
 | Find the file for X | [§16 Reference map](#16-filecrate-reference-map) |
 | Filter by label (`-l`, wire, storage) | [Resource label filtering](resources-label-filtering.md) |
@@ -88,6 +91,7 @@ make clippy
     - [Canonical manifest documents](#canonical-manifest-documents)
     - [(b) Reconciliation](#b-reconciliation)
     - [(c) Deletion](#c-deletion)
+    - [(d) Waiting and watching](#d-waiting-and-watching)
     - [Outbox connections](#outbox-connections)
     - [How reconciliation is scheduled](#how-reconciliation-is-scheduled)
     - [Lifecycle state machine](#lifecycle-state-machine)
@@ -277,9 +281,12 @@ behavior (verified by the same contract tests — see [§15](#15-tests)).
 | --- | --- | --- |
 | `kamu-resources` | `src/domain/resources/domain` | Base domain model: traits, values, manifests, events, repo & dispatcher interfaces, use-case traits, messages. |
 | `kamu-resources-services` | `src/domain/resources/services` | Implementations: the generic per-type components (event store bridge, persistence, query services, use cases, dispatchers, the simple controller) and their registration, the dispatcher registry, message handlers. |
-| `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait + `Local` and `RemoteGraphql` implementations. |
+| `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait and its local implementation. |
+| `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql` | The remote implementation of `ResourceFacade`, over GraphQL. |
 | `kamu-resources-facade-tests` | `src/domain/resources/facade-tests` | Cross-implementation contract tests enforcing local/remote symmetry for covered behavior. |
 | `kamu-configuration` / `kamu-configuration-services` | `src/domain/configuration/{domain,services}` | Concrete types: `VariableSet`, `SecretSet`. |
+| `kamu-storage` / `kamu-storage-services` | `src/domain/storage/{domain,services}` | Concrete type `Storage`, incomplete ([§14](#14-concrete-resource-types-kamu-configuration)). |
+| `kamu-task-system` / `kamu-task-system-services` | `src/domain/task-system/{domain,services}` | Concrete type `Task`, next to the flow system's tasks ([task-system.md](task-system.md#16-task-resource)). |
 
 ---
 
@@ -494,8 +501,8 @@ context and may be gone. Only `Task` has a target.
 `Created.spec` and `SpecUpdated.new_spec` are instantiated with `R::SpecInput`, not `R::Spec` — the
 event log stores what was submitted, as [prepared](#preparing-a-spec), same as
 `Created.headers`/`HeadersUpdated.new_headers` store `ResourceHeadersInput`. The `ResourceState`
-projection folds these into current state, converting `SpecInput` -> `Spec` (and `HeadersInput` ->
-`Headers`) at fold time — see `Spec` vs `SpecInput` above.
+projection folds these into current state, converting `SpecInput` -> `Spec` (and `ResourceHeadersInput`
+-> `ResourceHeaders`) at fold time — see `Spec` vs `SpecInput` above.
 
 ### Creation provenance
 
@@ -1079,8 +1086,9 @@ would be the wrong one there. It calls the static
 `*_in` methods of
 [`ResourceDispatcherFactory`](/src/domain/resources/services/src/crud_dispatchers/resource_dispatcher_factory.rs).
 
-**Message handlers** (outbox consumers — see [§13](#13-data-flow-walkthroughs)):
-`ResourceLifecycleMessageConsumer` and `AccountLifecycleMessageConsumer`.
+**Message handler** (an outbox consumer — see [§13](#13-data-flow-walkthroughs)):
+`AccountLifecycleMessageConsumer`. The resource lifecycle messages go to each type's
+[controller](#resource-controllers).
 
 **DI registration** — [`dependencies.rs`](/src/domain/resources/services/src/dependencies.rs) is the
 single place where this crate's `dill` catalog components (base query services, the cross-type use
@@ -1090,34 +1098,31 @@ registered separately by the type's own crate (see [§14](#14-concrete-resource-
 **Extension-schema registry.** Each label/annotation/condition schema is a marker type implementing
 `ResourceExtensionSchemaSpec` (its value type, schema ID, kind, document, applications and condition
 metadata), registered as `ResourceExtensionSchemaDispatcherImpl<S>`, a `ResourceExtensionSchemaDispatcher`
-found through the same dill metadata pattern as CRUD dispatchers. During catalog assembly,
-`kamu_resources_services::build_catalog_with_resource_extension_schema_registry` builds a preview
-catalog, constructs `ResourceExtensionSchemaRegistry` from every registered dispatcher, attaches the
-immutable registry value, and returns the final catalog. The registry parses const-friendly metadata
-into runtime records, checks duplicate schema IDs and short-name conflicts, requires condition
-metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
-exactly the condition schemas, and precomputes lookup
-indexes by URI plus short-name precedence tiers (exact resource type → versioned context → context →
-any resource). `ResourceExtensionSchemaResolver` sits on top of the registry: exact URI keys are
-strict (unknown / wrong-kind / inapplicable URIs reject), while unresolved short names are preserved
-as free-form extension keys with warnings. For registered labels and annotations the resolver also
-validates the JSON value through the schema dispatcher and rewrites the key to the canonical schema
-URI before headers are converted into maps. `ResourcePersistenceServiceImpl<R>` delegates to
-`ResourceDurableStateValidator` before create/save repository/event-store writes. It checks only
-the entries the write adds or changes, compared with the aggregate's stored state, so a schema
-change never blocks a write that leaves an entry alone, the deletion that removes it included.
-Registered label/annotation URIs and all condition URIs must resolve, apply to the resource
-schema, and validate through their dispatcher; registered short aliases are rejected as
-noncanonical durable state; unknown short label/annotation names remain free-form. Each added or
-changed condition must also fit its registration's size limit
-([Condition size limits](#condition-size-limits)); loading never checks it. The validator
-reports `ResourceDurableStateValidationError`, composed from existing domain errors such as
-`ParseResourceSchemaError`, `ResourceExtensionResolutionError`, and `ResourceExtensionValueError`.
-Persistence carries it as `ResourcePersistenceError::InvalidDurableState`; public use-case
-boundaries translate that into an internal error because user-authored paths should have been
-rejected earlier. Label indexing and filtering are implemented — see
-[§10](#10-facade-kamu-resources-facade) for the resolved-filter tree and the AND-only evaluation
-boundary.
+found through the same dill metadata pattern as CRUD dispatchers. `ResourceExtensionSchemaRegistry`
+is a singleton that collects every registered dispatcher when it is first resolved. It parses
+const-friendly metadata into runtime records, checks duplicate schema IDs and short-name conflicts,
+requires condition metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
+exactly the condition schemas, and precomputes lookup indexes by URI plus short-name precedence
+tiers (exact resource type → versioned context → context → any resource).
+`ResourceExtensionSchemaResolver` sits on top of the registry: exact URI keys are strict (unknown /
+wrong-kind / inapplicable URIs reject), while unresolved short names are preserved as free-form
+extension keys with warnings. For registered labels and annotations the resolver also validates the
+JSON value through the schema dispatcher and rewrites the key to the canonical schema URI before
+headers are converted into maps. `ResourcePersistenceServiceImpl<R>` delegates to
+`ResourceDurableStateValidator` before create/save repository/event-store writes. It checks only the
+entries the write adds or changes, compared with the aggregate's stored state, so a schema change
+never blocks a write that leaves an entry alone, the deletion that removes it included. Registered
+label/annotation URIs and all condition URIs must resolve, apply to the resource schema, and
+validate through their dispatcher; registered short aliases are rejected as noncanonical durable
+state; unknown short label/annotation names remain free-form. Each added or changed condition must
+also fit its registration's size limit ([Condition size limits](#condition-size-limits)); loading
+never checks it. The validator reports `ResourceDurableStateValidationError`, composed from existing
+domain errors such as `ParseResourceSchemaError`, `ResourceExtensionResolutionError`, and
+`ResourceExtensionValueError`. Persistence carries it as
+`ResourcePersistenceError::InvalidDurableState`; public use-case boundaries translate that into an
+internal error because user-authored paths should have been rejected earlier. Label indexing and
+filtering are implemented — see [§10](#10-facade-kamu-resources-facade) for the resolved-filter tree
+and the AND-only evaluation boundary.
 
 ### Lifecycle service
 
@@ -1218,7 +1223,8 @@ JSON, or `RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE` (16 KiB) when the sche
 
 **Condition ownership.** Each type documents which writer owns which of its conditions. For
 `VariableSet`, `SecretSet` and `Storage` the framework writes their only conditions,
-`ReconciliationError` and `CreationProvenance`, and nothing patches conditions.
+`ReconciliationError` and `CreationProvenance`, and nothing patches conditions. `Task` has several
+of its own, with different writers ([task-system.md](task-system.md#16-task-resource)).
 
 ### Resource controllers
 
@@ -1233,7 +1239,8 @@ Every resource type has one controller: `VariableSet`, `SecretSet` and `Storage`
 `SimpleResourceController<S>` that their service layer registers
 ([How reconciliation is scheduled](#how-reconciliation-is-scheduled)). A type that brings its own
 controller registers its service layer with
-`register_resource_service_layer_without_controller::<R>` instead.
+`register_resource_service_layer_without_controller::<R>` instead, as `Task` does with its
+`TaskController` ([task-system.md](task-system.md#17-task-controller)).
 
 **Two ways in.** The simple controller is one component bound three ways
 ([`controllers/`](/src/domain/resources/services/src/controllers/)):
@@ -1512,7 +1519,8 @@ on demand by the CLI for remote contexts — see [§12](#12-cli).)
 `labels`, and there is **no** call-level label filter — search requests carry only `selectors`,
 `owner`, `targets`, `visibility` and `pagination`, while the batch ref calls take a bare
 `Vec<ResourceRef>`, which has no `labels` field at all. A uniform filter is just the case where every
-selector carries the same labels; what per-selector labels add is two selectors filtering *differently* in one call.
+selector carries the same labels; what per-selector labels add is two selectors filtering
+*differently* in one call.
 
 **→ [Resource label filtering](resources-label-filtering.md)** — the full path: resolution through
 `ResourceExtensionSchemaResolver`, the AND-only evaluation boundary in `flatten_conjunction`,
@@ -2058,50 +2066,69 @@ Deletion runs in two steps, as the ODF resource framework defines them
   `PostCommandActions` step, which reads the phase again.
   A resource still `Deleting` there gets a hint to retry by id. The command runs in one
   transaction, so when any deletion fails the others are reported as rolled back.
-- **`kamu delete --wait`** reports the end of the cleanup. For a server it polls the resources as a
-  `PostCommandActions` step, so that no transaction on the workspace stays open. One the server no
-  longer finds was purged, if it is in the caller's own account. One named by ID may be in another
-  account, where the caller may have lost access to it, so its deletion is not confirmed and the
-  command fails. After `--timeout` it fails and names those still `Deleting`; their deletion goes
-  on. A local workspace has nothing to wait for, since no controller runs once the command ends, so
-  there it fails at once when a resource is still `Deleting`.
-- **`PollingWatch`** ([`services/polling_watch.rs`](/src/app/cli/src/services/polling_watch.rs)) is
-  the polling loop under `--wait`, for any command that follows something: it owns the interval, the
-  deadline and skipping failed readings, and reports when readings start and stop failing. A
-  reading that takes more than 30 seconds has failed. Access refused right after another failed
-  reading ends the watch with that error, such as after the token expired. A `Watched` says what to
-  read, what to report of each reading and when to stop.
-- **`--watch`** follows resources after the first output, also as a `PostCommandActions` step. The
-  step asks for no transaction (`PostCommandAction::needs_transaction`), and each reading opens one
-  of its own, so a local workspace sees what other processes commit.
-  - `kamu list --watch` prints what `ResourceChanges`
-    ([`services/resources/resource_changes.rs`](/src/app/cli/src/services/resources/resource_changes.rs))
-    finds, until interrupted. A search returns live resources by their last update and deleted ones
-    by their deletion, newest first, so a reading takes the first page of both, and more only until
-    it reaches what it has seen. It asks for no total count, which would read every match. A write is
-    committed after the time it carries, so a reading also looks ten seconds further back. How far
-    back is known from the reading before the last (`ResourceUpdateTimes`): a reading makes several
-    searches, and the last one may find something newer than what the first one missed. Once ten
-    readings found nothing newer, the next ones stop at the newest update: a change of thousands of
-    resources at once would otherwise be read again each time.
-    Deletions are shown whatever the visibility, since a finished task is deleted at once.
-  - The datasets of `--target` are looked up again for each reading, pattern by pattern
-    (`ResourceTargetLookupService`; a server answers `datasets.byRefPattern`). One the user may no
-    longer read stops showing its tasks, and the watch goes on with the others. One given by ID
-    may be a deleted dataset of the user's own, so it stays in the watch, in a search of its own:
-    a search with an unreadable target is allowed in the user's own account only. A
-    listing, watched or not, is split the same way (`ResourceListing` merges the results), but
-    fails if a dataset given by name is not found.
-  - A dataset that starts matching, such as after a rename, shows what a listing would at that
-    moment, and then its changes; its earlier deletions are no changes. It is searched apart for
-    one more reading, so that its history does not hide what the others have not shown yet.
-  - A streamed table keeps its header and column widths; a longer value continues on the next lines
-    of its cell.
-  - `kamu get --watch` reads the resources found at the start by ID, and ends once all are deleted.
-    It fails if one is no longer found, as `--wait` does.
-  - **Limits:** a state that lasts less than the interval may be missed. A resource that stops
-    matching, such as by losing a label, is not reported. A change of a resource that is `Deleting`
-    while more than a page of others were deleted after it shows once its deletion completes.
+
+### (d) Waiting and watching
+
+The API has no push channel, so the CLI polls. `kamu delete --wait`, `kamu list --watch` and
+`kamu get --watch` share one loop, `PollingWatch`
+([`services/polling_watch.rs`](/src/app/cli/src/services/polling_watch.rs)). A `Watched` says what to
+read, what to report of each reading and when to stop; the loop owns the rest:
+
+- **Interval and deadline.** Readings start at least a second apart. A reading that takes more than
+  30 seconds has failed.
+- **Failed readings are skipped,** since a server may be back by the next one. The loop reports when
+  they start and stop failing. Access refused right after another failed reading ends the watch with
+  that error, such as after the token expired.
+- **No open transaction.** The loop runs as a `PostCommandActions` step after the command's
+  transaction, and asks for none itself (`PostCommandAction::needs_transaction`). Each reading opens
+  one of its own, so a local workspace sees what other processes commit.
+
+**`kamu delete --wait`** reports the end of the cleanup.
+
+- A resource the server no longer finds was purged, if it is in the caller's own account. One named by
+  ID may be in another account, where the caller may have lost access to it, so its deletion is not
+  confirmed and the command fails.
+- After `--timeout` the command fails and names those still `Deleting`; their deletion goes on.
+- A local workspace has nothing to wait for, since no controller runs once the command ends, so there
+  the command fails at once when a resource is still `Deleting`.
+
+**`kamu get --watch`** reads the resources found at the start by ID, and ends once all are deleted. It
+fails if one is no longer found, as `--wait` does.
+
+**`kamu list --watch`** prints what `ResourceChanges`
+([`services/resources/resource_changes.rs`](/src/app/cli/src/services/resources/resource_changes.rs))
+finds, until interrupted. Deletions are shown whatever the visibility, since a finished task is
+deleted at once. A streamed table keeps its header and column widths; a longer value continues on
+the next lines of its cell.
+
+How a reading stays small:
+
+- A search returns live resources by their last update and deleted ones by their deletion, newest
+  first. A reading takes the first page of both, and more only until it reaches what it has seen. It
+  asks for no total count, which would read every match.
+- A write is committed after the time it carries, so a reading also looks ten seconds further back
+  than the newest update known before the last reading (`ResourceUpdateTimes`). The last reading's own
+  newest would not do: it makes several searches, and the last one may find something newer than what
+  the first one missed.
+- Once ten readings found nothing newer, the next ones stop at the newest update. Otherwise a change of
+  thousands of resources at once would be read again each time.
+
+How `--target` is followed:
+
+- The datasets are looked up again for each reading, pattern by pattern
+  (`ResourceTargetLookupService`; a server answers `datasets.byRefPattern`). One the user may no longer
+  read stops showing its tasks, and the watch goes on with the others.
+- A dataset given by ID may be a deleted one of the user's own, so it stays in the watch, in a search
+  of its own: a search with an unreadable target is allowed in the user's own account only.
+- A dataset that starts matching, such as after a rename, shows what a listing would at that moment,
+  and then its changes; its earlier deletions are no changes. It is searched apart for one more
+  reading, so that its history does not hide what the others have not shown yet.
+- A listing without `--watch` is split into searches the same way (`ResourceListing` merges the
+  results), but fails if a dataset given by name is not found.
+
+**Limits.** A state that lasts less than the interval may be missed. A resource that stops matching,
+such as by losing a label, is not reported. A resource that is `Deleting` while more than a page of
+others were deleted after it shows its next change only once its deletion completes.
 
 ### Outbox connections
 
@@ -2250,7 +2277,8 @@ stateDiagram-v2
 Two types are functional today, both under the config `v1alpha1` schema namespace. (A third, `Storage`
 (canonical selector `Storage`, aliases `storages`/`st`), lives under `src/domain/storage/`
 and is wired through the same machinery but is **work in progress / not yet complete** — treat it as
-an in-flight example, not a supported type.)
+an in-flight example, not a supported type. `Task` lives in the task system's crates and is described
+in [task-system.md](task-system.md#16-task-resource).)
 
 The canonical selector name is the schema's `TypeName` (its last path segment, e.g. `VariableSet`).
 Matching against it is already case-insensitive, so `VariableSet`, `variableset`, and `VARIABLESET`
@@ -2652,8 +2680,10 @@ Otherwise the behavior is already guaranteed for both implementations by the con
 | Remote facade | `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql/src` | `remote_graphql_resource_facade_impl.rs`, `cynic_api/`, `outcome_mapper/` |
 | GraphQL | (adapter) | `src/adapter/graphql/src` | `queries/resources/`, `mutations/resources_mut/` |
 | CLI commands | (app/cli) | `src/app/cli/src/commands` | `apply_command.rs`, `list_resources_command.rs`, `get_resource_command.rs`, `delete_resources_command.rs`, `context_*_command.rs` |
-| CLI services | (app/cli) | `src/app/cli/src/services/resources` | `resource_facade_factory.rs`, `resource_manifest_{discovery,execution}_service.rs`, `resource_type_lookup_service.rs`, `resource_selection_*_service.rs`, `resource_summary_service.rs`, `impl/` |
+| CLI services | (app/cli) | `src/app/cli/src/services/resources` | `resource_facade_factory.rs`, `resource_manifest_{discovery,execution}_service.rs`, `resource_type_lookup_service.rs`, `resource_selection_*_service.rs`, `resource_summary_service.rs`, `resource_target_lookup_service.rs`, `resource_listing.rs`, `resource_changes.rs`, `deletion/`, `impl/` |
+| CLI output | (app/cli) | `src/app/cli/src/output` | `resource_manifest_{diff,rendering}.rs`, `delete_resources_printer.rs`, `streaming_{table,lines}_writer.rs` |
 | Concrete types | `kamu-configuration` / `-services` | `src/domain/configuration/{domain,services}/src` | `resources/{variable_set,secret_set}/`, `reconcilers/`, `resource_crud_dispatchers/`, `dependencies.rs` |
+| Concrete type `Task` | `kamu-task-system` / `-services` | `src/domain/task-system/{domain,services}/src/resources/task` | See the [task system's map](task-system.md#19-filecrate-reference-map) |
 | Concrete type (WIP) | `kamu-storage` / `-services` | `src/domain/storage/{domain,services}/src` | `Storage` type (`st`/`storage`) — registered in the CLI catalog but incomplete; same machinery as above |
 | Tests | several | see [§15](#15-tests) | `resources/services/tests`, `resources/facade-tests`, `e2e/app/cli/repo-tests/src/commands/resources` |
 

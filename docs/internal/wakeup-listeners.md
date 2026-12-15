@@ -1,6 +1,6 @@
 # Wakeup Listeners — Architecture
 
-> **Status:** stable, used by the outbox, flow system event, task and flow agents.
+> **Status:** stable, used by the outbox, flow system event, task, task worker and flow agents.
 > Type names and paths below are drawn from source — when they drift, treat the source as canonical
 > and update this page.
 
@@ -226,10 +226,10 @@ Notes:
   emits `FlowEventScheduledForActivation`, and the `next_attempt_at` JSON check runs only on
   `FlowEventTaskFinished` rows within that short window.
 - A task worker channel is per kind, and a deletion or requeue also signals every kind with an
-  entry left on the entry's concurrency key ([task-system.md](task-system.md#wakeups)). Hubs take static channel names, so each kind's
-  channel name and SQLite query are built once and kept; there are only a few kinds. The
-  SQLite query wraps its lookup in a scalar subquery, since the hub reads exactly one row and a
-  kind has no counter row before its first enqueue.
+  entry left on the entry's concurrency key ([task-system.md](task-system.md#wakeups)). Hubs take
+  static channel names, so each kind's channel name and SQLite query are built once and kept; there
+  are only a few kinds. The SQLite query wraps its lookup in a scalar subquery, since the hub reads
+  exactly one row and a kind has no counter row before its first enqueue.
 - The flow activation trigger fires on the `flows` projection: every flow update rewrites
   `scheduled_for_activation_at`, and the `WHEN` clause drops resets to NULL and unchanged values.
 
@@ -358,6 +358,10 @@ backgroundAgents:
     flowActivations: 20     # FlowAgentActivationConfig::batch_size
   concurrency:
     outboxConsumers: 1      # OutboxAgentConfig::consumer_concurrency
+  taskWorkers:              # TaskWorkersConfig, see task-system.md
+    concurrency: 1
+    concurrencyByKind: {}
+    maxRescheduleAttempts: 3
   housekeeping:             # HousekeepingConfig, see housekeeping.md
     resourceRetention:
       enabled: true
@@ -385,6 +389,8 @@ backgroundAgents:
   concurrency, not batching).
 - `batching.outboxMessages` and `concurrency.outboxConsumers` — see
   [outbox.md](outbox.md#8-configuration--metrics).
+- `taskWorkers` — the agents of the `Task` resource's workers: how many tasks of a kind run at once,
+  and how often a crashed one is run again ([task-system.md](task-system.md#15-worker-runtime)).
 - `housekeeping` — the housekeeping jobs, which have no wakeup listener: each sleeps until its
   next deadline, at most its `interval` ([housekeeping.md](housekeeping.md#6-configuration)).
 - `restartBackoff` and `shutdownTimeout` — the agent host: the delay before an agent that failed is
