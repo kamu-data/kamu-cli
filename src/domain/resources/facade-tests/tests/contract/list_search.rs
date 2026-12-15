@@ -751,7 +751,7 @@ pub async fn test_search_by_exact_names(h: &impl FacadeContractHarness) {
         .await
         .unwrap();
 
-    assert_eq!(response.total_count, 2);
+    assert_eq!(response.total_count, Some(2));
     assert_eq!(
         sorted_handle_names(response.items),
         vec!["search-exact-alpha", "search-exact-beta"]
@@ -784,7 +784,7 @@ pub async fn test_search_exact_names_ignores_missing(h: &impl FacadeContractHarn
         .await
         .unwrap();
 
-    assert_eq!(response.total_count, 1);
+    assert_eq!(response.total_count, Some(1));
     assert_eq!(
         sorted_handle_names(response.items),
         vec!["search-missing-present"]
@@ -819,7 +819,7 @@ pub async fn test_search_by_exact_ids(h: &impl FacadeContractHarness) {
         .await
         .unwrap();
 
-    assert_eq!(response.total_count, 2);
+    assert_eq!(response.total_count, Some(2));
     assert_eq!(
         sorted_handle_names(response.items),
         vec!["search-id-alpha", "search-id-beta"]
@@ -852,7 +852,7 @@ pub async fn test_search_exact_ids_ignores_missing(h: &impl FacadeContractHarnes
         .await
         .unwrap();
 
-    assert_eq!(response.total_count, 1);
+    assert_eq!(response.total_count, Some(1));
     assert_eq!(
         sorted_handle_names(response.items),
         vec!["search-id-missing-present"]
@@ -887,7 +887,7 @@ pub async fn test_search_exact_ids_account_scoping(h: &impl FacadeContractHarnes
         .unwrap();
 
     assert_eq!(response.items, Vec::new());
-    assert_eq!(response.total_count, 0);
+    assert_eq!(response.total_count, Some(0));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -909,7 +909,7 @@ pub async fn test_search_by_name_pattern(h: &impl FacadeContractHarness) {
         .await
         .unwrap();
 
-    assert_eq!(response.total_count, 2);
+    assert_eq!(response.total_count, Some(2));
     assert_eq!(
         sorted_handle_names(response.items),
         vec!["search-pattern-alpha", "search-pattern-beta"]
@@ -959,7 +959,8 @@ pub async fn test_search_multi_type(h: &impl FacadeContractHarness) {
         .unwrap();
 
     assert_eq!(
-        response.total_count, 2,
+        response.total_count,
+        Some(2),
         "must find exactly the two multi-type resources"
     );
 
@@ -1020,7 +1021,8 @@ pub async fn test_search_any_type(h: &impl FacadeContractHarness) {
         .unwrap();
 
     assert_eq!(
-        response.total_count, 2,
+        response.total_count,
+        Some(2),
         "AnyType must find matches across every schema without a type selector"
     );
 
@@ -1063,7 +1065,7 @@ pub async fn test_search_empty_exact_names_returns_no_matches(h: &impl FacadeCon
         .unwrap();
 
     assert_eq!(response.items, Vec::new());
-    assert_eq!(response.total_count, 0);
+    assert_eq!(response.total_count, Some(0));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1080,19 +1082,26 @@ pub async fn test_search_pagination_and_total_count(h: &impl FacadeContractHarne
     }
 
     let facade = h.facade_for(TestAccount::Alice);
-    let response = facade
-        .search_handles(SearchResourcesRequest::new(
-            vec![ResourceSelector::name_pattern(
-                VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap(),
-                "search-page-%".to_string(),
-            )],
-            PaginationOpts::from_page(1, 2),
-        ))
-        .await
-        .unwrap();
+    for (with_total_count, expected_count) in [(true, Some(3)), (false, None)] {
+        let request = SearchResourcesRequest {
+            with_total_count,
+            ..SearchResourcesRequest::new(
+                vec![ResourceSelector::name_pattern(
+                    VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap(),
+                    "search-page-%".to_string(),
+                )],
+                PaginationOpts::from_page(1, 2),
+            )
+        };
 
-    assert_eq!(response.total_count, 3);
-    assert_eq!(response.items.len(), 1);
+        let handles = facade.search_handles(request.clone()).await.unwrap();
+        assert_eq!(handles.total_count, expected_count);
+        assert_eq!(handles.items.len(), 1);
+
+        let summaries = facade.search(request).await.unwrap();
+        assert_eq!(summaries.total_count, expected_count);
+        assert_eq!(summaries.items.len(), 1);
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1232,7 +1241,7 @@ pub async fn test_search_filter_differs_per_selector(h: &impl FacadeContractHarn
         vec!["per-sel-alpha-prod", "per-sel-beta-staging"],
         "each selector must apply only its own label filter"
     );
-    assert_eq!(response.total_count, 2);
+    assert_eq!(response.total_count, Some(2));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1727,7 +1736,7 @@ pub async fn test_search_handles_filter_narrows_candidates(h: &impl FacadeContra
         sorted_handle_names(response.items),
         vec!["search-filter-prod"]
     );
-    assert_eq!(response.total_count, 1);
+    assert_eq!(response.total_count, Some(1));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

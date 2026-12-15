@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use internal_error::InternalError;
+use internal_error::{ErrorIntoInternal, InternalError};
 use kamu_resources as domain;
 use kamu_resources_facade::{
     BatchResourceError,
@@ -60,12 +60,7 @@ pub(crate) fn map_search_outcome(
 
     match outcome {
         O::ResourceConnection(connection) => {
-            let total_count = usize::try_from(connection.total_count).map_err(|_| {
-                ListResourcesError::Internal(InternalError::new(format!(
-                    "Remote search total_count {} cannot be converted to usize",
-                    connection.total_count
-                )))
-            })?;
+            let total_count = map_total_count(connection.total_count)?;
 
             Ok(SearchResourcesResponse {
                 items: connection
@@ -101,6 +96,17 @@ pub(crate) fn map_search_outcome(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+fn map_total_count(maybe_count: Option<i32>) -> Result<Option<usize>, ListResourcesError> {
+    maybe_count.map(usize::try_from).transpose().map_err(|e| {
+        ListResourcesError::Internal(
+            e.int_err()
+                .with_context("Remote search returned a wrong total count"),
+        )
+    })
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub(crate) fn map_search_handles_outcome(
     outcome: cynic_api::operations::search::ResourceHandleListOutcome,
 ) -> Result<SearchResourceHandlesResponse, ListResourcesError> {
@@ -108,12 +114,7 @@ pub(crate) fn map_search_handles_outcome(
 
     match outcome {
         O::ResourceHandleConnection(connection) => {
-            let total_count = usize::try_from(connection.total_count).map_err(|_| {
-                ListResourcesError::Internal(InternalError::new(format!(
-                    "Remote search total_count {} cannot be converted to usize",
-                    connection.total_count
-                )))
-            })?;
+            let total_count = map_total_count(connection.total_count)?;
 
             Ok(SearchResourceHandlesResponse {
                 items: connection.nodes.into_iter().map(Into::into).collect(),

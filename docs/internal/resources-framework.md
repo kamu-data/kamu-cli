@@ -1332,7 +1332,8 @@ pub trait ResourceFacade: Send + Sync {
         -> Result<BatchResourceResponse<RenderResourceManifestResult, ResourceLookupProblem>, ...>;
 
     // Listing is two methods sharing ONE request type (`selectors`, `visibility`,
-    // `pagination`); only the response differs. Both return `{ items, total_count }`.
+    // `pagination`); only the response differs. Both return `{ items, total_count }`,
+    // the count only if `with_total_count` asks for it.
     async fn search(&self, request: SearchResourcesRequest) -> Result<SearchResourcesResponse, ...>;
     async fn search_handles(&self, request: SearchResourcesRequest) -> Result<SearchResourceHandlesResponse, ...>;
 
@@ -2074,14 +2075,28 @@ Deletion runs in two steps, as the ODF resource framework defines them
     ([`services/resources/resource_changes.rs`](/src/app/cli/src/services/resources/resource_changes.rs))
     finds, until interrupted. A search returns live resources by their last update and deleted ones
     by their deletion, newest first, so a reading takes the first page of both, and more only until
-    it reaches what it has seen. Deletions are shown whatever the visibility, since a finished task
-    is deleted at once.
+    it reaches what it has seen. It asks for no total count, which would read every match. A write is
+    committed after the time it carries, so a reading also looks ten seconds further back. How far
+    back is known from the reading before the last (`ResourceUpdateTimes`): a reading makes several
+    searches, and the last one may find something newer than what the first one missed.
+    Deletions are shown whatever the visibility, since a finished task is deleted at once.
+  - The datasets of `--target` are looked up again for each reading, pattern by pattern
+    (`ResourceTargetLookupService`; a server answers `datasets.byRefPattern`). One the user may no
+    longer read stops showing its tasks, and the watch goes on with the others. One given by ID
+    may be a deleted dataset of the user's own, so it stays in the watch, in a search of its own:
+    a search with an unreadable target is allowed in the user's own account only. A
+    listing, watched or not, is split the same way (`ResourceListing` merges the results), but
+    fails if a dataset given by name is not found.
+  - A dataset that starts matching, such as after a rename, shows what a listing would at that
+    moment, and then its changes; its earlier deletions are no changes. It is searched apart for
+    one more reading, so that its history does not hide what the others have not shown yet.
+  - A streamed table keeps its header and column widths; a longer value continues on the next lines
+    of its cell.
   - `kamu get --watch` reads the resources found at the start by ID, and ends once all are deleted.
     It fails if one is no longer found, as `--wait` does.
   - **Limits:** a state that lasts less than the interval may be missed. A resource that stops
     matching, such as by losing a label, is not reported. A change of a resource that is `Deleting`
-    while more than a page of others were deleted after it shows once its deletion completes. In a
-    local workspace the datasets a `--target` pattern matches are looked up once.
+    while more than a page of others were deleted after it shows once its deletion completes.
 
 ### Outbox connections
 

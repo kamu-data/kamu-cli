@@ -7,7 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use kamu::utils::datasets_filtering::find_readable_datasets_by_pattern;
 use kamu_accounts::{CurrentAccountSubject, Principal};
+use kamu_core::TenancyConfig;
 use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionCheckerExt};
 
 use crate::prelude::*;
@@ -29,7 +31,7 @@ impl Datasets {
     ) -> Result<Option<Dataset>> {
         let dataset_handle_data_loader = utils::get_dataset_handle_data_loader(ctx);
 
-        let tenancy_config = from_catalog_n!(ctx, kamu_core::TenancyConfig);
+        let tenancy_config = from_catalog_n!(ctx, TenancyConfig);
         let canonical_dataset_ref = tenancy_config.canonical_ref(dataset_ref);
 
         let maybe_handle = dataset_handle_data_loader
@@ -195,6 +197,46 @@ impl Datasets {
         let dataset_refs: Vec<odf::DatasetRef> = dataset_refs.into_iter().map(Into::into).collect();
 
         self.by_dataset_refs(ctx, dataset_refs, skip_missing).await
+    }
+
+    /// Returns the datasets that a reference or a `%` pattern matches.
+    /// A pattern covers the caller's own account unless it names another.
+    /// Datasets that are missing or hidden from the caller are left out.
+    #[tracing::instrument(level = "info", name = Datasets_by_ref_pattern, skip_all, fields(%dataset_ref_pattern))]
+    async fn by_ref_pattern(
+        &self,
+        ctx: &Context<'_>,
+        dataset_ref_pattern: DatasetRefPattern<'_>,
+    ) -> Result<Vec<Dataset>> {
+        let (dataset_registry, dataset_permission_checker, principal, tenancy_config) = from_catalog_n!(
+            ctx,
+            dyn kamu_datasets::DatasetRegistry,
+            dyn DatasetPermissionChecker,
+            Principal,
+            TenancyConfig
+        );
+
+        let handles = find_readable_datasets_by_pattern(
+            dataset_registry.as_ref(),
+            dataset_permission_checker.as_ref(),
+            &principal,
+            *tenancy_config,
+            &dataset_ref_pattern.into(),
+        )
+        .await?;
+
+        // A pattern covers a single account
+        let Some(first) = handles.first() else {
+            return Ok(Vec::new());
+        };
+        let owner = Account::from_dataset_alias(ctx, &first.alias)
+            .await?
+            .expect("Account must exist");
+
+        Ok(handles
+            .into_iter()
+            .map(|handle| Dataset::new_access_checked(owner.clone(), handle))
+            .collect())
     }
 
     /// Returns dataset by its owner and name

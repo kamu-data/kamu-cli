@@ -113,7 +113,7 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
     }
 
     // Reading one dataset does not open the rest of its owner's account
-    let reader = make_logged_client(&anonymous, "reader").await;
+    let mut reader = make_logged_client(&anonymous, "reader").await;
     assert_eq!(
         find_tasks_of_alice(&reader, json!({})).await,
         Err("Unauthorized".to_owned())
@@ -126,6 +126,9 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         .await,
         Ok(1)
     );
+
+    let reader_id = reader.auth().logged_account_id();
+    check_watch_follows_access(&anonymous, &alice, &reader_id, &admin, &dataset_id).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -134,19 +137,7 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
 pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet) {
     let ctx = ResourceCtx::Local(kamu);
     for dataset in ["scores.a", "scores.b"] {
-        let snapshot = indoc::formatdoc!(
-            r#"
-            kind: DatasetSnapshot
-            version: 1
-            content:
-              name: {dataset}
-              kind: Root
-              metadata: []
-            "#
-        );
-        ctx.assert_success_with_stdin(["add", "--stdin"], &snapshot, None)
-            .await;
-
+        add_root_dataset(&ctx, dataset).await;
         apply_compaction(&ctx, dataset).await;
     }
 
@@ -168,11 +159,17 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         assert_eq!(targets, expected, "{target}");
     }
 
+    add_root_dataset(&ctx, "renamed").await;
+    apply_compaction(&ctx, "renamed").await;
+    add_root_dataset(&ctx, "lost").await;
+
     let mut watch = ctx.kamu().spawn([
         "list",
         "tasks",
         "--target",
-        "scores.a",
+        "scores.%",
+        "--target",
+        "lost",
         "--include-deleted",
         "--watch",
     ]);
@@ -180,16 +177,110 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         let line = watch.next_line().await.expect("the watch has ended");
         serde_json::from_str::<serde_json::Value>(&line).unwrap()["Target"].clone()
     };
-    assert_eq!(next_target().await, "kamu/scores.a");
-    for dataset in ["scores.b", "scores.a"] {
+    for _ in ["scores.a", "scores.b"] {
+        next_target().await;
+    }
+    // Each reading looks the datasets up again, and goes on without a lost one
+    ctx.assert_success(["rename", "lost", "found"], None).await;
+    for dataset in ["other", "scores.c"] {
+        add_root_dataset(&ctx, dataset).await;
         apply_compaction(&ctx, dataset).await;
     }
-    assert_eq!(next_target().await, "kamu/scores.a");
+    assert_eq!(next_target().await, "kamu/scores.c");
+    // The task is older than the last change seen, and shows the name given to it
+    ctx.assert_success(["rename", "renamed", "scores.d"], None)
+        .await;
+    assert_eq!(next_target().await, "kamu/renamed");
+
     ctx.assert_failure(
         ["list", "tasks", "--target", "missing"],
         Some(&["Dataset not found: missing"]),
     )
     .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The reader watches one dataset by ID and others by a pattern, loses the
+/// first and gets access to another
+async fn check_watch_follows_access(
+    anonymous: &KamuApiServerClient,
+    alice: &KamuApiServerClient,
+    reader_id: &odf::AccountID,
+    admin: &ResourceCtx,
+    lost_dataset_id: &odf::DatasetID,
+) {
+    let CreateDatasetResponse { dataset_id, .. } = alice
+        .dataset()
+        .create_dataset_from_snapshot_with_visibility(
+            MetadataFactory::dataset_snapshot().name("totals").build(),
+            odf::DatasetVisibility::Private,
+        )
+        .await;
+    apply_compaction(admin, "alice/totals").await;
+
+    let lost_did = lost_dataset_id.to_string();
+    let ctx = login(anonymous, "reader").await;
+    let watch_args = [
+        "list",
+        "tasks",
+        "--target",
+        &lost_did,
+        "--target",
+        "alice/tot%",
+        "--include-deleted",
+        "--watch",
+    ];
+    let mut watch = ctx.kamu().spawn(watch_args);
+    let mut next_target = async || {
+        let line = watch.next_line().await.expect("the watch has ended");
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["Target"].clone()
+    };
+    assert_eq!(next_target().await, "alice/scores");
+
+    let datasets = alice.dataset();
+    let collaboration = datasets.collaboration();
+    collaboration
+        .unset_role(lost_dataset_id, &[reader_id])
+        .await
+        .unwrap();
+    apply_compaction(admin, "alice/scores").await;
+    collaboration
+        .set_role(&dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .await
+        .unwrap();
+    assert_eq!(next_target().await, "alice/totals");
+    apply_compaction(admin, "alice/totals").await;
+    assert_eq!(next_target().await, "alice/totals");
+
+    // A listing, and so a watch, also starts with a target that is lost already
+    let tasks = ctx
+        .list_json(&[
+            "tasks",
+            "--target",
+            &lost_did,
+            "--target",
+            "alice/tot%",
+            "--include-deleted",
+        ])
+        .await;
+    assert_eq!(tasks.as_array().unwrap().len(), 2, "{tasks:#}");
+    let mut late_watch = ctx.kamu().spawn(watch_args);
+    for _ in 0..2 {
+        let line = late_watch.next_line().await.expect("the watch has ended");
+        assert!(line.contains("alice/totals"), "{line}");
+    }
+    ctx.assert_failure(
+        ["list", "tasks", "--target", "alice/scores", "--watch"],
+        Some(&["Dataset not found: alice/scores"]),
+    )
+    .await;
+
+    collaboration
+        .set_role(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .await
+        .unwrap();
+    assert_eq!(next_target().await, "alice/scores");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -238,6 +329,21 @@ async fn find_tasks_of_alice(
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn add_root_dataset(ctx: &ResourceCtx, dataset: &str) {
+    let snapshot = indoc::formatdoc!(
+        r#"
+        kind: DatasetSnapshot
+        version: 1
+        content:
+          name: {dataset}
+          kind: Root
+          metadata: []
+        "#
+    );
+    ctx.assert_success_with_stdin(["add", "--stdin"], &snapshot, None)
+        .await;
+}
 
 async fn apply_compaction(ctx: &ResourceCtx, dataset: &str) {
     let manifest = indoc::formatdoc!(

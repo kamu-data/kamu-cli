@@ -3181,6 +3181,12 @@ type Datasets {
 		skipMissing: Boolean!
 	): [Dataset!]!
 	"""
+	Returns the datasets that a reference or a `%` pattern matches.
+	A pattern covers the caller's own account unless it names another.
+	Datasets that are missing or hidden from the caller are left out.
+	"""
+	byRefPattern(datasetRefPattern: DatasetRefPattern!): [Dataset!]!
+	"""
 	Returns dataset by its owner and name
 	"""
 	byOwnerAndName(accountName: AccountName!, datasetName: DatasetName!): Dataset
