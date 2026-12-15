@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod delete_request_resolver;
 mod r#impl;
 mod list_resources_scope;
 mod resource_changes;
@@ -20,6 +21,7 @@ mod resource_selector_resolution_service;
 mod resource_summary_service;
 mod resource_type_lookup_service;
 
+pub(crate) use delete_request_resolver::*;
 use dill::CatalogBuilder;
 pub use r#impl::{
     ANY_SELECTOR,

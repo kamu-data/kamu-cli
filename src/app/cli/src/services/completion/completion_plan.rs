@@ -7,7 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::mem::take;
+
 use clap::CommandFactory as _;
+
+use crate::cli::Cli;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -71,7 +75,7 @@ pub fn plan_completion(args: &[String], current: usize) -> CompletionPlan {
         return CompletionPlan::nothing();
     }
 
-    let cli = crate::cli::Cli::command();
+    let cli = Cli::command();
     let args = &args[..(current + 1).min(args.len())];
 
     let empty = String::new();
@@ -168,7 +172,7 @@ fn walk_to_active_command<'a>(
     let mut expecting_option_value = false;
 
     for arg in args.iter().take(current).skip(1) {
-        if std::mem::take(&mut expecting_option_value) {
+        if take(&mut expecting_option_value) {
             continue;
         }
 

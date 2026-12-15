@@ -88,7 +88,7 @@ Out of scope, each with its own owner:
 | Planner | `kamu` — [`pull_request_planner/`](../../src/infra/core/src/services/pull_request_planner) | `PullRequestPlannerImpl`, `PullGraphDepthFirstTraversal`, `PullTargetResolver` |
 | Operation jobs | `kamu-core` — [`dataset_jobs/`](../../src/domain/core/src/dataset_jobs); `kamu` — [`dataset_jobs/`](../../src/infra/core/src/dataset_jobs) | `PollingIngestJob`, `TransformJob`, `SyncFromJob`, `CompactionJob`: one operation on one dataset, shared with the update task ([dataset-operations.md](dataset-operations.md#1-components)) |
 | Use case | `kamu` — [`src/infra/core/src/use_cases/`](../../src/infra/core/src/use_cases) | `PullDatasetUseCaseImpl`: plan authorization and iteration loop; `PullIngestLoop`, `PullTransformJob` and `PullSyncJob` run the operation jobs and add the pull's own policies |
-| CLI | `kamu-cli` — [`pull_command.rs`](../../src/app/cli/src/commands/pull_command.rs) | `PullCommand`, progress listeners, result summary |
+| CLI | `kamu-cli` — [`pull_command.rs`](../../src/app/cli/src/commands/pull_command.rs) | `PullCommand`, result summary; progress listeners are in [`output/`](../../src/app/cli/src/output/) |
 | Server | `kamu-adapter-task-dataset` | `UpdateDatasetTaskPlanner` calls the planner; `UpdateDatasetTaskRunner` runs the job ([task-system.md](task-system.md)) |
 
 ---
@@ -450,6 +450,7 @@ reporting it, so the deferred consumers of the datasets that did update run in t
 | Sync job | [`pull_sync_job.rs`](../../src/infra/core/src/use_cases/pull_sync_job.rs) |
 | Operation jobs shared with the update task | [`dataset_jobs/`](../../src/infra/core/src/dataset_jobs) |
 | Polling ingest loop of an ingest job | [`pull_ingest_loop.rs`](../../src/infra/core/src/use_cases/pull_ingest_loop.rs) |
-| CLI command, progress, error display | [`pull_command.rs`](../../src/app/cli/src/commands/pull_command.rs) |
+| CLI command, error display | [`pull_command.rs`](../../src/app/cli/src/commands/pull_command.rs) |
+| CLI progress | [`pull_progress.rs`](../../src/app/cli/src/output/pull_progress.rs) and the listeners it creates |
 | CLI flags and dispatch | [`cli.rs`](../../src/app/cli/src/cli.rs), [`cli_commands.rs`](../../src/app/cli/src/cli_commands.rs) |
 | Server update task | [`update_dataset_task_planner.rs`](../../src/adapter/task-dataset/src/planners/update_dataset_task_planner.rs), [`update_dataset_task_runner.rs`](../../src/adapter/task-dataset/src/runners/update_dataset_task_runner.rs) |

@@ -29,11 +29,15 @@ use kamu_resources_facade::{
 };
 use thiserror::Error;
 
-use super::resource_manifest_diff::{ManifestDiffOptions, render_manifest_diff};
-use super::resource_manifest_rendering::render_resource_yaml;
 use super::{BatchError, CLIError, Command};
 use crate::cli::ResourceManifestFormat;
-use crate::output::{ApplyMultiProgress, OutputConfig};
+use crate::output::{
+    ApplyMultiProgress,
+    ManifestDiffOptions,
+    OutputConfig,
+    render_manifest_diff,
+    render_resource_yaml,
+};
 use crate::resource_context::{ResourceContextReporter, ResourceContextResolver};
 use crate::resources::{
     DiscoverResourceManifestsResult,

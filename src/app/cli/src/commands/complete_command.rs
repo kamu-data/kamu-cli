@@ -19,14 +19,9 @@ use internal_error::ResultIntoInternal;
 use kamu::domain::*;
 use kamu_datasets::DatasetRegistry;
 
-use super::complete_command_plan::{
-    Completion,
-    PositionalKind,
-    plan_completion,
-    resolve_active_command,
-};
 use super::{CLIError, Command};
 use crate::WorkspaceService;
+use crate::completion::{Completion, PositionalKind, plan_completion, resolve_active_command};
 use crate::config::ConfigService;
 use crate::resource_context::{LOCAL_CONTEXT_NAME, ResourceContextRegistryService};
 use crate::resources::{ANY_SELECTOR, DATASET_TARGET, DATASETS_TARGET, ResourceTypeLookupService};
@@ -251,7 +246,7 @@ impl CompleteCommand {
             return Ok(());
         };
 
-        // `complete_command_plan` decides what to offer; this only fetches it.
+        // `plan_completion` decides what to offer; this only fetches it.
         let plan = plan_completion(&args, self.current);
         let to_complete = plan.to_complete.as_str();
 

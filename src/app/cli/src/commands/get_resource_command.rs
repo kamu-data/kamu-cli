@@ -26,13 +26,9 @@ use kamu_resources_facade::{
     SpecViewOpts,
 };
 
-use super::resource_manifest_rendering::{
-    render_resource_json,
-    render_resource_json_line,
-    render_resource_yaml,
-};
 use super::{CLIError, Command};
 use crate::cli::GetOutputFormat;
+use crate::output::{render_resource_json, render_resource_json_line, render_resource_yaml};
 use crate::resource_context::ResourceContextResolver;
 use crate::resources::{
     ResourceFacadeFactory,

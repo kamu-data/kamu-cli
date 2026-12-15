@@ -1938,7 +1938,7 @@ mutates it. A live apply cannot simply re-read the snapshot afterwards — by th
 state.
 
 **Diffing is a front-end concern.** The backend never decides granularity; the CLI does, in
-[`commands/resource_manifest_diff.rs`](/src/app/cli/src/commands/resource_manifest_diff.rs): it walks
+[`output/resource_manifest_diff.rs`](/src/app/cli/src/output/resource_manifest_diff.rs): it walks
 both documents to find the narrowest changed paths, then renders just those subtrees as colored YAML
 text diffs (via `similar`). A one-label change in a large manifest therefore renders as a couple of
 lines rather than two whole-object dumps — the property that motivated this design, pinned by

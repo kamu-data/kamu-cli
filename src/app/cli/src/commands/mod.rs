@@ -12,10 +12,9 @@ mod alias_add_command;
 mod alias_delete_command;
 mod alias_list_command;
 mod apply_command;
-mod common;
+mod command;
 mod compact_command;
 mod complete_command;
-mod complete_command_plan;
 mod completions_command;
 mod config_command;
 mod context_add_command;
@@ -53,8 +52,6 @@ mod repository_add_command;
 mod repository_delete_command;
 mod repository_list_command;
 mod reset_command;
-mod resource_manifest_diff;
-mod resource_manifest_rendering;
 mod search_command;
 mod set_watermark_command;
 mod sql_server_command;
@@ -81,6 +78,7 @@ pub use alias_add_command::*;
 pub use alias_delete_command::*;
 pub use alias_list_command::*;
 pub use apply_command::*;
+pub use command::*;
 pub use compact_command::*;
 pub use complete_command::*;
 pub use completions_command::*;
@@ -142,33 +140,3 @@ pub use upgrade_workspace_command::*;
 pub use verify_command::*;
 
 pub use super::error::*;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[async_trait::async_trait(?Send)]
-pub trait Command: Send + Sync {
-    /// Symbolic name of the command
-    fn name(&self) -> &'static str {
-        std::any::type_name::<Self>()
-    }
-
-    /// Will be called before running to perform various argument sanity checks
-    async fn validate_args(&self) -> Result<(), CLIError> {
-        Ok(())
-    }
-
-    async fn run(&self) -> Result<(), CLIError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub struct NoOpCommand;
-
-#[async_trait::async_trait(?Send)]
-impl Command for NoOpCommand {
-    async fn run(&self) -> Result<(), CLIError> {
-        Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

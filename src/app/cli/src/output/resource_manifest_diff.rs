@@ -25,9 +25,10 @@
 //! directly on strings.
 
 use internal_error::{InternalError, ResultIntoInternal};
+use kamu_resources::ResourceSchemaId;
 use similar::{ChangeTag, TextDiff};
 
-use super::common::json_to_yaml_value;
+use crate::output::json_to_yaml_value;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -171,7 +172,7 @@ fn display_key(key: &str) -> String {
     // Deliberately not `resource_type_name`: that treats an unparseable URI as
     // a data-integrity error, which is the right call for stored identity but
     // wrong for display — here an odd key should simply render as-is.
-    kamu_resources::ResourceSchemaId::parse(key)
+    ResourceSchemaId::parse(key)
         .map(|schema| schema.type_name().to_string())
         .unwrap_or_else(|_| key.to_string())
 }

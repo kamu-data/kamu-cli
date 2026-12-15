@@ -17,7 +17,6 @@ use kamu::domain::*;
 use kamu::utils::datasets_filtering::filter_datasets_by_local_pattern;
 use kamu_datasets::{DatasetRegistry, DependencyGraphService};
 
-use super::common::verify_datasets;
 use super::{BatchError, CLIError, Command};
 use crate::VerificationMultiProgress;
 use crate::output::OutputConfig;
@@ -127,13 +126,9 @@ impl VerifyCommand {
 
         let mut verification_results = unresolved_results;
         verification_results.extend(
-            verify_datasets(
-                self.verify_job.as_ref(),
-                dataset_handles,
-                &options,
-                multi_listener.as_deref(),
-            )
-            .await,
+            self.verify_job
+                .run_whole_chains(dataset_handles, &options, multi_listener.as_deref())
+                .await,
         );
 
         Ok(verification_results)
