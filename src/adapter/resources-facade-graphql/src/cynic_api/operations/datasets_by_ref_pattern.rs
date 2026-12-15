@@ -9,6 +9,7 @@
 
 use cynic::QueryBuilder;
 
+use crate::cynic_api::fragments::Dataset;
 use crate::cynic_api::scalars::DatasetRefPattern;
 use crate::cynic_api::schema;
 
@@ -27,13 +28,6 @@ pub(crate) struct DatasetsByRefPatternQuery {
 pub(crate) struct DatasetsByRefPatternRoot {
     #[arguments(datasetRefPattern: $pattern)]
     pub by_ref_pattern: Vec<Dataset>,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(cynic::QueryFragment, Debug, Clone)]
-pub(crate) struct Dataset {
-    pub id: odf::DatasetID,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

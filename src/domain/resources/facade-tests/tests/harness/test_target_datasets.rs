@@ -76,7 +76,7 @@ impl TestTargetDatasets {
     }
 
     /// Looks the datasets up for the principal of `catalog`, as the callers of
-    /// a local facade do
+    /// a facade do
     pub async fn find(
         catalog: &dill::Catalog,
         patterns: Vec<odf::DatasetRefPattern>,
@@ -87,7 +87,7 @@ impl TestTargetDatasets {
             .find(&patterns)
             .await?;
         datasets.unreadable.ensure_found()?;
-        Ok(ResourceSearchTargets::Resolved {
+        Ok(ResourceSearchTargets {
             readable: datasets.handles,
             unreadable_ids: datasets.unreadable.ids,
         })

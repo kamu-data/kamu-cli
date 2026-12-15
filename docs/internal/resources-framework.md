@@ -1537,13 +1537,14 @@ whatever accounts the selectors name. A failed one is `ListResourcesError::Owner
 
 `SearchResourcesRequest.targets` filters every selector: only the resources that
 [work on one of the given datasets](#target-dataset) match. The framework does not look datasets up: a
-local facade takes the ones its caller has resolved (`ResourceSearchTargets::Resolved`), the readable
-ones apart from the IDs the principal may not read.
+facade takes the ones its caller has resolved (`ResourceSearchTargets`), the readable ones apart from
+the IDs the principal may not read.
 
 - The GraphQL resolver and `kamu list` resolve them with `ReadableDatasetsLookup`
   ([`readable_datasets_lookup.rs`](/src/infra/core/src/services/readable_datasets_lookup.rs)), from aliases,
-  DIDs and patterns such as `alice/%`. For a remote context the CLI sends those as they are
-  (`ResourceSearchTargets::Remote`), and the node resolves them.
+  DIDs and patterns such as `alice/%`. For a remote context the CLI asks the node
+  (`RemoteGraphqlResourceFacadeImpl::find_search_targets`). The remote facade then sends only IDs, and
+  the node checks again which ones the caller may read.
 - A pattern covers one account, the caller's own unless it names another, as a bare name does. One
   that matches nothing finds nothing.
 - A selector naming no account then searches the accounts of the datasets' owners, where
@@ -2117,14 +2118,15 @@ How a reading stays small:
 
 How `--target` is followed:
 
-- The datasets are looked up again for each reading, pattern by pattern
-  (`ResourceTargetLookupService`; a server answers `datasets.byRefPattern`). One the user may no longer
-  read stops showing its tasks, and the watch goes on with the others.
-- A dataset given by ID may be a deleted one of the user's own, so it stays in the watch, in a search
-  of its own: a search with an unreadable target is allowed in the user's own account only.
-- A dataset that starts matching, such as after a rename, shows what a listing would at that moment,
-  and then its changes; its earlier deletions are no changes. It is searched apart for one more
-  reading, so that its history does not hide what the others have not shown yet.
+- Names and patterns are matched once, at the start. The watch then keeps to those datasets, also after a
+  rename. A dataset that starts matching later does not join, and a target that matches nothing is an
+  error.
+- Each reading looks the datasets up again by ID (`ResourceTargetLookupService`), as who may read them
+  may change. One the user may no longer read stops showing its tasks, and the watch goes on with the
+  others. Once it can be read again its changes are shown, but not all of those made in between.
+- A dataset that cannot be read may be a deleted one of the user's own, so it stays in the watch, in a
+  search of its own (`SearchResourcesRequest::split_by_target_access`): a search with an unreadable
+  target is allowed in the user's own account only.
 - A listing without `--watch` is split into searches the same way (`ResourceListing` merges the
   results), but fails if a dataset given by name is not found.
 

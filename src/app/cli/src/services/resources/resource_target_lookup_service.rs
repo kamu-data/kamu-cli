@@ -9,11 +9,11 @@
 
 use std::sync::Arc;
 
-use kamu::{ReadableDatasetsLookup, UnreadableDatasets};
-use kamu_resources_facade::ListResourcesError;
+use kamu::ReadableDatasetsLookup;
+use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
 use crate::resource_context::ResolvedResourceContext;
-use crate::resources::{CurrentTargets, ReadableTargets, ResourceFacadeFactory};
+use crate::resources::ResourceFacadeFactory;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -28,43 +28,28 @@ pub struct ResourceTargetLookupService {
 }
 
 impl ResourceTargetLookupService {
-    /// Takes the datasets that can be read, and notes the others. `None` if there
-    /// are no patterns
-    pub async fn find_current_targets(
+    /// Fails if a dataset given by alias is missing or not readable
+    pub async fn find_targets(
         &self,
         resolved_context: &ResolvedResourceContext,
         patterns: &[odf::DatasetRefPattern],
-    ) -> Result<Option<CurrentTargets>, ListResourcesError> {
-        if patterns.is_empty() {
-            return Ok(None);
-        }
-
-        let current_targets = match resolved_context {
+    ) -> Result<ResourceSearchTargets, ListResourcesError> {
+        match resolved_context {
             ResolvedResourceContext::LocalWorkspace => {
                 let datasets = self.readable_datasets_lookup.find(patterns).await?;
-                CurrentTargets::new(
-                    ReadableTargets::Local(datasets.handles),
-                    datasets.unreadable,
-                )
+                datasets.unreadable.ensure_found()?;
+                Ok(ResourceSearchTargets {
+                    readable: datasets.handles,
+                    unreadable_ids: datasets.unreadable.ids,
+                })
             }
             ResolvedResourceContext::RemoteWorkspace { backend_url, .. } => {
-                let resource_facade = self
-                    .resource_facade_factory
-                    .get_remote_resource_facade(backend_url);
-                let mut readable = Vec::new();
-                let mut unreadable = UnreadableDatasets::default();
-                for pattern in patterns {
-                    let ids = resource_facade.find_target_datasets(pattern).await?;
-                    if ids.is_empty() {
-                        unreadable.note(pattern);
-                    }
-                    readable.extend(ids);
-                }
-                CurrentTargets::new(ReadableTargets::Remote(readable), unreadable)
+                self.resource_facade_factory
+                    .get_remote_resource_facade(backend_url)
+                    .find_search_targets(patterns)
+                    .await
             }
-        };
-
-        Ok(Some(current_targets))
+        }
     }
 }
 

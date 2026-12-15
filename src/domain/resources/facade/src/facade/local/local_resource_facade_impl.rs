@@ -1102,7 +1102,7 @@ impl LocalResourceFacadeImpl {
         let (selectors, targets) = match request.targets {
             Some(targets) => {
                 let (selectors, targets) =
-                    Self::select_by_targets(request.selectors, targets, &target_account.name)?;
+                    Self::select_by_targets(request.selectors, &targets, &target_account.name);
                 (selectors, Some(targets))
             }
             None => (request.selectors, None),
@@ -1198,21 +1198,12 @@ impl LocalResourceFacadeImpl {
     /// datasets' owners, where resources working on them are placed
     fn select_by_targets(
         selectors: Vec<ResourceSelector>,
-        targets: ResourceSearchTargets,
+        targets: &ResourceSearchTargets,
         own_account_name: &odf::AccountName,
-    ) -> Result<(Vec<ResourceSelector>, ResourceListTargets), InternalError> {
-        let ResourceSearchTargets::Resolved {
-            readable,
-            unreadable_ids,
-        } = targets
-        else {
-            return Err(InternalError::new(
-                "Datasets of a remote node given to a local resource facade",
-            ));
-        };
-
+    ) -> (Vec<ResourceSelector>, ResourceListTargets) {
         // `None` is the principal's own account
-        let mut accounts = readable
+        let mut accounts = targets
+            .readable
             .iter()
             .map(|handle| {
                 handle
@@ -1221,7 +1212,7 @@ impl LocalResourceFacadeImpl {
                     .clone()
                     .filter(|name| name != own_account_name)
             })
-            .chain(unreadable_ids.iter().map(|_| None))
+            .chain(targets.unreadable_ids.iter().map(|_| None))
             .collect::<Vec<_>>();
         accounts.sort();
         accounts.dedup();
@@ -1243,14 +1234,10 @@ impl LocalResourceFacadeImpl {
             .collect();
 
         let targets = ResourceListTargets {
-            all_readable: unreadable_ids.is_empty(),
-            dataset_ids: readable
-                .into_iter()
-                .map(|handle| handle.id)
-                .chain(unreadable_ids)
-                .collect(),
+            all_readable: targets.unreadable_ids.is_empty(),
+            dataset_ids: targets.dataset_ids().cloned().collect(),
         };
-        Ok((selectors, targets))
+        (selectors, targets)
     }
 
     /// Resolves a request's selectors into a repository scope, each carrying
