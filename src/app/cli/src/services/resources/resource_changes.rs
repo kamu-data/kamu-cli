@@ -378,7 +378,7 @@ mod tests {
     use std::mem::take;
     use std::sync::{Arc, Mutex};
 
-    use kamu::utils::datasets_filtering::UnreadableDatasets;
+    use kamu::UnreadableDatasets;
     use kamu_resources::ResourcePhase;
     use kamu_resources_facade::{
         MockResourceFacade,

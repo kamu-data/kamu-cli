@@ -92,7 +92,7 @@ impl InMemoryTaskQueueRepository {
 
     fn signal<'a>(&self, task_kinds: impl IntoIterator<Item = &'a TaskKind>) {
         for task_kind in task_kinds {
-            self.wakeup_hub.signal(task_queue_wakeup_channel(task_kind));
+            self.wakeup_hub.signal(task_kind.queue_wakeup_channel());
         }
     }
 

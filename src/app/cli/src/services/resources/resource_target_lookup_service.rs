@@ -9,10 +9,7 @@
 
 use std::sync::Arc;
 
-use kamu::domain::TenancyConfig;
-use kamu::utils::datasets_filtering::{UnreadableDatasets, find_readable_datasets};
-use kamu_accounts::Principal;
-use kamu_datasets::{DatasetPermissionChecker, DatasetRegistry};
+use kamu::{ReadableDatasetsLookup, UnreadableDatasets};
 use kamu_resources_facade::ListResourcesError;
 
 use crate::resource_context::ResolvedResourceContext;
@@ -26,10 +23,7 @@ use crate::resources::{CurrentTargets, ReadableTargets, ResourceFacadeFactory};
 /// the current transaction only.
 #[dill::component(pub)]
 pub struct ResourceTargetLookupService {
-    tenancy_config: TenancyConfig,
-    dataset_registry: Arc<dyn DatasetRegistry>,
-    dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
-    principal: Arc<Principal>,
+    readable_datasets_lookup: Arc<ReadableDatasetsLookup>,
     resource_facade_factory: Arc<dyn ResourceFacadeFactory>,
 }
 
@@ -47,14 +41,7 @@ impl ResourceTargetLookupService {
 
         let current_targets = match resolved_context {
             ResolvedResourceContext::LocalWorkspace => {
-                let datasets = find_readable_datasets(
-                    self.dataset_registry.as_ref(),
-                    self.dataset_permission_checker.as_ref(),
-                    &self.principal,
-                    self.tenancy_config,
-                    patterns,
-                )
-                .await?;
+                let datasets = self.readable_datasets_lookup.find(patterns).await?;
                 CurrentTargets::new(
                     ReadableTargets::Local(datasets.handles),
                     datasets.unreadable,

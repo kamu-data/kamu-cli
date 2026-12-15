@@ -30,7 +30,7 @@ use kamu_resources::{
 };
 
 use crate::CLIError;
-use crate::output::{humanize_quantity, humanize_relative_date};
+use crate::output::Humanize;
 use crate::records_writers::{ColumnFormat, RecordsFormat};
 use crate::resources::ListResourcesScope;
 
@@ -170,12 +170,12 @@ impl ResourceListRenderer {
                 | ResourceGenericColumn::ObservedAt
                 | ResourceGenericColumn::ReconciledAt => ColumnFormat::new()
                     .with_style_spec("c")
-                    .with_value_fmt_t(humanize_relative_date),
+                    .with_value_fmt_t(Humanize::relative_date),
                 ResourceGenericColumn::Generation
                 | ResourceGenericColumn::ObservedGeneration
                 | ResourceGenericColumn::ReconciledGeneration => ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(humanize_quantity),
+                    .with_value_fmt_t(Humanize::quantity),
             });
         }
 
@@ -184,11 +184,11 @@ impl ResourceListRenderer {
                 ResourceListColumnDataType::String => ColumnFormat::new().with_style_spec("l"),
                 ResourceListColumnDataType::UInt64 => ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(humanize_quantity),
+                    .with_value_fmt_t(Humanize::quantity),
                 ResourceListColumnDataType::Bool => ColumnFormat::new().with_style_spec("c"),
                 ResourceListColumnDataType::DateTime => ColumnFormat::new()
                     .with_style_spec("c")
-                    .with_value_fmt_t(humanize_relative_date),
+                    .with_value_fmt_t(Humanize::relative_date),
             });
         }
 

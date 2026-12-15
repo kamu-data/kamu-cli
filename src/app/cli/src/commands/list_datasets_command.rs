@@ -100,34 +100,34 @@ impl ListDatasetsCommand {
             // pulled
             ColumnFormat::new()
                 .with_style_spec("c")
-                .with_value_fmt_t(humanize_relative_date),
+                .with_value_fmt_t(Humanize::relative_date),
         );
         cols.push(
             // records
             ColumnFormat::new()
                 .with_style_spec("r")
-                .with_value_fmt_t(humanize_quantity),
+                .with_value_fmt_t(Humanize::quantity),
         );
         if self.detail_level > 0 {
             cols.push(
                 // blocks
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(humanize_quantity),
+                    .with_value_fmt_t(Humanize::quantity),
             );
         }
         cols.push(
             // size
             ColumnFormat::new()
                 .with_style_spec("r")
-                .with_value_fmt_t(humanize_data_size),
+                .with_value_fmt_t(Humanize::data_size),
         );
         if self.detail_level > 0 {
             cols.push(
                 // watermark
                 ColumnFormat::new()
                     .with_style_spec("c")
-                    .with_value_fmt_t(humanize_relative_date),
+                    .with_value_fmt_t(Humanize::relative_date),
             );
         }
         cols

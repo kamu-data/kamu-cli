@@ -511,6 +511,8 @@ pub fn configure_base_catalog(
 
     b.add::<PushRequestPlannerImpl>();
 
+    b.add::<ReadableDatasetsLookup>();
+
     b.add::<SetWatermarkPlannerImpl>();
     b.add::<SetWatermarkExecutorImpl>();
 

@@ -15,7 +15,7 @@ use kamu_task_system::*;
 use pretty_assertions::assert_eq;
 use wakeup_listener::{WakeHint, WakeupListener};
 
-use crate::{Entry, claim, repo, token};
+use crate::{Entry, QueueHarness};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -34,17 +34,15 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
 
     // An enqueue wakes its own kind, even behind an older entry of its key
     in_committed_transaction(catalog, |catalog| async move {
-        Entry::of("Transform")
-            .key("dataset-1")
-            .enqueue(&catalog)
+        QueueHarness::new(&catalog)
+            .enqueue(Entry::of("Transform").key("dataset-1"))
             .await;
     })
     .await;
     assert_eq!(listeners.woken().await, vec!["Transform"]);
     in_committed_transaction(catalog, |catalog| async move {
-        Entry::of("Compaction")
-            .key("dataset-1")
-            .enqueue(&catalog)
+        QueueHarness::new(&catalog)
+            .enqueue(Entry::of("Compaction").key("dataset-1"))
             .await;
     })
     .await;
@@ -52,15 +50,19 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
 
     // A claim makes nothing claimable
     let claimed = in_committed_transaction(catalog, |catalog| async move {
-        claim(&catalog, "Transform").await.unwrap()
+        QueueHarness::new(&catalog)
+            .claim("Transform")
+            .await
+            .unwrap()
     })
     .await;
     assert_eq!(listeners.woken().await, Vec::<&str>::new());
 
     // A requeue wakes its own kind and every kind left on its key
     in_committed_transaction(catalog, |catalog| async move {
-        repo(&catalog)
-            .requeue(&token(&claimed), false)
+        QueueHarness::new(&catalog)
+            .repo
+            .requeue(&QueueHarness::token(&claimed), false)
             .await
             .unwrap();
     })
@@ -69,12 +71,19 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
 
     // Completing an entry wakes every kind left on its key
     let claimed = in_committed_transaction(catalog, |catalog| async move {
-        claim(&catalog, "Transform").await.unwrap()
+        QueueHarness::new(&catalog)
+            .claim("Transform")
+            .await
+            .unwrap()
     })
     .await;
     assert_eq!(listeners.woken().await, Vec::<&str>::new());
     in_committed_transaction(catalog, |catalog| async move {
-        repo(&catalog).complete(&token(&claimed)).await.unwrap();
+        QueueHarness::new(&catalog)
+            .repo
+            .complete(&QueueHarness::token(&claimed))
+            .await
+            .unwrap();
     })
     .await;
     assert_eq!(listeners.woken().await, vec!["Compaction"]);
@@ -82,14 +91,14 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
     // Removing an entry does the same, including kinds behind the next head:
     // a concurrent deletion of that head would leave them unsignalled
     let head = in_committed_transaction(catalog, |catalog| async move {
-        let head = Entry::of("Probe").key("dataset-2").enqueue(&catalog).await;
-        Entry::of("Transform")
-            .key("dataset-2")
-            .enqueue(&catalog)
+        let head = QueueHarness::new(&catalog)
+            .enqueue(Entry::of("Probe").key("dataset-2"))
             .await;
-        Entry::of("Compaction")
-            .key("dataset-2")
-            .enqueue(&catalog)
+        QueueHarness::new(&catalog)
+            .enqueue(Entry::of("Transform").key("dataset-2"))
+            .await;
+        QueueHarness::new(&catalog)
+            .enqueue(Entry::of("Compaction").key("dataset-2"))
             .await;
         head
     })
@@ -99,19 +108,29 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
         vec!["Compaction", "Probe", "Transform"]
     );
     in_committed_transaction(catalog, |catalog| async move {
-        repo(&catalog).remove(&head.task_id).await.unwrap();
+        QueueHarness::new(&catalog)
+            .repo
+            .remove(&head.task_id)
+            .await
+            .unwrap();
     })
     .await;
     assert_eq!(listeners.woken().await, vec!["Compaction", "Transform"]);
 
     // Deleting an entry without a key makes nothing claimable
     let keyless = in_committed_transaction(catalog, |catalog| async move {
-        Entry::of("Probe").enqueue(&catalog).await
+        QueueHarness::new(&catalog)
+            .enqueue(Entry::of("Probe"))
+            .await
     })
     .await;
     assert_eq!(listeners.woken().await, vec!["Probe"]);
     in_committed_transaction(catalog, |catalog| async move {
-        repo(&catalog).remove(&keyless.task_id).await.unwrap();
+        QueueHarness::new(&catalog)
+            .repo
+            .remove(&keyless.task_id)
+            .await
+            .unwrap();
     })
     .await;
     assert_eq!(listeners.woken().await, Vec::<&str>::new());
@@ -131,8 +150,8 @@ impl KindListeners {
         let listeners = KINDS
             .into_iter()
             .map(|task_kind| {
-                let listener = wakeup_source
-                    .new_wakeup_listener(&TaskKind::try_new(task_kind).unwrap(), "test");
+                let listener =
+                    wakeup_source.new_wakeup_listener(&QueueHarness::kind(task_kind), "test");
                 (task_kind, listener)
             })
             .collect();

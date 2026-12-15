@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use kamu::utils::datasets_filtering::UnreadableDatasets;
+use kamu::UnreadableDatasets;
 use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets, SearchResourcesRequest};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

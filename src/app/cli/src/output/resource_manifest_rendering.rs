@@ -23,36 +23,39 @@ use crate::output::json_to_yaml_value;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Renders a resource with all its server-maintained headers and its status as
-/// a YAML manifest
-pub(crate) fn render_resource_yaml(resource: &Resource) -> Result<String, CLIError> {
-    serde_yaml::to_string(&RenderedResource {
-        schema: resource.schema.as_str(),
-        headers: RenderedResourceHeaders::new(resource),
-        spec: json_to_yaml_value(&resource.spec),
-        status: json_to_yaml_value(&resource_status_to_json(&resource.status)),
-    })
-    .map_err(CLIError::critical)
-}
+/// a manifest
+pub(crate) struct ResourceManifestRenderer;
 
-/// Renders a resource with all its server-maintained headers and its status as
-/// a pretty-printed JSON manifest
-pub(crate) fn render_resource_json(resource: &Resource) -> Result<String, CLIError> {
-    serde_json::to_string_pretty(&json_rendered(resource)).map_err(CLIError::critical)
-}
+impl ResourceManifestRenderer {
+    pub fn to_yaml(resource: &Resource) -> Result<String, CLIError> {
+        serde_yaml::to_string(&RenderedResource {
+            schema: resource.schema.as_str(),
+            headers: RenderedResourceHeaders::new(resource),
+            spec: json_to_yaml_value(&resource.spec),
+            status: json_to_yaml_value(&resource_status_to_json(&resource.status)),
+        })
+        .map_err(CLIError::critical)
+    }
 
-/// The same on one line, for a stream of resources
-pub(crate) fn render_resource_json_line(resource: &Resource) -> Result<String, CLIError> {
-    serde_json::to_string(&json_rendered(resource)).map_err(CLIError::critical)
-}
+    /// Pretty-printed
+    pub fn to_json(resource: &Resource) -> Result<String, CLIError> {
+        serde_json::to_string_pretty(&Self::json_rendered(resource)).map_err(CLIError::critical)
+    }
 
-fn json_rendered(
-    resource: &Resource,
-) -> RenderedResource<'_, &serde_json::Value, serde_json::Value> {
-    RenderedResource {
-        schema: resource.schema.as_str(),
-        headers: RenderedResourceHeaders::new(resource),
-        spec: &resource.spec,
-        status: resource_status_to_json(&resource.status),
+    /// On one line, for a stream of resources
+    pub fn to_json_line(resource: &Resource) -> Result<String, CLIError> {
+        serde_json::to_string(&Self::json_rendered(resource)).map_err(CLIError::critical)
+    }
+
+    fn json_rendered(
+        resource: &Resource,
+    ) -> RenderedResource<'_, &serde_json::Value, serde_json::Value> {
+        RenderedResource {
+            schema: resource.schema.as_str(),
+            headers: RenderedResourceHeaders::new(resource),
+            spec: &resource.spec,
+            status: resource_status_to_json(&resource.status),
+        }
     }
 }
 

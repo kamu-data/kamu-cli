@@ -28,7 +28,7 @@ use kamu_resources_facade::{
 
 use super::{CLIError, Command};
 use crate::cli::GetOutputFormat;
-use crate::output::{render_resource_json, render_resource_json_line, render_resource_yaml};
+use crate::output::ResourceManifestRenderer;
 use crate::resource_context::ResourceContextResolver;
 use crate::resources::{
     ResourceFacadeFactory,
@@ -139,8 +139,8 @@ impl GetResourceCommand {
         format: FacadeResourceManifestFormat,
     ) -> Result<String, CLIError> {
         match format {
-            FacadeResourceManifestFormat::Json => render_resource_json(resource),
-            FacadeResourceManifestFormat::Yaml => render_resource_yaml(resource),
+            FacadeResourceManifestFormat::Json => ResourceManifestRenderer::to_json(resource),
+            FacadeResourceManifestFormat::Yaml => ResourceManifestRenderer::to_yaml(resource),
         }
     }
 
@@ -606,13 +606,13 @@ impl ResourceStreamPrinter {
         let mut out = pipecheck::wrap(stdout());
         match self.format {
             FacadeResourceManifestFormat::Json => {
-                writeln!(out, "{}", render_resource_json_line(resource)?)?;
+                writeln!(out, "{}", ResourceManifestRenderer::to_json_line(resource)?)?;
             }
             FacadeResourceManifestFormat::Yaml => {
                 if !self.is_first {
                     writeln!(out, "---")?;
                 }
-                write!(out, "{}", render_resource_yaml(resource)?)?;
+                write!(out, "{}", ResourceManifestRenderer::to_yaml(resource)?)?;
             }
         }
         out.flush()?;

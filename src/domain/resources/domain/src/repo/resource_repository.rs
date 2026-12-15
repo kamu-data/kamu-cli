@@ -288,6 +288,14 @@ pub struct ResourceSearchFilter {
     pub target_dataset_ids: Option<Vec<odf::DatasetID>>,
 }
 
+impl ResourceSearchFilter {
+    /// [`Self::target_dataset_ids`] as the target projection stores them
+    pub fn target_dataset_id_strings(&self) -> Option<Vec<String>> {
+        let ids = self.target_dataset_ids.as_ref()?;
+        Some(ids.iter().map(ToString::to_string).collect())
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Which resources a lookup by name, search or listing returns. The reads by ID

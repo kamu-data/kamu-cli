@@ -48,7 +48,12 @@ impl PrettyTransformProgress {
         step: u32,
         msg: T,
     ) -> String {
-        Spinner::step_message(step + 1, 1, msg, tenancy_config.display_alias(dataset_handle))
+        Spinner::step_message(
+            step + 1,
+            1,
+            msg,
+            tenancy_config.display_alias(dataset_handle),
+        )
     }
 }
 

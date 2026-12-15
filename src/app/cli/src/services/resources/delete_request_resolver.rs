@@ -245,7 +245,7 @@ impl<'a> DeleteRequestResolver<'a> {
             // type. Stripped before scanning: the remainder is a dataset alias, which
             // may itself be account-qualified (`dataset/alice/foo`) and so carry more
             // separators than the selector grammar permits.
-            if let Some(alias) = strip_dataset_pseudo_type_prefix(&arg) {
+            if let Some(alias) = Self::strip_dataset_pseudo_type_prefix(&arg) {
                 dataset_args.push(alias.to_owned());
                 continue;
             }
@@ -288,6 +288,17 @@ impl<'a> DeleteRequestResolver<'a> {
         Ok(ResolvedDeleteRequest::Resources { syntax })
     }
 
+    /// Strips the `dataset/` or `datasets/` pseudo-type prefix, yielding the
+    /// dataset alias it guards.
+    ///
+    /// The remainder is deliberately not validated here: it is a dataset reference,
+    /// not a resource selector, and the dataset layer owns its own grammar.
+    fn strip_dataset_pseudo_type_prefix(arg: &str) -> Option<&str> {
+        let (prefix, alias) = arg.split_once('/')?;
+
+        is_dataset_target(prefix).then_some(alias)
+    }
+
     async fn resolve_resource_syntax(
         &self,
         raw_args: Vec<String>,
@@ -325,19 +336,6 @@ enum ClassifiedSlashDeleteRequest {
         dataset_args: Vec<String>,
         resource_args: Vec<String>,
     },
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Strips the `dataset/` or `datasets/` pseudo-type prefix, yielding the
-/// dataset alias it guards.
-///
-/// The remainder is deliberately not validated here: it is a dataset reference,
-/// not a resource selector, and the dataset layer owns its own grammar.
-fn strip_dataset_pseudo_type_prefix(arg: &str) -> Option<&str> {
-    let (prefix, alias) = arg.split_once('/')?;
-
-    is_dataset_target(prefix).then_some(alias)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

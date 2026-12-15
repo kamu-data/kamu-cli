@@ -12,7 +12,7 @@
 //!
 //! The backend deliberately ships whole canonical documents rather than a list
 //! of field-level changes, so deciding *what* changed and *how to show it* is
-//! this module's job. It works in two stages:
+//! [`ManifestDiff`]'s job. It works in two stages:
 //!
 //! 1. **Structured detect** — walk both JSON documents together and collect the paths whose values
 //!    differ. This is what keeps the output small: an unchanged region is never rendered at all, no
@@ -21,8 +21,8 @@
 //!    because that is what users author, and because its line-per-scalar shape diffs far more
 //!    legibly than JSON's braces.
 //!
-//! Kept free of `OutputConfig`, progress bars, and `self` so it can be tested
-//! directly on strings.
+//! Kept free of `OutputConfig` and progress bars so it can be tested directly on
+//! strings.
 
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::ResourceSchemaId;
@@ -58,33 +58,31 @@ impl Default for ManifestDiffOptions {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Renders the diff between two canonical manifest documents.
-///
-/// `before` is `None` when the resource is being created, which renders as an
-/// all-additions diff. Returns an empty string when the documents are equal,
-/// so callers can treat "no output" as "nothing changed".
-pub(crate) fn render_manifest_diff(
-    before: Option<&serde_json::Value>,
-    after: &serde_json::Value,
-    opts: &ManifestDiffOptions,
-) -> Result<String, InternalError> {
-    if before == Some(after) {
-        return Ok(String::new());
+/// The diff between two canonical manifest documents, rendered as text
+pub(crate) struct ManifestDiff {
+    regions: Vec<ChangedRegion>,
+}
+
+impl ManifestDiff {
+    /// `before` is `None` when the resource is being created, which renders as
+    /// an all-additions diff.
+    pub fn new(before: Option<&serde_json::Value>, after: &serde_json::Value) -> Self {
+        let mut regions = Vec::new();
+        ChangedRegion::collect(String::new(), before, Some(after), &mut regions);
+        Self { regions }
     }
 
-    let mut regions = Vec::new();
-    collect_changed_regions(String::new(), before, Some(after), &mut regions);
+    /// Returns an empty string when the documents are equal, so callers can
+    /// treat "no output" as "nothing changed".
+    pub fn render(&self, opts: &ManifestDiffOptions) -> Result<String, InternalError> {
+        let blocks = self
+            .regions
+            .iter()
+            .map(|region| region.render(opts))
+            .collect::<Result<Vec<_>, _>>()?;
 
-    let mut blocks = Vec::new();
-
-    for region in regions {
-        let block = render_region(&region, opts)?;
-        if !block.is_empty() {
-            blocks.push(block);
-        }
+        Ok(blocks.join("\n"))
     }
-
-    Ok(blocks.join("\n"))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -98,155 +96,150 @@ struct ChangedRegion {
     after: Option<serde_json::Value>,
 }
 
-/// Descends into matching objects so the reported region is as narrow as
-/// possible, and stops as soon as the two sides stop being comparable objects.
-///
-/// Descending is what makes "one label changed inside a big map" report
-/// `headers.labels`, not `headers` — and one changed variable report
-/// `spec.variables.entries`, not the whole spec.
-fn collect_changed_regions(
-    path: String,
-    before: Option<&serde_json::Value>,
-    after: Option<&serde_json::Value>,
-    out: &mut Vec<ChangedRegion>,
-) {
-    if before == after {
-        return;
-    }
-
-    // Only descend when both sides are objects: for scalars, arrays, or a
-    // type change there is no finer structure to attribute the change to.
-    if let (
-        Some(serde_json::Value::Object(before_map)),
-        Some(serde_json::Value::Object(after_map)),
-    ) = (before, after)
-    {
-        let mut keys: Vec<&String> = before_map.keys().chain(after_map.keys()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-
-        for key in keys {
-            // Shorten for display only — lookups must use the stored key.
-            let label = display_key(key);
-            let child_path = if path.is_empty() {
-                label
-            } else {
-                format!("{path}.{label}")
-            };
-
-            collect_changed_regions(child_path, before_map.get(key), after_map.get(key), out);
+impl ChangedRegion {
+    /// Descends into matching objects so the reported region is as narrow as
+    /// possible, and stops as soon as the two sides stop being comparable objects.
+    ///
+    /// Descending is what makes "one label changed inside a big map" report
+    /// `headers.labels`, not `headers` — and one changed variable report
+    /// `spec.variables.entries`, not the whole spec.
+    fn collect(
+        path: String,
+        before: Option<&serde_json::Value>,
+        after: Option<&serde_json::Value>,
+        out: &mut Vec<Self>,
+    ) {
+        if before == after {
+            return;
         }
 
-        return;
-    }
+        // Only descend when both sides are objects: for scalars, arrays, or a
+        // type change there is no finer structure to attribute the change to.
+        if let (
+            Some(serde_json::Value::Object(before_map)),
+            Some(serde_json::Value::Object(after_map)),
+        ) = (before, after)
+        {
+            let mut keys: Vec<&String> = before_map.keys().chain(after_map.keys()).collect();
+            keys.sort_unstable();
+            keys.dedup();
 
-    out.push(ChangedRegion {
-        path,
-        before: before.cloned(),
-        after: after.cloned(),
-    });
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Shortens a registered extension key to its type name for display.
-///
-/// Label, annotation, and condition keys are stored as full schema URIs — that
-/// URI *is* the identity, so the documents keep it verbatim. But in a path
-/// anchor it swamps the line:
-///
-/// ```text
-/// headers.labels.https://kamu.dev/schemas/resource/v1alpha1/labels/Environment:
-/// headers.labels.Environment:
-/// ```
-///
-/// Only the anchor is shortened; the diffed content is untouched. Anything that
-/// is not a well-formed schema URI — a free-form short name like `env`, or a
-/// plain map key — is returned unchanged, so this can never mangle a key it
-/// does not understand.
-fn display_key(key: &str) -> String {
-    if !key.contains("://") {
-        return key.to_string();
-    }
-
-    // Deliberately not `resource_type_name`: that treats an unparseable URI as
-    // a data-integrity error, which is the right call for stored identity but
-    // wrong for display — here an odd key should simply render as-is.
-    ResourceSchemaId::parse(key)
-        .map(|schema| schema.type_name().to_string())
-        .unwrap_or_else(|_| key.to_string())
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn render_region(
-    region: &ChangedRegion,
-    opts: &ManifestDiffOptions,
-) -> Result<String, InternalError> {
-    let before_text = render_value_as_yaml(region.before.as_ref())?;
-    let after_text = render_value_as_yaml(region.after.as_ref())?;
-
-    let diff = TextDiff::from_lines(&before_text, &after_text);
-
-    let mut lines = Vec::new();
-
-    let header = if region.path.is_empty() {
-        "manifest".to_string()
-    } else {
-        region.path.clone()
-    };
-    lines.push(format!(
-        "{}{}:",
-        opts.indent,
-        style_if(&header, opts.colors_enabled, Styling::Path)
-    ));
-
-    let body_indent = format!("{}  ", opts.indent);
-
-    for (group_index, group) in diff
-        .grouped_ops(opts.context_radius)
-        .into_iter()
-        .enumerate()
-    {
-        // A gap between groups means unchanged lines were skipped.
-        if group_index > 0 {
-            lines.push(format!(
-                "{body_indent}{}",
-                style_if("...", opts.colors_enabled, Styling::Skipped)
-            ));
-        }
-
-        for op in group {
-            for change in diff.iter_changes(&op) {
-                let (marker, styling) = match change.tag() {
-                    ChangeTag::Delete => ('-', Styling::Delete),
-                    ChangeTag::Insert => ('+', Styling::Insert),
-                    ChangeTag::Equal => (' ', Styling::Equal),
+            for key in keys {
+                // Shorten for display only — lookups must use the stored key.
+                let label = Self::display_key(key);
+                let child_path = if path.is_empty() {
+                    label
+                } else {
+                    format!("{path}.{label}")
                 };
 
-                let text = change.to_string();
-                let text = text.trim_end_matches('\n');
-
-                lines.push(format!(
-                    "{body_indent}{}",
-                    style_if(&format!("{marker} {text}"), opts.colors_enabled, styling)
-                ));
+                Self::collect(child_path, before_map.get(key), after_map.get(key), out);
             }
+
+            return;
         }
+
+        out.push(Self {
+            path,
+            before: before.cloned(),
+            after: after.cloned(),
+        });
     }
 
-    Ok(lines.join("\n"))
-}
+    /// Shortens a registered extension key to its type name for display.
+    ///
+    /// Label, annotation, and condition keys are stored as full schema URIs — that
+    /// URI *is* the identity, so the documents keep it verbatim. But in a path
+    /// anchor it swamps the line:
+    ///
+    /// ```text
+    /// headers.labels.https://kamu.dev/schemas/resource/v1alpha1/labels/Environment:
+    /// headers.labels.Environment:
+    /// ```
+    ///
+    /// Only the anchor is shortened; the diffed content is untouched. Anything that
+    /// is not a well-formed schema URI — a free-form short name like `env`, or a
+    /// plain map key — is returned unchanged, so this can never mangle a key it
+    /// does not understand.
+    fn display_key(key: &str) -> String {
+        if !key.contains("://") {
+            return key.to_string();
+        }
 
-/// Renders one side of a region. An absent side is the empty document, so a
-/// create (or a removed key) shows up as pure additions/deletions rather than
-/// as a literal `null` line.
-fn render_value_as_yaml(value: Option<&serde_json::Value>) -> Result<String, InternalError> {
-    let Some(value) = value else {
-        return Ok(String::new());
-    };
+        // Deliberately not `resource_type_name`: that treats an unparseable URI as
+        // a data-integrity error, which is the right call for stored identity but
+        // wrong for display — here an odd key should simply render as-is.
+        ResourceSchemaId::parse(key)
+            .map(|schema| schema.type_name().to_string())
+            .unwrap_or_else(|_| key.to_string())
+    }
 
-    serde_yaml::to_string(&json_to_yaml_value(value)).int_err()
+    fn render(&self, opts: &ManifestDiffOptions) -> Result<String, InternalError> {
+        let before_text = Self::to_yaml(self.before.as_ref())?;
+        let after_text = Self::to_yaml(self.after.as_ref())?;
+
+        let diff = TextDiff::from_lines(&before_text, &after_text);
+
+        let mut lines = Vec::new();
+
+        let header = if self.path.is_empty() {
+            "manifest".to_string()
+        } else {
+            self.path.clone()
+        };
+        lines.push(format!(
+            "{}{}:",
+            opts.indent,
+            Styling::Path.apply(&header, opts)
+        ));
+
+        let body_indent = format!("{}  ", opts.indent);
+
+        for (group_index, group) in diff
+            .grouped_ops(opts.context_radius)
+            .into_iter()
+            .enumerate()
+        {
+            // A gap between groups means unchanged lines were skipped.
+            if group_index > 0 {
+                lines.push(format!(
+                    "{body_indent}{}",
+                    Styling::Skipped.apply("...", opts)
+                ));
+            }
+
+            for op in group {
+                for change in diff.iter_changes(&op) {
+                    let (marker, styling) = match change.tag() {
+                        ChangeTag::Delete => ('-', Styling::Delete),
+                        ChangeTag::Insert => ('+', Styling::Insert),
+                        ChangeTag::Equal => (' ', Styling::Equal),
+                    };
+
+                    let text = change.to_string();
+                    let text = text.trim_end_matches('\n');
+
+                    lines.push(format!(
+                        "{body_indent}{}",
+                        styling.apply(&format!("{marker} {text}"), opts)
+                    ));
+                }
+            }
+        }
+
+        Ok(lines.join("\n"))
+    }
+
+    /// Renders one side of a region. An absent side is the empty document, so a
+    /// create (or a removed key) shows up as pure additions/deletions rather than
+    /// as a literal `null` line.
+    fn to_yaml(value: Option<&serde_json::Value>) -> Result<String, InternalError> {
+        let Some(value) = value else {
+            return Ok(String::new());
+        };
+
+        serde_yaml::to_string(&json_to_yaml_value(value)).int_err()
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -260,18 +253,20 @@ enum Styling {
     Skipped,
 }
 
-fn style_if(text: &str, colors_enabled: bool, styling: Styling) -> String {
-    if !colors_enabled {
-        return text.to_string();
-    }
+impl Styling {
+    fn apply(self, text: &str, opts: &ManifestDiffOptions) -> String {
+        if !opts.colors_enabled {
+            return text.to_string();
+        }
 
-    match styling {
-        Styling::Path => console::style(text).cyan().bold().to_string(),
-        // Deliberately not bold: at volume, bold red/green is hard to read.
-        Styling::Delete => console::style(text).red().to_string(),
-        Styling::Insert => console::style(text).green().to_string(),
-        Styling::Equal => text.to_string(),
-        Styling::Skipped => console::style(text).dim().to_string(),
+        match self {
+            Self::Path => console::style(text).cyan().bold().to_string(),
+            // Deliberately not bold: at volume, bold red/green is hard to read.
+            Self::Delete => console::style(text).red().to_string(),
+            Self::Insert => console::style(text).green().to_string(),
+            Self::Equal => text.to_string(),
+            Self::Skipped => console::style(text).dim().to_string(),
+        }
     }
 }
 
@@ -286,11 +281,13 @@ mod tests {
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-    fn plain_opts() -> ManifestDiffOptions {
-        ManifestDiffOptions {
-            colors_enabled: false,
-            ..Default::default()
-        }
+    fn render(before: Option<&serde_json::Value>, after: &serde_json::Value) -> String {
+        ManifestDiff::new(before, after)
+            .render(&ManifestDiffOptions {
+                colors_enabled: false,
+                ..Default::default()
+            })
+            .unwrap()
     }
 
     /// A realistic manifest: many labels, a sizeable spec. Used to prove that
@@ -336,7 +333,7 @@ mod tests {
         let before = big_manifest("platform");
         let after = big_manifest("data");
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         let removed = rendered
             .lines()
@@ -384,7 +381,7 @@ mod tests {
         let before = json!({"headers": {"labels": {ENV_URI: "staging"}}});
         let after = json!({"headers": {"labels": {ENV_URI: "prod"}}});
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         assert!(
             rendered.contains("headers.labels.Environment:"),
@@ -409,7 +406,7 @@ mod tests {
         let before = json!({"headers": {"labels": {"env": "staging"}}});
         let after = json!({"headers": {"labels": {"env": "prod"}}});
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         assert!(rendered.contains("headers.labels.env:"), "{rendered}");
     }
@@ -426,7 +423,7 @@ mod tests {
         let before = json!({"headers": {"labels": {ODD: "a"}}});
         let after = json!({"headers": {"labels": {ODD: "b"}}});
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         assert!(
             rendered.contains(ODD),
@@ -446,7 +443,7 @@ mod tests {
         let before = json!({"headers": {"labels": {"env": "prod"}}});
         let after = json!({"headers": {"labels": {ENV_URI: "prod"}}});
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         assert!(rendered.contains("headers.labels.env:"), "{rendered}");
         assert!(
@@ -462,7 +459,7 @@ mod tests {
     fn identical_documents_render_nothing() {
         let doc = big_manifest("platform");
 
-        let rendered = render_manifest_diff(Some(&doc), &doc, &plain_opts()).unwrap();
+        let rendered = render(Some(&doc), &doc);
 
         assert_eq!(rendered, "");
     }
@@ -477,7 +474,7 @@ mod tests {
             "spec": {"variables": {"A": {"value": "1"}}}
         });
 
-        let rendered = render_manifest_diff(None, &after, &plain_opts()).unwrap();
+        let rendered = render(None, &after);
 
         let content: Vec<&str> = rendered
             .lines()
@@ -499,7 +496,7 @@ mod tests {
         let before = json!({"spec": {"variables": {"A": {"value": "1"}}}});
         let after = json!({"spec": {"variables": {"B": {"value": "2"}}}});
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         // Each key is its own region, so neither is rendered as a whole-map dump.
         assert!(rendered.contains("spec.variables.A"), "{rendered}");
@@ -514,7 +511,7 @@ mod tests {
         let before = big_manifest("platform");
         let after = big_manifest("data");
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         assert!(
             !rendered.contains('\u{1b}'),
@@ -529,7 +526,7 @@ mod tests {
         let before = json!({"spec": {"variables": {"A": {"value": "1"}}}});
         let after = json!({"spec": {"variables": {"A": {"value": "2"}}}});
 
-        let rendered = render_manifest_diff(Some(&before), &after, &plain_opts()).unwrap();
+        let rendered = render(Some(&before), &after);
 
         assert!(
             rendered.contains("spec.variables.A.value"),

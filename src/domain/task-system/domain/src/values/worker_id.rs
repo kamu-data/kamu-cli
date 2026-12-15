@@ -7,7 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::LazyLock;
+
 use nutype::nutype;
+
+use crate::TaskKind;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -15,5 +19,18 @@ use nutype::nutype;
 /// claim token
 #[nutype(derive(Debug, Display, AsRef, Clone, PartialEq, Eq, Hash))]
 pub struct WorkerId(String);
+
+impl WorkerId {
+    /// The worker of a slot: `{process}/{kind}/{slot}`, where `process` is
+    /// generated once per process. A label for logs and metrics, never compared
+    pub fn of_slot(task_kind: &TaskKind, slot: usize) -> Self {
+        static PROCESS: LazyLock<String> = LazyLock::new(|| {
+            let mut process = uuid::Uuid::new_v4().simple().to_string();
+            process.truncate(8);
+            process
+        });
+        Self::new(format!("{}/{task_kind}/{slot}", *PROCESS))
+    }
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

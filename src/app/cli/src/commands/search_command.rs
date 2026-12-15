@@ -142,13 +142,13 @@ impl SearchCommand {
                 ColumnFormat::new().with_style_spec("l"), // Description
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(humanize_quantity), // Blocks
+                    .with_value_fmt_t(Humanize::quantity), // Blocks
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(humanize_quantity), // Records
+                    .with_value_fmt_t(Humanize::quantity), // Records
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(humanize_data_size), // Size
+                    .with_value_fmt_t(Humanize::data_size), // Size
             ]);
 
         let mut alias = Vec::new();

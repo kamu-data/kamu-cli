@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu::utils::datasets_filtering::find_readable_datasets_by_pattern;
+use kamu::ReadableDatasetsLookup;
 use kamu_accounts::Principal;
 use kamu_core::TenancyConfig;
 use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionCheckerExt};
@@ -196,22 +196,10 @@ impl Datasets {
         ctx: &Context<'_>,
         dataset_ref_pattern: DatasetRefPattern<'_>,
     ) -> Result<Vec<Dataset>> {
-        let (dataset_registry, dataset_permission_checker, principal, tenancy_config) = from_catalog_n!(
-            ctx,
-            dyn kamu_datasets::DatasetRegistry,
-            dyn DatasetPermissionChecker,
-            Principal,
-            TenancyConfig
-        );
-
-        let handles = find_readable_datasets_by_pattern(
-            dataset_registry.as_ref(),
-            dataset_permission_checker.as_ref(),
-            &principal,
-            *tenancy_config,
-            &dataset_ref_pattern.into(),
-        )
-        .await?;
+        let readable_datasets_lookup = from_catalog_n!(ctx, ReadableDatasetsLookup);
+        let handles = readable_datasets_lookup
+            .find_by_pattern(&dataset_ref_pattern.into())
+            .await?;
 
         // A pattern covers a single account
         let Some(first) = handles.first() else {

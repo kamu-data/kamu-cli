@@ -19,19 +19,12 @@ pub async fn test_resources_watch_in_local_workspace(kamu: KamuCliPuppet) {
     let ctx = ResourceCtx::Local(kamu);
     ctx.apply_variable_set("other", "v1").await;
 
-    let mut list = ctx
-        .kamu()
-        .spawn(["list", "vs", "--watch", "-o", "csv", "-w"]);
-    let header = list.next_line().await.unwrap();
-    assert!(
-        header.starts_with("Name,ID,Phase,Updated,Generation,"),
-        "{header}"
-    );
-    assert_eq!(next_change(&mut list).await, ["other", "Ready", "1"]);
+    let mut list = CsvWatch::start(&ctx).await;
+    assert_eq!(list.next_change().await, ["other", "Ready", "1"]);
 
     ctx.apply_variable_set("watched", "v1").await;
     assert_eq!(
-        last_change(&mut list, "Ready").await,
+        list.next_change_to("Ready").await,
         ["watched", "Ready", "1"]
     );
 
@@ -40,7 +33,7 @@ pub async fn test_resources_watch_in_local_workspace(kamu: KamuCliPuppet) {
 
     ctx.apply_variable_set("watched", "v2").await;
     assert_eq!(
-        last_change(&mut list, "Ready").await,
+        list.next_change_to("Ready").await,
         ["watched", "Ready", "2"]
     );
 
@@ -50,7 +43,7 @@ pub async fn test_resources_watch_in_local_workspace(kamu: KamuCliPuppet) {
     )
     .await;
     assert_eq!(
-        last_change(&mut list, "Deleted").await,
+        list.next_change_to("Deleted").await,
         ["watched", "Deleted", "2"]
     );
 
@@ -93,22 +86,44 @@ pub async fn test_resources_watch_in_local_workspace(kamu: KamuCliPuppet) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Name, phase and generation of the next row
-async fn next_change(list: &mut RunningCommand) -> [String; 3] {
-    let line = list.next_line().await.expect("the watch has ended");
-    let cells = line
-        .split(',')
-        .map(|cell| cell.trim_matches('"').to_owned())
-        .collect::<Vec<_>>();
-    [cells[0].clone(), cells[2].clone(), cells[4].clone()]
+/// Reads the rows of a watched listing of variable sets, printed as CSV
+struct CsvWatch {
+    command: RunningCommand,
 }
 
-/// A reading may or may not catch the phases in between
-async fn last_change(list: &mut RunningCommand, phase: &str) -> [String; 3] {
-    loop {
-        let change = next_change(list).await;
-        if change[1] == phase {
-            return change;
+impl CsvWatch {
+    async fn start(ctx: &ResourceCtx) -> Self {
+        let mut command = ctx
+            .kamu()
+            .spawn(["list", "vs", "--watch", "-o", "csv", "-w"]);
+        let header = command.next_line().await.unwrap();
+        assert!(
+            header.starts_with("Name,ID,Phase,Updated,Generation,"),
+            "{header}"
+        );
+        Self { command }
+    }
+
+    /// Name, phase and generation of the next row
+    async fn next_change(&mut self) -> [String; 3] {
+        let line = self.command.next_line().await.expect("the watch has ended");
+        let cells = line
+            .split(',')
+            .map(|cell| cell.trim_matches('"').to_owned())
+            .collect::<Vec<_>>();
+        [cells[0].clone(), cells[2].clone(), cells[4].clone()]
+    }
+
+    /// The next change to `phase`. A reading may or may not catch the phases in
+    /// between
+    async fn next_change_to(&mut self, phase: &str) -> [String; 3] {
+        loop {
+            let change = self.next_change().await;
+            if change[1] == phase {
+                return change;
+            }
         }
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
