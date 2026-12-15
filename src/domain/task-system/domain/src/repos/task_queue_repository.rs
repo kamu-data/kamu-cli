@@ -34,7 +34,7 @@ pub trait TaskQueueRepository: Send + Sync {
         enqueued_at: DateTime<Utc>,
     ) -> Result<TaskQueueEntry, EnqueueTaskError>;
 
-    /// Claims the next entry of the kind: highest priority, then first in.
+    /// Claims the next entry of the kind, first in, first out.
     /// Only the oldest entry of a concurrency key is a candidate, and only
     /// while no entry of its key is claimed. `None` when there is no
     /// candidate. Entries whose sequence is in `skipped_sequences` are not
@@ -160,10 +160,7 @@ pub struct ClaimNotHeldError {
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveTaskError {
     #[error(transparent)]
-    NotQueued(#[from] TaskNotQueuedError),
-
-    #[error(transparent)]
-    Claimed(#[from] TaskClaimedError),
+    NotWaiting(#[from] TaskNotWaitingError),
 
     #[error(transparent)]
     Internal(#[from] InternalError),
@@ -171,18 +168,10 @@ pub enum RemoveTaskError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// No entry of the task waits in the queue: a worker claimed it, or it is gone
 #[derive(thiserror::Error, Debug)]
-#[error("Task {task_id} is not queued")]
-pub struct TaskNotQueuedError {
-    pub task_id: odf::ResourceID,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A worker claimed the task: it is running, not waiting
-#[derive(thiserror::Error, Debug)]
-#[error("Task {task_id} is claimed by a worker")]
-pub struct TaskClaimedError {
+#[error("Task {task_id} is not waiting in the queue")]
+pub struct TaskNotWaitingError {
     pub task_id: odf::ResourceID,
 }
 

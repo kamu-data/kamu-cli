@@ -49,7 +49,7 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = inmem_with_transaction,
-    fixture = kamu_task_system_repo_tests::test_claim_by_priority_then_fifo,
+    fixture = kamu_task_system_repo_tests::test_claim_in_enqueue_order,
     harness = InMemoryTaskQueueRepositoryHarness
 );
 
@@ -66,14 +66,6 @@ database_transactional_test!(
 database_transactional_test!(
     storage = inmem_with_transaction,
     fixture = kamu_task_system_repo_tests::test_claim_head_of_line_within_key,
-    harness = InMemoryTaskQueueRepositoryHarness
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-database_transactional_test!(
-    storage = inmem_with_transaction,
-    fixture = kamu_task_system_repo_tests::test_claim_head_of_line_overrides_priority,
     harness = InMemoryTaskQueueRepositoryHarness
 );
 

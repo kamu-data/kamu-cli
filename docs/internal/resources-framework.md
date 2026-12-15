@@ -32,7 +32,7 @@ server (`RemoteGraphqlResourceFacadeImpl`).
 | Trace an `apply` / reconcile end-to-end | [§13 Data flow](#13-data-flow-walkthroughs) |
 | Understand how a resource is deleted and purged | [(c) Deletion](#c-deletion), [Purge](#purge) |
 | Know how `--wait` and `--watch` follow resources | [(d) Waiting and watching](#d-waiting-and-watching) |
-| Work on the `Task` type | [Task system, §16](task-system.md#16-task-resource) |
+| Work on the `Task` type | [Task resources](task-resources.md) |
 | Add a new resource type | [§14 Concrete types + recipe](#14-concrete-resource-types-kamu-configuration) |
 | Find the file for X | [§16 Reference map](#16-filecrate-reference-map) |
 | Filter by label (`-l`, wire, storage) | [Resource label filtering](resources-label-filtering.md) |
@@ -286,7 +286,7 @@ behavior (verified by the same contract tests — see [§15](#15-tests)).
 | `kamu-resources-facade-tests` | `src/domain/resources/facade-tests` | Cross-implementation contract tests enforcing local/remote symmetry for covered behavior. |
 | `kamu-configuration` / `kamu-configuration-services` | `src/domain/configuration/{domain,services}` | Concrete types: `VariableSet`, `SecretSet`. |
 | `kamu-storage` / `kamu-storage-services` | `src/domain/storage/{domain,services}` | Concrete type `Storage`, incomplete ([§14](#14-concrete-resource-types-kamu-configuration)). |
-| `kamu-task-system` / `kamu-task-system-services` | `src/domain/task-system/{domain,services}` | Concrete type `Task`, next to the flow system's tasks ([task-system.md](task-system.md#16-task-resource)). |
+| `kamu-task-system` / `kamu-task-system-services` | `src/domain/task-system/{domain,services}` | Concrete type `Task`, next to the flow system's tasks ([task-resources.md](task-resources.md#2-task-resource)). |
 
 ---
 
@@ -316,8 +316,10 @@ step (see below). `VariableSet` and `SecretSet` declare `SpecInput` as a separat
 field-identical to `Spec`, so validation and linting attach to the write-path type. `Storage` uses
 one type for both, with the identity conversion from `declare_identity_resource_spec_from_input!`.
 The conversion may fail: `Task`'s `SpecInput` holds a manifest or the canonical form, and only its
-pre-apply produces the canonical one, so a stored spec that is not canonical fails to project as an
-invariant violation and the resource does not load.
+pre-apply produces the canonical one, so a stored manifest fails to project as an invariant
+violation and the resource does not load. The conversion checks nothing that a later version may
+tighten: such rules belong in `ResourceValidateSpec::validate`, which runs when a spec is written, or
+resources already stored would stop loading.
 
 **Validating an update.** A create runs `ResourceValidateSpec::validate`; an update that
 [changes the spec](#spec-changes) runs `validate_update(current)`, where `current` is the stored spec in input form. Its default is
@@ -1224,7 +1226,7 @@ JSON, or `RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE` (16 KiB) when the sche
 **Condition ownership.** Each type documents which writer owns which of its conditions. For
 `VariableSet`, `SecretSet` and `Storage` the framework writes their only conditions,
 `ReconciliationError` and `CreationProvenance`, and nothing patches conditions. `Task` has several
-of its own, with different writers ([task-system.md](task-system.md#16-task-resource)).
+of its own, with different writers ([task-resources.md](task-resources.md#2-task-resource)).
 
 ### Resource controllers
 
@@ -1240,7 +1242,7 @@ Every resource type has one controller: `VariableSet`, `SecretSet` and `Storage`
 ([How reconciliation is scheduled](#how-reconciliation-is-scheduled)). A type that brings its own
 controller registers its service layer with
 `register_resource_service_layer_without_controller::<R>` instead, as `Task` does with its
-`TaskController` ([task-system.md](task-system.md#17-task-controller)).
+`TaskController` ([task-resources.md](task-resources.md#3-task-controller)).
 
 **Two ways in.** The simple controller is one component bound three ways
 ([`controllers/`](/src/domain/resources/services/src/controllers/)):
@@ -2278,7 +2280,7 @@ Two types are functional today, both under the config `v1alpha1` schema namespac
 (canonical selector `Storage`, aliases `storages`/`st`), lives under `src/domain/storage/`
 and is wired through the same machinery but is **work in progress / not yet complete** — treat it as
 an in-flight example, not a supported type. `Task` lives in the task system's crates and is described
-in [task-system.md](task-system.md#16-task-resource).)
+in [task-resources.md](task-resources.md#2-task-resource).)
 
 The canonical selector name is the schema's `TypeName` (its last path segment, e.g. `VariableSet`).
 Matching against it is already case-insensitive, so `VariableSet`, `variableset`, and `VARIABLESET`
@@ -2683,7 +2685,7 @@ Otherwise the behavior is already guaranteed for both implementations by the con
 | CLI services | (app/cli) | `src/app/cli/src/services/resources` | `resource_facade_factory.rs`, `resource_manifest_{discovery,execution}_service.rs`, `resource_type_lookup_service.rs`, `resource_selection_*_service.rs`, `resource_summary_service.rs`, `resource_target_lookup_service.rs`, `resource_listing.rs`, `resource_changes.rs`, `deletion/`, `impl/` |
 | CLI output | (app/cli) | `src/app/cli/src/output` | `resource_manifest_{diff,rendering}.rs`, `delete_resources_printer.rs`, `streaming_{table,lines}_writer.rs` |
 | Concrete types | `kamu-configuration` / `-services` | `src/domain/configuration/{domain,services}/src` | `resources/{variable_set,secret_set}/`, `reconcilers/`, `resource_crud_dispatchers/`, `dependencies.rs` |
-| Concrete type `Task` | `kamu-task-system` / `-services` | `src/domain/task-system/{domain,services}/src/resources/task` | See the [task system's map](task-system.md#19-filecrate-reference-map) |
+| Concrete type `Task` | `kamu-task-system` / `-services` | `src/domain/task-system/{domain,services}/src/resources/task` | See [its own map](task-resources.md#7-filecrate-reference-map) |
 | Concrete type (WIP) | `kamu-storage` / `-services` | `src/domain/storage/{domain,services}/src` | `Storage` type (`st`/`storage`) — registered in the CLI catalog but incomplete; same machinery as above |
 | Tests | several | see [§15](#15-tests) | `resources/services/tests`, `resources/facade-tests`, `e2e/app/cli/repo-tests/src/commands/resources` |
 

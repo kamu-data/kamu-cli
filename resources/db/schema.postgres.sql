@@ -998,7 +998,6 @@ CREATE TABLE public.task_queue (
     task_id uuid NOT NULL,
     task_kind text NOT NULL,
     concurrency_key text,
-    priority integer NOT NULL,
     sequence bigint NOT NULL,
     enqueued_at timestamp with time zone NOT NULL,
     reschedule_attempts integer DEFAULT 0 NOT NULL,
@@ -1930,7 +1929,7 @@ CREATE INDEX idx_task_events_task_id ON public.task_events USING btree (task_id)
 -- Name: idx_task_queue_claim_candidates; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_task_queue_claim_candidates ON public.task_queue USING btree (task_kind, priority DESC, sequence) WHERE (claim_token IS NULL);
+CREATE INDEX idx_task_queue_claim_candidates ON public.task_queue USING btree (task_kind, sequence) WHERE (claim_token IS NULL);
 
 
 --

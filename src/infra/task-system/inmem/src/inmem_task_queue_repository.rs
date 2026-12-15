@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -141,7 +140,6 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
                 task_id: entry.task_id,
                 task_kind: entry.task_kind,
                 concurrency_key: entry.concurrency_key,
-                priority: entry.priority,
                 sequence: self.state.last_sequence.fetch_add(1, Ordering::SeqCst) + 1,
                 enqueued_at,
                 reschedule_attempts: 0,
@@ -173,7 +171,7 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
                         .filter(|entry| &entry.task_kind == task_kind)
                         .filter(|entry| !skipped_sequences.contains(&entry.sequence))
                         .filter(|entry| Self::is_claim_candidate(&view, entry))
-                        .min_by_key(|entry| (Reverse(entry.priority), entry.sequence))
+                        .min_by_key(|entry| entry.sequence)
                         .cloned();
                     let Some(mut entry) = candidate else {
                         return Ok(None);
@@ -284,15 +282,11 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
 
     async fn remove(&self, task_id: &odf::ResourceID) -> Result<(), RemoveTaskError> {
         let woken = self.delete_entry(|entries| {
-            let Some(entry) = entries.get(task_id) else {
-                return Err(RemoveTaskError::from(TaskNotQueuedError {
-                    task_id: *task_id,
-                }));
-            };
-            if entry.claim.is_some() {
-                return Err(TaskClaimedError { task_id: *task_id }.into());
-            }
-            Ok(entry.clone())
+            entries
+                .get(task_id)
+                .filter(|entry| entry.claim.is_none())
+                .cloned()
+                .ok_or(TaskNotWaitingError { task_id: *task_id })
         })?;
         self.signal(&woken);
         Ok(())

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT q.task_id, q.sequence\n                FROM task_queue q\n                WHERE q.task_kind = $1\n                    AND q.claim_token IS NULL\n                    AND q.sequence <> ALL($2::bigint[])\n                    AND NOT EXISTS (\n                        SELECT 1 FROM task_queue o\n                            WHERE o.concurrency_key = q.concurrency_key\n                                AND (o.claim_token IS NOT NULL OR o.sequence < q.sequence)\n                    )\n                ORDER BY q.sequence\n                LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "task_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sequence",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "sequence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "9b8b6be3423e0e9c371e4d91afc0c29a58cab9bae4d52dd61f02d1d076dbcab3"
+}

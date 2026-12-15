@@ -212,7 +212,6 @@ interface "SyncFromJob" <<i>>
 interface "SyncService" <<i>>
 interface "SyncToJob" <<i>>
 interface "SystemTimeSource" <<i>>
-interface "TaskClaimLifecycle" <<i>>
 interface "TaskEventStore" <<i>>
 interface "TaskQueueRepository" <<i>>
 interface "TaskQueueWakeupSource" <<i>>
@@ -562,7 +561,6 @@ class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
 class "SystemTimeSourceDefault" <<agnostic>>
-class "TaskClaimLifecycleImpl"
 class "TaskController"
 class "TaskQueueTransitions"
 class "TaskResourceOperationGuard"
@@ -1490,10 +1488,6 @@ class "WsSmartTransferProtocolClient"
 "SignEip712UseCaseImpl"  --> "Principal"
 "SignEip712UseCaseImpl"  --> "IdentityConfig"
 "SimpleResourceReconciler<StorageResource>" <|-- "StorageReconcilerImpl"
-"TaskClaimLifecycle" <|-- "TaskClaimLifecycleImpl"
-"TaskClaimLifecycleImpl"  --> "SystemTimeSource"
-"TaskClaimLifecycleImpl"  --> "TaskWorkersConfig"
-"TaskClaimLifecycleImpl"  --> "TaskQueueTransitions"
 "InitOnStartup" <|-- "TaskController"
 "ResourceController" <|-- "TaskController"
 "MessageConsumer" <|-- "TaskController"
@@ -1514,7 +1508,6 @@ class "WsSmartTransferProtocolClient"
 "TaskSpecPreApply"  --> "RebacService"
 "TaskSpecPreApply"  --> "DatasetEntryService"
 "TaskSpecPreApply"  --> "DatasetPermissionChecker"
-"ProbeTaskWorker"  --> "CatalogWeakRef"
 "ProbeTaskWorker"  --> "SystemTimeSource"
 "BackgroundAgent" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<ProbeTaskWorker>"

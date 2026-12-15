@@ -113,7 +113,7 @@ is reserved for clustered deployments running tasks on several execution nodes.
 | `task_queue_oldest_wait_seconds` | gauge | `kind` | How long the oldest unclaimed entry of the kind has waited; `0` when none waits |
 | `task_worker_loop_errors_total` | counter | `kind` | Failed claims and queue reads; the agent retries at its next wakeup instead of restarting |
 
-Recorded by `TaskWorkerAgent` ([task-system.md](task-system.md#15-worker-runtime)); the queue gauges
+Recorded by `TaskWorkerAgent` ([task-resources.md](task-resources.md#5-worker-runtime)); the queue gauges
 are read when the agent starts and after each of its waits, so they lag by at most
 `maxListeningTimeout`. Label sets are pre-created when the agent is built.
 

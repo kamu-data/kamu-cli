@@ -151,7 +151,6 @@ impl QueueHarness {
 pub(crate) struct Entry<'a> {
     kind: &'a str,
     key: Option<&'a str>,
-    priority: i32,
     enqueued_at: DateTime<Utc>,
 }
 
@@ -160,18 +159,12 @@ impl<'a> Entry<'a> {
         Self {
             kind,
             key: None,
-            priority: 0,
             enqueued_at: QueueHarness::at(0),
         }
     }
 
     pub fn key(mut self, key: &'a str) -> Self {
         self.key = Some(key);
-        self
-    }
-
-    pub fn priority(mut self, priority: i32) -> Self {
-        self.priority = priority;
         self
     }
 
@@ -185,7 +178,6 @@ impl<'a> Entry<'a> {
             task_id: odf::ResourceID::new(Uuid::new_v4()),
             task_kind: QueueHarness::kind(self.kind),
             concurrency_key: self.key.map(ConcurrencyKey::new),
-            priority: TaskPriority::new(self.priority),
         }
     }
 }

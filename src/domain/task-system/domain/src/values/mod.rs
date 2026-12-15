@@ -11,12 +11,10 @@ mod claim_token;
 mod concurrency_key;
 mod task_claim;
 mod task_kind;
-mod task_priority;
 mod worker_id;
 
 pub use claim_token::*;
 pub use concurrency_key::*;
 pub use task_claim::*;
 pub use task_kind::*;
-pub use task_priority::*;
 pub use worker_id::*;

@@ -13,11 +13,10 @@ use std::num::NonZeroUsize;
 
 use background_agent_host::CancellationToken;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_task_system::ClaimedTaskQueueEntry;
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::task::JoinSet;
 
-use crate::TaskExecutionEnding;
+use crate::{ClaimedTask, TaskExecutionEnding};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,7 +28,7 @@ pub(crate) struct TaskWorkerExecutions<'a> {
     tasks: MutexGuard<'a, JoinSet<TaskExecutionEnded>>,
     free_slots: BTreeSet<usize>,
     concurrency: usize,
-    cancel: CancellationToken,
+    shutdown: CancellationToken,
 }
 
 impl<'a> TaskWorkerExecutions<'a> {
@@ -45,7 +44,7 @@ impl<'a> TaskWorkerExecutions<'a> {
             tasks,
             free_slots: (0..concurrency).collect(),
             concurrency,
-            cancel: CancellationToken::new(),
+            shutdown: CancellationToken::new(),
         }
     }
 
@@ -59,18 +58,18 @@ impl<'a> TaskWorkerExecutions<'a> {
         self.free_slots.first().copied()
     }
 
-    /// Runs `execute` in the slot, with the cancellation token of the run
-    pub fn spawn<F, Fut>(&mut self, slot: usize, entry: ClaimedTaskQueueEntry, execute: F)
+    /// Runs `execute` in the slot, with the shutdown token of the run
+    pub fn spawn<F, Fut>(&mut self, slot: usize, execute: F)
     where
-        F: FnOnce(ClaimedTaskQueueEntry, CancellationToken) -> Fut,
-        Fut: Future<Output = TaskExecutionOutcome> + Send + 'static,
+        F: FnOnce(CancellationToken) -> Fut,
+        Fut: Future<Output = (ClaimedTask, TaskExecutionOutcome)> + Send + 'static,
     {
         self.free_slots.remove(&slot);
-        let execution = execute(entry.clone(), self.cancel.clone());
+        let execution = execute(self.shutdown.clone());
         self.tasks.spawn(async move {
-            let outcome = execution.await;
+            let (task, outcome) = execution.await;
             TaskExecutionEnded {
-                entry,
+                task,
                 slot,
                 outcome,
             }
@@ -87,14 +86,14 @@ impl<'a> TaskWorkerExecutions<'a> {
     }
 
     /// Asks every execution to stop
-    pub fn cancel(&self) {
-        self.cancel.cancel();
+    pub fn request_shutdown(&self) {
+        self.shutdown.cancel();
     }
 }
 
 impl Drop for TaskWorkerExecutions<'_> {
     fn drop(&mut self) {
-        self.cancel.cancel();
+        self.shutdown.cancel();
         self.tasks.abort_all();
     }
 }
@@ -102,7 +101,7 @@ impl Drop for TaskWorkerExecutions<'_> {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) struct TaskExecutionEnded {
-    pub entry: ClaimedTaskQueueEntry,
+    pub task: ClaimedTask,
     pub slot: usize,
     pub outcome: TaskExecutionOutcome,
 }
@@ -111,7 +110,7 @@ pub(crate) struct TaskExecutionEnded {
 
 pub(crate) enum TaskExecutionOutcome {
     Finished,
-    Cancelled,
+    ShutDown,
     Errored(InternalError),
     Panicked(String),
 }
@@ -120,7 +119,7 @@ impl TaskExecutionOutcome {
     pub fn ending(&self) -> TaskExecutionEnding {
         match self {
             Self::Finished => TaskExecutionEnding::Finished,
-            Self::Cancelled => TaskExecutionEnding::ShutDown,
+            Self::ShutDown => TaskExecutionEnding::ShutDown,
             Self::Errored(_) => TaskExecutionEnding::Errored,
             Self::Panicked(_) => TaskExecutionEnding::Panicked,
         }

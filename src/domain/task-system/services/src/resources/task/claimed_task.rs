@@ -12,19 +12,28 @@ use std::sync::Arc;
 
 use chrono::TimeDelta;
 use database_common::transaction;
-use internal_error::InternalError;
-use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch};
-use kamu_task_system::{ClaimToken, ClaimedTaskQueueEntry, TaskResourceState};
+use internal_error::{InternalError, ResultIntoInternal};
+use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch, ResourceID};
+use kamu_resources_services::ResourceControllerStep;
+use kamu_task_system::{
+    ClaimToken,
+    ClaimedTaskQueueEntry,
+    ExecutionAttemptsExhausted,
+    TaskErrorPayload,
+    TaskInternalError,
+    TaskResourceState,
+};
 use time_source::SystemTimeSource;
 
 use crate::{TaskQueueTransitionError, TaskQueueTransitions};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A worker's view of the task it claimed. Every write runs in a transaction
-/// of its own and only while the claim is held, so an execution that outlived
-/// its claim changes nothing. A write another writer interrupts is redone on
-/// the current state of the task
+/// A task and the claim held on it: what a worker gets to run, and what the
+/// agent ends when the worker did not. Every write runs in a transaction of its
+/// own and only while the claim is held, so an execution that outlived its
+/// claim changes nothing. A write another writer interrupts is redone on the
+/// current state of the task
 pub struct ClaimedTask {
     catalog: dill::Catalog,
     time_source: Arc<dyn SystemTimeSource>,
@@ -36,25 +45,37 @@ impl ClaimedTask {
     /// How often [`Self::cancellation_requested`] reads the task
     pub const CANCELLATION_CHECK_INTERVAL: TimeDelta = TimeDelta::seconds(5);
 
-    /// Attempts at a write in a row that others may interrupt before it fails
-    const MAX_WRITE_ATTEMPTS: usize = 10;
+    /// `state` is the task as the claim recorded it. `catalog` opens the
+    /// transactions, so it must not belong to one
+    pub(crate) fn new(
+        catalog: dill::Catalog,
+        time_source: Arc<dyn SystemTimeSource>,
+        entry: ClaimedTaskQueueEntry,
+        state: TaskResourceState,
+    ) -> Self {
+        Self {
+            catalog,
+            time_source,
+            entry,
+            state,
+        }
+    }
 
-    /// `catalog` opens the transactions, so it must not belong to one
-    pub async fn load(
+    /// For a claim made earlier. `catalog` as in [`Self::new`]
+    pub(crate) async fn load(
         catalog: dill::Catalog,
         time_source: Arc<dyn SystemTimeSource>,
         entry: ClaimedTaskQueueEntry,
     ) -> Result<Self, InternalError> {
         let state = Self::read(&catalog, &entry).await?;
-        Ok(Self {
-            catalog,
-            time_source,
-            entry,
-            state,
-        })
+        Ok(Self::new(catalog, time_source, entry, state))
     }
 
-    /// The task as [`Self::load`] or the last [`Self::save_conditions`] saw it
+    pub fn id(&self) -> &ResourceID {
+        &self.entry.entry().task_id
+    }
+
+    /// The task as its claim or the last [`Self::save_conditions`] saw it
     pub fn state(&self) -> &TaskResourceState {
         &self.state
     }
@@ -105,7 +126,7 @@ impl ClaimedTask {
                 Ok(_) => {}
                 Err(error) => {
                     tracing::warn!(
-                        task_id = %self.entry.entry().task_id,
+                        task_id = %self.id(),
                         error = ?error,
                         error_msg = %error,
                         "Task could not be checked for cancellation, retrying later"
@@ -155,14 +176,100 @@ impl ClaimedTask {
 
     /// Finishes the task as cancelled
     pub async fn cancel(&self) -> Result<(), ClaimedTaskError> {
-        self.finish(Self::cancelled(), OnCancellation::Finish, |_| async {
-            Ok(())
+        self.end(Self::cancelled(), OnCancellation::Finish).await
+    }
+
+    /// Fails the task, recoverably, for an execution that returned an error: an
+    /// answer, not a crash
+    pub(crate) async fn fail(&self, error: &InternalError) -> Result<(), ClaimedTaskError> {
+        // Says no more than that: the agent logs the details, which are not for
+        // the readers of the task
+        let message = error.to_string();
+        let payload = TaskInternalError {
+            message: message.clone(),
+        };
+        self.end(Self::failed(message, &payload)?, OnCancellation::Finish)
+            .await
+    }
+
+    /// Queues the task again after its execution crashed, counting the attempt,
+    /// or fails it, recoverably, once `max_reschedule_attempts` were counted. A
+    /// task whose deletion was requested ends as cancelled
+    pub(crate) async fn reschedule_after_crash(
+        &self,
+        last_error: &str,
+        max_reschedule_attempts: u32,
+    ) -> Result<(), ClaimedTaskError> {
+        let reschedule_attempts = self.entry.entry().reschedule_attempts;
+        if reschedule_attempts < max_reschedule_attempts {
+            return self.requeue(true).await;
+        }
+
+        let attempts = reschedule_attempts.saturating_add(1);
+        let message = format!("Task execution crashed too many times: {attempts}");
+        let payload = ExecutionAttemptsExhausted {
+            attempts,
+            last_error: last_error.to_string(),
+        };
+        self.end(Self::failed(message, &payload)?, OnCancellation::Cancel)
+            .await
+    }
+
+    /// Queues the task again after a shutdown stopped its execution, which
+    /// counts no attempt. A task whose deletion was requested ends as cancelled
+    pub(crate) async fn release_on_shutdown(&self) -> Result<(), ClaimedTaskError> {
+        self.requeue(false).await
+    }
+
+    async fn requeue(&self, count_attempt: bool) -> Result<(), ClaimedTaskError> {
+        self.redo_interrupted(|| async {
+            transaction!(
+                |transitions: Arc<TaskQueueTransitions>| -> Result<_, TaskQueueTransitionError> {
+                    let task = transitions.load_claimed(&self.entry).await?;
+                    let claim_token = self.attempt_id();
+                    if Self::is_cancellation_requested(&task) {
+                        let now = self.time_source.now();
+                        transitions
+                            .finish(&task, claim_token, Self::cancelled(), now)
+                            .await
+                    } else {
+                        transitions
+                            .requeue(&task, claim_token, count_attempt)
+                            .await?;
+                        Ok(())
+                    }
+                }
+            )
         })
         .await
     }
 
+    /// [`Self::finish`] without changes of a worker's own
+    async fn end(
+        &self,
+        outcome: odf::metadata::tasks::TaskOutcome,
+        on_cancellation: OnCancellation,
+    ) -> Result<(), ClaimedTaskError> {
+        self.finish(outcome, on_cancellation, |_| async { Ok(()) })
+            .await
+    }
+
     fn cancelled() -> odf::metadata::tasks::TaskOutcome {
         odf::metadata::tasks::TaskOutcome::Cancelled(odf::metadata::tasks::TaskOutcomeCancelled {})
+    }
+
+    /// Recoverable: the same task may succeed when it is run again
+    fn failed(
+        message: String,
+        payload: &impl TaskErrorPayload,
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
+        Ok(odf::metadata::tasks::TaskOutcome::Failed(
+            odf::metadata::tasks::TaskOutcomeFailed {
+                message,
+                recoverable: true,
+                error: Some(payload.to_task_error().int_err()?),
+            },
+        ))
     }
 
     async fn read(
@@ -186,22 +293,17 @@ impl ClaimedTask {
         F: Fn() -> Fut,
         Fut: Future<Output = Result<T, TaskQueueTransitionError>>,
     {
-        for _ in 0..Self::MAX_WRITE_ATTEMPTS {
+        ResourceControllerStep::run(self.id(), || async {
             match write().await {
-                Ok(written) => return Ok(written),
-                Err(TaskQueueTransitionError::Interrupted) => {}
-                Err(TaskQueueTransitionError::ClaimLost) => {
-                    return Err(ClaimedTaskError::ClaimLost);
+                Ok(written) => Ok(ResourceControllerStep::Done(written)),
+                Err(TaskQueueTransitionError::Interrupted) => {
+                    Ok(ResourceControllerStep::Interrupted)
                 }
-                Err(TaskQueueTransitionError::Internal(err)) => return Err(err.into()),
+                Err(TaskQueueTransitionError::ClaimLost) => Err(ClaimedTaskError::ClaimLost),
+                Err(TaskQueueTransitionError::Internal(err)) => Err(err.into()),
             }
-        }
-        Err(InternalError::new(format!(
-            "Task {} changed during each of {} attempts to write it",
-            self.entry.entry().task_id,
-            Self::MAX_WRITE_ATTEMPTS
-        ))
-        .into())
+        })
+        .await
     }
 }
 
@@ -233,8 +335,8 @@ pub enum TaskContinuation {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClaimedTaskError {
-    /// The claim is no longer held: the worker stops at once, and returns
-    /// `TaskExecutionEnd::Finished`
+    /// The claim is no longer held: the worker stops at once, and returns the
+    /// error
     #[error("Task claim lost")]
     ClaimLost,
 

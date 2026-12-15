@@ -35,10 +35,7 @@ pub async fn test_queue_empty(catalog: &Catalog) {
 
 pub async fn test_enqueue_returns_unclaimed_entry(catalog: &Catalog) {
     let queue = QueueHarness::new(catalog);
-    let new_entry = Entry::of("Probe")
-        .key("dataset-1")
-        .priority(5)
-        .into_new_entry();
+    let new_entry = Entry::of("Probe").key("dataset-1").into_new_entry();
 
     let entry = queue
         .repo
@@ -49,7 +46,6 @@ pub async fn test_enqueue_returns_unclaimed_entry(catalog: &Catalog) {
     assert_eq!(entry.task_id, new_entry.task_id);
     assert_eq!(entry.task_kind, new_entry.task_kind);
     assert_eq!(entry.concurrency_key, new_entry.concurrency_key);
-    assert_eq!(entry.priority, new_entry.priority);
     assert_eq!(entry.enqueued_at, QueueHarness::at(1));
     assert_eq!(entry.reschedule_attempts, 0);
     assert_eq!(entry.claim, None);
@@ -101,21 +97,15 @@ pub async fn test_claim_sets_claim(catalog: &Catalog) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub async fn test_claim_by_priority_then_fifo(catalog: &Catalog) {
+pub async fn test_claim_in_enqueue_order(catalog: &Catalog) {
     let queue = QueueHarness::new(catalog);
-    let low_first = queue.enqueue(Entry::of("Probe")).await;
-    let high_first = queue.enqueue(Entry::of("Probe").priority(10)).await;
-    let low_second = queue.enqueue(Entry::of("Probe")).await;
-    let high_second = queue.enqueue(Entry::of("Probe").priority(10)).await;
+    let first = queue.enqueue(Entry::of("Probe")).await;
+    let second = queue.enqueue(Entry::of("Probe")).await;
+    let third = queue.enqueue(Entry::of("Probe")).await;
 
     assert_eq!(
         queue.claim_all("Probe").await,
-        vec![
-            high_first.task_id,
-            high_second.task_id,
-            low_first.task_id,
-            low_second.task_id,
-        ]
+        vec![first.task_id, second.task_id, third.task_id]
     );
 }
 
@@ -169,18 +159,6 @@ pub async fn test_claim_head_of_line_within_key(catalog: &Catalog) {
         .await
         .unwrap();
     assert_eq!(queue.claim_all("Transform").await, vec![third.task_id]);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub async fn test_claim_head_of_line_overrides_priority(catalog: &Catalog) {
-    let queue = QueueHarness::new(catalog);
-    let older = queue.enqueue(Entry::of("Probe").key("dataset-1")).await;
-    queue
-        .enqueue(Entry::of("Probe").key("dataset-1").priority(10))
-        .await;
-
-    assert_eq!(queue.claim_all("Probe").await, vec![older.task_id]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -351,7 +329,7 @@ pub async fn test_complete_deletes_entry(catalog: &Catalog) {
     assert_eq!(queue.claim("Probe").await, None);
     assert_matches!(
         queue.repo.remove(&entry.task_id).await,
-        Err(RemoveTaskError::NotQueued(_))
+        Err(RemoveTaskError::NotWaiting(_))
     );
 }
 
@@ -368,11 +346,11 @@ pub async fn test_remove(catalog: &Catalog) {
     assert_eq!(queue.claim("Probe").await, None);
     assert_matches!(
         queue.repo.remove(&queued.task_id).await,
-        Err(RemoveTaskError::NotQueued(TaskNotQueuedError { task_id })) if task_id == queued.task_id
+        Err(RemoveTaskError::NotWaiting(TaskNotWaitingError { task_id })) if task_id == queued.task_id
     );
     assert_matches!(
         queue.repo.remove(&running.task_id).await,
-        Err(RemoveTaskError::Claimed(TaskClaimedError { task_id })) if task_id == running.task_id
+        Err(RemoveTaskError::NotWaiting(TaskNotWaitingError { task_id })) if task_id == running.task_id
     );
     assert_eq!(
         queue.claimed_task_ids("Transform").await,

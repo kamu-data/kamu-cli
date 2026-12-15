@@ -30,7 +30,6 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
 pub(crate) fn register_worker_runtime_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<TaskWorkerMetrics>();
     catalog_builder.add::<TaskWorkerRegistry>();
-    catalog_builder.add::<TaskClaimLifecycleImpl>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

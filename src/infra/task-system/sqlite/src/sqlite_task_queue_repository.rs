@@ -52,18 +52,16 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
 
         let task_id = entry.task_id.as_ref();
         let concurrency_key = entry.concurrency_key.as_ref().map(AsRef::<str>::as_ref);
-        let priority = entry.priority.into_inner();
 
         let row = sqlx::query_as!(
             TaskQueueEntryRow,
             r#"
-            INSERT INTO task_queue (task_id, task_kind, concurrency_key, priority, enqueued_at)
-                VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO task_queue (task_id, task_kind, concurrency_key, enqueued_at)
+                VALUES ($1, $2, $3, $4)
                 ON CONFLICT (task_id) DO NOTHING
                 RETURNING task_id AS "task_id!: uuid::Uuid",
                           task_kind AS "task_kind!",
                           concurrency_key AS "concurrency_key?",
-                          priority AS "priority!: i32",
                           sequence AS "sequence!",
                           enqueued_at AS "enqueued_at!: DateTime<Utc>",
                           reschedule_attempts AS "reschedule_attempts!: i32",
@@ -74,7 +72,6 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
             task_id,
             entry.task_kind.as_ref(),
             concurrency_key,
-            priority,
             enqueued_at,
         )
         .fetch_optional(connection_mut)
@@ -115,7 +112,7 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
                             WHERE o.concurrency_key = q.concurrency_key
                                 AND (o.claim_token IS NOT NULL OR o.sequence < q.sequence)
                     )
-                ORDER BY q.priority DESC, q.sequence
+                ORDER BY q.sequence
                 LIMIT 1
             "#,
             task_kind,
@@ -146,7 +143,6 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
                 RETURNING task_id AS "task_id!: uuid::Uuid",
                           task_kind AS "task_kind!",
                           concurrency_key AS "concurrency_key?",
-                          priority AS "priority!: i32",
                           sequence AS "sequence!",
                           enqueued_at AS "enqueued_at!: DateTime<Utc>",
                           reschedule_attempts AS "reschedule_attempts!: i32",
@@ -214,7 +210,6 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
                 RETURNING task_id AS "task_id!: uuid::Uuid",
                           task_kind AS "task_kind!",
                           concurrency_key AS "concurrency_key?",
-                          priority AS "priority!: i32",
                           sequence AS "sequence!",
                           enqueued_at AS "enqueued_at!: DateTime<Utc>",
                           reschedule_attempts AS "reschedule_attempts!: i32",
@@ -252,7 +247,6 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
             SELECT task_id AS "task_id!: uuid::Uuid",
                    task_kind AS "task_kind!",
                    concurrency_key AS "concurrency_key?",
-                   priority AS "priority!: i32",
                    sequence AS "sequence!",
                    enqueued_at AS "enqueued_at!: DateTime<Utc>",
                    reschedule_attempts AS "reschedule_attempts!: i32",
@@ -310,26 +304,10 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
         .await
         .int_err()?;
 
-        if result.rows_affected() > 0 {
-            return Ok(());
+        if result.rows_affected() == 0 {
+            return Err(TaskNotWaitingError { task_id: *task_id }.into());
         }
-
-        let queued = sqlx::query_scalar!(
-            r#"
-            SELECT EXISTS (SELECT 1 FROM task_queue WHERE task_id = $1) AS "queued!: bool"
-            "#,
-            id,
-        )
-        .fetch_one(tr.connection_mut().await?)
-        .await
-        .int_err()?;
-
-        let task_id = *task_id;
-        if queued {
-            Err(TaskClaimedError { task_id }.into())
-        } else {
-            Err(TaskNotQueuedError { task_id }.into())
-        }
+        Ok(())
     }
 
     async fn stats(&self) -> Result<Vec<TaskKindQueueStats>, InternalError> {

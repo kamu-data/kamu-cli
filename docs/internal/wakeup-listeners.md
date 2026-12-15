@@ -226,7 +226,7 @@ Notes:
   emits `FlowEventScheduledForActivation`, and the `next_attempt_at` JSON check runs only on
   `FlowEventTaskFinished` rows within that short window.
 - A task worker channel is per kind, and a deletion or requeue also signals every kind with an
-  entry left on the entry's concurrency key ([task-system.md](task-system.md#wakeups)). Hubs take
+  entry left on the entry's concurrency key ([task-resources.md](task-resources.md#wakeups)). Hubs take
   static channel names, so each kind's channel name and SQLite query are built once and kept; there
   are only a few kinds. The SQLite query wraps its lookup in a scalar subquery, since the hub reads
   exactly one row and a kind has no counter row before its first enqueue.
@@ -358,7 +358,7 @@ backgroundAgents:
     flowActivations: 20     # FlowAgentActivationConfig::batch_size
   concurrency:
     outboxConsumers: 1      # OutboxAgentConfig::consumer_concurrency
-  taskWorkers:              # TaskWorkersConfig, see task-system.md
+  taskWorkers:              # TaskWorkersConfig, see task-resources.md
     concurrency: 1
     concurrencyByKind: {}
     maxRescheduleAttempts: 3
@@ -390,7 +390,7 @@ backgroundAgents:
 - `batching.outboxMessages` and `concurrency.outboxConsumers` — see
   [outbox.md](outbox.md#8-configuration--metrics).
 - `taskWorkers` — the agents of the `Task` resource's workers: how many tasks of a kind run at once,
-  and how often a crashed one is run again ([task-system.md](task-system.md#15-worker-runtime)).
+  and how often a crashed one is run again ([task-resources.md](task-resources.md#5-worker-runtime)).
 - `housekeeping` — the housekeeping jobs, which have no wakeup listener: each sleeps until its
   next deadline, at most its `interval` ([housekeeping.md](housekeeping.md#6-configuration)).
 - `restartBackoff` and `shutdownTimeout` — the agent host: the delay before an agent that failed is

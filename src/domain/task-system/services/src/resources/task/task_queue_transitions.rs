@@ -30,7 +30,6 @@ use kamu_task_system::{
     RequeueTaskError,
     TaskExecutionIdentity,
     TaskLifecycleConditions,
-    TaskPriority,
     TaskQueueRepository,
     TaskResource,
     TaskResourceState,
@@ -83,7 +82,6 @@ impl TaskQueueTransitions {
             task_id: *task.id(),
             task_kind: spec.task_kind(),
             concurrency_key: spec.concurrency_key(),
-            priority: TaskPriority::default(),
         };
         self.task_queue_repository.enqueue(entry, now).await?;
         Ok(queued)
@@ -125,14 +123,23 @@ impl TaskQueueTransitions {
         Ok(task.into())
     }
 
-    /// Records the task, whose entry was claimed, as running
+    /// Records the task of a new claim as running, in the transaction of the
+    /// claim. `None` when its deletion was requested: the claim is to be rolled
+    /// back, as the task controller cancels the task
     pub async fn start(
         &self,
-        task: &TaskResourceState,
+        entry: &ClaimedTaskQueueEntry,
         now: DateTime<Utc>,
-    ) -> Result<TaskResourceState, TaskQueueTransitionError> {
+    ) -> Result<Option<TaskResourceState>, TaskQueueTransitionError> {
+        let task = self.load(&entry.entry().task_id).await?;
+        if task.headers().deletion_requested_at.is_some() {
+            return Ok(None);
+        }
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
-        self.update_conditions(task, &conditions.running(now)).await
+        let started = self
+            .update_conditions(&task, &conditions.running(now))
+            .await?;
+        Ok(Some(started))
     }
 
     /// Gives the claim back: the task is queued again, in its place.
@@ -218,7 +225,7 @@ impl From<RemoveTaskError> for TaskQueueTransitionError {
         use RemoveTaskError as E;
         match err {
             // A worker claimed the entry, or finished it, meanwhile
-            E::Claimed(_) | E::NotQueued(_) => Self::Interrupted,
+            E::NotWaiting(_) => Self::Interrupted,
             E::Internal(err) => Self::Internal(err),
         }
     }

@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::{ConcurrencyKey, TaskClaim, TaskKind, TaskPriority};
+use crate::{ConcurrencyKey, TaskClaim, TaskKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -20,7 +20,6 @@ pub struct TaskQueueEntry {
     pub task_id: odf::ResourceID,
     pub task_kind: TaskKind,
     pub concurrency_key: Option<ConcurrencyKey>,
-    pub priority: TaskPriority,
     /// Enqueue order; kept when the entry is requeued
     pub sequence: i64,
     pub enqueued_at: DateTime<Utc>,

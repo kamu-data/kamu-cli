@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            INSERT INTO task_queue (task_id, task_kind, concurrency_key, priority, enqueued_at)\n                VALUES ($1, $2, $3, $4, $5)\n                ON CONFLICT (task_id) DO NOTHING\n                RETURNING task_id AS \"task_id!: uuid::Uuid\",\n                          task_kind AS \"task_kind!\",\n                          concurrency_key AS \"concurrency_key?\",\n                          priority AS \"priority!: i32\",\n                          sequence AS \"sequence!\",\n                          enqueued_at AS \"enqueued_at!: DateTime<Utc>\",\n                          reschedule_attempts AS \"reschedule_attempts!: i32\",\n                          claim_token AS \"claim_token?: uuid::Uuid\",\n                          worker_id AS \"worker_id?\",\n                          claimed_at AS \"claimed_at?: DateTime<Utc>\"\n            ",
+  "query": "\n            SELECT task_id AS \"task_id!: uuid::Uuid\",\n                   task_kind AS \"task_kind!\",\n                   concurrency_key AS \"concurrency_key?\",\n                   sequence AS \"sequence!\",\n                   enqueued_at AS \"enqueued_at!: DateTime<Utc>\",\n                   reschedule_attempts AS \"reschedule_attempts!: i32\",\n                   claim_token AS \"claim_token?: uuid::Uuid\",\n                   worker_id AS \"worker_id?\",\n                   claimed_at AS \"claimed_at?: DateTime<Utc>\"\n                FROM task_queue\n                WHERE task_kind = $1 AND claim_token IS NOT NULL\n                ORDER BY sequence\n            ",
   "describe": {
     "columns": [
       {
@@ -37,19 +37,8 @@
         }
       },
       {
-        "name": "priority!: i32",
-        "ordinal": 3,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "task_queue",
-            "name": "priority"
-          }
-        }
-      },
-      {
         "name": "sequence!",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +49,7 @@
       },
       {
         "name": "enqueued_at!: DateTime<Utc>",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Null",
         "origin": {
           "Table": {
@@ -71,7 +60,7 @@
       },
       {
         "name": "reschedule_attempts!: i32",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +71,7 @@
       },
       {
         "name": "claim_token?: uuid::Uuid",
-        "ordinal": 7,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +82,7 @@
       },
       {
         "name": "worker_id?",
-        "ordinal": 8,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +93,7 @@
       },
       {
         "name": "claimed_at?: DateTime<Utc>",
-        "ordinal": 9,
+        "ordinal": 8,
         "type_info": "Null",
         "origin": {
           "Table": {
@@ -115,20 +104,19 @@
       }
     ],
     "parameters": {
-      "Right": 5
+      "Right": 1
     },
     "nullable": [
       false,
       false,
+      true,
       false,
       false,
       false,
-      false,
-      false,
-      false,
-      false,
-      false
+      true,
+      true,
+      true
     ]
   },
-  "hash": "0e07595f693c92cfd18ead24726ef4984dedcc542ee13c878b7f994afbf9b49e"
+  "hash": "eef2d46379d37e1136ce2c19b583d42bb51f2a4424e9282c350b8e3f7e56af29"
 }

@@ -182,7 +182,8 @@ change invalidates what it says.
 | Writing a background agent, its restarts and graceful shutdown, `BackgroundAgentHost`, what runs after a CLI command (`BackgroundWorkFinalizer`) | [`docs/internal/background-agents.md`](docs/internal/background-agents.md) |
 | Periodic cleanup of data nobody needs (resource retention, purges), `HousekeepingJob` | [`docs/internal/housekeeping.md`](docs/internal/housekeeping.md) |
 | Exported Prometheus metrics, recommended alerts, adding metrics | [`docs/internal/metrics.md`](docs/internal/metrics.md) |
-| Task scheduling and execution, the task agent, planners and runners, new task types; the `Task` resource, its queue, controller and workers | [`docs/internal/task-system.md`](docs/internal/task-system.md) |
+| Tasks of the flow system: scheduling and execution, the task agent, planners and runners, new task types | [`docs/internal/task-system.md`](docs/internal/task-system.md) |
+| The `Task` resource: its controller, queue, worker agents, adding a worker | [`docs/internal/task-resources.md`](docs/internal/task-resources.md) |
 | Flows, triggers, configurations, scheduling, sensors, flow process state, new flow types | [`docs/internal/flow-system.md`](docs/internal/flow-system.md) |
 | Database transactions: how one opens and ends, `transaction!` versus the `#[transactional_*]` macros, where a transaction belongs in an algorithm, the managers, test helpers | [`docs/internal/database-transactions.md`](docs/internal/database-transactions.md) |
 | What every dataset operation shares: plan, execute and commit steps, `HEAD` CAS commits, races, who an operation runs as | [`docs/internal/dataset-operations.md`](docs/internal/dataset-operations.md) |
