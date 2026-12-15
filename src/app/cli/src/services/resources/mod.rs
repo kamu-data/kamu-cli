@@ -9,6 +9,7 @@
 
 mod current_targets;
 mod delete_request_resolver;
+mod deletion;
 mod dependencies;
 mod r#impl;
 mod list_resources_scope;
@@ -30,6 +31,7 @@ mod test_resource_views;
 
 pub use current_targets::*;
 pub(crate) use delete_request_resolver::*;
+pub(crate) use deletion::*;
 pub use dependencies::*;
 pub use r#impl::{
     ANY_SELECTOR,
