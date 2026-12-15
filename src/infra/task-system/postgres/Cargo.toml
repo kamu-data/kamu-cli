@@ -46,8 +46,23 @@ sqlx = { version = "0.9", default-features = false, features = [
 
 
 [dev-dependencies]
+database-common = { workspace = true, features = [
+    "testing",
+] }
 database-common-macros = { workspace = true }
+kamu-accounts = { workspace = true }
+kamu-resources = { workspace = true }
+kamu-resources-postgres = { workspace = true }
+kamu-resources-services = { workspace = true, features = [
+    "testing",
+] }
 kamu-task-system-repo-tests = { workspace = true }
+kamu-task-system-services = { workspace = true }
+messaging-outbox = { workspace = true }
+time-source = { workspace = true }
+uuid = { version = "1", default-features = false, features = [
+    "v4",
+] }
 
 test-group = { version = "1" }
 test-log = { version = "0.2", features = [

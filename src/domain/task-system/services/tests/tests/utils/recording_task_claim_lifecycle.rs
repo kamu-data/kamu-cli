@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 use std::collections::HashSet;
-use std::mem;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -32,11 +31,14 @@ impl TaskClaimLifecycle for RecordingTaskClaimLifecycle {
     async fn on_claim(
         &self,
         entry: &ClaimedTaskQueueEntry,
-    ) -> Result<TaskClaimDecision, InternalError> {
+    ) -> Result<TaskClaimDecision, TaskClaimLifecycleError> {
         let task_id = entry.entry().task_id;
         self.recorder.wait_while_claims_paused().await;
         match self.recorder.take_claim_failure() {
-            Some(ClaimFailure::Error) => return Err(InternalError::new("scripted claim error")),
+            Some(ClaimFailure::Error) => {
+                return Err(InternalError::new("scripted claim error").into());
+            }
+            Some(ClaimFailure::Interrupted) => return Err(TaskClaimLifecycleError::Interrupted),
             Some(ClaimFailure::Panic) => panic!("scripted claim panic"),
             None => {}
         }
@@ -52,23 +54,28 @@ impl TaskClaimLifecycle for RecordingTaskClaimLifecycle {
         &self,
         entry: &ClaimedTaskQueueEntry,
         _error: &InternalError,
-    ) -> Result<(), InternalError> {
-        if self.recorder.take_hook_failure() {
-            return Err(InternalError::new("scripted hook error"));
+    ) -> Result<(), TaskClaimLifecycleError> {
+        match self.recorder.take_hook_failure() {
+            Some(HookFailure::Error) => {
+                return Err(InternalError::new("scripted hook error").into());
+            }
+            Some(HookFailure::Interrupted) => return Err(TaskClaimLifecycleError::Interrupted),
+            None => {}
         }
         self.recorder
             .record(LifecycleCall::Errored(entry.entry().task_id));
         self.queue
             .complete(&entry.claim().claim_token)
             .await
-            .int_err()
+            .int_err()?;
+        Ok(())
     }
 
     async fn on_panic(
         &self,
         entry: &ClaimedTaskQueueEntry,
         panic_message: &str,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), TaskClaimLifecycleError> {
         self.recorder.record(LifecycleCall::Panicked(
             entry.entry().task_id,
             panic_message.to_string(),
@@ -76,13 +83,19 @@ impl TaskClaimLifecycle for RecordingTaskClaimLifecycle {
         self.requeue(entry, true).await
     }
 
-    async fn on_shutdown(&self, entry: &ClaimedTaskQueueEntry) -> Result<(), InternalError> {
+    async fn on_shutdown(
+        &self,
+        entry: &ClaimedTaskQueueEntry,
+    ) -> Result<(), TaskClaimLifecycleError> {
         self.recorder
             .record(LifecycleCall::ShutDown(entry.entry().task_id));
         self.requeue(entry, false).await
     }
 
-    async fn on_abandoned(&self, entry: &ClaimedTaskQueueEntry) -> Result<(), InternalError> {
+    async fn on_abandoned(
+        &self,
+        entry: &ClaimedTaskQueueEntry,
+    ) -> Result<(), TaskClaimLifecycleError> {
         self.recorder
             .record(LifecycleCall::Abandoned(entry.entry().task_id));
         self.requeue(entry, true).await
@@ -94,7 +107,7 @@ impl RecordingTaskClaimLifecycle {
         &self,
         entry: &ClaimedTaskQueueEntry,
         count_attempt: bool,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), TaskClaimLifecycleError> {
         self.queue
             .requeue(&entry.claim().claim_token, count_attempt)
             .await
@@ -119,6 +132,13 @@ pub enum LifecycleCall {
 pub enum ClaimFailure {
     Error,
     Panic,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookFailure {
+    Error,
+    Interrupted,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -127,7 +147,7 @@ pub struct LifecycleRecorder {
     calls: Mutex<Vec<LifecycleCall>>,
     refusals: Mutex<HashSet<odf::ResourceID>>,
     claim_failure: Mutex<Option<ClaimFailure>>,
-    hook_failure: Mutex<bool>,
+    hook_failure: Mutex<Option<HookFailure>>,
     claims_paused: watch::Sender<bool>,
     paused_claims: AtomicUsize,
 }
@@ -187,12 +207,12 @@ impl LifecycleRecorder {
     }
 
     /// The next `on_error` fails, once
-    pub fn fail_next_hook(&self) {
-        *self.hook_failure.lock().unwrap() = true;
+    pub fn fail_next_hook(&self, failure: HookFailure) {
+        *self.hook_failure.lock().unwrap() = Some(failure);
     }
 
-    fn take_hook_failure(&self) -> bool {
-        mem::take(&mut *self.hook_failure.lock().unwrap())
+    fn take_hook_failure(&self) -> Option<HookFailure> {
+        self.hook_failure.lock().unwrap().take()
     }
 
     fn record(&self, call: LifecycleCall) {

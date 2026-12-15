@@ -6,6 +6,7 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+use kamu_cli_e2e_common::DATASET_ROOT_PLAYER_SCORES_SNAPSHOT_STR;
 use kamu_cli_puppet::KamuCliPuppet;
 use serde_json::json;
 
@@ -16,7 +17,7 @@ use crate::resources::ResourceCtx;
 const TASK_SCHEMA: &str = "https://opendatafabric.org/schemas/tasks/v1alpha1/Task";
 const TASK_OUTCOME_CONDITION: &str =
     "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome";
-const PROBE_KIND: &str = "https://kamu.dev/schemas/tasks/v1alpha1/Probe";
+const UNSERVED_KIND: &str = "Compaction";
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -25,13 +26,17 @@ const PROBE_KIND: &str = "https://kamu.dev/schemas/tasks/v1alpha1/Probe";
 /// returns. Only administrators create tasks, which the server's e2e user is
 /// not, so the scenario runs in a local workspace
 pub async fn test_resources_task_of_an_unserved_kind_is_rejected(kamu: KamuCliPuppet) {
+    kamu.execute_with_input(["add", "--stdin"], DATASET_ROOT_PLAYER_SCORES_SNAPSHOT_STR)
+        .await
+        .success();
     let ctx = ResourceCtx::Local(kamu);
     let manifest = indoc::formatdoc!(
         r#"
         $schema: {TASK_SCHEMA}
         headers: {{}}
         spec:
-          kind: {PROBE_KIND}
+          kind: {UNSERVED_KIND}
+          target: Dataset:player-scores
         "#
     );
     ctx.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
@@ -53,7 +58,7 @@ pub async fn test_resources_task_of_an_unserved_kind_is_rejected(kamu: KamuCliPu
     assert_eq!(outcome["recoverable"], json!(false), "{view:#}");
     assert_eq!(
         outcome["error"],
-        json!({"kind": "UnsupportedTaskKind", "taskKind": PROBE_KIND}),
+        json!({"kind": "UnsupportedTaskKind", "taskKind": UNSERVED_KIND}),
         "{view:#}"
     );
 }

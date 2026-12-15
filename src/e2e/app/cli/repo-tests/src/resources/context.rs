@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use kamu_cli_e2e_common::{KamuApiServerClient, KamuApiServerClientExt};
+use kamu_cli_e2e_common::{AccessToken, KamuApiServerClient, KamuApiServerClientExt};
 use kamu_cli_puppet::KamuCliPuppet;
 use kamu_cli_puppet::extensions::KamuCliPuppetExt;
 
@@ -67,6 +67,16 @@ impl ResourceCtx {
     /// `run_api_server` harness.
     pub async fn remote_from_server(client: &mut KamuApiServerClient, context_name: &str) -> Self {
         let token = client.auth().login_as_e2e_user().await;
+        Self::remote_from_server_with_token(client, context_name, &token).await
+    }
+
+    /// [`Self::remote_from_server`] with the rights of `token`, obtained from
+    /// the server
+    pub async fn remote_from_server_with_token(
+        client: &KamuApiServerClient,
+        context_name: &str,
+        token: &AccessToken,
+    ) -> Self {
         let server_url = client.get_base_url().clone();
 
         let kamu = KamuCliPuppet::new_workspace_tmp_multi_tenant().await;

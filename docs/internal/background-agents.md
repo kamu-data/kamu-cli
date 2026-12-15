@@ -9,11 +9,11 @@
 ## Quick-start
 
 **One-paragraph mental model.** A **background agent** is a loop that runs for the whole life of
-the server: the outbox agent, the flow agent, the flow system event agent, the task agent, and one
-agent per housekeeping job ([housekeeping.md](housekeeping.md)). Each implements `BackgroundAgent`,
-and `BackgroundAgentHost` runs them all (crate `background-agent-host`). The host supervises every
-agent on its own: a run that fails,
-panics or returns early is restarted after a growing backoff while the other agents keep running.
+the server: the outbox agent, the flow agent, the flow system event agent, the task agent, one agent
+per task worker ([task-system.md](task-system.md#15-worker-runtime)), and one agent per housekeeping
+job ([housekeeping.md](housekeeping.md)). Each implements `BackgroundAgent`, and `BackgroundAgentHost`
+runs them all (crate `background-agent-host`). The host supervises every agent on its own: a run that
+fails, panics or returns early is restarted after a growing backoff while the other agents keep running.
 On a shutdown, the host cancels a token every agent watches, gives them a bounded time to finish
 their current step, then aborts the ones still running.
 

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod test_task_controller;
+mod test_task_execution;
 mod test_task_resource_access;
 mod test_task_resource_lifecycle;
 mod test_task_spec_pre_apply;

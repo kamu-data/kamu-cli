@@ -9,8 +9,10 @@
 
 mod execution_attempts_exhausted;
 mod task_error_payload;
+mod task_internal_error;
 mod unsupported_task_kind;
 
 pub use execution_attempts_exhausted::*;
 pub use task_error_payload::*;
+pub use task_internal_error::*;
 pub use unsupported_task_kind::*;

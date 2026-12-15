@@ -33,6 +33,7 @@ mod test_resources_owner_references;
 mod test_resources_retention;
 mod test_resources_secretset;
 mod test_resources_task_admission;
+mod test_resources_task_execution;
 mod test_resources_variableset;
 
 pub use test_resources_api_resources::*;
@@ -61,4 +62,5 @@ pub use test_resources_owner_references::*;
 pub use test_resources_retention::*;
 pub use test_resources_secretset::*;
 pub use test_resources_task_admission::*;
+pub use test_resources_task_execution::*;
 pub use test_resources_variableset::*;

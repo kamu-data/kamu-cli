@@ -54,8 +54,24 @@ impl TaskLifecycleConditions {
             .set(identity)
     }
 
+    /// Claimed by a worker. A task run again keeps the time of its first start
+    pub fn running(&self, now: DateTime<Utc>) -> ResourceConditionsPatch {
+        let timing = TaskTiming {
+            started_at: Some(self.timing.started_at.unwrap_or(now)),
+            ..self.timing.clone()
+        };
+        ResourceConditionsPatch::new()
+            .set(TaskStatus::Running)
+            .set(timing)
+    }
+
+    /// Back in the queue after an execution ended without an outcome
+    pub fn requeued() -> ResourceConditionsPatch {
+        ResourceConditionsPatch::new().set(TaskStatus::Queued)
+    }
+
     /// Finished with the outcome. `cancellation_requested_at` is the deletion
-    /// request of a task cancelled before it finished
+    /// request made before the task finished, whatever its outcome
     pub fn finished(
         &self,
         outcome: TaskOutcome,
