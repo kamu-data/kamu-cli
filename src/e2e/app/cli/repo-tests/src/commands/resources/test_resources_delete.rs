@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::resources::{ResourceCtx, assert_output_contains_all, fixtures};
+use crate::resources::{CliOutput, ResourceCtx, fixtures};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Scenario: resource delete semantics (QA scenario 10)
@@ -69,7 +69,7 @@ pub async fn test_resources_delete_semantics(ctx: ResourceCtx) {
     let variableset_dry_run = ctx
         .stderr(["delete", "variablesets", "--all", "--dry-run"])
         .await;
-    assert_output_contains_all(
+    CliOutput::assert_contains_all(
         &variableset_dry_run,
         &[
             "Deleted (dry-run): VariableSet/app-vars",
@@ -102,7 +102,7 @@ pub async fn test_resources_delete_semantics(ctx: ResourceCtx) {
         .await;
 
     let all_dry_run = ctx.stderr(["delete", "%/%", "--dry-run"]).await;
-    assert_output_contains_all(
+    CliOutput::assert_contains_all(
         &all_dry_run,
         &[
             "Deleted (dry-run): VariableSet/app-vars",
@@ -122,7 +122,7 @@ pub async fn test_resources_delete_semantics(ctx: ResourceCtx) {
     // `%` is advertised as the all-types target, so `--all` must apply to it the
     // same way it does to a concrete type.
     let any_type_all_flag = ctx.stderr(["delete", "%", "--all", "--dry-run"]).await;
-    assert_output_contains_all(
+    CliOutput::assert_contains_all(
         &any_type_all_flag,
         &[
             "Deleted (dry-run): VariableSet/app-vars",
@@ -137,7 +137,7 @@ pub async fn test_resources_delete_semantics(ctx: ResourceCtx) {
     // A bare type carries the same meaning without the flag: `delete %` is
     // `delete %/%`. Previewed only — section 8 reuses this fixture state.
     let bare_any_type = ctx.stderr(["delete", "%", "--dry-run"]).await;
-    assert_output_contains_all(
+    CliOutput::assert_contains_all(
         &bare_any_type,
         &[
             "Deleted (dry-run): VariableSet/app-vars",
@@ -151,7 +151,7 @@ pub async fn test_resources_delete_semantics(ctx: ResourceCtx) {
 
     // The alias widens the name half to `%`, never the type half.
     let bare_type = ctx.stderr(["delete", "vs", "--dry-run"]).await;
-    assert_output_contains_all(
+    CliOutput::assert_contains_all(
         &bare_type,
         &[
             "Deleted (dry-run): VariableSet/app-vars",
@@ -388,7 +388,7 @@ pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
     // -- 4. The summary counts deleted resources ------------------------------
     assert_eq!(ctx.summary_count(fixtures::VARIABLE_SET_SCHEMA).await, 4);
     let summary = ctx.stdout(["summary", "-o", "table"]).await;
-    assert_output_contains_all(&summary, &["Deleting", "Deleted"], "summary -o table");
+    CliOutput::assert_contains_all(&summary, &["Deleting", "Deleted"], "summary -o table");
 
     // -- 5. Datasets do not take the option -----------------------------------
     ctx.assert_failure(

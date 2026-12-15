@@ -615,8 +615,16 @@ impl DeletionsInProgress {
             phases[success.request_index] = Some(success.item.status.phase);
         }
         for problem in response.problems {
-            if matches!(problem.error, ResourceLookupProblem::IDNotFound(_)) {
-                phases[problem.request_index] = None;
+            match problem.error {
+                ResourceLookupProblem::IDNotFound(_) => phases[problem.request_index] = None,
+                // The last phase stays until the resource can be read again
+                ResourceLookupProblem::NameNotFound(_)
+                | ResourceLookupProblem::SchemaMismatch(_)
+                | ResourceLookupProblem::NameMismatch(_)
+                | ResourceLookupProblem::EmptyRef
+                | ResourceLookupProblem::UntypedName
+                | ResourceLookupProblem::DeletedNotRevealed(_)
+                | ResourceLookupProblem::Access(_) => {}
             }
         }
         Ok(phases)

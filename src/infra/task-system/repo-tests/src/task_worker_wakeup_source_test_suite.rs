@@ -33,29 +33,13 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
     let listeners = KindListeners::subscribe(catalog).await;
 
     // An enqueue wakes its own kind, even behind an older entry of its key
-    in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Transform").key("dataset-1"))
-            .await;
-    })
-    .await;
+    QueueHarness::enqueue_committed(catalog, Entry::of("Transform").key("dataset-1")).await;
     assert_eq!(listeners.woken().await, vec!["Transform"]);
-    in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Compaction").key("dataset-1"))
-            .await;
-    })
-    .await;
+    QueueHarness::enqueue_committed(catalog, Entry::of("Compaction").key("dataset-1")).await;
     assert_eq!(listeners.woken().await, vec!["Compaction"]);
 
     // A claim makes nothing claimable
-    let claimed = in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .claim("Transform")
-            .await
-            .unwrap()
-    })
-    .await;
+    let claimed = QueueHarness::claim_committed(catalog, "Transform").await;
     assert_eq!(listeners.woken().await, Vec::<&str>::new());
 
     // A requeue wakes its own kind and every kind left on its key
@@ -70,13 +54,7 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
     assert_eq!(listeners.woken().await, vec!["Compaction", "Transform"]);
 
     // Completing an entry wakes every kind left on its key
-    let claimed = in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .claim("Transform")
-            .await
-            .unwrap()
-    })
-    .await;
+    let claimed = QueueHarness::claim_committed(catalog, "Transform").await;
     assert_eq!(listeners.woken().await, Vec::<&str>::new());
     in_committed_transaction(catalog, |catalog| async move {
         QueueHarness::new(&catalog)
@@ -118,12 +96,7 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
     assert_eq!(listeners.woken().await, vec!["Compaction", "Transform"]);
 
     // Deleting an entry without a key makes nothing claimable
-    let keyless = in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Probe"))
-            .await
-    })
-    .await;
+    let keyless = QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
     assert_eq!(listeners.woken().await, vec!["Probe"]);
     in_committed_transaction(catalog, |catalog| async move {
         QueueHarness::new(&catalog)

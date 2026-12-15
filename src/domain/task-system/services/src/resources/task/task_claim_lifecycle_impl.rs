@@ -22,7 +22,6 @@ use kamu_task_system::{
     TaskResourceState,
     TaskWorkersConfig,
 };
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled, TaskOutcomeFailed};
 use time_source::SystemTimeSource;
 
 use crate::{TaskQueueTransitionError, TaskQueueTransitions};
@@ -174,7 +173,7 @@ impl TaskClaimLifecycleImpl {
         &self,
         task: &TaskResourceState,
         entry: &ClaimedTaskQueueEntry,
-        outcome: TaskOutcome,
+        outcome: odf::metadata::tasks::TaskOutcome,
     ) -> Result<(), TaskQueueTransitionError> {
         let claim_token = &entry.claim().claim_token;
         self.transitions
@@ -182,20 +181,22 @@ impl TaskClaimLifecycleImpl {
             .await
     }
 
-    fn cancelled() -> TaskOutcome {
-        TaskOutcome::Cancelled(TaskOutcomeCancelled {})
+    fn cancelled() -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::Cancelled(odf::metadata::tasks::TaskOutcomeCancelled {})
     }
 
     /// Recoverable: the same task may succeed when it is run again
     fn failed(
         message: String,
         payload: &impl TaskErrorPayload,
-    ) -> Result<TaskOutcome, InternalError> {
-        Ok(TaskOutcome::Failed(TaskOutcomeFailed {
-            message,
-            recoverable: true,
-            error: Some(payload.to_task_error().int_err()?),
-        }))
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
+        Ok(odf::metadata::tasks::TaskOutcome::Failed(
+            odf::metadata::tasks::TaskOutcomeFailed {
+                message,
+                recoverable: true,
+                error: Some(payload.to_task_error().int_err()?),
+            },
+        ))
     }
 }
 

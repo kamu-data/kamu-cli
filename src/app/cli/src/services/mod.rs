@@ -14,7 +14,7 @@ mod workspace;
 pub use workspace::*;
 
 pub mod accounts;
-pub mod completion;
+pub(crate) mod completion;
 pub mod config;
 pub(crate) mod diagnostics;
 pub mod resource_context;
@@ -24,7 +24,7 @@ mod confirm_delete_service;
 pub use confirm_delete_service::*;
 
 mod polling_watch;
-pub use polling_watch::*;
+pub(crate) use polling_watch::*;
 
 mod post_command_actions;
 pub use post_command_actions::*;

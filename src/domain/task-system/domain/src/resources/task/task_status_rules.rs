@@ -8,8 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use kamu_resources::{ResourceConditions, ResourceStatus, ResourceStatusChangeRejectedError};
-use odf::metadata::resources::ResourceConditionType;
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
 
 use crate::{TaskExecutionIdentity, TaskTiming};
 
@@ -18,16 +16,17 @@ use crate::{TaskExecutionIdentity, TaskTiming};
 /// The invariants of a task's status, checked on every condition patch.
 /// Schema validation accepts any valid value and the status generation only
 /// orders writes, so this is what keeps a finished task finished.
-pub struct TaskStatusRules;
+pub(crate) struct TaskStatusRules;
 
 impl TaskStatusRules {
     pub fn validate(
         old: &ResourceStatus,
         new: &ResourceStatus,
     ) -> Result<(), ResourceStatusChangeRejectedError> {
-        let old_status =
-            Self::decode::<TaskStatus>(&old.conditions)?.unwrap_or(TaskStatus::Pending);
-        let Some(new_status) = Self::decode::<TaskStatus>(&new.conditions)? else {
+        let old_status = Self::decode::<odf::metadata::tasks::TaskStatus>(&old.conditions)?
+            .unwrap_or(odf::metadata::tasks::TaskStatus::Pending);
+        let Some(new_status) = Self::decode::<odf::metadata::tasks::TaskStatus>(&new.conditions)?
+        else {
             return Err(Self::rejected("TaskStatus is required"));
         };
         if !Self::is_allowed_transition(old_status, new_status) {
@@ -36,9 +35,9 @@ impl TaskStatusRules {
             )));
         }
 
-        let old_outcome = Self::decode::<TaskOutcome>(&old.conditions)?;
-        let new_outcome = Self::decode::<TaskOutcome>(&new.conditions)?;
-        if (new_status == TaskStatus::Finished) != new_outcome.is_some() {
+        let old_outcome = Self::decode::<odf::metadata::tasks::TaskOutcome>(&old.conditions)?;
+        let new_outcome = Self::decode::<odf::metadata::tasks::TaskOutcome>(&new.conditions)?;
+        if (new_status == odf::metadata::tasks::TaskStatus::Finished) != new_outcome.is_some() {
             return Err(Self::rejected(
                 "TaskOutcome is recorded exactly when TaskStatus becomes Finished",
             ));
@@ -70,25 +69,27 @@ impl TaskStatusRules {
     /// into `Finished`, whose writer sees whether deletion was requested before
     /// the task finished.
     fn check_timing_transitions(
-        (old_status, old_timing): (TaskStatus, &TaskTiming),
-        (new_status, new_timing): (TaskStatus, &TaskTiming),
+        (old_status, old_timing): (odf::metadata::tasks::TaskStatus, &TaskTiming),
+        (new_status, new_timing): (odf::metadata::tasks::TaskStatus, &TaskTiming),
     ) -> Result<(), ResourceStatusChangeRejectedError> {
+        use odf::metadata::tasks::TaskStatus::{Finished, Queued, Running};
+
         let recorded_by_transition = [
             (
                 "queuedAt",
-                TaskStatus::Queued,
+                Queued,
                 old_timing.queued_at,
                 new_timing.queued_at,
             ),
             (
                 "startedAt",
-                TaskStatus::Running,
+                Running,
                 old_timing.started_at,
                 new_timing.started_at,
             ),
             (
                 "finishedAt",
-                TaskStatus::Finished,
+                Finished,
                 old_timing.finished_at,
                 new_timing.finished_at,
             ),
@@ -107,8 +108,7 @@ impl TaskStatusRules {
             }
         }
 
-        let entering_finished =
-            new_status == TaskStatus::Finished && old_status != TaskStatus::Finished;
+        let entering_finished = new_status == Finished && old_status != Finished;
         if old_timing.cancellation_requested_at.is_none()
             && new_timing.cancellation_requested_at.is_some()
             && !entering_finished
@@ -124,14 +124,26 @@ impl TaskStatusRules {
 
     /// The transitions of a task's lifecycle; writing the same status again is
     /// not a transition
-    fn is_allowed_transition(from: TaskStatus, to: TaskStatus) -> bool {
-        use TaskStatus::{Finished, Pending, Queued, Running};
+    fn is_allowed_transition(
+        from: odf::metadata::tasks::TaskStatus,
+        to: odf::metadata::tasks::TaskStatus,
+    ) -> bool {
+        use odf::metadata::tasks::TaskStatus::{Finished, Pending, Queued, Running};
 
         from == to
             || match from {
-                Pending => matches!(to, Queued | Finished),
-                Queued => matches!(to, Running | Finished),
-                Running => matches!(to, Queued | Finished),
+                Pending => match to {
+                    Queued | Finished => true,
+                    Pending | Running => false,
+                },
+                Queued => match to {
+                    Running | Finished => true,
+                    Pending | Queued => false,
+                },
+                Running => match to {
+                    Queued | Finished => true,
+                    Pending | Running => false,
+                },
                 Finished => false,
             }
     }
@@ -149,7 +161,7 @@ impl TaskStatusRules {
         Ok(())
     }
 
-    fn decode<C: ResourceConditionType>(
+    fn decode<C: odf::metadata::resources::ResourceConditionType>(
         conditions: &ResourceConditions,
     ) -> Result<Option<C>, ResourceStatusChangeRejectedError> {
         conditions
@@ -167,10 +179,9 @@ impl TaskStatusRules {
 
 #[cfg(test)]
 mod tests {
-    use TaskStatus::{Finished, Pending, Queued, Running};
     use chrono::{DateTime, TimeZone, Utc};
     use kamu_resources::new_pending_resource_status;
-    use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled, TaskOutcomeNoOp, TaskStatus};
+    use odf::metadata::tasks::TaskStatus::{Finished, Pending, Queued, Running};
 
     use super::*;
 
@@ -179,21 +190,23 @@ mod tests {
     }
 
     struct Status {
-        status: Option<TaskStatus>,
-        outcome: Option<TaskOutcome>,
+        status: Option<odf::metadata::tasks::TaskStatus>,
+        outcome: Option<odf::metadata::tasks::TaskOutcome>,
         timing: Option<TaskTiming>,
     }
 
     impl Status {
-        fn of(status: TaskStatus) -> Self {
+        fn of(status: odf::metadata::tasks::TaskStatus) -> Self {
             Self {
                 status: Some(status),
-                outcome: (status == Finished).then_some(TaskOutcome::NoOp(TaskOutcomeNoOp {})),
+                outcome: (status == Finished).then_some(odf::metadata::tasks::TaskOutcome::NoOp(
+                    odf::metadata::tasks::TaskOutcomeNoOp {},
+                )),
                 timing: None,
             }
         }
 
-        fn outcome(mut self, outcome: Option<TaskOutcome>) -> Self {
+        fn outcome(mut self, outcome: Option<odf::metadata::tasks::TaskOutcome>) -> Self {
             self.outcome = outcome;
             self
         }
@@ -220,7 +233,7 @@ mod tests {
     }
 
     /// The timing a task in `status` has after the usual way there
-    fn history(status: TaskStatus) -> TaskTiming {
+    fn history(status: odf::metadata::tasks::TaskStatus) -> TaskTiming {
         match status {
             Pending => TaskTiming::default(),
             Queued => entering(history(Pending), Queued),
@@ -230,7 +243,7 @@ mod tests {
     }
 
     /// `timing` with the field recorded by entering `status`
-    fn entering(mut timing: TaskTiming, status: TaskStatus) -> TaskTiming {
+    fn entering(mut timing: TaskTiming, status: odf::metadata::tasks::TaskStatus) -> TaskTiming {
         match status {
             Pending => {}
             Queued => {
@@ -308,7 +321,9 @@ mod tests {
         assert_eq!(
             check(
                 Status::of(Running),
-                Status::of(Running).outcome(Some(TaskOutcome::NoOp(TaskOutcomeNoOp {})))
+                Status::of(Running).outcome(Some(odf::metadata::tasks::TaskOutcome::NoOp(
+                    odf::metadata::tasks::TaskOutcomeNoOp {}
+                )))
             ),
             expected
         );
@@ -319,7 +334,9 @@ mod tests {
         assert_eq!(
             check(
                 Status::of(Finished),
-                Status::of(Finished).outcome(Some(TaskOutcome::Cancelled(TaskOutcomeCancelled {})))
+                Status::of(Finished).outcome(Some(odf::metadata::tasks::TaskOutcome::Cancelled(
+                    odf::metadata::tasks::TaskOutcomeCancelled {}
+                )))
             ),
             Err("TaskOutcome cannot change once set".to_string())
         );
@@ -449,3 +466,5 @@ mod tests {
         );
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -70,6 +70,8 @@ pub fn new_reconciliation_error(code: String, message: String) -> Reconciliation
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 fn serialized_size(error: &ReconciliationError) -> usize {
     error
         .to_json()

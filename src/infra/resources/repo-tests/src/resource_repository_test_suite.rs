@@ -19,9 +19,7 @@ use database_common::testing::{
 };
 use dill::Catalog;
 use event_sourcing::EventID;
-use futures::TryStreamExt;
 use internal_error::InternalError;
-use kamu_accounts::{Account, AccountRepository};
 use kamu_resources::*;
 
 use crate::{
@@ -261,15 +259,10 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
     harness.repo.create_resource(&other_account).await.unwrap();
     harness.repo.create_resource(&to_delete).await.unwrap();
 
-    let deleted = ResourceSnapshot {
-        headers: ResourceHeaders {
-            deletion_requested_at: Some(Utc::now()),
-            deleted_at: Some(Utc::now()),
-            ..to_delete.headers.clone()
-        },
-        ..to_delete.clone()
-    };
-    harness.repo.update_resource(&deleted, None).await.unwrap();
+    harness
+        .try_request_deletion(&to_delete, Some(Utc::now()))
+        .await
+        .unwrap();
 
     let found = harness
         .repo
@@ -2032,10 +2025,8 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(empty_scope, []);
 
     // Pagination must apply after filtering, not before.
-    let first_page: Vec<_> = harness
-        .repo
-        .list_resource_snapshots(
-            &harness.account.did,
+    let first_page = harness
+        .run_listing(
             &ResourceScope::any_type_with_query(ResourceQuery::NamePattern("app-%".to_string())),
             ResourceVisibility::Active,
             &ResourceSearchFilter::default(),
@@ -2044,10 +2035,8 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 offset: 0,
             },
         )
-        .try_collect()
-        .await
-        .unwrap();
-    assert_eq!(first_page.len(), 1);
+        .await;
+    assert_eq!(first_page.listed.len(), 1);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2874,12 +2863,10 @@ pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: 
 /// owning account's name is never denormalized into the `resources`
 /// row/snapshot, an account rename is reflected **immediately** on the next
 /// read — no stale name, no backfill required. This is the reason a JOIN
-/// (or, for the inmem backend, a live account-harness.repo lookup) was chosen over
-/// copying the name at write time.
+/// (or, for the inmem backend, a live account-repository lookup) was chosen
+/// over copying the name at write time.
 pub async fn test_account_rename_reflected_immediately_in_headers(catalog: &Catalog) {
     let harness = ResourceRepositoryHarness::of_account(catalog, "rename-me");
-    let account_repo = catalog.get_one::<dyn AccountRepository>().unwrap();
-
     let original_account = harness.save_account().await;
 
     let mut snapshot = harness.snapshot(&TEST_KIND, "owned-resource");
@@ -2898,11 +2885,7 @@ pub async fn test_account_rename_reflected_immediately_in_headers(catalog: &Cata
     assert_eq!(before_rename.headers.account.name, harness.account.name);
 
     let new_name = odf::AccountName::new_unchecked("renamed");
-    let renamed_account = Account {
-        account_name: new_name.clone(),
-        ..original_account
-    };
-    account_repo.update_account(&renamed_account).await.unwrap();
+    harness.rename_account(original_account, &new_name).await;
 
     let after_rename = harness
         .repo
@@ -2973,17 +2956,7 @@ pub async fn test_find_unsettled_resource_ids_selects_by_lifecycle(catalog: &Cat
     let deleting = harness.request_deletion(&deleting, Utc::now()).await;
 
     let deleted = harness.create_pending("deleted").await;
-    let deleted = harness.request_deletion(&deleted, Utc::now()).await;
-    let mut completed = deleted.clone();
-    completed.headers.deleted_at = Some(Utc::now());
-    completed.last_event_id = Some(EventID::new(
-        deleted.last_event_id.unwrap().into_inner() + 1,
-    ));
-    harness
-        .repo
-        .update_resource(&completed, deleted.last_event_id)
-        .await
-        .unwrap();
+    harness.delete(&deleted, Utc::now(), Utc::now()).await;
 
     let mut other_kind = harness.snapshot(&OTHER_KIND, "other-kind");
     other_kind.id = harness.repo.new_resource_id().await.unwrap();
@@ -3057,13 +3030,13 @@ pub async fn test_find_resource_ids_by_schema_and_label_returns_nothing_initiall
 pub async fn test_find_resource_ids_by_schema_and_label_orders_by_created_at(catalog: &Catalog) {
     let harness = ResourceRepositoryHarness::new(catalog);
 
-    let base = Utc::now() - chrono::Duration::days(3);
+    let base = Utc::now() - TimeDelta::days(3);
 
     let middle = harness
         .create_labelled_at(
             &TEST_KIND,
             "middle",
-            base + chrono::Duration::hours(2),
+            base + TimeDelta::hours(2),
             &[("environment", "prod")],
         )
         .await
@@ -3076,7 +3049,7 @@ pub async fn test_find_resource_ids_by_schema_and_label_orders_by_created_at(cat
         .create_labelled_at(
             &TEST_KIND,
             "newest",
-            base + chrono::Duration::hours(4),
+            base + TimeDelta::hours(4),
             &[("environment", "prod")],
         )
         .await
@@ -3157,7 +3130,7 @@ pub async fn test_find_resource_ids_by_schema_and_label_excludes_other_accounts(
         .create_labelled_at(
             &TEST_KIND,
             "owned-by-two",
-            now + chrono::Duration::hours(1),
+            now + TimeDelta::hours(1),
             &[("environment", "prod")],
         )
         .await
@@ -3208,7 +3181,7 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_spans_accoun
         .create_labelled_at(
             &TEST_KIND,
             "owned-by-two",
-            now + chrono::Duration::hours(1),
+            now + TimeDelta::hours(1),
             &[("environment", "prod")],
         )
         .await
@@ -3262,7 +3235,7 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
     two.create_labelled_at(
         &TEST_KIND,
         "wrong-value",
-        now + chrono::Duration::hours(1),
+        now + TimeDelta::hours(1),
         &[("environment", "staging")],
     )
     .await;
@@ -3271,7 +3244,7 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
     two.create_labelled_at(
         &TEST_KIND,
         "wrong-key",
-        now + chrono::Duration::hours(2),
+        now + TimeDelta::hours(2),
         &[("team", "prod")],
     )
     .await;
@@ -3281,23 +3254,11 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
         .create_labelled_at(
             &TEST_KIND,
             "doomed",
-            now + chrono::Duration::hours(3),
+            now + TimeDelta::hours(3),
             &[("environment", "prod")],
         )
-        .await
-        .id;
-
-    let mut snapshot = harness
-        .repo
-        .find_resource_snapshot_by_id(&doomed)
-        .await
-        .unwrap()
-        .unwrap();
-    snapshot.headers.deletion_requested_at = Some(Utc::now());
-    snapshot.headers.deleted_at = Some(Utc::now());
-    harness
-        .repo
-        .update_resource(&snapshot, snapshot.last_event_id)
+        .await;
+    two.try_request_deletion(&doomed, Some(Utc::now()))
         .await
         .unwrap();
 

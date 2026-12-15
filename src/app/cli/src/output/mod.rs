@@ -37,7 +37,7 @@ pub(crate) use lineage_visitors::*;
 pub(crate) use metadata_log::*;
 pub use output_config::*;
 pub(crate) use polling_ingest_progress::*;
-pub use pull_image_progress::*;
+pub(crate) use pull_image_progress::*;
 pub(crate) use pull_progress::*;
 pub(crate) use push_ingest_progress::*;
 pub(crate) use push_progress::*;

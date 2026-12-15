@@ -6,6 +6,7 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -39,7 +40,6 @@ use kamu_task_system::{
 };
 use kamu_task_system_services::TaskController;
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeFailed, TaskStatus};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -54,7 +54,7 @@ async fn test_admission_queues_the_task_to_run_as_its_creator() {
 
     let task = harness.task(&id).await;
     let lifecycle = BaseTaskServiceHarness::lifecycle(&task);
-    assert_eq!(lifecycle.status, TaskStatus::Queued);
+    assert_eq!(lifecycle.status, odf::metadata::tasks::TaskStatus::Queued);
     assert!(lifecycle.timing.queued_at.is_some());
     assert_eq!(task.status().phase, ResourcePhase::Ready);
     assert_eq!(
@@ -98,7 +98,7 @@ async fn test_a_kind_no_worker_serves_is_rejected_and_deleted() {
     let task = harness.task(&id).await;
     assert_eq!(task.status().phase, ResourcePhase::Deleted);
     let lifecycle = BaseTaskServiceHarness::lifecycle(&task);
-    assert_eq!(lifecycle.status, TaskStatus::Finished);
+    assert_eq!(lifecycle.status, odf::metadata::tasks::TaskStatus::Finished);
     assert!(lifecycle.timing.finished_at.is_some());
     assert_eq!(lifecycle.timing.cancellation_requested_at, None);
     let expected_error = UnsupportedTaskKind {
@@ -106,14 +106,16 @@ async fn test_a_kind_no_worker_serves_is_rejected_and_deleted() {
     };
     assert_eq!(
         lifecycle.outcome,
-        Some(TaskOutcome::Failed(TaskOutcomeFailed {
-            message: format!(
-                "No worker serves tasks of kind '{}'",
-                KamuTaskKind::Probe.uri()
-            ),
-            recoverable: false,
-            error: Some(expected_error.to_task_error().unwrap()),
-        }))
+        Some(odf::metadata::tasks::TaskOutcome::Failed(
+            odf::metadata::tasks::TaskOutcomeFailed {
+                message: format!(
+                    "No worker serves tasks of kind '{}'",
+                    KamuTaskKind::Probe.uri()
+                ),
+                recoverable: false,
+                error: Some(expected_error.to_task_error().unwrap()),
+            }
+        ))
     );
     assert!(harness.queue_is_empty().await);
 }
@@ -232,7 +234,7 @@ async fn test_a_running_task_is_deleted_once_its_worker_finishes_it() {
     assert_eq!(waiting.status().phase, ResourcePhase::Deleting);
     assert_eq!(
         BaseTaskServiceHarness::lifecycle(&waiting).status,
-        TaskStatus::Running
+        odf::metadata::tasks::TaskStatus::Running
     );
 
     task.cancel().await.unwrap();
@@ -269,7 +271,7 @@ async fn test_an_admission_interrupted_after_its_start_is_resumed_at_startup() {
     let task = harness.task(&id).await;
     assert_eq!(
         BaseTaskServiceHarness::lifecycle(&task).status,
-        TaskStatus::Queued
+        odf::metadata::tasks::TaskStatus::Queued
     );
     assert_eq!(task.status().phase, ResourcePhase::Ready);
 }
@@ -302,7 +304,7 @@ async fn test_admission_writes_its_conditions_and_queue_entry_together() {
     let task = harness.task(&id).await;
     assert_eq!(
         BaseTaskServiceHarness::lifecycle(&task).status,
-        TaskStatus::Pending
+        odf::metadata::tasks::TaskStatus::Pending
     );
     assert_eq!(TaskControllerHarness::identity(&task), None);
     assert_eq!(task.status().phase, ResourcePhase::Reconciling);
@@ -312,7 +314,7 @@ async fn test_admission_writes_its_conditions_and_queue_entry_together() {
 
     assert_eq!(
         BaseTaskServiceHarness::lifecycle(&harness.task(&id).await).status,
-        TaskStatus::Queued
+        odf::metadata::tasks::TaskStatus::Queued
     );
 }
 

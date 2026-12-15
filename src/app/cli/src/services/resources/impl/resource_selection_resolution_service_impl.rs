@@ -20,6 +20,7 @@ use kamu_resources::{
     ResourceSelector,
     ResourceSelectorName,
     ResourceTypeDescriptor,
+    ResourceTypeSelectorRaw,
     ResourceVisibility,
     TypeUri,
 };
@@ -301,8 +302,7 @@ impl ResourceSelectionResolutionServiceImpl {
         let mut exact_results = (0..exact_request_count)
             .map(|_| None)
             .collect::<Vec<Option<Result<Vec<ResourceHandle>, GetResourceError>>>>();
-        let mut groups: BTreeMap<kamu_resources::ResourceTypeSelectorRaw, (TypeUri, Vec<_>)> =
-            BTreeMap::new();
+        let mut groups: BTreeMap<ResourceTypeSelectorRaw, (TypeUri, Vec<_>)> = BTreeMap::new();
 
         for (exact_index, (_, resource_type, schema, resource_ref)) in
             exact_selectors.into_iter().enumerate()

@@ -7,12 +7,14 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeZone, Utc};
-use database_common::testing::in_committed_transaction;
+use database_common::testing::{RacingTransactionOutcome, in_committed_transaction};
 use dill::Catalog;
 use kamu_task_system::*;
+use pretty_assertions::assert_matches;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -90,12 +92,39 @@ impl QueueHarness {
             .collect()
     }
 
+    /// Enqueues in a transaction of its own
+    pub async fn enqueue_committed(catalog: &Catalog, entry: Entry<'static>) -> TaskQueueEntry {
+        in_committed_transaction(catalog, |catalog| async move {
+            Self::new(&catalog).enqueue(entry).await
+        })
+        .await
+    }
+
+    /// Claims in a transaction of its own
+    pub async fn claim_committed(catalog: &Catalog, task_kind: &'static str) -> TaskQueueEntry {
+        in_committed_transaction(catalog, |catalog| async move {
+            Self::new(&catalog).claim(task_kind).await.unwrap()
+        })
+        .await
+    }
+
     /// The number of claims, read in a transaction of its own
     pub async fn committed_claims(catalog: &Catalog, task_kind: &'static str) -> usize {
         in_committed_transaction(catalog, |catalog| async move {
             Self::new(&catalog).claimed_task_ids(task_kind).await.len()
         })
         .await
+    }
+
+    /// The second transaction never commits: Postgres fails its write once the
+    /// first commits, the in-memory transactions fail its commit
+    #[track_caller]
+    pub fn assert_not_committed<E: Debug>(outcome: &RacingTransactionOutcome<E>) {
+        assert_matches!(
+            outcome,
+            RacingTransactionOutcome::FailedAtWrite(_)
+                | RacingTransactionOutcome::FailedAtCommit(_)
+        );
     }
 
     async fn try_claim(

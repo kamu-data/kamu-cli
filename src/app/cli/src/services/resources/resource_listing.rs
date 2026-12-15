@@ -27,7 +27,7 @@ use crate::CLIError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct ResourceListing {
+pub(crate) struct ResourceListing {
     resource_facade: Arc<dyn ResourceFacade>,
     visibility: ResourceVisibility,
     max_results: Option<NonZeroUsize>,

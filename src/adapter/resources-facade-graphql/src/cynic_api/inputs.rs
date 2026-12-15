@@ -212,6 +212,21 @@ pub(crate) struct SearchResourcesInput {
     pub visibility: ResourceVisibilityInput,
 }
 
+impl SearchResourcesInput {
+    fn dataset_ref_patterns(
+        targets: &ResourceSearchTargets,
+    ) -> Result<Vec<DatasetRefPattern>, InternalError> {
+        match targets {
+            ResourceSearchTargets::Remote(patterns) => {
+                Ok(patterns.iter().map(Into::into).collect())
+            }
+            ResourceSearchTargets::Resolved { .. } => Err(InternalError::new(
+                "Datasets resolved locally given to a remote resource facade",
+            )),
+        }
+    }
+}
+
 impl TryFrom<&SearchResourcesRequest> for SearchResourcesInput {
     type Error = InternalError;
 
@@ -225,21 +240,10 @@ impl TryFrom<&SearchResourcesRequest> for SearchResourcesInput {
             targets: value
                 .targets
                 .as_ref()
-                .map(dataset_ref_patterns)
+                .map(Self::dataset_ref_patterns)
                 .transpose()?,
             visibility: value.visibility.into(),
         })
-    }
-}
-
-fn dataset_ref_patterns(
-    targets: &ResourceSearchTargets,
-) -> Result<Vec<DatasetRefPattern>, InternalError> {
-    match targets {
-        ResourceSearchTargets::Remote(patterns) => Ok(patterns.iter().map(Into::into).collect()),
-        ResourceSearchTargets::Resolved { .. } => Err(InternalError::new(
-            "Datasets resolved locally given to a remote resource facade",
-        )),
     }
 }
 

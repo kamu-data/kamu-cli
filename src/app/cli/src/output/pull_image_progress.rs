@@ -16,7 +16,7 @@ use crate::OutputConfig;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct PullImageProgress {
+pub(crate) struct PullImageProgress {
     output_config: Arc<OutputConfig>,
     image_purpose: &'static str,
     progress_bar: Mutex<Option<indicatif::ProgressBar>>,

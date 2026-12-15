@@ -38,7 +38,7 @@ use crate::resources::ListResourcesScope;
 
 /// Turns resources into the rows of a `kamu list`, whose columns follow from
 /// what was asked for, not from what was found
-pub struct ResourceListRenderer {
+pub(crate) struct ResourceListRenderer {
     scope: ListResourcesScope,
     detail_level: u8,
 }
@@ -212,56 +212,62 @@ impl ResourceListRenderer {
         resource: &ResourceSummaryView,
         column: &ResourceListColumnDescriptor,
     ) -> Result<Option<String>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::String(value)) => Ok(Some(value.clone())),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected string value but got {:?}",
-                column.key, other
-            )))),
-        }
+        let Some(value) = Self::resource_column_value(resource, &column.key) else {
+            return Ok(None);
+        };
+        let ResourceListColumnValue::String(value) = value else {
+            return Err(Self::type_mismatch(column, value));
+        };
+        Ok(Some(value.clone()))
     }
 
     fn resource_column_u64(
         resource: &ResourceSummaryView,
         column: &ResourceListColumnDescriptor,
     ) -> Result<Option<u64>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::UInt64(value)) => Ok(Some(*value)),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected uint64 value but got {:?}",
-                column.key, other
-            )))),
-        }
+        let Some(value) = Self::resource_column_value(resource, &column.key) else {
+            return Ok(None);
+        };
+        let ResourceListColumnValue::UInt64(value) = value else {
+            return Err(Self::type_mismatch(column, value));
+        };
+        Ok(Some(*value))
     }
 
     fn resource_column_bool(
         resource: &ResourceSummaryView,
         column: &ResourceListColumnDescriptor,
     ) -> Result<Option<bool>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::Bool(value)) => Ok(Some(*value)),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected bool value but got {:?}",
-                column.key, other
-            )))),
-        }
+        let Some(value) = Self::resource_column_value(resource, &column.key) else {
+            return Ok(None);
+        };
+        let ResourceListColumnValue::Bool(value) = value else {
+            return Err(Self::type_mismatch(column, value));
+        };
+        Ok(Some(*value))
     }
 
     fn resource_column_date_time(
         resource: &ResourceSummaryView,
         column: &ResourceListColumnDescriptor,
     ) -> Result<Option<DateTime<Utc>>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::DateTime(value)) => Ok(Some(*value)),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected date-time value but got {:?}",
-                column.key, other
-            )))),
-        }
+        let Some(value) = Self::resource_column_value(resource, &column.key) else {
+            return Ok(None);
+        };
+        let ResourceListColumnValue::DateTime(value) = value else {
+            return Err(Self::type_mismatch(column, value));
+        };
+        Ok(Some(*value))
+    }
+
+    fn type_mismatch(
+        column: &ResourceListColumnDescriptor,
+        value: &ResourceListColumnValue,
+    ) -> CLIError {
+        CLIError::critical(InternalError::new(format!(
+            "List column '{}' expected {} value but got {value:?}",
+            column.key, column.data_type
+        )))
     }
 
     fn generic_resource_arrays(

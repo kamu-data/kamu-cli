@@ -20,12 +20,16 @@ pub(crate) struct DatasetsByRefPatternQuery {
     pub datasets: DatasetsByRefPatternRoot,
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(cynic::QueryFragment, Debug, Clone)]
 #[cynic(graphql_type = "Datasets", variables = "DatasetsByRefPatternVariables")]
 pub(crate) struct DatasetsByRefPatternRoot {
     #[arguments(datasetRefPattern: $pattern)]
     pub by_ref_pattern: Vec<Dataset>,
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::QueryFragment, Debug, Clone)]
 pub(crate) struct Dataset {

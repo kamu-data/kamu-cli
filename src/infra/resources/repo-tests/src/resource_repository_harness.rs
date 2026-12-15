@@ -147,6 +147,18 @@ impl<'a> ResourceRepositoryHarness<'a> {
         account
     }
 
+    pub async fn rename_account(&self, account: Account, new_name: &odf::AccountName) {
+        self.catalog
+            .get_one::<dyn AccountRepository>()
+            .unwrap()
+            .update_account(&Account {
+                account_name: new_name.clone(),
+                ..account
+            })
+            .await
+            .unwrap();
+    }
+
     pub async fn create(&self, name: &str) -> ResourceSnapshot {
         self.create_of(&TEST_KIND, name).await
     }

@@ -147,7 +147,7 @@ pub(crate) fn register_task_condition_schema_dispatchers(catalog_builder: &mut C
 
 #[cfg(test)]
 mod tests {
-    use odf::metadata::resources::ResourceExtensionType;
+    use odf::metadata::resources::ResourceExtensionType as _;
     use pretty_assertions::assert_eq;
 
     use super::*;

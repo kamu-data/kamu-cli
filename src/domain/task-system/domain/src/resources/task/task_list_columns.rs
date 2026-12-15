@@ -15,7 +15,6 @@ use kamu_resources::{
     ResourceListColumnValueView,
     ResourceListColumnVisibility,
 };
-use odf::metadata::tasks::{TaskError, TaskOutcome, TaskOutcomeFailed, TaskStatus};
 
 use crate::{TaskLifecycleConditions, TaskResourceState};
 
@@ -130,26 +129,30 @@ impl TaskListColumns {
             .collect()
     }
 
-    fn status_name(status: TaskStatus) -> &'static str {
+    fn status_name(status: odf::metadata::tasks::TaskStatus) -> &'static str {
+        use odf::metadata::tasks::TaskStatus as S;
+
         match status {
-            TaskStatus::Pending => "Pending",
-            TaskStatus::Queued => "Queued",
-            TaskStatus::Running => "Running",
-            TaskStatus::Finished => "Finished",
+            S::Pending => "Pending",
+            S::Queued => "Queued",
+            S::Running => "Running",
+            S::Finished => "Finished",
         }
     }
 
-    fn outcome_name(outcome: &TaskOutcome) -> &'static str {
+    fn outcome_name(outcome: &odf::metadata::tasks::TaskOutcome) -> &'static str {
+        use odf::metadata::tasks::TaskOutcome as O;
+
         match outcome {
-            TaskOutcome::Success(_) => "Success",
-            TaskOutcome::Failed(_) => "Failed",
-            TaskOutcome::NoOp(_) => "NoOp",
-            TaskOutcome::Cancelled(_) => "Cancelled",
+            O::Success(_) => "Success",
+            O::Failed(_) => "Failed",
+            O::NoOp(_) => "NoOp",
+            O::Cancelled(_) => "Cancelled",
         }
     }
 
     /// See [`crate::TaskErrorPayload::KIND`]
-    fn error_kind(error: &TaskError) -> Option<&str> {
+    fn error_kind(error: &odf::metadata::tasks::TaskError) -> Option<&str> {
         error
             .entries
             .get("kind")
@@ -157,8 +160,13 @@ impl TaskListColumns {
     }
 
     /// The failure on one short line
-    fn describe_failure(outcome: &TaskOutcome) -> Option<String> {
-        let TaskOutcome::Failed(TaskOutcomeFailed { message, error, .. }) = outcome else {
+    fn describe_failure(outcome: &odf::metadata::tasks::TaskOutcome) -> Option<String> {
+        let odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
+            message,
+            error,
+            ..
+        }) = outcome
+        else {
             return None;
         };
 
@@ -187,11 +195,13 @@ mod tests {
     #[test]
     fn test_a_failure_takes_one_short_line() {
         let describe = |message: &str| {
-            TaskListColumns::describe_failure(&TaskOutcome::Failed(TaskOutcomeFailed {
-                message: message.to_string(),
-                recoverable: false,
-                error: None,
-            }))
+            TaskListColumns::describe_failure(&odf::metadata::tasks::TaskOutcome::Failed(
+                odf::metadata::tasks::TaskOutcomeFailed {
+                    message: message.to_string(),
+                    recoverable: false,
+                    error: None,
+                },
+            ))
             .unwrap()
         };
 

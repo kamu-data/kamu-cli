@@ -14,10 +14,12 @@ use std::sync::Arc;
 use database_common::{PaginationOpts, sql_like_escape_literal, transaction};
 use kamu_resources::{
     ResourceLabelFilterInput,
+    ResourceQuery,
     ResourceRef,
     ResourceSelector,
     ResourceSummaryView,
     ResourceVisibility,
+    TypeUri,
 };
 use kamu_resources_facade::{ResourceFacade, SearchResourcesRequest};
 use odf::utils::data::format::RecordsWriter;
@@ -102,15 +104,17 @@ impl ListResourcesCommand {
 
         match &self.scope {
             ListResourcesScope::ByType(type_descriptor, query) => {
-                selectors_for_type(&type_descriptor.schema, query.as_ref(), label_filter)
+                Self::selectors_for_type(&type_descriptor.schema, query.as_ref(), label_filter)
             }
             ListResourcesScope::Types(type_queries) => type_queries
                 .iter()
                 .flat_map(|(type_descriptor, query)| {
-                    selectors_for_type(&type_descriptor.schema, query.as_ref(), label_filter)
+                    Self::selectors_for_type(&type_descriptor.schema, query.as_ref(), label_filter)
                 })
                 .collect(),
-            ListResourcesScope::All(query) => any_type_selectors(query.as_ref(), label_filter),
+            ListResourcesScope::All(query) => {
+                Self::any_type_selectors(query.as_ref(), label_filter)
+            }
         }
     }
 
@@ -125,6 +129,79 @@ impl ListResourcesCommand {
                 self.selectors(),
                 PaginationOpts::from_page(0, ResourceListing::PAGE_SIZE),
             )
+        }
+    }
+
+    /// A selector for one type, carrying whatever narrows it.
+    ///
+    /// Every `ResourceQuery` form reaches this path, exact-id lists included — a
+    /// bare UUID or `vs/<uuid>` arrives as `ExactIds`. Since a selector carries a
+    /// single `id` and a single `name` pattern, the list forms fan out into one
+    /// selector each rather than collapsing into one.
+    fn selectors_for_type(
+        schema: &TypeUri,
+        query: Option<&ResourceQuery>,
+        label_filter: Option<&ResourceLabelFilterInput>,
+    ) -> Vec<ResourceSelector> {
+        Self::selectors_for_query(Some(schema), query, label_filter)
+    }
+
+    /// The same, spanning every type.
+    fn any_type_selectors(
+        query: Option<&ResourceQuery>,
+        label_filter: Option<&ResourceLabelFilterInput>,
+    ) -> Vec<ResourceSelector> {
+        Self::selectors_for_query(None, query, label_filter)
+    }
+
+    /// Fans a query out into scalar, ODF-shaped selectors — one per exact id or
+    /// name, since a selector carries a single `id` and a single `name` pattern.
+    /// The facade's coalescer folds them back into one repository row per type.
+    ///
+    /// The match is exhaustive on purpose: a variant falling through would widen
+    /// the selector to the whole type rather than narrowing it.
+    fn selectors_for_query(
+        schema: Option<&TypeUri>,
+        query: Option<&ResourceQuery>,
+        label_filter: Option<&ResourceLabelFilterInput>,
+    ) -> Vec<ResourceSelector> {
+        // `-l` narrows the whole invocation, which the facade expresses as the same
+        // filter on every selector. See `with_labels` in the selection-resolution
+        // service for why that is equivalent rather than merely close.
+        let base = || ResourceSelector {
+            r#type: schema.map(|schema| schema.clone().into()),
+            labels: label_filter.cloned(),
+            ..Default::default()
+        };
+
+        let Some(query) = query else {
+            return vec![base()];
+        };
+
+        match query {
+            ResourceQuery::NamePattern(pattern) => {
+                vec![ResourceSelector {
+                    name: Some(pattern.clone()),
+                    ..base()
+                }]
+            }
+            ResourceQuery::ExactIds(ids) => ids
+                .iter()
+                .map(|id| ResourceSelector {
+                    id: Some(*id),
+                    ..base()
+                })
+                .collect(),
+            // An exact name is a wildcard-free `LIKE` pattern: a selector's `name`
+            // is a pattern by ODF definition, so the literal must be escaped rather
+            // than passed through.
+            ResourceQuery::ExactNames(names) => names
+                .iter()
+                .map(|name| ResourceSelector {
+                    name: Some(sql_like_escape_literal(name.as_str())),
+                    ..base()
+                })
+                .collect(),
         }
     }
 }
@@ -322,81 +399,6 @@ impl Watched for WatchedResourceList {
         let changed = self.changes.accept(reading);
         self.print(&changed)?;
         Ok(ControlFlow::Continue(()))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A selector for one type, carrying whatever narrows it.
-///
-/// Every `ResourceQuery` form reaches this path, exact-id lists included — a
-/// bare UUID or `vs/<uuid>` arrives as `ExactIds`. Since a selector carries a
-/// single `id` and a single `name` pattern, the list forms fan out into one
-/// selector each rather than collapsing into one.
-fn selectors_for_type(
-    schema: &kamu_resources::TypeUri,
-    query: Option<&kamu_resources::ResourceQuery>,
-    label_filter: Option<&ResourceLabelFilterInput>,
-) -> Vec<kamu_resources::ResourceSelector> {
-    selectors_for_query(Some(schema), query, label_filter)
-}
-
-/// The same, spanning every type.
-fn any_type_selectors(
-    query: Option<&kamu_resources::ResourceQuery>,
-    label_filter: Option<&ResourceLabelFilterInput>,
-) -> Vec<kamu_resources::ResourceSelector> {
-    selectors_for_query(None, query, label_filter)
-}
-
-/// Fans a query out into scalar, ODF-shaped selectors — one per exact id or
-/// name, since a selector carries a single `id` and a single `name` pattern.
-/// The facade's coalescer folds them back into one repository row per type.
-///
-/// The match is exhaustive on purpose: a variant falling through would widen
-/// the selector to the whole type rather than narrowing it.
-fn selectors_for_query(
-    schema: Option<&kamu_resources::TypeUri>,
-    query: Option<&kamu_resources::ResourceQuery>,
-    label_filter: Option<&ResourceLabelFilterInput>,
-) -> Vec<kamu_resources::ResourceSelector> {
-    // `-l` narrows the whole invocation, which the facade expresses as the same
-    // filter on every selector. See `with_labels` in the selection-resolution
-    // service for why that is equivalent rather than merely close.
-    let base = || kamu_resources::ResourceSelector {
-        r#type: schema.map(|schema| schema.clone().into()),
-        labels: label_filter.cloned(),
-        ..Default::default()
-    };
-
-    let Some(query) = query else {
-        return vec![base()];
-    };
-
-    match query {
-        kamu_resources::ResourceQuery::NamePattern(pattern) => {
-            vec![kamu_resources::ResourceSelector {
-                name: Some(pattern.clone()),
-                ..base()
-            }]
-        }
-        kamu_resources::ResourceQuery::ExactIds(ids) => ids
-            .iter()
-            .map(|id| kamu_resources::ResourceSelector {
-                id: Some(*id),
-                ..base()
-            })
-            .collect(),
-        // An exact name is a wildcard-free `LIKE` pattern: a selector's `name`
-        // is a pattern by ODF definition, so the literal must be escaped rather
-        // than passed through.
-        kamu_resources::ResourceQuery::ExactNames(names) => names
-            .iter()
-            .map(|name| kamu_resources::ResourceSelector {
-                name: Some(sql_like_escape_literal(name.as_str())),
-                ..base()
-            })
-            .collect(),
     }
 }
 

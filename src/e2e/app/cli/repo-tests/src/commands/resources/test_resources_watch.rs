@@ -28,8 +28,7 @@ pub async fn test_resources_watch_in_local_workspace(kamu: KamuCliPuppet) {
         ["watched", "Ready", "1"]
     );
 
-    let mut get = ctx.kamu().spawn(["get", "vs/watched", "--watch"]);
-    let mut output = get.next_line().await.unwrap();
+    let get = YamlWatch::start(&ctx, "vs/watched").await;
 
     ctx.apply_variable_set("watched", "v2").await;
     assert_eq!(
@@ -47,19 +46,11 @@ pub async fn test_resources_watch_in_local_workspace(kamu: KamuCliPuppet) {
         ["watched", "Deleted", "2"]
     );
 
-    while let Some(line) = get.next_line().await {
-        output.push('\n');
-        output.push_str(&line);
-    }
-    let documents = output
-        .split("\n---\n")
-        .map(|document| serde_yaml::from_str::<serde_yaml::Value>(document).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(documents[0]["headers"]["generation"], 1, "{output}");
+    let documents = get.finish().await;
+    assert_eq!(documents[0]["headers"]["generation"], 1, "{documents:#?}");
     let last = documents.last().unwrap();
-    assert_eq!(last["headers"]["generation"], 2, "{output}");
-    assert_eq!(last["status"]["phase"], "Deleted", "{output}");
-    assert!(get.wait().await.success());
+    assert_eq!(last["headers"]["generation"], 2, "{documents:#?}");
+    assert_eq!(last["status"]["phase"], "Deleted", "{documents:#?}");
 
     for (args, error) in [
         (
@@ -123,6 +114,38 @@ impl CsvWatch {
                 return change;
             }
         }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Reads the YAML documents a watch of one resource prints
+struct YamlWatch {
+    command: RunningCommand,
+    first_line: String,
+}
+
+impl YamlWatch {
+    /// Returns once the first document is being printed, so later changes are
+    /// changes to the watch
+    async fn start(ctx: &ResourceCtx, selector: &str) -> Self {
+        let mut command = ctx.kamu().spawn(["get", selector, "--watch"]);
+        let first_line = command.next_line().await.unwrap();
+        Self {
+            command,
+            first_line,
+        }
+    }
+
+    /// Every document, once the watch has ended
+    async fn finish(self) -> Vec<serde_yaml::Value> {
+        let mut lines = vec![self.first_line];
+        lines.extend(self.command.finish().await);
+        lines
+            .join("\n")
+            .split("\n---\n")
+            .map(|document| serde_yaml::from_str(document).unwrap())
+            .collect()
     }
 }
 

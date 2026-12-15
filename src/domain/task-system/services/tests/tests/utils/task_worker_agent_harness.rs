@@ -6,6 +6,7 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,6 @@ use background_agent_host::{
     BackgroundAgentHost,
     BackgroundAgentHostConfig,
     BackgroundAgentHostMetrics,
-    CancellationToken,
     HousekeepingConfig,
     HousekeepingMetrics,
 };
@@ -22,14 +22,12 @@ use chrono::Utc;
 use database_common::InMemoryTransactionManager;
 use database_common::testing::in_committed_transaction;
 use dill::{Catalog, CatalogBuilder};
-use internal_error::InternalError;
 use kamu_task_system::*;
 use kamu_task_system_inmem::{InMemoryTaskQueueState, InMemoryTaskWorkerWakeupSource};
 use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics, TaskWorkerRegistry};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use retry_backoff::{RetryBackoff, RetryBackoffType};
 use time_source::SystemTimeSourceDefault;
-use tokio::task::JoinHandle;
 use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 
 use super::{
@@ -41,6 +39,7 @@ use super::{
     ProbeKind,
     RacingTaskQueueRepository,
     RecordingTaskClaimLifecycle,
+    RunningAgent,
     ScriptedTaskKind,
     ScriptedTaskWorker,
     TransformKind,
@@ -318,52 +317,6 @@ pub enum AgentFailure {
     HookError,
     /// A claim panics, which ends the run
     ClaimPanic,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// An agent, or the agent host, running in a task of its own
-pub struct RunningAgent {
-    shutdown: CancellationToken,
-    task: JoinHandle<Result<(), InternalError>>,
-}
-
-impl RunningAgent {
-    pub fn spawn<F, Fut>(run: F) -> Self
-    where
-        F: FnOnce(CancellationToken) -> Fut,
-        Fut: Future<Output = Result<(), InternalError>> + Send + 'static,
-    {
-        let shutdown = CancellationToken::new();
-        let task = tokio::spawn(run(shutdown.clone()));
-        Self { shutdown, task }
-    }
-
-    /// Shuts the agent down and waits for its result
-    pub async fn stop(self) -> Result<(), InternalError> {
-        self.request_stop();
-        self.task.await.unwrap()
-    }
-
-    /// Starts a shutdown without waiting for it
-    pub fn request_stop(&self) {
-        self.shutdown.cancel();
-    }
-
-    /// Waits for the agent to end on its own
-    pub async fn join(self) -> Result<(), InternalError> {
-        tokio::time::timeout(Duration::from_secs(5), self.task)
-            .await
-            .expect("the agent did not end")
-            .unwrap()
-    }
-
-    /// Drops the run in the middle, as the agent host does after the
-    /// shutdown bound
-    pub async fn abort(self) {
-        self.task.abort();
-        assert!(self.task.await.unwrap_err().is_cancelled());
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

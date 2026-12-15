@@ -23,7 +23,6 @@ use kamu_task_system::{
     TaskResourceSpec,
     TaskWorker,
 };
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeFailed, TaskOutcomeNoOp, TaskOutcomeSuccess};
 use time_source::SystemTimeSource;
 
 use crate::{ClaimedTask, ClaimedTaskError, OnCancellation};
@@ -75,7 +74,14 @@ impl TaskWorker for ProbeTaskWorker {
 }
 
 impl ProbeTaskWorker {
-    fn outcome(params: &ProbeParams) -> TaskOutcome {
+    fn outcome(params: &ProbeParams) -> odf::metadata::tasks::TaskOutcome {
+        use odf::metadata::tasks::{
+            TaskOutcome,
+            TaskOutcomeFailed,
+            TaskOutcomeNoOp,
+            TaskOutcomeSuccess,
+        };
+
         match params.outcome.unwrap_or(ProbeOutcome::Success) {
             ProbeOutcome::Success => TaskOutcome::Success(TaskOutcomeSuccess {
                 entries: BTreeMap::new(),

@@ -74,18 +74,10 @@ impl<'a> DeleteRequestResolver<'a> {
     // - `kamu delete foo.bar` => datasets mode when `foo.bar` is not a known resource type
     // - `kamu delete vs/foo` => resource slash mode when `vs` is a known resource prefix
     pub async fn resolve(&self) -> Result<ResolvedDeleteRequest, CLIError> {
-        match self.params.target {
-            None => {
-                return Ok(ResolvedDeleteRequest::Datasets {
-                    dataset_args: self.params.args.to_vec(),
-                });
-            }
-            Some(target) if is_dataset_target(target) => {
-                return Ok(ResolvedDeleteRequest::Datasets {
-                    dataset_args: self.params.args.to_vec(),
-                });
-            }
-            _ => {}
+        if self.params.target.is_none_or(is_dataset_target) {
+            return Ok(ResolvedDeleteRequest::Datasets {
+                dataset_args: self.params.args.to_vec(),
+            });
         }
 
         let raw_args = self.raw_args();
@@ -327,6 +319,8 @@ impl<'a> DeleteRequestResolver<'a> {
         Ok(syntax)
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
 enum ClassifiedSlashDeleteRequest {

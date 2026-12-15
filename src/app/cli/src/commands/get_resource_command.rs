@@ -135,7 +135,7 @@ impl GetResourceCommand {
 
     fn render_full_resource(
         &self,
-        resource: &kamu_resources::Resource,
+        resource: &Resource,
         format: FacadeResourceManifestFormat,
     ) -> Result<String, CLIError> {
         match format {
@@ -145,8 +145,8 @@ impl GetResourceCommand {
     }
 
     fn print_name(&self, target: &ResourceTarget) -> Result<(), CLIError> {
-        let mut stdout = std::io::stdout();
-        writeln!(stdout, "{}/{}", target.canonical_selector, target.name).int_err()?;
+        let mut out = stdout();
+        writeln!(out, "{}/{}", target.canonical_selector, target.name).int_err()?;
         Ok(())
     }
 
@@ -158,8 +158,8 @@ impl GetResourceCommand {
     }
 
     fn write_stdout(&self, rendered: &str) -> Result<(), CLIError> {
-        let mut stdout = std::io::stdout();
-        stdout.write_all(rendered.as_bytes()).int_err()?;
+        let mut out = stdout();
+        out.write_all(rendered.as_bytes()).int_err()?;
         Ok(())
     }
 

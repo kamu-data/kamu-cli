@@ -18,7 +18,6 @@ use crate::testing::{
     TestResourceReconcilerProvider,
     TestStageCondition,
     register_test_condition_schema_dispatchers,
-    token_values,
 };
 use crate::{SimpleResourceControllerSpec, register_resource_service_layer};
 
@@ -29,6 +28,15 @@ use crate::{SimpleResourceControllerSpec, register_resource_service_layer};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TestResourceSpec {
     pub value: String,
+}
+
+impl TestResourceSpec {
+    /// The values of the `<token>:<value>` words of the spec value
+    pub(crate) fn token_values<'a>(&'a self, token: &'a str) -> impl Iterator<Item = &'a str> {
+        self.value
+            .split_whitespace()
+            .filter_map(move |word| word.strip_prefix(token)?.strip_prefix(':'))
+    }
 }
 
 kamu_resources::declare_identity_resource_spec_from_input!(TestResourceSpec);
@@ -180,7 +188,7 @@ impl DeclarativeResource for TestResource {
 
     /// The DID of a `target:` token
     const TARGET_DATASET_ID: Option<TargetDatasetIdFn<TestResourceSpec>> = Some(|spec| {
-        let did = token_values(spec, "target").next()?;
+        let did = spec.token_values("target").next()?;
         Some(odf::DatasetID::from_did_str(did).expect("a `target:` token holds a dataset DID"))
     });
 

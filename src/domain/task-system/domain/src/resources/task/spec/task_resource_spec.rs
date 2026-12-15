@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use odf::metadata::tasks::TaskSpec as Odf;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
@@ -16,12 +15,12 @@ use crate::{
     KamuTaskSpec,
     TaskKind,
     TaskSpecCanonicalizationError,
+    TaskSpecCommon,
     TaskSpecFields,
     TaskSpecPollingIngest,
     TaskSpecProbe,
     TaskSpecResetToMetadata,
     TaskSpecWebhookDelivery,
-    fill_common_defaults,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -31,7 +30,7 @@ use crate::{
 /// Kamu kinds
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskResourceSpec {
-    Odf(Odf),
+    Odf(odf::metadata::tasks::TaskSpec),
     PollingIngest(TaskSpecPollingIngest),
     ResetToMetadata(TaskSpecResetToMetadata),
     WebhookDelivery(TaskSpecWebhookDelivery),
@@ -50,7 +49,9 @@ impl TaskResourceSpec {
         }
     }
 
-    fn odf_kind(spec: &Odf) -> &'static str {
+    fn odf_kind(spec: &odf::metadata::tasks::TaskSpec) -> &'static str {
+        use odf::metadata::tasks::TaskSpec as Odf;
+
         match spec {
             Odf::Ingest(_) => "Ingest",
             Odf::Transform(_) => "Transform",
@@ -76,6 +77,8 @@ impl TaskResourceSpec {
     /// those moving one dataset's `HEAD`, the deliveries of one webhook
     /// subscription, and probes that name a key
     pub fn concurrency_key(&self) -> Option<ConcurrencyKey> {
+        use odf::metadata::tasks::TaskSpec as Odf;
+
         match self {
             Self::Odf(
                 Odf::Transform(_)
@@ -102,6 +105,8 @@ impl TaskResourceSpec {
 
     /// The dataset the task works on, for kinds that have one
     pub fn target(&self) -> Option<&odf::metadata::datasets::DatasetHandle> {
+        use odf::metadata::tasks::TaskSpec as Odf;
+
         match self {
             Self::Odf(Odf::Ingest(s)) => s.target.as_ref(),
             Self::Odf(Odf::Transform(s)) => s.target.as_ref(),
@@ -119,6 +124,8 @@ impl TaskResourceSpec {
 
     /// Whether the kind works on a dataset
     pub fn has_target_field(&self) -> bool {
+        use odf::metadata::tasks::TaskSpec as Odf;
+
         match self {
             Self::Odf(
                 Odf::Ingest(_)
@@ -144,13 +151,14 @@ impl TaskResourceSpec {
         target: Option<odf::metadata::datasets::DatasetHandle>,
     ) -> Result<Self, TaskSpecCanonicalizationError> {
         use TaskSpecCanonicalizationError as E;
+        use odf::metadata::tasks::TaskSpec as Odf;
 
         macro_rules! odf_canonical {
             ($variant:ident, $spec:ident) => {{
                 let mut s = $spec;
-                E::check_no_service_account(s.service_account.is_some())?;
+                TaskSpecCommon::check_no_service_account(s.service_account.is_some())?;
                 s.target = target;
-                fill_common_defaults(&mut s.on_no_op, &mut s.on_failure);
+                TaskSpecCommon::fill_defaults(&mut s.on_no_op, &mut s.on_failure);
                 Odf::$variant(s)
             }};
         }

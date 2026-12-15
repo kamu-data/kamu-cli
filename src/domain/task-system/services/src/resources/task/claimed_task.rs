@@ -15,7 +15,6 @@ use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch};
 use kamu_task_system::{ClaimToken, ClaimedTaskQueueEntry, TaskResourceState};
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled};
 use time_source::SystemTimeSource;
 
 use crate::{TaskQueueTransitionError, TaskQueueTransitions};
@@ -123,7 +122,7 @@ impl ClaimedTask {
     /// cancellation was requested, up to the moment the transaction commits
     pub async fn finish<F, Fut>(
         &self,
-        outcome: TaskOutcome,
+        outcome: odf::metadata::tasks::TaskOutcome,
         on_cancellation: OnCancellation,
         commit: F,
     ) -> Result<(), ClaimedTaskError>
@@ -162,8 +161,8 @@ impl ClaimedTask {
         .await
     }
 
-    fn cancelled() -> TaskOutcome {
-        TaskOutcome::Cancelled(TaskOutcomeCancelled {})
+    fn cancelled() -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::Cancelled(odf::metadata::tasks::TaskOutcomeCancelled {})
     }
 
     async fn read(

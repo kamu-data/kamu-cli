@@ -25,17 +25,13 @@ enum ProgressStyle {
     Bar,
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub(crate) struct PrettyIngestProgress {
     dataset_handle: odf::DatasetHandle,
     multi_progress: Arc<indicatif::MultiProgress>,
     fetch_uncacheable: bool,
     state: Mutex<PrettyIngestProgressState>,
-}
-
-struct PrettyIngestProgressState {
-    stage: PollingIngestStage,
-    curr_progress: indicatif::ProgressBar,
-    curr_progress_style: ProgressStyle,
 }
 
 impl PrettyIngestProgress {
@@ -299,6 +295,14 @@ impl PullImageListener for PrettyIngestProgress {
         };
         self.on_stage_progress(stage, 0, TotalSteps::Exact(0));
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+struct PrettyIngestProgressState {
+    stage: PollingIngestStage,
+    curr_progress: indicatif::ProgressBar,
+    curr_progress_style: ProgressStyle,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

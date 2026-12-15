@@ -93,6 +93,8 @@ pub enum EnqueueTaskError {
     Internal(#[from] InternalError),
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(thiserror::Error, Debug)]
 #[error("Task {task_id} is already queued")]
 pub struct TaskAlreadyQueuedError {
@@ -109,6 +111,8 @@ pub enum ClaimTaskError {
     #[error(transparent)]
     Internal(#[from] InternalError),
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Another worker claimed the candidate entry, or another entry of its
 /// concurrency key, first
@@ -130,6 +134,8 @@ pub enum RequeueTaskError {
     Internal(#[from] InternalError),
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(thiserror::Error, Debug)]
 pub enum CompleteTaskError {
     #[error(transparent)]
@@ -138,6 +144,8 @@ pub enum CompleteTaskError {
     #[error(transparent)]
     Internal(#[from] InternalError),
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The claim ended, or never existed: the execution holding the token no
 /// longer owns its task
@@ -161,11 +169,15 @@ pub enum RemoveTaskError {
     Internal(#[from] InternalError),
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(thiserror::Error, Debug)]
 #[error("Task {task_id} is not queued")]
 pub struct TaskNotQueuedError {
     pub task_id: odf::ResourceID,
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// A worker claimed the task: it is running, not waiting
 #[derive(thiserror::Error, Debug)]

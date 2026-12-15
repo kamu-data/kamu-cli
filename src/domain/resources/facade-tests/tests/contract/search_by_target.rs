@@ -12,7 +12,6 @@ use kamu_resources::{ResourceOwnerRef, ResourceSelector, ResourceVisibility};
 use kamu_resources_facade::{ListResourcesError, SearchResourcesRequest};
 use pretty_assertions::{assert_eq, assert_matches};
 
-use super::operation_guard::{create, test_resource_type};
 use crate::contract_test;
 use crate::harness::{
     FacadeContractHarness,
@@ -23,8 +22,10 @@ use crate::harness::{
 use crate::helpers::{
     VARIABLE_SET_CANONICAL_SELECTOR,
     assert_access_denied,
+    create_test_resource,
     sorted_handle_names,
     sorted_summary_names,
+    test_resource_type,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -44,7 +45,7 @@ contract_test!(
 pub async fn test_target_filters_in_the_account_of_the_dataset(h: &impl FacadeContractHarness) {
     create_targeting(h, TestAccount::Alice, "alice-public", PUBLIC).await;
     create_targeting(h, TestAccount::Alice, "alice-private", PRIVATE).await;
-    create(h, TestAccount::Alice, "alice-untargeted", "plain").await;
+    create_test_resource(h, TestAccount::Alice, "alice-untargeted", "plain").await;
     create_targeting(h, TestAccount::Bob, "bob-public", PUBLIC).await;
 
     let alias = TestTargetDatasets::by_alias;
@@ -214,7 +215,7 @@ async fn create_targeting(
     dataset: &str,
 ) {
     let did = TestTargetDatasets::dataset_id(owner, dataset);
-    create(h, owner, name, &format!("target:{}", did.as_did_str())).await;
+    create_test_resource(h, owner, name, &format!("target:{}", did.as_did_str())).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

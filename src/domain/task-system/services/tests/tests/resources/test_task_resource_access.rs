@@ -28,20 +28,24 @@ use serde_json::json;
 const ADMIN: &str = BaseTaskServiceHarness::ADMIN;
 
 #[derive(Debug, PartialEq)]
-enum Expected {
+enum Outcome {
     Allowed,
     Denied,
     Hidden,
 }
 
-fn outcome(result: Result<(), ResourceOperationError>) -> Expected {
-    match result {
-        Ok(()) => Expected::Allowed,
-        Err(ResourceOperationError::Access(_)) => Expected::Denied,
-        Err(ResourceOperationError::NotFound(_)) => Expected::Hidden,
-        Err(ResourceOperationError::Internal(err)) => panic!("{err:?}"),
+impl Outcome {
+    fn of(result: Result<(), ResourceOperationError>) -> Self {
+        match result {
+            Ok(()) => Self::Allowed,
+            Err(ResourceOperationError::Access(_)) => Self::Denied,
+            Err(ResourceOperationError::NotFound(_)) => Self::Hidden,
+            Err(ResourceOperationError::Internal(err)) => panic!("{err:?}"),
+        }
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_only_administrators_create_tasks() {
@@ -61,6 +65,8 @@ async fn test_only_administrators_create_tasks() {
     let state = harness.apply_task_as_admin(spec).await;
     assert_eq!(state.headers().account, dataset.account);
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_an_unreadable_target_is_reported_as_missing() {
@@ -93,6 +99,8 @@ async fn test_an_unreadable_target_is_reported_as_missing() {
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
     let harness = BaseTaskServiceHarness::new().await;
@@ -111,6 +119,8 @@ async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
     BaseTaskServiceHarness::expect_rejected(decision);
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_reading_and_cancelling_follow_access_to_the_target() {
     let harness = BaseTaskServiceHarness::new().await;
@@ -123,11 +133,11 @@ async fn test_reading_and_cancelling_follow_access_to_the_target() {
     let account = &task.headers().account;
 
     let cases = [
-        ("alice", Expected::Allowed, Expected::Allowed),
-        ("bob", Expected::Allowed, Expected::Allowed),
-        ("carol", Expected::Allowed, Expected::Denied),
-        ("dave", Expected::Hidden, Expected::Hidden),
-        (ADMIN, Expected::Allowed, Expected::Allowed),
+        ("alice", Outcome::Allowed, Outcome::Allowed),
+        ("bob", Outcome::Allowed, Outcome::Allowed),
+        ("carol", Outcome::Allowed, Outcome::Denied),
+        ("dave", Outcome::Hidden, Outcome::Hidden),
+        (ADMIN, Outcome::Allowed, Outcome::Allowed),
     ];
 
     for (actor, read, delete) in cases {
@@ -141,17 +151,19 @@ async fn test_reading_and_cancelling_follow_access_to_the_target() {
         };
 
         assert_eq!(
-            outcome(harness.check_operation(actor, &read_request).await),
+            Outcome::of(harness.check_operation(actor, &read_request).await),
             read,
             "{actor}"
         );
         assert_eq!(
-            outcome(harness.check_operation(actor, &delete_request).await),
+            Outcome::of(harness.check_operation(actor, &delete_request).await),
             delete,
             "{actor}"
         );
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_listing_another_account_is_for_administrators() {
@@ -165,17 +177,19 @@ async fn test_listing_another_account_is_for_administrators() {
     };
 
     for (actor, expected) in [
-        ("alice", Expected::Allowed),
-        ("carol", Expected::Denied),
-        (ADMIN, Expected::Allowed),
+        ("alice", Outcome::Allowed),
+        ("carol", Outcome::Denied),
+        (ADMIN, Outcome::Allowed),
     ] {
         assert_eq!(
-            outcome(harness.check_operation(actor, &request).await),
+            Outcome::of(harness.check_operation(actor, &request).await),
             expected,
             "{actor}"
         );
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
@@ -193,22 +207,24 @@ async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
     let unreadable = list(false);
 
     for (actor, scope, expected) in [
-        ("carol", &readable, Expected::Allowed),
-        ("carol", &unreadable, Expected::Denied),
-        ("alice", &unreadable, Expected::Allowed),
-        (ADMIN, &unreadable, Expected::Allowed),
+        ("carol", &readable, Outcome::Allowed),
+        ("carol", &unreadable, Outcome::Denied),
+        ("alice", &unreadable, Outcome::Allowed),
+        (ADMIN, &unreadable, Outcome::Allowed),
     ] {
         let request = ResourceOperationRequest {
             account: &dataset.account,
             operation: ResourceOperation::List { scope },
         };
         assert_eq!(
-            outcome(harness.check_operation(actor, &request).await),
+            Outcome::of(harness.check_operation(actor, &request).await),
             expected,
             "{actor}, {scope:?}"
         );
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_task_without_a_target_is_hidden_from_other_accounts() {
@@ -221,8 +237,8 @@ async fn test_task_without_a_target_is_hidden_from_other_accounts() {
     };
 
     assert_eq!(
-        outcome(harness.check_operation("alice", &request).await),
-        Expected::Hidden
+        Outcome::of(harness.check_operation("alice", &request).await),
+        Outcome::Hidden
     );
 }
 

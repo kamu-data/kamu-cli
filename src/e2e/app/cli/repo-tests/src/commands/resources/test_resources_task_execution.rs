@@ -6,7 +6,9 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use kamu_cli_e2e_common::KamuApiServerClient;
+use pretty_assertions::assert_eq;
 
 use crate::resources::{ResourceCtx, WatchReader};
 
@@ -164,12 +166,8 @@ pub async fn test_resources_task_watched_on_api_server(client: KamuApiServerClie
     let row = list.wait_row(is_finished("short")).await;
     assert_eq!(row["Outcome"], "Success", "{row:#}");
 
-    let mut last = first;
-    while let Some(line) = get.next_line().await {
-        last = serde_json::from_str(&line).unwrap();
-    }
+    let last = get.finish_json().await;
     assert_eq!(last["status"]["phase"], "Deleted", "{last:#}");
-    assert!(get.wait().await.success());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
