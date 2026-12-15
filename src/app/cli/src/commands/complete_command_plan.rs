@@ -445,6 +445,16 @@ mod tests {
     }
 
     #[test]
+    fn list_target_takes_existing_datasets() {
+        for (line, current) in [
+            ("kamu list tasks --target", 4),
+            ("kamu list tasks --target foo --target", 6),
+        ] {
+            assert_eq!(option_values(line, current), vec!["DATASET".to_string()]);
+        }
+    }
+
+    #[test]
     fn pull_as_takes_a_dataset_name_not_a_context_name() {
         assert_eq!(
             option_values("kamu pull foo.bar --as", 4),

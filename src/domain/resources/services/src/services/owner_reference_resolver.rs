@@ -210,7 +210,7 @@ impl OwnerReferenceResolver<'_> {
 
         Ok(self
             .generic_resource_query_service
-            .find_resource_handles_by_ids(self.account_id(), &new_ids)
+            .find_resource_handles_by_ids(Some(self.account_id()), &new_ids)
             .await?
             .into_iter()
             .map(|row| (ResourceID::new(row.id), row))

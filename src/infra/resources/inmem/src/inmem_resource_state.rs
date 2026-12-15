@@ -43,12 +43,13 @@ impl ResourceLookupKey {
 
 /// Resource snapshots and the names they hold. A name is a key of its own, as
 /// the partial unique index of the SQL backends makes it a row of its own, so
-/// two transactions taking one name conflict at commit. Purge deadlines are a
-/// map of their own, which snapshot writes leave alone
+/// two transactions taking one name conflict at commit. Purge deadlines and
+/// target datasets are maps of their own, which snapshot writes leave alone
 pub struct InMemoryResourceState {
     snapshots_by_id: InMemoryTransactionalMap<ResourceID, ResourceSnapshot>,
     ids_by_lookup_key: InMemoryTransactionalMap<ResourceLookupKey, ResourceID>,
     purge_deadlines_by_id: InMemoryTransactionalMap<ResourceID, DateTime<Utc>>,
+    target_dataset_ids_by_id: InMemoryTransactionalMap<ResourceID, odf::DatasetID>,
 }
 
 #[component(pub)]
@@ -60,6 +61,7 @@ impl InMemoryResourceState {
             snapshots_by_id: InMemoryTransactionalMap::new(),
             ids_by_lookup_key: InMemoryTransactionalMap::new(),
             purge_deadlines_by_id: InMemoryTransactionalMap::new(),
+            target_dataset_ids_by_id: InMemoryTransactionalMap::new(),
         }
     }
 
@@ -75,11 +77,17 @@ impl InMemoryResourceState {
                     .read(transaction_id, |ids_by_lookup_key| {
                         self.purge_deadlines_by_id
                             .read(transaction_id, |purge_deadlines_by_id| {
-                                read(&ResourceStateView {
-                                    snapshots_by_id,
-                                    ids_by_lookup_key,
-                                    purge_deadlines_by_id,
-                                })
+                                self.target_dataset_ids_by_id.read(
+                                    transaction_id,
+                                    |target_dataset_ids_by_id| {
+                                        read(&ResourceStateView {
+                                            snapshots_by_id,
+                                            ids_by_lookup_key,
+                                            purge_deadlines_by_id,
+                                            target_dataset_ids_by_id,
+                                        })
+                                    },
+                                )
                             })
                     })
             })
@@ -112,13 +120,23 @@ impl InMemoryResourceState {
     ) -> R {
         self.purge_deadlines_by_id.write(transaction_id, write)
     }
+
+    /// Changes the datasets resources work on, which no snapshot write touches
+    pub(crate) fn write_target_datasets<R>(
+        &self,
+        transaction_id: Option<TransactionId>,
+        write: impl FnOnce(&mut InMemoryMapWrite<'_, ResourceID, odf::DatasetID>) -> R,
+    ) -> R {
+        self.target_dataset_ids_by_id.write(transaction_id, write)
+    }
 }
 
 in_memory_transaction_participant!(
     InMemoryResourceState,
     snapshots_by_id,
     ids_by_lookup_key,
-    purge_deadlines_by_id
+    purge_deadlines_by_id,
+    target_dataset_ids_by_id
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -128,6 +146,7 @@ pub(crate) struct ResourceStateView<'v, 'a> {
     snapshots_by_id: &'v InMemoryMapView<'a, ResourceID, ResourceSnapshot>,
     ids_by_lookup_key: &'v InMemoryMapView<'a, ResourceLookupKey, ResourceID>,
     purge_deadlines_by_id: &'v InMemoryMapView<'a, ResourceID, DateTime<Utc>>,
+    target_dataset_ids_by_id: &'v InMemoryMapView<'a, ResourceID, odf::DatasetID>,
 }
 
 impl<'a> ResourceStateView<'_, 'a> {
@@ -156,6 +175,11 @@ impl<'a> ResourceStateView<'_, 'a> {
             .into_iter()
             .filter(|(_, purge_at)| *purge_at <= now)
             .collect()
+    }
+
+    /// The dataset the resource works on
+    pub(crate) fn target_dataset_id(&self, id: &ResourceID) -> Option<&'a odf::DatasetID> {
+        self.target_dataset_ids_by_id.get(id)
     }
 
     /// The live resource holding the name

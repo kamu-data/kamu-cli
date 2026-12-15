@@ -24,6 +24,7 @@ use crate::domain::{
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSnapshotUpdate,
+    ResourceTargetProjectionRepository,
     UpdateResourceError,
     owner_ids,
     string_label_entries,
@@ -59,6 +60,7 @@ pub struct ResourcePersistenceServiceImpl<R: EventSourcedResource + ResourceSche
     resource_repository: Arc<dyn ResourceRepository>,
     label_projection_repository: Arc<dyn ResourceLabelProjectionRepository>,
     owner_projection_repository: Arc<dyn ResourceOwnerProjectionRepository>,
+    target_projection_repository: Arc<dyn ResourceTargetProjectionRepository>,
     event_store: Arc<dyn EventStore<R::ResourceState>>,
     extension_schema_registry: Arc<ResourceExtensionSchemaRegistry>,
 }
@@ -132,7 +134,7 @@ where
             }
         }
 
-        for (update, stored) in updates.iter().zip(stored) {
+        for ((resource, update), stored) in resources.iter().zip(&updates).zip(stored) {
             self.label_projection_repository
                 .replace_entries(
                     &update.snapshot.id,
@@ -146,6 +148,14 @@ where
             if owner_ids != stored.owner_ids {
                 self.owner_projection_repository
                     .replace_owners(&update.snapshot.id, &owner_ids)
+                    .await
+                    .map_err(ResourcePersistenceError::Internal)?;
+            }
+
+            let target_dataset_id = target_dataset_id::<R>(resource.spec());
+            if target_dataset_id != stored.target_dataset_id {
+                self.target_projection_repository
+                    .replace_target(&update.snapshot.id, target_dataset_id.as_ref())
                     .await
                     .map_err(ResourcePersistenceError::Internal)?;
             }
@@ -214,11 +224,18 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+fn target_dataset_id<R: EventSourcedResource>(spec: &R::Spec) -> Option<odf::DatasetID> {
+    R::TARGET_DATASET_ID.and_then(|target_dataset_id| target_dataset_id(spec))
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// What is stored of a resource about to be saved, which makes the new state
 /// the stored one
 struct StoredBeforeSave {
     last_event_id: Option<EventID>,
     owner_ids: Vec<ResourceID>,
+    target_dataset_id: Option<odf::DatasetID>,
 }
 
 impl StoredBeforeSave {
@@ -231,6 +248,9 @@ impl StoredBeforeSave {
                     .stored_state()
                     .and_then(|stored| stored.headers().owner_references.as_ref()),
             ),
+            target_dataset_id: aggregate
+                .stored_state()
+                .and_then(|stored| target_dataset_id::<R>(stored.spec())),
         }
     }
 }

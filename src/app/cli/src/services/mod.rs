@@ -21,6 +21,9 @@ pub mod resources;
 mod confirm_delete_service;
 pub use confirm_delete_service::*;
 
+mod polling_watch;
+pub use polling_watch::*;
+
 mod post_command_actions;
 pub use post_command_actions::*;
 

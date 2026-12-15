@@ -14,6 +14,7 @@ use kamu_resources::{
     ApplyResourceUseCaseError,
     DeclarativeResourceState,
     ResourceListScope,
+    ResourceListTargets,
     ResourceOperation,
     ResourceOperationError,
     ResourceOperationRequest,
@@ -172,6 +173,39 @@ async fn test_listing_another_account_is_for_administrators() {
             outcome(harness.check_operation(actor, &request).await),
             expected,
             "{actor}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
+    let harness = BaseTaskServiceHarness::new().await;
+    let dataset = harness.add_dataset("alice", "foo").await;
+    let list = |all_readable| ResourceListScope {
+        targets: Some(ResourceListTargets {
+            dataset_ids: vec![dataset.did.clone()],
+            all_readable,
+        }),
+        ..ResourceListScope::default()
+    };
+    // Whoever calls the facade has checked that the principal reads the dataset
+    let readable = list(true);
+    let unreadable = list(false);
+
+    for (actor, scope, expected) in [
+        ("carol", &readable, Expected::Allowed),
+        ("carol", &unreadable, Expected::Denied),
+        ("alice", &unreadable, Expected::Allowed),
+        (ADMIN, &unreadable, Expected::Allowed),
+    ] {
+        let request = ResourceOperationRequest {
+            account: &dataset.account,
+            operation: ResourceOperation::List { scope },
+        };
+        assert_eq!(
+            outcome(harness.check_operation(actor, &request).await),
+            expected,
+            "{actor}, {scope:?}"
         );
     }
 }

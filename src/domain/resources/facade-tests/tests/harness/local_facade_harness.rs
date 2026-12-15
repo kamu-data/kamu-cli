@@ -55,7 +55,12 @@ use kamu_resources::{
     ResourceRetentionConfig,
     ResourceSelector,
 };
-use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
+use kamu_resources_facade::{
+    ListResourcesError,
+    ResourceFacade,
+    ResourceSearchTargets,
+    SearchResourcesRequest,
+};
 use kamu_resources_services::testing::{
     register_immutable_test_resource,
     register_test_resource,
@@ -66,7 +71,7 @@ use strum::IntoEnumIterator;
 use time_source::SystemTimeSourceProvider;
 use wakeup_listener::WakeupListenerMetrics;
 
-use crate::harness::{FacadeContractHarness, TestAccount};
+use crate::harness::{FacadeContractHarness, TestAccount, TestTargetDatasets};
 use crate::helpers::{VARIABLE_SET_CANONICAL_SELECTOR, sorted_handle_names};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -231,6 +236,8 @@ impl LocalFacadeHarness {
             .add_value(DidSecretEncryptionConfig::sample())
             .add_value(predefined_accounts_config);
 
+        TestTargetDatasets::register_dependencies(&mut b);
+
         // ReBac
         b.add::<InMemoryRebacRepository>()
             .add::<RebacServiceImpl>()
@@ -271,6 +278,10 @@ impl LocalFacadeHarness {
         )
         .await
         .unwrap();
+
+        for (account, subject) in subjects {
+            TestTargetDatasets::create(&catalog, *account, subject.account_id()).await;
+        }
 
         catalog
     }
@@ -388,6 +399,14 @@ impl FacadeContractHarness for LocalFacadeHarness {
             .unwrap();
         account.account_name = new_name.clone();
         account_repo.update_account(&account).await.unwrap();
+    }
+
+    async fn search_targets(
+        &self,
+        account: TestAccount,
+        patterns: Vec<odf::DatasetRefPattern>,
+    ) -> Result<ResourceSearchTargets, ListResourcesError> {
+        TestTargetDatasets::find(&self.catalog_for_account(account), patterns).await
     }
 
     fn creation_origin(&self) -> CreationOrigin {

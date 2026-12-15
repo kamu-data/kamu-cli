@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use clap::{ArgAction, Parser};
 use kamu::domain::ExportFormat;
 use kamu_resources::ResourceVisibility;
+use setty::types::DurationString;
 
 use crate::cli_value_parser::{self as parsers};
 use crate::config::{ConfigObjectFormat, ConfigScope};
@@ -986,6 +987,10 @@ Preview deletion:
 Narrow a deletion to resources carrying a label:
 
     kamu delete variablesets --all -l environment=stale --dry-run
+
+Cancel a task and wait until it has stopped:
+
+    kamu delete tasks/my-task --wait --timeout 30s
 "#)]
 pub struct Delete {
     /// Target to delete: `datasets`, `%` (all resource types), or a resource
@@ -1019,6 +1024,22 @@ pub struct Delete {
     /// Preview the resolved resource deletions without deleting anything
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Wait until the resources are deleted. Datasets are always deleted by the
+    /// time the command ends
+    #[arg(long, conflicts_with = "dry_run")]
+    pub wait: bool,
+
+    /// How long to wait before failing, e.g. `30s` or `10m`. The deletion goes
+    /// on after that
+    #[arg(
+        long,
+        value_name = "DURATION",
+        default_value = "5m",
+        value_parser = parsers::watch_timeout,
+        requires = "wait"
+    )]
+    pub timeout: DurationString,
 
     /// Narrow the selection to resources carrying all of the given labels,
     /// as `key=value` pairs (repeatable, or comma-separated)
@@ -1425,6 +1446,14 @@ To list the resources of any type that a resource owns:
 
     kamu list '%' --owner variablesets/app-config
 
+To list the tasks of a dataset, with their recent history:
+
+    kamu list tasks --target my.dataset --include-deleted
+
+To list the tasks of all datasets of another account that you can read:
+
+    kamu list tasks --target 'alice/%'
+
 To get a machine-readable list of all resources:
 
     kamu list '%' -o csv
@@ -1480,6 +1509,17 @@ pub struct List {
     /// finds the resources of an owner that is gone
     #[arg(long, value_name = "OWNER")]
     pub owner: Option<String>,
+
+    /// List only the resources that work on the given datasets, such as their
+    /// tasks (repeatable). Takes an ID, a name, or a pattern such as
+    /// `my.%` or `account/%`. Datasets of another account list them in that
+    /// account, for anyone who can read the datasets
+    #[arg(
+        long = "target",
+        value_name = "DATASET",
+        value_parser = parsers::dataset_ref_pattern
+    )]
+    pub target_datasets: Vec<odf::DatasetRefPattern>,
 
     #[command(flatten)]
     pub visibility: ResourceVisibilityArgs,

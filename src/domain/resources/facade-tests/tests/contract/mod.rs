@@ -24,6 +24,7 @@ pub mod operation_guard;
 pub mod owner_references;
 pub mod render_manifest;
 pub mod search_any_type;
+pub mod search_by_target;
 pub mod spec_view_mode;
 pub mod summary;
 pub mod supported_resource_types;

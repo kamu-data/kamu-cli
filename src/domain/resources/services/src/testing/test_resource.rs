@@ -18,6 +18,7 @@ use crate::testing::{
     TestResourceReconcilerProvider,
     TestStageCondition,
     register_test_condition_schema_dispatchers,
+    token_values,
 };
 use crate::{SimpleResourceControllerSpec, register_resource_service_layer};
 
@@ -193,6 +194,12 @@ impl DeclarativeResource for TestResource {
     type ResourceState = TestResourceState;
 
     const GENERATES_NAMES: bool = true;
+
+    /// The DID of a `target:` token
+    const TARGET_DATASET_ID: Option<TargetDatasetIdFn<TestResourceSpec>> = Some(|spec| {
+        let did = token_values(spec, "target").next()?;
+        Some(odf::DatasetID::from_did_str(did).expect("a `target:` token holds a dataset DID"))
+    });
 
     fn validate_spec_change(
         current: &Self::Spec,

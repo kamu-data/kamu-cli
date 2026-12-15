@@ -462,6 +462,14 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
 [searches by owner](#10-facade-kamu-resources-facade). `ResourcePersistenceService` writes it
 when the owners change. The owned resource must exist; the owner may be gone.
 
+### Target dataset
+
+A type whose resources work on a dataset takes it from the spec in
+`DeclarativeResource::TARGET_DATASET_ID`, by default none. `resource_target_datasets_projection`
+indexes it for [searches by target](#10-facade-kamu-resources-facade), and
+`ResourcePersistenceServiceHelper` writes it when the target changes. The dataset belongs to another
+context and may be gone. Only `Task` has a target.
+
 ### Events
 
 `ResourceEvent<TSpec>` is the event-sourcing alphabet:
@@ -556,7 +564,8 @@ their counts take a `ResourceVisibility`:
 
 **Label filters apply only to scoped searches**, never to direct identity reads: the scoped calls
 carry their pairs per row inside `ResourceScope`, while the by-id/by-name reads take none at all.
-The same calls take an optional owner ID, which narrows every row.
+The same calls take a `ResourceSearchFilter`, an optional owner ID and target dataset IDs that apply
+to every row.
 
 `ResourceRepository::find_unsettled_resource_ids` finds the resources a controller must act on at
 startup; see [Unsettled resources](#unsettled-resources).
@@ -661,8 +670,9 @@ it ([§8](#8-rename--conflict-rules)).
   carries it.
 - Completing the deletion sets `deleted_at`. The deleted resource keeps its name, so several
   deleted resources and a live one may carry the same name.
-- A deleted resource keeps its rows in `resource_labels_projection` and
-  `resource_owners_projection`, so label selectors and searches by owner find it.
+- A deleted resource keeps its rows in `resource_labels_projection`, `resource_owners_projection`
+  and `resource_target_datasets_projection`, so label selectors and searches by owner or target
+  find it.
 - Names, searches and listings hide resources whose deletion was requested unless asked; see
   [Repository](#repository). The summary counts them as `deleting` and `deleted`, and the total
   includes both.
@@ -830,12 +840,15 @@ resolves account selectors; who may act on a resolved account is decided per typ
   (`CurrentAccountSubject`) and checks access for the `Principal` the CLI catalog registers beside
   it ([identity](identity.md#who-registers-it)); the same rules apply for cross-account targeting.
   Background work runs as `Principal::Node`, which the default rule lets target any account.
-- **UID belonging to a different account.** A lookup by UID finds the resource in any account,
-  then the operation guard decides whether the principal may read it there
-  ([below](#per-type-guard-and-placement)). A UID the principal may not read is reported as
-  **not-found** (`ResourceIDNotFoundError`), not "forbidden" — so existence is not leaked across
-  accounts. A UID of the wrong schema yields `ResourceTypeMismatchError` in the domain and
-  `ResourceLookupProblem::SchemaMismatch` at the facade boundary.
+- **UID belonging to a different account.** A ref with a UID and no account finds the resource in
+  any account, for get, render, handles and delete. Then the operation guard decides whether the
+  principal may read it there ([below](#per-type-guard-and-placement)), before its type or name is
+  compared with the ref. A UID the principal may not read is reported as **not-found**
+  (`ResourceIDNotFoundError`) for that ref alone, not "forbidden" — so existence is not leaked
+  across accounts. A ref that names an account finds the resource only there, and a search by UID
+  covers only the accounts of its selectors. A UID of the wrong schema yields
+  `ResourceTypeMismatchError` in the domain and `ResourceLookupProblem::SchemaMismatch` at the
+  facade boundary.
 - **Account-deletion cascade.** When an account is deleted, `RequestAccountResourcesDeletionUseCase`
   requests deletion of that account's resources (see [§13](#13-data-flow-walkthroughs)). Resources
   already being deleted are included again, which posts their message again; deleted ones are skipped,
@@ -867,9 +880,15 @@ Where each operation is decided:
   is rejected. One naming none moves there, so the current spec is looked up in the placed account
   and the spec is prepared again. Placing it again must give the same account.
 - **The default rule decides what has no type to ask:** a type-less ref or selector in another
-  account, the search's own-account default, and the summary.
+  account, the search's own-account default, and the summary. A search by target has types to ask:
+  there a type-less selector stands for every type with a [target dataset](#target-dataset).
 - **A guard never widens a query across accounts.** It decides which account may be used and
-  whether the caller may see a resource there; repository queries stay scoped to one account.
+  whether the caller may see a resource there. Searches and lookups by name stay scoped to the
+  accounts asked for; only a [lookup by UID](#7-account-resolution--authorization) finds the
+  account from the resource.
+- **An allowed `List` must not include a resource `Read` would hide.** A guard may allow more when
+  the search is filtered: `ResourceListTargets.all_readable` says that the principal may read every
+  target dataset, so `Task` lets them list the tasks of those datasets in any account.
 - **The principal of an apply** is the one in its `CreationProvenance`, so internal producers are
   checked as the node.
 - **An apply its caller has authorized** skips the check (`ApplyResourceAccessCheck::CheckedByCaller`).
@@ -1490,20 +1509,37 @@ on demand by the CLI for remote contexts — see [§12](#12-cli).)
 
 **Label filtering** rides on the selectors themselves: each `ResourceSelector` carries an optional
 `labels`, and there is **no** call-level label filter — search requests carry only `selectors`,
-`owner`, `visibility` and `pagination`, while the batch ref calls take a bare `Vec<ResourceRef>`,
-which has no `labels` field at all. A uniform filter is just the case where every selector carries
-the same labels; what per-selector labels add is two selectors filtering *differently* in one call.
+`owner`, `targets`, `visibility` and `pagination`, while the batch ref calls take a bare
+`Vec<ResourceRef>`, which has no `labels` field at all. A uniform filter is just the case where every
+selector carries the same labels; what per-selector labels add is two selectors filtering *differently* in one call.
 
 **→ [Resource label filtering](resources-label-filtering.md)** — the full path: resolution through
 `ResourceExtensionSchemaResolver`, the AND-only evaluation boundary in `flatten_conjunction`,
 per-row scope pairs, the `resource_labels_projection` table, and the known rebuild gap.
 
-**Searching by owner** is the one call-level filter: `SearchResourcesRequest.owner` narrows every
-selector to the resources that one resource [owns](#owner-references), since the ODF
-`ResourceSelector` has no such field. An owner given by ID may be in any state or gone; the rest of
+**Searching by owner and by target** are the call-level filters, since the ODF `ResourceSelector` has
+no such fields. `SearchResourcesRequest.owner` narrows every selector to the resources that one
+resource [owns](#owner-references). An owner given by ID may be in any state or gone; the rest of
 the reference is checked only against a live resource with that ID. One given by name must be live,
 whatever the visibility. The lookup covers the reference's account, by default the caller's,
 whatever accounts the selectors name. A failed one is `ListResourcesError::OwnerLookup`.
+
+`SearchResourcesRequest.targets` filters every selector: only the resources that
+[work on one of the given datasets](#target-dataset) match. The framework does not look datasets up: a
+local facade takes the ones its caller has resolved (`ResourceSearchTargets::Resolved`), the readable
+ones apart from the IDs the principal may not read.
+
+- The GraphQL resolver and `kamu list` resolve them with `find_readable_datasets`
+  ([`utils/datasets_filtering.rs`](/src/infra/core/src/utils/datasets_filtering.rs)), from aliases,
+  DIDs and patterns such as `alice/%`. For a remote context the CLI sends those as they are
+  (`ResourceSearchTargets::Remote`), and the node resolves them.
+- A pattern covers one account, the caller's own unless it names another, as a bare name does. One
+  that matches nothing finds nothing.
+- A selector naming no account then searches the accounts of the datasets' owners, where
+  [placement](#per-type-guard-and-placement) puts the resources that work on the datasets.
+- A dataset the principal may not read is the same as a missing one. By alias it is
+  `ListResourcesError::TargetLookup`. By DID the search covers the caller's own account, so the
+  owner of a deleted dataset still finds what worked on it.
 
 ---
 
@@ -1636,9 +1672,9 @@ implementation files carry `_resource(s)_` names:
 | Subcommand | Implementation file | Purpose |
 | --- | --- | --- |
 | `kamu apply` | `apply_command.rs` | Discover manifests (files/dir/stdin) and apply/plan them as a single all-or-nothing batch by default; `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error`. |
-| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. |
+| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. `--target` lists the resources working on the given datasets. |
 | `kamu get` | `get_resource_command.rs` | Get resource(s) by selector(s); names or full manifest; `--spec`, `--revealed`, `--include-deleted`. |
-| `kamu delete` | `delete_resources_command.rs` | Request deletion by selector(s), printing `Deleting` or `Deleted` per resource; `--force`, `--ignore-not-found`, `--dry-run`. |
+| `kamu delete` | `delete_resources_command.rs` | Request deletion by selector(s), printing `Deleting` or `Deleted` per resource; `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`. |
 
 **Context commands** (manage which server/workspace resources target): `kamu context add` / `list` /
 `check` / `use` / `delete`, and `kamu context api-resources` (list supported resource types for a
@@ -1685,12 +1721,14 @@ themselves are agnostic. Selector grammar is specified below, after the semantic
 | May return / act on multiple | yes (per manifest) | **yes, but bounded** — selector-driven, capped by `max_results`, `--unbounded` to lift | yes (bounded by `--max-results`/`--unbounded`) | yes |
 | Output modes | summary + canonical diff (dry-run *and* live apply)/warnings; verbose | `-o name` \| `-o json` \| `-o yaml`; `--spec` for apply-compatible spec | Table/CSV/JSON/Parquet (via `OutputConfig`), `-w` for wider detail | summary / dry-run preview |
 | Default secret visibility | n/a | **`Encrypted`** (ciphertext); `--revealed` to decrypt | secrets not expanded in list columns | n/a |
-| Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner` | `--force`, `--ignore-not-found`, `--dry-run`, `--label`/`-l` |
+| Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner`, `--target` | `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`, `--label`/`-l` |
 | Label filtering | n/a | `-l` narrows the selector expansion | `-l` narrows the listing (incl. `list %`) | `-l` narrows what `--all`/patterns resolve to |
 | Filtering by owner | n/a | `--owner` narrows the selector expansion, exact names and ids included | `--owner` narrows the listing; refused for `datasets` | n/a |
+| Filtering by target dataset | n/a | n/a | `--target <alias, DID or pattern>`, repeatable, filters the listing; refused for `datasets` | n/a |
+| IDs of resources in other accounts | `headers.id` finds a resource only in the manifest's account | found where the type's guard allows reading; not with `--label` or `--owner`, which search | not found, as a search covers one account | as `get`; the confirmation names the account of a resource given by ID |
 | Resources being deleted | a manifest taking the name of one creates a new resource and warns | shown; a name finds them only when no live resource holds it | listed | names select live resources only; an id selects a resource being deleted again |
 | Deleted resources | a manifest taking the name of one creates a new resource | hidden; `--include-deleted` shows them, and a name may then match several; an id finds them; `--revealed` is refused | as `get`; `--include-deleted` lists the live ones by name, then the others newest deletion first | never selected |
-| Flag semantics | default: whole batch is one transaction, a rejection/failure rolls back every manifest including earlier successes; `--continue-on-error`: apply each manifest independently so earlier successes survive a later failure; `--dry-run`: plan only, no writes | `--ignore-not-found`: skip missing selectors instead of erroring | — | `--force`: skip confirmation prompt; `--ignore-not-found`: exit OK if absent; `--dry-run`: preview resolved deletions |
+| Flag semantics | default: whole batch is one transaction, a rejection/failure rolls back every manifest including earlier successes; `--continue-on-error`: apply each manifest independently so earlier successes survive a later failure; `--dry-run`: plan only, no writes | `--ignore-not-found`: skip missing selectors instead of erroring | — | `--force`: skip confirmation prompt; `--ignore-not-found`: exit OK if absent; `--dry-run`: preview resolved deletions; `--wait`: end only when the resources are deleted, or fail after `--timeout` |
 | Local vs remote | identical behavior; chosen by context (`--context` to override) | identical | identical | identical |
 
 > The `get` vs `list` boundary is *bounded selection* vs *paginated enumeration* — not the presence
@@ -2018,6 +2056,17 @@ Deletion runs in two steps, as the ODF resource framework defines them
   `PostCommandActions` step, which reads the phase again.
   A resource still `Deleting` there gets a hint to retry by id. The command runs in one
   transaction, so when any deletion fails the others are reported as rolled back.
+- **`kamu delete --wait`** reports the end of the cleanup. For a server it polls the resources as a
+  `PostCommandActions` step, so that no transaction on the workspace stays open. One the server no
+  longer finds was purged, if it is in the caller's own account. One named by ID may be in another
+  account, where the caller may have lost access to it, so its deletion is not confirmed and the
+  command fails. After `--timeout` it fails and names those still `Deleting`; their deletion goes
+  on. A local workspace has nothing to wait for, since no controller runs once the command ends, so
+  there it fails at once when a resource is still `Deleting`.
+- **`PollingWatch`** ([`services/polling_watch.rs`](/src/app/cli/src/services/polling_watch.rs)) is
+  the polling loop under `--wait`, for any command that follows something: it owns the interval, the
+  deadline and skipping failed readings. A `Watched` says what to read, what to report of each
+  reading and when to stop.
 
 ### Outbox connections
 

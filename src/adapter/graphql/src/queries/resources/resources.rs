@@ -8,6 +8,11 @@
 // by the Apache License, Version 2.0.
 
 use database_common::PaginationOpts;
+use kamu::utils::datasets_filtering::find_readable_datasets;
+use kamu_accounts::Principal;
+use kamu_core::TenancyConfig;
+use kamu_datasets::{DatasetPermissionChecker, DatasetRegistry};
+use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
 use crate::LoggedInGuard;
 use crate::prelude::*;
@@ -24,6 +29,7 @@ use crate::queries::{
     ResourceOwnerRefInput,
     ResourceRefInput,
     ResourceSummary,
+    ResourceTargetLookupProblem,
     ResourceTypeDescriptor,
     ResourceUnsupportedSelectorProblem,
     ResourceVisibility,
@@ -183,7 +189,7 @@ impl Resources {
     async fn by_selectors(
         &self,
         ctx: &Context<'_>,
-        query: SearchResourcesInput,
+        mut query: SearchResourcesInput,
         page: Option<usize>,
         per_page: Option<usize>,
     ) -> Result<ResourceListOutcome> {
@@ -191,10 +197,17 @@ impl Resources {
         let per_page = per_page.unwrap_or(Self::DEFAULT_PER_PAGE);
         let resource_facade = from_catalog_n!(ctx, dyn kamu_resources_facade::ResourceFacade);
 
-        match resource_facade
-            .search(query.into_facade_request(PaginationOpts::from_page(page, per_page))?)
-            .await
-        {
+        let pagination = PaginationOpts::from_page(page, per_page);
+
+        let result = match find_search_targets(ctx, query.targets.take()).await {
+            Ok(targets) => {
+                resource_facade
+                    .search(query.into_facade_request(targets, pagination)?)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(response) => {
                 let total_count = response.total_count;
                 let items = response
@@ -209,17 +222,20 @@ impl Resources {
                     total_count,
                 )))
             }
-            Err(kamu_resources_facade::ListResourcesError::UnsupportedSelector(error)) => Ok(
+            Err(ListResourcesError::UnsupportedSelector(error)) => Ok(
                 ResourceListOutcome::UnsupportedSelector(map_unsupported_selector_problem(error)),
             ),
-            Err(kamu_resources_facade::ListResourcesError::AccountResolution(error)) => {
+            Err(ListResourcesError::AccountResolution(error)) => {
                 Ok(ResourceListOutcome::AccountResolution(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::InvalidLabelFilter(error)) => {
+            Err(ListResourcesError::InvalidLabelFilter(error)) => {
                 Ok(ResourceListOutcome::InvalidLabelFilter(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::OwnerLookup(problem)) => {
+            Err(ListResourcesError::OwnerLookup(problem)) => {
                 Ok(ResourceListOutcome::OwnerLookup(problem.into()))
+            }
+            Err(ListResourcesError::TargetLookup(error)) => {
+                Ok(ResourceListOutcome::TargetLookup(error.into()))
             }
             Err(error) => Err(map_list_resources_error(error)),
         }
@@ -231,7 +247,7 @@ impl Resources {
     async fn handles_by_selectors(
         &self,
         ctx: &Context<'_>,
-        query: SearchResourcesInput,
+        mut query: SearchResourcesInput,
         page: Option<usize>,
         per_page: Option<usize>,
     ) -> Result<ResourceHandleListOutcome> {
@@ -239,10 +255,17 @@ impl Resources {
         let per_page = per_page.unwrap_or(Self::DEFAULT_PER_PAGE);
         let resource_facade = from_catalog_n!(ctx, dyn kamu_resources_facade::ResourceFacade);
 
-        match resource_facade
-            .search_handles(query.into_facade_request(PaginationOpts::from_page(page, per_page))?)
-            .await
-        {
+        let pagination = PaginationOpts::from_page(page, per_page);
+
+        let result = match find_search_targets(ctx, query.targets.take()).await {
+            Ok(targets) => {
+                resource_facade
+                    .search_handles(query.into_facade_request(targets, pagination)?)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(response) => {
                 let total_count = response.total_count;
                 let items = response
@@ -254,19 +277,22 @@ impl Resources {
                     ResourceHandleConnection::new(items, page, per_page, total_count),
                 ))
             }
-            Err(kamu_resources_facade::ListResourcesError::UnsupportedSelector(error)) => {
+            Err(ListResourcesError::UnsupportedSelector(error)) => {
                 Ok(ResourceHandleListOutcome::UnsupportedSelector(
                     map_unsupported_selector_problem(error),
                 ))
             }
-            Err(kamu_resources_facade::ListResourcesError::AccountResolution(error)) => {
+            Err(ListResourcesError::AccountResolution(error)) => {
                 Ok(ResourceHandleListOutcome::AccountResolution(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::InvalidLabelFilter(error)) => {
+            Err(ListResourcesError::InvalidLabelFilter(error)) => {
                 Ok(ResourceHandleListOutcome::InvalidLabelFilter(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::OwnerLookup(problem)) => {
+            Err(ListResourcesError::OwnerLookup(problem)) => {
                 Ok(ResourceHandleListOutcome::OwnerLookup(problem.into()))
+            }
+            Err(ListResourcesError::TargetLookup(error)) => {
+                Ok(ResourceHandleListOutcome::TargetLookup(error.into()))
             }
             Err(error) => Err(map_list_resources_error(error)),
         }
@@ -334,6 +360,7 @@ pub enum ResourceListOutcome {
     AccountResolution(ResourceAccountResolutionProblem),
     InvalidLabelFilter(ResourceInvalidLabelFilterProblem),
     OwnerLookup(ResourceOwnerLookupProblem),
+    TargetLookup(ResourceTargetLookupProblem),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -346,6 +373,7 @@ pub enum ResourceHandleListOutcome {
     AccountResolution(ResourceAccountResolutionProblem),
     InvalidLabelFilter(ResourceInvalidLabelFilterProblem),
     OwnerLookup(ResourceOwnerLookupProblem),
+    TargetLookup(ResourceTargetLookupProblem),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -365,8 +393,41 @@ fn map_batch_resource_error(error: kamu_resources_facade::BatchResourceError) ->
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn map_list_resources_error(error: kamu_resources_facade::ListResourcesError) -> GqlError {
-    use kamu_resources_facade::ListResourcesError as E;
+/// Looks up the datasets a search filters by, for the principal of the request
+async fn find_search_targets(
+    ctx: &Context<'_>,
+    maybe_patterns: Option<Vec<DatasetRefPattern<'static>>>,
+) -> Result<Option<ResourceSearchTargets>, ListResourcesError> {
+    let Some(patterns) = maybe_patterns else {
+        return Ok(None);
+    };
+
+    let (dataset_registry, dataset_permission_checker, principal, tenancy_config) = from_catalog_n!(
+        ctx,
+        dyn DatasetRegistry,
+        dyn DatasetPermissionChecker,
+        Principal,
+        TenancyConfig
+    );
+    let datasets = find_readable_datasets(
+        dataset_registry.as_ref(),
+        dataset_permission_checker.as_ref(),
+        &principal,
+        *tenancy_config,
+        patterns.into_iter().map(Into::into).collect(),
+    )
+    .await?;
+
+    Ok(Some(ResourceSearchTargets::Resolved {
+        readable: datasets.handles,
+        unreadable_ids: datasets.unreadable_ids,
+    }))
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn map_list_resources_error(error: ListResourcesError) -> GqlError {
+    use ListResourcesError as E;
 
     match error {
         E::UnsupportedSelector(_) => GqlError::gql("Unsupported resource type selector"),
@@ -374,7 +435,7 @@ fn map_list_resources_error(error: kamu_resources_facade::ListResourcesError) ->
         E::AccountAccess(error) => map_account_access_error(error),
         E::InvalidLabelFilter(error) => GqlError::gql(error.to_string()),
         E::UnrepresentableScope(error) => GqlError::gql(error.to_string()),
-        error @ E::OwnerLookup(_) => GqlError::gql(error.to_string()),
+        error @ (E::OwnerLookup(_) | E::TargetLookup(_)) => GqlError::gql(error.to_string()),
         E::UnsupportedSelectorField(error) => GqlError::gql(error.to_string()),
         E::RemoteRequest(error) => error.int_err().into(),
         E::Internal(error) => error.into(),

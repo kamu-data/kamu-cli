@@ -43,10 +43,12 @@ use kamu_resources::{
     ResourceRawEventQuery,
     ResourceRepository,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceSnapshotUpdate,
     ResourceStatus,
     ResourceSummaryRow,
+    ResourceTargetProjectionRepository,
     ResourceTypeQuery,
     ResourceVisibility,
     TypeRef,
@@ -107,7 +109,7 @@ pub async fn test_no_resources_initially(catalog: &Catalog) {
             &account_id,
             &ResourceScope::default(),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -305,7 +307,7 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
     let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
 
     let found = repo
-        .find_resource_handles_by_ids(&account_handle.did, &[])
+        .find_resource_handles_by_ids(Some(&account_handle.did), &[])
         .await
         .unwrap();
     assert!(found.is_empty());
@@ -338,7 +340,7 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
     repo.update_resource(&deleted, None).await.unwrap();
 
     let found = repo
-        .find_resource_handles_by_ids(&account_handle.did, &[first.id])
+        .find_resource_handles_by_ids(Some(&account_handle.did), &[first.id])
         .await
         .unwrap();
     let found_ids = found.into_iter().map(|row| row.id).collect::<Vec<_>>();
@@ -346,7 +348,7 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
 
     let found = repo
         .find_resource_handles_by_ids(
-            &account_handle.did,
+            Some(&account_handle.did),
             &[
                 first.id,
                 second.id,
@@ -370,11 +372,30 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
         ]
     );
 
+    // Without an account, every account's are found
+    let in_any_account = repo
+        .find_resource_handles_by_ids(None, &[other_account.id, missing_id, first.id])
+        .await
+        .unwrap();
+    assert_eq!(
+        in_any_account
+            .into_iter()
+            .map(|row| (row.id, row.account_id))
+            .collect::<Vec<_>>(),
+        [
+            (
+                *other_account.id.as_ref(),
+                other_account.headers.account.did.clone()
+            ),
+            (*first.id.as_ref(), account_handle.did.clone()),
+        ]
+    );
+
     // Reversing the request must reverse the result, which an arbitrary-but-
     // stable scan order would not do.
     let reversed = repo
         .find_resource_handles_by_ids(
-            &account_handle.did,
+            Some(&account_handle.did),
             &[
                 to_delete.id,
                 other_account.id,
@@ -619,7 +640,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("app-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -635,7 +656,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("APP-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -654,7 +675,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 ])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -674,7 +695,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 ])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -701,7 +722,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -721,7 +742,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -736,7 +757,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("app-other-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -751,7 +772,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern(String::new())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -775,7 +796,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -791,7 +812,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -809,7 +830,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -825,7 +846,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -840,7 +861,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.other_account])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -865,7 +886,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -879,7 +900,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(TEST_KIND.clone(), Some(ResourceQuery::ExactIds(vec![]))),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -934,7 +955,7 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
                 &account_handle.did,
                 &scope,
                 ResourceVisibility::Active,
-                None,
+                &ResourceSearchFilter::default(),
                 PaginationOpts::from_max_results(10),
             )
             .await
@@ -953,7 +974,7 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
                 &account_handle.did,
                 &scope,
                 ResourceVisibility::Active,
-                None,
+                &ResourceSearchFilter::default(),
             )
             .await
             .unwrap();
@@ -980,7 +1001,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
                 label_pairs: vec![],
             },
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1004,7 +1025,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
                 label_pairs: vec![],
             },
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1020,7 +1041,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
                 label_pairs: vec![],
             },
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1042,7 +1063,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
                 label_pairs: vec![],
             },
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1065,7 +1086,7 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1080,7 +1101,7 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
                 Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1091,7 +1112,7 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(TEST_KIND.clone(), Some(ResourceQuery::ExactIds(vec![]))),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1123,7 +1144,7 @@ pub async fn test_search_resource_handles_pattern_special_characters(catalog: &C
                 Some(ResourceQuery::NamePattern("a_b".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1139,7 +1160,7 @@ pub async fn test_search_resource_handles_pattern_special_characters(catalog: &C
                 Some(ResourceQuery::NamePattern("a-b-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1178,7 +1199,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("app-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1195,7 +1216,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
                 ])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1219,7 +1240,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1233,7 +1254,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("app-other-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1244,7 +1265,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(TEST_KIND.clone(), Some(ResourceQuery::ExactNames(vec![]))),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1336,7 +1357,7 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
                 ])),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1352,7 +1373,7 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("MY-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1483,7 +1504,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
             &account_handle.did,
             &scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .await
@@ -1502,7 +1523,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
             &account_handle.did,
             &scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1529,7 +1550,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
             &account_handle.did,
             &mixed_scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .await
@@ -1548,7 +1569,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
             &account_handle.did,
             &scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect::<Vec<_>>()
@@ -1600,7 +1621,7 @@ pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
             &account_handle.did,
             &scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .await
@@ -1618,7 +1639,7 @@ pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
             &account_handle.did,
             &scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1655,7 +1676,7 @@ async fn filtered_list_names(
             &account_handle.did,
             &one_type_scope_with_labels(label_pairs),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .try_collect::<Vec<_>>()
@@ -1746,7 +1767,7 @@ pub async fn test_search_resource_handles_label_filtering(catalog: &Catalog) {
             &account_handle.did,
             &scope_with_pattern("%"),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1760,7 +1781,7 @@ pub async fn test_search_resource_handles_label_filtering(catalog: &Catalog) {
             &account_handle.did,
             &scope_with_pattern("%"),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -1771,7 +1792,7 @@ pub async fn test_search_resource_handles_label_filtering(catalog: &Catalog) {
             &account_handle.did,
             &scope_with_pattern("%-infra"),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(10),
         )
         .await
@@ -1808,7 +1829,7 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
                 &account_handle.did,
                 &scope,
                 ResourceVisibility::Active,
-                None,
+                &ResourceSearchFilter::default(),
                 PaginationOpts::from_max_results(100),
             )
             .await
@@ -1921,7 +1942,7 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
                 label_pairs: vec![],
             }]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
         )
         .await
         .unwrap();
@@ -2130,7 +2151,7 @@ pub async fn test_status_generation_round_trips(catalog: &Catalog) {
                 &account_handle.did,
                 &ResourceScope::default(),
                 ResourceVisibility::Active,
-                None,
+                &ResourceSearchFilter::default(),
                 PaginationOpts::from_max_results(100),
             )
             .try_collect()
@@ -2420,7 +2441,7 @@ pub async fn test_list_resource_snapshots_by_scope(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(KIND_A.clone(), None),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2434,7 +2455,7 @@ pub async fn test_list_resource_snapshots_by_scope(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(KIND_B.clone(), None),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2448,7 +2469,7 @@ pub async fn test_list_resource_snapshots_by_scope(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(KIND_C.clone(), None),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2494,7 +2515,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 Some(ResourceQuery::NamePattern("app-%".to_string())),
             ),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2508,7 +2529,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(KIND_A.clone(), Some(ResourceQuery::ExactIds(vec![db_a.id]))),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2522,7 +2543,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::one_type(KIND_B.clone(), Some(ResourceQuery::ExactIds(vec![db_a.id]))),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2549,7 +2570,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2576,7 +2597,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2590,7 +2611,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::any_type_with_query(ResourceQuery::NamePattern("app-%".to_string())),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2607,7 +2628,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 "app-beta".parse().unwrap(),
             ])),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2634,7 +2655,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2663,7 +2684,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2691,7 +2712,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
                 },
             ]),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2709,7 +2730,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::Types(Vec::new()),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2723,7 +2744,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::any_type_with_query(ResourceQuery::NamePattern("app-%".to_string())),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts {
                 limit: 1,
                 offset: 0,
@@ -2764,7 +2785,7 @@ pub async fn test_list_all_resource_snapshots(catalog: &Catalog) {
             &account_handle.did,
             &ResourceScope::default(),
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             PaginationOpts::from_max_results(100),
         )
         .try_collect()
@@ -2926,7 +2947,7 @@ pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
         }
 
         let by_ids = repo
-            .find_resource_handles_by_ids(&account_handle.did, &[snapshot.id])
+            .find_resource_handles_by_ids(Some(&account_handle.did), &[snapshot.id])
             .await
             .unwrap();
         let searched = repo
@@ -2934,7 +2955,7 @@ pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
                 &account_handle.did,
                 &scope,
                 visibility,
-                None,
+                &ResourceSearchFilter::default(),
                 PaginationOpts::from_max_results(10),
             )
             .await
@@ -3044,7 +3065,7 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
                 &account_handle.did,
                 scope,
                 visibility,
-                None,
+                &ResourceSearchFilter::default(),
                 PaginationOpts::from_max_results(10),
             )
             .await;
@@ -3217,7 +3238,7 @@ pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(cata
                 &account_handle.did,
                 &scope,
                 visibility,
-                None,
+                &ResourceSearchFilter::default(),
                 page,
             )
             .await;
@@ -3376,6 +3397,10 @@ pub async fn test_purge_resources(catalog: &Catalog) {
     let owners = catalog
         .get_one::<dyn ResourceOwnerProjectionRepository>()
         .unwrap();
+    let targets = catalog
+        .get_one::<dyn ResourceTargetProjectionRepository>()
+        .unwrap();
+    let target = odf::DatasetID::new_seeded_ed25519(b"target");
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
@@ -3392,6 +3417,10 @@ pub async fn test_purge_resources(catalog: &Catalog) {
         .await;
         owners
             .replace_owners(&snapshot.id, &[live.id])
+            .await
+            .unwrap();
+        targets
+            .replace_target(&snapshot.id, Some(&target))
             .await
             .unwrap();
         deleted.push(delete_test_resource(repo.as_ref(), snapshot, at(0), at(1)).await);
@@ -3471,6 +3500,12 @@ pub async fn test_purge_resources(catalog: &Catalog) {
             "owners of {}",
             resource.headers.name
         );
+        assert_eq!(
+            targets.find_target(&resource.id).await.unwrap().is_none(),
+            is_purged,
+            "target of {}",
+            resource.headers.name
+        );
     }
 
     assert_eq!(
@@ -3525,7 +3560,7 @@ pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: 
         &account_handle.did,
         &ResourceScope::any_type(),
         ResourceVisibility::Active,
-        Some(owner.id),
+        &owned_by(owner.id),
         PaginationOpts::from_max_results(10),
     )
     .await;
@@ -3739,7 +3774,7 @@ async fn read_test_snapshot_every_way(
                 account_id,
                 scope,
                 visibility,
-                None,
+                &ResourceSearchFilter::default(),
                 PaginationOpts::from_max_results(10),
             )
             .try_collect()
@@ -3780,20 +3815,20 @@ async fn run_listing_reads(
     account_id: &odf::AccountID,
     scope: &ResourceScope,
     visibility: ResourceVisibility,
-    owner_id: Option<ResourceID>,
+    filter: &ResourceSearchFilter,
     pagination: PaginationOpts,
 ) -> ListingReads {
     ListingReads {
         searched: repo
-            .search_resource_handles(account_id, scope, visibility, owner_id, pagination)
+            .search_resource_handles(account_id, scope, visibility, filter, pagination)
             .await
             .unwrap(),
         count: repo
-            .count_search_resource_handles(account_id, scope, visibility, owner_id)
+            .count_search_resource_handles(account_id, scope, visibility, filter)
             .await
             .unwrap(),
         listed: repo
-            .list_resource_snapshots(account_id, scope, visibility, owner_id, pagination)
+            .list_resource_snapshots(account_id, scope, visibility, filter, pagination)
             .try_collect()
             .await
             .unwrap(),
@@ -4854,7 +4889,7 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
             &account.did,
             scope,
             visibility,
-            Some(owner_id),
+            &owned_by(owner_id),
             PaginationOpts::from_max_results(10),
         )
         .await;
@@ -4874,6 +4909,159 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
         assert_eq!(listed, expected, "{visibility:?}");
 
         assert_eq!(reads.count, expected.len(), "{visibility:?}");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_search_by_target(catalog: &Catalog) {
+    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let targets = catalog
+        .get_one::<dyn ResourceTargetProjectionRepository>()
+        .unwrap();
+    let account = odf::ResourceOwnerHandle::new_test("test-account");
+    let other_account = odf::ResourceOwnerHandle::new_test("other-account");
+    let owner = make_owner_handle(&account, "owner");
+    let first = odf::DatasetID::new_seeded_ed25519(b"first");
+    let second = odf::DatasetID::new_seeded_ed25519(b"second");
+    let unknown = odf::DatasetID::new_seeded_ed25519(b"unknown");
+    let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
+
+    use OwnedResourceDeletion as D;
+    for (account, name, target, owners, updated_at, deletion) in [
+        (
+            &account,
+            "first-old",
+            Some(&first),
+            vec![&owner],
+            at(1),
+            D::None,
+        ),
+        (&account, "first-new", Some(&first), vec![], at(3), D::None),
+        (
+            &account,
+            "second",
+            Some(&second),
+            vec![&owner],
+            at(2),
+            D::None,
+        ),
+        (&account, "untargeted", None, vec![&owner], at(4), D::None),
+        (
+            &account,
+            "first-deleted",
+            Some(&first),
+            vec![],
+            at(5),
+            D::Completed(at(6)),
+        ),
+        (
+            &other_account,
+            "first-elsewhere",
+            Some(&first),
+            vec![],
+            at(1),
+            D::None,
+        ),
+    ] {
+        let snapshot = create_owned_resource(
+            catalog, account, &TEST_KIND, name, &owners, updated_at, deletion,
+        )
+        .await;
+        targets.replace_target(&snapshot.id, target).await.unwrap();
+    }
+
+    use ResourceVisibility as V;
+    let page = |offset, limit| PaginationOpts { offset, limit };
+    for (targets, owner_id, visibility, page, total, expected) in [
+        (
+            vec![&first],
+            None,
+            V::Active,
+            page(0, 10),
+            2,
+            vec!["first-new", "first-old"],
+        ),
+        (
+            vec![&first],
+            None,
+            V::Active,
+            page(1, 1),
+            2,
+            vec!["first-old"],
+        ),
+        (
+            vec![&first],
+            None,
+            V::IncludeDeleted,
+            page(0, 10),
+            3,
+            vec!["first-new", "first-old", "first-deleted"],
+        ),
+        (
+            vec![&first],
+            None,
+            V::DeletedOnly,
+            page(0, 10),
+            1,
+            vec!["first-deleted"],
+        ),
+        (
+            vec![&first],
+            Some(owner.id),
+            V::IncludeDeleted,
+            page(0, 10),
+            1,
+            vec!["first-old"],
+        ),
+        (
+            vec![&second],
+            None,
+            V::Active,
+            page(0, 10),
+            1,
+            vec!["second"],
+        ),
+        (
+            vec![&first, &second, &unknown],
+            None,
+            V::Active,
+            page(0, 10),
+            3,
+            vec!["first-new", "second", "first-old"],
+        ),
+        (
+            vec![&unknown],
+            None,
+            V::IncludeDeleted,
+            page(0, 10),
+            0,
+            vec![],
+        ),
+        (vec![], None, V::IncludeDeleted, page(0, 10), 0, vec![]),
+    ] {
+        let reads = run_listing_reads(
+            repo.as_ref(),
+            &account.did,
+            &ResourceScope::one_type(TEST_KIND.clone(), None),
+            visibility,
+            &ResourceSearchFilter {
+                owner_id,
+                target_dataset_ids: Some(targets.iter().copied().cloned().collect()),
+            },
+            page,
+        )
+        .await;
+
+        let case = format!("{targets:?} {owner_id:?} {visibility:?}");
+        let searched = reads
+            .searched
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(searched, expected, "{case}");
+        assert_eq!(reads.listed_ids(), reads.searched_ids(), "{case}");
+        assert_eq!(reads.count, total, "{case}");
     }
 }
 
@@ -4930,6 +5118,15 @@ async fn create_owned_resource(
         .await
         .unwrap();
     snapshot
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn owned_by(owner_id: ResourceID) -> ResourceSearchFilter {
+    ResourceSearchFilter {
+        owner_id: Some(owner_id),
+        ..Default::default()
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

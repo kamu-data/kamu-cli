@@ -13,14 +13,9 @@ use chrono::TimeDelta;
 use event_sourcing::*;
 use kamu_resources::{
     DeclarativeResource,
-    DeclarativeResourceState,
     ResourceConditions,
     ResourceEventStore,
-    ResourceListColumnDataType,
-    ResourceListColumnDefinition,
-    ResourceListColumnValue,
     ResourceListColumnValueView,
-    ResourceListColumnVisibility,
     ResourcePresentation,
     ResourcePresentationDefinition,
     ResourceRetentionPolicy,
@@ -30,11 +25,18 @@ use kamu_resources::{
     ResourceStatus,
     ResourceStatusChangeRejectedError,
     ResourceStatusRules,
+    TargetDatasetIdFn,
     TypeUri,
     empty_resource_conditions,
 };
 
-use crate::{TaskResourceSpec, TaskResourceSpecInput, TaskResourceState, TaskStatusRules};
+use crate::{
+    TaskListColumns,
+    TaskResourceSpec,
+    TaskResourceSpecInput,
+    TaskResourceState,
+    TaskStatusRules,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -63,6 +65,8 @@ impl DeclarativeResource for TaskResource {
     const GENERATES_NAMES: bool = true;
     const RETENTION_POLICY: Option<ResourceRetentionPolicy> =
         Some(ResourceRetentionPolicy::RetainFor(TimeDelta::days(7)));
+    const TARGET_DATASET_ID: Option<TargetDatasetIdFn<TaskResourceSpec>> =
+        Some(|spec| spec.target().map(|target| target.did.clone()));
 
     fn validate_spec_change(
         _current: &Self::Spec,
@@ -98,19 +102,11 @@ impl ResourcePresentation for TaskResource {
     const PRESENTATION: ResourcePresentationDefinition = ResourcePresentationDefinition::new(
         ResourceSelectorName::new_unchecked_static("Task"),
         SELECTOR_ALIASES,
-        &[ResourceListColumnDefinition {
-            key: "kind",
-            header: "Kind",
-            data_type: ResourceListColumnDataType::String,
-            visibility: ResourceListColumnVisibility::Default,
-        }],
+        TaskListColumns::DEFINITIONS,
     );
 
     fn list_column_values(state: &Self::ResourceState) -> Vec<ResourceListColumnValueView> {
-        vec![ResourceListColumnValueView {
-            key: "kind".to_string(),
-            value: ResourceListColumnValue::String(state.spec().kind().to_string()),
-        }]
+        TaskListColumns::values(state)
     }
 }
 

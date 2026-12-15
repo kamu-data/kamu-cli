@@ -919,6 +919,16 @@ CREATE TABLE public.resource_owners_projection (
 
 
 --
+-- Name: resource_target_datasets_projection; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.resource_target_datasets_projection (
+    resource_id uuid NOT NULL,
+    dataset_id character varying(100) NOT NULL
+);
+
+
+--
 -- Name: resources; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1292,6 +1302,14 @@ ALTER TABLE ONLY public.resource_labels_projection
 
 ALTER TABLE ONLY public.resource_owners_projection
     ADD CONSTRAINT resource_owners_projection_pkey PRIMARY KEY (resource_id, owner_id);
+
+
+--
+-- Name: resource_target_datasets_projection resource_target_datasets_projection_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.resource_target_datasets_projection
+    ADD CONSTRAINT resource_target_datasets_projection_pkey PRIMARY KEY (resource_id);
 
 
 --
@@ -1839,6 +1857,13 @@ CREATE INDEX idx_resource_owners_projection_owner_id ON public.resource_owners_p
 
 
 --
+-- Name: idx_resource_target_datasets_projection_dataset_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_resource_target_datasets_projection_dataset_id ON public.resource_target_datasets_projection USING btree (dataset_id, resource_id);
+
+
+--
 -- Name: idx_resources_account_schema_name_any_visibility; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2142,6 +2167,14 @@ ALTER TABLE ONLY public.resource_labels_projection
 
 ALTER TABLE ONLY public.resource_owners_projection
     ADD CONSTRAINT fk_resource_owners_projection_resource_id FOREIGN KEY (resource_id) REFERENCES public.resources(resource_id) ON DELETE CASCADE;
+
+
+--
+-- Name: resource_target_datasets_projection fk_resource_target_datasets_projection_resource_id; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.resource_target_datasets_projection
+    ADD CONSTRAINT fk_resource_target_datasets_projection_resource_id FOREIGN KEY (resource_id) REFERENCES public.resources(resource_id) ON DELETE CASCADE;
 
 
 --

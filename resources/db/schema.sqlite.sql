@@ -196,6 +196,9 @@ CREATE INDEX idx_resource_labels_projection_key_value_resource_id
 CREATE INDEX idx_resource_owners_projection_owner_id
     ON resource_owners_projection (owner_id, resource_id);
 
+CREATE INDEX idx_resource_target_datasets_projection_dataset_id
+    ON resource_target_datasets_projection (dataset_id, resource_id);
+
 CREATE INDEX idx_resources_account_schema_name_any_visibility
     ON resources (account_id, resource_schema, resource_name);
 
@@ -607,6 +610,14 @@ CREATE TABLE resource_owners_projection (
     PRIMARY KEY (resource_id, owner_id),
 
     CONSTRAINT fk_resource_owners_projection_resource_id
+        FOREIGN KEY (resource_id) REFERENCES resources(resource_id) ON DELETE CASCADE
+);
+
+CREATE TABLE resource_target_datasets_projection (
+    resource_id             CHAR(36) NOT NULL PRIMARY KEY,
+    dataset_id              VARCHAR(100) NOT NULL,
+
+    CONSTRAINT fk_resource_target_datasets_projection_resource_id
         FOREIGN KEY (resource_id) REFERENCES resources(resource_id) ON DELETE CASCADE
 );
 

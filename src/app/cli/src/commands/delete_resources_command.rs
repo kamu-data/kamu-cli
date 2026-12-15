@@ -8,6 +8,8 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::BTreeMap;
+use std::mem::take;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use internal_error::{BoxedError, InternalError, ResultIntoInternal};
@@ -27,6 +29,7 @@ use kamu_resources_facade::{
     ResourceLookupProblem,
     SpecViewOpts,
 };
+use setty::types::DurationString;
 
 use super::{BatchError, CLIError, Command};
 use crate::output::OutputConfig;
@@ -36,8 +39,9 @@ use crate::resources::{
     ResourceSelectionResolutionService,
     ResourceSelectionSyntax,
     ResourceTarget,
+    is_resource_id,
 };
-use crate::{Interact, PostCommandAction, PostCommandActions};
+use crate::{Interact, PollingWatch, PostCommandAction, PostCommandActions, Watched};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -55,6 +59,7 @@ pub struct DeleteResourcesCommand {
     force: bool,
     ignore_not_found: bool,
     dry_run: bool,
+    wait_timeout: Option<DurationString>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -73,6 +78,7 @@ impl DeleteResourcesCommand {
         force: bool,
         ignore_not_found: bool,
         dry_run: bool,
+        wait_timeout: Option<DurationString>,
     ) -> Self {
         Self {
             resource_facade,
@@ -87,6 +93,7 @@ impl DeleteResourcesCommand {
             force,
             ignore_not_found,
             dry_run,
+            wait_timeout,
         }
     }
 
@@ -190,13 +197,26 @@ impl DeleteResourcesCommand {
             .execute_delete_phase(targets, &mut summary, &mut errors)
             .await;
 
-        if errors.is_empty() && !deletions.is_empty() && self.phases_known_after_command() {
-            self.post_command_actions.add(ReportDeletionPhases {
-                deletions,
-                summary,
-                output_config: self.output_config.clone(),
-            });
-            return Ok(());
+        if errors.is_empty() && !deletions.is_empty() {
+            if self.phases_known_after_command() {
+                self.post_command_actions.add(ReportDeletionPhases {
+                    deletions,
+                    summary,
+                    output_config: self.output_config.clone(),
+                    wait: self.wait_timeout.is_some(),
+                });
+                return Ok(());
+            }
+            if let Some(timeout) = self.wait_timeout {
+                self.post_command_actions.add(WaitForRemoteDeletions {
+                    resource_facade: self.resource_facade.clone(),
+                    deletions,
+                    summary,
+                    output_config: self.output_config.clone(),
+                    timeout,
+                });
+                return Ok(());
+            }
         }
 
         let rolled_back = !errors.is_empty() && self.errors_roll_back_deletions();
@@ -249,7 +269,10 @@ impl DeleteResourcesCommand {
 
         let listed_resources = targets
             .iter()
-            .map(|target| format!("  {}", target.display_name()))
+            .map(|target| match &target.account_to_confirm {
+                Some(account) => format!("  {} (account {account})", target.display_name()),
+                None => format!("  {}", target.display_name()),
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -432,55 +455,33 @@ struct ReportDeletionPhases {
     deletions: Vec<(DeleteResourceTarget, ResourcePhase)>,
     summary: DeleteResourcesSummary,
     output_config: Arc<OutputConfig>,
-}
-
-impl ReportDeletionPhases {
-    /// A resource that cannot be read again keeps the phase its deletion
-    /// request returned: the deletion has already committed.
-    async fn reached_phases(&self, resource_facade: &dyn ResourceFacade) -> Vec<ResourcePhase> {
-        let requested_phases = self.deletions.iter().map(|(_, phase)| *phase);
-        let resource_refs = self
-            .deletions
-            .iter()
-            .map(|(target, _)| target.resource_ref())
-            .collect();
-
-        let response = match resource_facade
-            .get(
-                resource_refs,
-                SpecViewOpts::ENCRYPTED,
-                ResourceVisibility::Active,
-            )
-            .await
-        {
-            Ok(response) => response,
-            Err(err) => {
-                tracing::warn!(error = ?err, "Failed to read deleted resources again");
-                return requested_phases.collect();
-            }
-        };
-
-        let mut reached_phases = requested_phases.collect::<Vec<_>>();
-        for success in response.successes {
-            reached_phases[success.request_index] = success.item.status.phase;
-        }
-        for problem in response.problems {
-            if let Some(phase) = phase_when_not_found(&problem.error) {
-                reached_phases[problem.request_index] = phase;
-            }
-        }
-        reached_phases
-    }
+    /// Fail if a resource is still being deleted. Nothing is left to wait for:
+    /// no controller runs in a local workspace once the command ends
+    wait: bool,
 }
 
 #[async_trait::async_trait]
 impl PostCommandAction for ReportDeletionPhases {
     async fn run(self: Box<Self>, catalog: dill::Catalog) -> Result<(), CLIError> {
         let resource_facade = catalog.get_one::<dyn ResourceFacade>().int_err()?;
-        let reached_phases = self.reached_phases(resource_facade.as_ref()).await;
+
+        let mut deletions = self.deletions;
+        match read_phases(resource_facade.as_ref(), &deletions).await {
+            Ok(phases) => {
+                for ((_, phase), read_phase) in deletions.iter_mut().zip(phases) {
+                    // The command has just read the resource, so one not found
+                    // now was purged
+                    *phase = read_phase.unwrap_or(ResourcePhase::Deleted);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = ?err, "Failed to read deleted resources again");
+            }
+        }
 
         let mut summary = self.summary;
-        for ((target, _), phase) in self.deletions.iter().zip(reached_phases) {
+        for (target, phase) in &deletions {
+            let phase = *phase;
             summary.record_success(phase);
             DeleteResourcesPrinter::print_success(target, phase, self.output_config.as_ref());
             // Controllers had their chance to clean up, so a resource still
@@ -491,22 +492,206 @@ impl PostCommandAction for ReportDeletionPhases {
         }
         DeleteResourcesPrinter::print_summary(&summary, false);
 
+        if self.wait {
+            let in_progress = deletions
+                .iter()
+                .filter(|(_, phase)| *phase == ResourcePhase::Deleting)
+                .map(|(target, _)| target);
+            if let Some(resources) = join_display_names(in_progress) {
+                return Err(CLIError::failure(
+                    DeletionNotCompletedError::InLocalWorkspace { resources },
+                ));
+            }
+        }
         Ok(())
     }
 }
 
-/// A resource its id no longer finds was purged after its deletion completed
-fn phase_when_not_found(problem: &ResourceLookupProblem) -> Option<ResourcePhase> {
-    match problem {
-        ResourceLookupProblem::IDNotFound(_) => Some(ResourcePhase::Deleted),
-        ResourceLookupProblem::NameNotFound(_)
-        | ResourceLookupProblem::SchemaMismatch(_)
-        | ResourceLookupProblem::NameMismatch(_)
-        | ResourceLookupProblem::EmptyRef
-        | ResourceLookupProblem::UntypedName
-        | ResourceLookupProblem::DeletedNotRevealed(_)
-        | ResourceLookupProblem::Access(_) => None,
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Waits until a server has deleted the resources. Runs after the command, so
+/// that no transaction on the workspace stays open meanwhile
+struct WaitForRemoteDeletions {
+    resource_facade: Arc<dyn ResourceFacade>,
+    deletions: Vec<(DeleteResourceTarget, ResourcePhase)>,
+    summary: DeleteResourcesSummary,
+    output_config: Arc<OutputConfig>,
+    timeout: DurationString,
+}
+
+#[async_trait::async_trait]
+impl PostCommandAction for WaitForRemoteDeletions {
+    async fn run(self: Box<Self>, _catalog: dill::Catalog) -> Result<(), CLIError> {
+        let requested_count = self.deletions.len();
+        let mut watched = DeletionsInProgress {
+            resource_facade: self.resource_facade,
+            output_config: self.output_config,
+            deletions: self.deletions,
+            unconfirmed: Vec::new(),
+        };
+
+        let watch = PollingWatch::with_timeout(self.timeout.into());
+        watched.report_completed();
+        for (target, phase) in &watched.deletions {
+            DeleteResourcesPrinter::print_success(target, *phase, watched.output_config.as_ref());
+        }
+        if !watched.deletions.is_empty() {
+            watch.run(&mut watched).await?;
+        }
+
+        let in_progress = watched.deletions;
+        let unconfirmed = watched.unconfirmed;
+        let mut summary = self.summary;
+        for _ in in_progress.len() + unconfirmed.len()..requested_count {
+            summary.record_success(ResourcePhase::Deleted);
+        }
+        for (_, phase) in &in_progress {
+            summary.record_success(*phase);
+        }
+        for _ in &unconfirmed {
+            summary.record_unconfirmed();
+        }
+        DeleteResourcesPrinter::print_summary(&summary, false);
+
+        // Each unconfirmed one was reported when it was no longer found
+        if let Some(resources) = join_display_names(in_progress.iter().map(|(target, _)| target)) {
+            return Err(CLIError::failure(DeletionNotCompletedError::TimedOut {
+                resources,
+                timeout: self.timeout,
+            }));
+        }
+        if let Some(resources) = join_display_names(&unconfirmed) {
+            return Err(CLIError::failure(DeletionNotCompletedError::Unconfirmed {
+                resources,
+            }));
+        }
+        Ok(())
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The deletions a server has not completed yet. Done when none is left
+struct DeletionsInProgress {
+    resource_facade: Arc<dyn ResourceFacade>,
+    output_config: Arc<OutputConfig>,
+    deletions: Vec<(DeleteResourceTarget, ResourcePhase)>,
+    /// Those the server no longer finds, which does not tell whether their
+    /// deletion completed
+    unconfirmed: Vec<DeleteResourceTarget>,
+}
+
+impl DeletionsInProgress {
+    /// Prints the completed deletions and drops them
+    fn report_completed(&mut self) {
+        self.deletions.retain(|(target, phase)| {
+            let in_progress = *phase == ResourcePhase::Deleting;
+            if !in_progress {
+                DeleteResourcesPrinter::print_success(target, *phase, self.output_config.as_ref());
+            }
+            in_progress
+        });
+    }
+}
+
+#[async_trait::async_trait]
+impl Watched for DeletionsInProgress {
+    type Reading = Vec<Option<ResourcePhase>>;
+
+    async fn read(&self) -> Result<Self::Reading, CLIError> {
+        Ok(read_phases(self.resource_facade.as_ref(), &self.deletions).await?)
+    }
+
+    fn observe(&mut self, phases: Self::Reading) -> Result<ControlFlow<()>, CLIError> {
+        for ((target, _), read_phase) in take(&mut self.deletions).into_iter().zip(phases) {
+            match read_phase {
+                Some(phase) => self.deletions.push((target, phase)),
+                // Nothing in the caller's own account is hidden from them, so
+                // it was purged
+                None if target.is_in_own_account() => {
+                    self.deletions.push((target, ResourcePhase::Deleted));
+                }
+                None => {
+                    DeleteResourcesPrinter::print_unconfirmed(&target);
+                    self.unconfirmed.push(target);
+                }
+            }
+        }
+        self.report_completed();
+
+        Ok(if self.deletions.is_empty() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        })
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, thiserror::Error)]
+enum DeletionNotCompletedError {
+    #[error("Still being deleted after {timeout}: {resources}. The deletion goes on")]
+    TimedOut {
+        resources: String,
+        timeout: DurationString,
+    },
+
+    #[error("Still being deleted: {resources}")]
+    InLocalWorkspace { resources: String },
+
+    #[error(
+        "Cannot confirm that the deletion completed: {resources}. Either it did and the resource \
+         was purged, or you can no longer read the resource"
+    )]
+    Unconfirmed { resources: String },
+}
+
+/// `None` if there are no targets
+fn join_display_names<'a>(
+    targets: impl IntoIterator<Item = &'a DeleteResourceTarget>,
+) -> Option<String> {
+    let names = targets
+        .into_iter()
+        .map(DeleteResourceTarget::display_name)
+        .collect::<Vec<_>>();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Reads the phases the resources are in now, `None` for one its ID no longer
+/// finds: it was purged, or the caller may not read it any more. One that cannot
+/// be read for another reason keeps its phase.
+async fn read_phases(
+    resource_facade: &dyn ResourceFacade,
+    deletions: &[(DeleteResourceTarget, ResourcePhase)],
+) -> Result<Vec<Option<ResourcePhase>>, BatchResourceError> {
+    let resource_refs = deletions
+        .iter()
+        .map(|(target, _)| target.resource_ref())
+        .collect();
+    let response = resource_facade
+        .get(
+            resource_refs,
+            SpecViewOpts::ENCRYPTED,
+            ResourceVisibility::Active,
+        )
+        .await?;
+
+    let mut phases = deletions
+        .iter()
+        .map(|(_, phase)| Some(*phase))
+        .collect::<Vec<_>>();
+    for success in response.successes {
+        phases[success.request_index] = Some(success.item.status.phase);
+    }
+    for problem in response.problems {
+        if matches!(problem.error, ResourceLookupProblem::IDNotFound(_)) {
+            phases[problem.request_index] = None;
+        }
+    }
+    Ok(phases)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -525,11 +710,19 @@ struct DeleteResourceTarget {
     schema: TypeUri,
     id: ResourceID,
     name: String,
+    /// Set when the resource was named by ID, which finds it in any account
+    account_to_confirm: Option<String>,
 }
 
 impl DeleteResourceTarget {
     fn from_resource_target(target: ResourceTarget) -> Self {
+        let is_named_by_id = target
+            .selector_input
+            .rsplit('/')
+            .next()
+            .is_some_and(is_resource_id);
         Self {
+            account_to_confirm: is_named_by_id.then(|| target.account.name.to_string()),
             canonical_selector: target.canonical_selector,
             schema: target.schema,
             id: target.id,
@@ -539,6 +732,11 @@ impl DeleteResourceTarget {
 
     fn display_name(&self) -> String {
         format!("{}/{}", self.canonical_selector, self.name)
+    }
+
+    /// `false` for a resource named by ID, which may be in any account
+    fn is_in_own_account(&self) -> bool {
+        self.account_to_confirm.is_none()
     }
 
     fn resource_ref(&self) -> ResourceRef {
@@ -562,6 +760,7 @@ struct DeleteResourcesSummary {
     ignored: usize,
     failed: usize,
     rolled_back: usize,
+    unconfirmed: usize,
 }
 
 impl DeleteResourcesSummary {
@@ -599,6 +798,11 @@ impl DeleteResourcesSummary {
     fn record_rolled_back(&mut self) {
         self.total_items += 1;
         self.rolled_back += 1;
+    }
+
+    fn record_unconfirmed(&mut self) {
+        self.total_items += 1;
+        self.unconfirmed += 1;
     }
 }
 
@@ -648,6 +852,14 @@ impl DeleteResourcesPrinter {
         eprintln!(
             "{}: {}",
             console::style("Not deleted (rolled back)").yellow().bold(),
+            target.display_name()
+        );
+    }
+
+    fn print_unconfirmed(target: &DeleteResourceTarget) {
+        eprintln!(
+            "{}: {}",
+            console::style("Not confirmed").yellow().bold(),
             target.display_name()
         );
     }
@@ -707,8 +919,14 @@ impl DeleteResourcesPrinter {
             String::new()
         };
 
+        let unconfirmed = if summary.unconfirmed > 0 {
+            format!(", {} not confirmed", summary.unconfirmed)
+        } else {
+            String::new()
+        };
+
         eprintln!(
-            "{} {} item(s): {} {}{deleting}, {} ignored, {} failed{rolled_back}",
+            "{} {} item(s): {} {}{deleting}{unconfirmed}, {} ignored, {} failed{rolled_back}",
             console::style("Summary").bold(),
             summary.total_items,
             summary.deleted,
@@ -728,6 +946,79 @@ impl DeleteResourcesPrinter {
             },
             error_count
         )
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use std::assert_matches;
+
+    use kamu_resources::ResourceIDNotFoundError;
+    use kamu_resources_facade::{BatchResourceProblem, BatchResourceResponse, MockResourceFacade};
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn test_resource_no_longer_found_is_deleted_only_in_own_account() {
+        assert_matches!(wait_until_not_found(vec![target(None)]).await, Ok(()));
+
+        let in_any_account = target(Some("alice"));
+        let err = wait_until_not_found(vec![target(None), in_any_account])
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Cannot confirm that the deletion completed: VariableSet/vars."),
+            "{err}"
+        );
+    }
+
+    fn target(account_to_confirm: Option<&str>) -> DeleteResourceTarget {
+        DeleteResourceTarget {
+            canonical_selector: ResourceSelectorName::new_unchecked_static("VariableSet"),
+            schema: odf::metadata::config::VariableSet::type_uri().clone(),
+            id: ResourceID::new(uuid::Uuid::new_v4()),
+            name: "vars".to_owned(),
+            account_to_confirm: account_to_confirm.map(ToOwned::to_owned),
+        }
+    }
+
+    /// Waits for deletions in progress on a server that finds none of the
+    /// resources any more
+    async fn wait_until_not_found(targets: Vec<DeleteResourceTarget>) -> Result<(), CLIError> {
+        let mut resource_facade = MockResourceFacade::new();
+        resource_facade
+            .expect_get()
+            .once()
+            .returning(|resource_refs, _, _| {
+                Ok(BatchResourceResponse {
+                    successes: Vec::new(),
+                    problems: resource_refs
+                        .into_iter()
+                        .enumerate()
+                        .map(|(request_index, resource_ref)| BatchResourceProblem {
+                            request_index,
+                            error: ResourceIDNotFoundError(resource_ref.id.unwrap()).into(),
+                        })
+                        .collect(),
+                })
+            });
+
+        let wait = WaitForRemoteDeletions {
+            resource_facade: Arc::new(resource_facade),
+            deletions: targets
+                .into_iter()
+                .map(|target| (target, ResourcePhase::Deleting))
+                .collect(),
+            summary: DeleteResourcesSummary::default(),
+            output_config: Arc::new(OutputConfig::default()),
+            timeout: "1m".parse().unwrap(),
+        };
+        Box::new(wait)
+            .run(dill::CatalogBuilder::new().build())
+            .await
     }
 }
 

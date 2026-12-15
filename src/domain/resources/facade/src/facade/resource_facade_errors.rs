@@ -345,6 +345,10 @@ pub enum ListResourcesError {
     #[error("Cannot search by owner: {0}")]
     OwnerLookup(#[source] ResourceLookupProblem),
 
+    /// The target dataset to search by is not one the caller can read
+    #[error("Cannot search by target: {0}")]
+    TargetLookup(#[from] odf::DatasetNotFoundError),
+
     /// A selector set an ODF field the facade cannot honour. Rejected rather
     /// than ignored: a dropped narrowing constraint widens the result set
     /// without the caller being able to tell.
@@ -356,6 +360,15 @@ pub enum ListResourcesError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl From<odf::DatasetRefUnresolvedError> for ListResourcesError {
+    fn from(err: odf::DatasetRefUnresolvedError) -> Self {
+        match err {
+            odf::DatasetRefUnresolvedError::NotFound(err) => Self::TargetLookup(err),
+            odf::DatasetRefUnresolvedError::Internal(err) => Self::Internal(err),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

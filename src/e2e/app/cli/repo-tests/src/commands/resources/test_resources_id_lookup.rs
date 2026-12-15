@@ -55,6 +55,12 @@ pub async fn test_resources_id_lookup(ctx: ResourceCtx) {
         (fixtures::VARIABLE_SET_SCHEMA, resource_name)
     );
 
+    ctx.assert_failure(
+        ["delete", "variablesets", &resource_id, "--force"],
+        Some(&[r"Resource with id .+ was not found"]),
+    )
+    .await;
+
     let missing_id = "51a420dc-f0a0-4842-a148-4481195a4b34";
     ctx.assert_failure(
         ["get", "variablesets", missing_id],

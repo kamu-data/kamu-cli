@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use chrono::{DateTime, Utc};
+
 use crate::{
     ResourceListColumnDataType,
     ResourceListColumnDefinition,
@@ -52,6 +54,7 @@ pub enum ResourceListColumnValue {
     String(String),
     UInt64(u64),
     Bool(bool),
+    DateTime(DateTime<Utc>),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

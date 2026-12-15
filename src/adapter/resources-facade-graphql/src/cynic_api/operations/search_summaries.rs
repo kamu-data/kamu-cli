@@ -16,6 +16,7 @@ use crate::cynic_api::fragments::{
     ResourceConnection,
     ResourceInvalidLabelFilterProblem,
     ResourceOwnerLookupProblem,
+    ResourceTargetLookupProblem,
     ResourceUnsupportedSelectorProblem,
 };
 use crate::cynic_api::inputs::SearchResourcesInput;
@@ -45,6 +46,7 @@ pub(crate) enum ResourceListOutcome {
     ResourceAccountResolutionProblem(ResourceAccountResolutionProblem),
     ResourceInvalidLabelFilterProblem(ResourceInvalidLabelFilterProblem),
     ResourceOwnerLookupProblem(ResourceOwnerLookupProblem),
+    ResourceTargetLookupProblem(ResourceTargetLookupProblem),
     #[cynic(fallback)]
     Unknown,
 }

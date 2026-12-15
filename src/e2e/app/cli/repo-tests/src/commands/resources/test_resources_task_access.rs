@@ -1,0 +1,232 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+use kamu_auth_rebac::AccountToDatasetRelation;
+use kamu_cli_e2e_common::{CreateDatasetResponse, KamuApiServerClient, KamuApiServerClientExt};
+use kamu_cli_puppet::KamuCliPuppet;
+use odf::metadata::testing::MetadataFactory;
+use serde_json::json;
+
+use crate::resources::ResourceCtx;
+use crate::utils::{generate_password, make_logged_client, make_logged_clients};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An administrator compacts alice's private dataset. No worker serves the
+/// kind, so the task finishes at once as rejected. The task is in alice's
+/// account, and those who may read the dataset may list and read it
+pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiServerClient) {
+    let [alice, mut reader, mut maintainer] =
+        make_logged_clients(&anonymous, ["alice", "reader", "maintainer"]).await;
+    let CreateDatasetResponse { dataset_id, .. } = alice
+        .dataset()
+        .create_dataset_from_snapshot_with_visibility(
+            MetadataFactory::dataset_snapshot().name("scores").build(),
+            odf::DatasetVisibility::Private,
+        )
+        .await;
+    for (account, role) in [
+        (&mut reader, AccountToDatasetRelation::Reader),
+        (&mut maintainer, AccountToDatasetRelation::Maintainer),
+    ] {
+        let account_id = account.auth().logged_account_id();
+        let collaboration = alice.dataset();
+        collaboration
+            .collaboration()
+            .set_role(&dataset_id, &account_id, role)
+            .await
+            .unwrap();
+    }
+
+    let manifest = indoc::indoc!(
+        r#"
+        $schema: https://opendatafabric.org/schemas/tasks/v1alpha1/Task
+        headers: {}
+        spec:
+          kind: Compaction
+          target: Dataset:alice/scores
+        "#
+    );
+
+    let admin = login(&anonymous, "admin").await;
+    admin
+        .assert_success_with_stdin(["apply", "--stdin"], manifest, None)
+        .await;
+
+    let list_by_alias = ["tasks", "--target", "alice/scores", "--include-deleted"];
+    let tasks = admin.list_json(&list_by_alias).await;
+    let [task] = tasks.as_array().unwrap().as_slice() else {
+        panic!("expected one task: {tasks:#}");
+    };
+    assert_eq!(task["Kind"], "Compaction", "{task:#}");
+    assert_eq!(task["Target"], "alice/scores", "{task:#}");
+    assert_eq!(task["Status"], "Finished", "{task:#}");
+    assert_eq!(task["Outcome"], "Failed", "{task:#}");
+    let name = task["Name"].as_str().unwrap().to_owned();
+
+    let did = dataset_id.to_string();
+    let list_by_did = ["tasks", "--target", &did, "--include-deleted"];
+    let list_by_pattern = ["tasks", "--target", "alice/sc%", "--include-deleted"];
+    let list_any_type = ["%", "--target", "alice/scores", "--include-deleted"];
+    let owner = login(&anonymous, "alice").await;
+    let task_id = owner
+        .get_one(["get", "tasks", &name, "--include-deleted"])
+        .await
+        .id();
+
+    for account in ["alice", "reader", "maintainer"] {
+        let ctx = login(&anonymous, account).await;
+        for list in [list_by_alias, list_by_did, list_by_pattern, list_any_type] {
+            assert_eq!(ctx.list_names_of(&list).await, [name.as_str()], "{account}");
+        }
+
+        for selector in [task_id.clone(), format!("tasks/{task_id}")] {
+            let view = ctx.get_one(["get", &selector]).await;
+            assert_eq!(view.id(), task_id, "{account}");
+        }
+
+        // Only an administrator creates tasks
+        ctx.assert_failure_with_stdin(["apply", "--stdin"], manifest, None)
+            .await;
+    }
+
+    let stranger = login(&anonymous, "bob").await;
+    stranger
+        .assert_failure(
+            ["list", "tasks", "--target", "alice/scores"],
+            Some(&["Dataset not found: alice/scores"]),
+        )
+        .await;
+    // By DID a dataset may be a deleted one of the caller's own
+    for list in [list_by_did, list_by_pattern] {
+        assert_eq!(stranger.list_names_of(&list).await, Vec::<String>::new());
+    }
+    for args in [vec!["get", &task_id], vec!["delete", &task_id, "--force"]] {
+        stranger
+            .assert_failure(args, Some(&[r"Resource with id .+ was not found"]))
+            .await;
+    }
+
+    // Reading one dataset does not open the rest of its owner's account
+    let reader = make_logged_client(&anonymous, "reader").await;
+    assert_eq!(
+        find_tasks_of_alice(&reader, json!({})).await,
+        Err("Unauthorized".to_owned())
+    );
+    assert_eq!(
+        find_tasks_of_alice(
+            &reader,
+            json!({"targets": ["alice/scores"], "visibility": "INCLUDE_DELETED"})
+        )
+        .await,
+        Ok(1)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Without a server the CLI looks the target datasets up in the workspace
+pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet) {
+    let ctx = ResourceCtx::Local(kamu);
+    for dataset in ["scores.a", "scores.b"] {
+        let snapshot = indoc::formatdoc!(
+            r#"
+            kind: DatasetSnapshot
+            version: 1
+            content:
+              name: {dataset}
+              kind: Root
+              metadata: []
+            "#
+        );
+        ctx.assert_success_with_stdin(["add", "--stdin"], &snapshot, None)
+            .await;
+
+        let manifest = indoc::formatdoc!(
+            r#"
+            $schema: https://opendatafabric.org/schemas/tasks/v1alpha1/Task
+            headers: {{}}
+            spec:
+              kind: Compaction
+              target: Dataset:{dataset}
+            "#
+        );
+        ctx.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+            .await;
+    }
+
+    for (target, expected) in [
+        ("scores.a", vec!["kamu/scores.a"]),
+        ("scores.%", vec!["kamu/scores.a", "kamu/scores.b"]),
+        ("missing%", vec![]),
+    ] {
+        let tasks = ctx
+            .list_json(&["tasks", "--target", target, "--include-deleted"])
+            .await;
+        let mut targets = tasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["Target"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        assert_eq!(targets, expected, "{target}");
+    }
+    ctx.assert_failure(
+        ["list", "tasks", "--target", "missing"],
+        Some(&["Dataset not found: missing"]),
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn login(anonymous: &KamuApiServerClient, account_name: &str) -> ResourceCtx {
+    let mut client = anonymous.clone();
+    let token = client
+        .auth()
+        .login_with_password(account_name, &generate_password(&account_name))
+        .await;
+    ResourceCtx::remote_from_server_with_token(&client, ResourceCtx::DEFAULT_REMOTE_CONTEXT, &token)
+        .await
+}
+
+/// The number of tasks a search in alice's account finds, or its error
+async fn find_tasks_of_alice(
+    client: &KamuApiServerClient,
+    filter: serde_json::Value,
+) -> Result<u64, String> {
+    let mut query = filter;
+    query["selectors"] = json!([{"type": {"selector": "tasks"}, "account": {"name": "alice"}}]);
+    client
+        .graphql_api_call(
+            indoc::indoc!(
+                r#"
+                query ($query: SearchResourcesInput!) {
+                  resources {
+                    handlesBySelectors(query: $query) {
+                      ... on ResourceHandleConnection {
+                        totalCount
+                      }
+                    }
+                  }
+                }
+                "#
+            ),
+            Some(json!({"query": query})),
+        )
+        .await
+        .map(|data| {
+            data["resources"]["handlesBySelectors"]["totalCount"]
+                .as_u64()
+                .unwrap()
+        })
+        .map_err(|errors| errors[0].message.clone())
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

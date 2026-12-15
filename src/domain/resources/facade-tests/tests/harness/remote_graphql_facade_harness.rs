@@ -16,7 +16,7 @@ use kamu_accounts::{Account, ApiKind, CurrentAccountSubject, RequestOrigin};
 use kamu_adapter_graphql::data_loader::{account_entity_data_loader, dataset_handle_data_loader};
 use kamu_adapter_resources_facade_graphql::RemoteGraphqlResourceFacadeImpl;
 use kamu_resources::{CreationOrigin, CreationOriginApi};
-use kamu_resources_facade::ResourceFacade;
+use kamu_resources_facade::{ListResourcesError, ResourceFacade, ResourceSearchTargets};
 use strum::IntoEnumIterator;
 
 use crate::harness::{
@@ -185,6 +185,14 @@ impl FacadeContractHarness for RemoteGraphqlFacadeHarness {
 
     async fn rename_account(&self, account: TestAccount, new_name: &odf::AccountName) {
         self.local.rename_account(account, new_name).await;
+    }
+
+    async fn search_targets(
+        &self,
+        _account: TestAccount,
+        patterns: Vec<odf::DatasetRefPattern>,
+    ) -> Result<ResourceSearchTargets, ListResourcesError> {
+        Ok(ResourceSearchTargets::Remote(patterns))
     }
 
     fn creation_origin(&self) -> CreationOrigin {

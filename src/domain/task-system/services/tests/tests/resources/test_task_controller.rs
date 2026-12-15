@@ -19,6 +19,7 @@ use kamu_resources::{
     ResourceController,
     ResourceID,
     ResourceLifecycleService,
+    ResourceListColumnValue,
     ResourcePhase,
 };
 use kamu_task_system::{
@@ -27,6 +28,7 @@ use kamu_task_system::{
     TaskErrorPayload,
     TaskExecutionIdentity,
     TaskKind,
+    TaskListColumns,
     TaskPriority,
     TaskQueueEntry,
     TaskQueueRepository,
@@ -114,6 +116,57 @@ async fn test_a_kind_no_worker_serves_is_rejected_and_deleted() {
         }))
     );
     assert!(harness.queue_is_empty().await);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_list_columns_show_how_far_the_task_got() {
+    let harness = TaskControllerHarness::serving(&["Probe"]).await;
+    harness.add_dataset("alice", "foo").await;
+
+    let transform = harness
+        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+        .await;
+    assert_eq!(
+        TaskControllerHarness::list_columns(&transform),
+        [
+            "kind: Transform".to_string(),
+            "target: alice/foo".to_string(),
+            format!("createdAt: {}", transform.headers().created_at),
+            "taskStatus: Pending".to_string(),
+        ]
+    );
+
+    let probe = harness.apply_probe(None).await;
+    harness.settle().await;
+    harness.claim_task(&probe).await;
+    let probe = harness.task(&probe).await;
+    let timing = BaseTaskServiceHarness::lifecycle(&probe).timing;
+    assert_eq!(
+        TaskControllerHarness::list_columns(&probe),
+        [
+            "kind: Probe".to_string(),
+            format!("createdAt: {}", probe.headers().created_at),
+            "taskStatus: Running".to_string(),
+            format!("startedAt: {}", timing.started_at.unwrap()),
+        ]
+    );
+
+    let transform = harness.task(&transform.headers().id).await;
+    let timing = BaseTaskServiceHarness::lifecycle(&transform).timing;
+    assert_eq!(
+        TaskControllerHarness::list_columns(&transform),
+        [
+            "kind: Transform".to_string(),
+            "target: alice/foo".to_string(),
+            format!("createdAt: {}", transform.headers().created_at),
+            "taskStatus: Finished".to_string(),
+            "outcome: Failed".to_string(),
+            format!("finishedAt: {}", timing.finished_at.unwrap()),
+            "error: UnsupportedTaskKind: No worker serves tasks of kind 'Transform'".to_string(),
+        ]
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -289,6 +342,19 @@ impl TaskControllerHarness {
         })
         .await;
         Self { base }
+    }
+
+    fn list_columns(task: &TaskResourceState) -> Vec<String> {
+        TaskListColumns::values(task)
+            .into_iter()
+            .map(|column| match column.value {
+                ResourceListColumnValue::String(value) => format!("{}: {value}", column.key),
+                ResourceListColumnValue::DateTime(value) => format!("{}: {value}", column.key),
+                value @ (ResourceListColumnValue::UInt64(_) | ResourceListColumnValue::Bool(_)) => {
+                    panic!("unexpected value of {}: {value:?}", column.key)
+                }
+            })
+            .collect()
     }
 
     fn probe(concurrency_key: Option<&str>) -> serde_json::Value {

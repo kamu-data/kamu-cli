@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use database_common::{PaginationOpts, collect_all_pages, sql_like_escape_literal};
 use datafusion::arrow::array::{
     ArrayRef,
@@ -36,7 +37,7 @@ use kamu_resources::{
     ResourceVisibility,
     resource_type_name,
 };
-use kamu_resources_facade::ResourceFacade;
+use kamu_resources_facade::{ResourceFacade, ResourceSearchTargets, SearchResourcesRequest};
 use odf::utils::data::format::RecordsWriter;
 
 use super::{CLIError, Command, common};
@@ -61,6 +62,7 @@ pub struct ListResourcesCommand {
     max_results: Option<NonZeroUsize>,
     label_filter: Option<ResourceLabelFilterInput>,
     owner: Option<ResourceRef>,
+    targets: Option<ResourceSearchTargets>,
     visibility: ResourceVisibility,
 }
 
@@ -78,6 +80,7 @@ impl ListResourcesCommand {
         max_results: Option<NonZeroUsize>,
         label_filter: Option<ResourceLabelFilterInput>,
         owner: Option<ResourceRef>,
+        targets: Option<ResourceSearchTargets>,
         visibility: ResourceVisibility,
     ) -> Self {
         let visibility = scope.effective_visibility(visibility);
@@ -92,6 +95,7 @@ impl ListResourcesCommand {
             max_results,
             label_filter,
             owner,
+            targets,
             visibility,
         }
     }
@@ -194,6 +198,9 @@ impl ListResourcesCommand {
                 ResourceListColumnDataType::String => DataType::Utf8,
                 ResourceListColumnDataType::UInt64 => DataType::UInt64,
                 ResourceListColumnDataType::Bool => DataType::Boolean,
+                ResourceListColumnDataType::DateTime => {
+                    DataType::Timestamp(TimeUnit::Microsecond, tz.clone())
+                }
             };
             fields.push(Field::new(column.header.clone(), data_type, true));
         }
@@ -235,6 +242,9 @@ impl ListResourcesCommand {
                     .with_style_spec("r")
                     .with_value_fmt_t(common::humanize_quantity),
                 ResourceListColumnDataType::Bool => ColumnFormat::new().with_style_spec("c"),
+                ResourceListColumnDataType::DateTime => ColumnFormat::new()
+                    .with_style_spec("c")
+                    .with_value_fmt_t(common::humanize_relative_date),
             });
         }
 
@@ -296,35 +306,42 @@ impl ListResourcesCommand {
         }
     }
 
+    fn resource_column_date_time(
+        resource: &ResourceSummaryView,
+        column: &ResourceListColumnDescriptor,
+    ) -> Result<Option<DateTime<Utc>>, CLIError> {
+        match Self::resource_column_value(resource, &column.key) {
+            None => Ok(None),
+            Some(ResourceListColumnValue::DateTime(value)) => Ok(Some(*value)),
+            Some(other) => Err(CLIError::critical(InternalError::new(format!(
+                "List column '{}' expected date-time value but got {:?}",
+                column.key, other
+            )))),
+        }
+    }
+
     async fn search_resources(
         &self,
         selectors: &[kamu_resources::ResourceSelector],
     ) -> Result<Vec<ResourceSummaryView>, CLIError> {
-        if let Some(max_results) = self.max_results {
+        let search = async |pagination| {
             let response = self
                 .resource_facade
-                .search(kamu_resources_facade::SearchResourcesRequest {
+                .search(SearchResourcesRequest {
                     selectors: selectors.to_vec(),
                     owner: self.owner.clone(),
+                    targets: self.targets.clone(),
                     visibility: self.visibility,
-                    pagination: PaginationOpts::from_max_results(max_results.get()),
+                    pagination,
                 })
                 .await?;
             Ok(response.items)
+        };
+
+        if let Some(max_results) = self.max_results {
+            search(PaginationOpts::from_max_results(max_results.get())).await
         } else {
-            collect_all_pages(RESOURCE_PAGE_SIZE, |pagination| async move {
-                let response = self
-                    .resource_facade
-                    .search(kamu_resources_facade::SearchResourcesRequest {
-                        selectors: selectors.to_vec(),
-                        owner: self.owner.clone(),
-                        visibility: self.visibility,
-                        pagination,
-                    })
-                    .await?;
-                Ok(response.items)
-            })
-            .await
+            collect_all_pages(RESOURCE_PAGE_SIZE, search).await
         }
     }
 
@@ -554,6 +571,16 @@ impl ListResourcesCommand {
                         .map(|resource| Self::resource_column_bool(resource, column))
                         .collect::<Result<Vec<_>, _>>()?,
                 )),
+                ResourceListColumnDataType::DateTime => Arc::new(
+                    resources
+                        .iter()
+                        .map(|resource| {
+                            Ok(Self::resource_column_date_time(resource, column)?
+                                .map(|time| time.timestamp_micros()))
+                        })
+                        .collect::<Result<TimestampMicrosecondArray, CLIError>>()?
+                        .with_timezone_utc(),
+                ),
             });
         }
 

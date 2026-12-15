@@ -711,6 +711,10 @@ Delete datasets or resources
 * `-f`, `--force` — Do not ask for confirmation
 * `--ignore-not-found` — Exit successfully when a selected resource does not exist
 * `--dry-run` — Preview the resolved resource deletions without deleting anything
+* `--wait` — Wait until the resources are deleted. Datasets are always deleted by the time the command ends
+* `--timeout <DURATION>` — How long to wait before failing, e.g. `30s` or `10m`. The deletion goes on after that
+
+  Default value: `5m`
 * `-l`, `--label <LABEL_SELECTOR>` — Narrow the selection to resources carrying all of the given labels, as `key=value` pairs (repeatable, or comma-separated)
 
 This command deletes datasets using the legacy dataset path by default, or
@@ -781,6 +785,10 @@ Preview deletion:
 Narrow a deletion to resources carrying a label:
 
     kamu delete variablesets --all -l environment=stale --dry-run
+
+Cancel a task and wait until it has stopped:
+
+    kamu delete tasks/my-task --wait --timeout 30s
 
 
 
@@ -1110,6 +1118,7 @@ List datasets or resources
 * `--unbounded` — Disable the result limit
 * `-l`, `--label <LABEL_SELECTOR>` — Narrow the listing to resources carrying all of the given labels, as `key=value` pairs (repeatable, or comma-separated)
 * `--owner <OWNER>` — Narrow the listing to resources owned by the given one: `type/name`, `type/<id>` or `<id>`. A name must be that of a live resource; an ID also finds the resources of an owner that is gone
+* `--target <DATASET>` — List only the resources that work on the given datasets, such as their tasks (repeatable). Takes an ID, a name, or a pattern such as `my.%` or `account/%`. Datasets of another account list them in that account, for anyone who can read the datasets
 * `--include-deleted` — Also include deleted resources, until they are purged
 
 **Examples:**
@@ -1162,6 +1171,14 @@ To require several labels at once:
 To list the resources of any type that a resource owns:
 
     kamu list '%' --owner variablesets/app-config
+
+To list the tasks of a dataset, with their recent history:
+
+    kamu list tasks --target my.dataset --include-deleted
+
+To list the tasks of all datasets of another account that you can read:
+
+    kamu list tasks --target 'alice/%'
 
 To get a machine-readable list of all resources:
 

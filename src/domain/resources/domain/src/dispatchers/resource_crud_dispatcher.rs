@@ -40,6 +40,10 @@ use crate::{
 pub trait ResourceCrudDispatcher: Send + Sync {
     fn schema(&self) -> &'static TypeUri;
 
+    /// Whether resources of the type may work on a dataset, by
+    /// [`DeclarativeResource::TARGET_DATASET_ID`](crate::DeclarativeResource::TARGET_DATASET_ID)
+    fn has_target_datasets(&self) -> bool;
+
     async fn plan_apply(
         &self,
         request: ResourceCrudDispatcherApplyRequest,

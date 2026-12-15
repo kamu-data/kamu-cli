@@ -152,7 +152,19 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
                     }
                 }
             }
-            ResourceOperation::List { .. } => self.uses_account(principal, request.account).await?,
+            ResourceOperation::List { scope } => {
+                // Every task listed has one of the targets, so a principal who
+                // reads the targets may read the tasks
+                if scope
+                    .targets
+                    .as_ref()
+                    .is_some_and(|targets| targets.all_readable)
+                {
+                    Ok(())
+                } else {
+                    self.uses_account(principal, request.account).await?
+                }
+            }
         }
     }
 }
