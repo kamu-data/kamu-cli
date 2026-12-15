@@ -16,7 +16,7 @@ use internal_error::{InternalError, ResultIntoInternal};
 use kamu::domain::*;
 use kamu_datasets::{DatasetRegistry, ResolvedDataset};
 
-use super::{CLIError, Command, common};
+use super::{CLIError, Command};
 use crate::output::*;
 use crate::{NotInMultiTenantWorkspace, accounts};
 
@@ -100,34 +100,34 @@ impl ListDatasetsCommand {
             // pulled
             ColumnFormat::new()
                 .with_style_spec("c")
-                .with_value_fmt_t(common::humanize_relative_date),
+                .with_value_fmt_t(humanize_relative_date),
         );
         cols.push(
             // records
             ColumnFormat::new()
                 .with_style_spec("r")
-                .with_value_fmt_t(common::humanize_quantity),
+                .with_value_fmt_t(humanize_quantity),
         );
         if self.detail_level > 0 {
             cols.push(
                 // blocks
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity),
+                    .with_value_fmt_t(humanize_quantity),
             );
         }
         cols.push(
             // size
             ColumnFormat::new()
                 .with_style_spec("r")
-                .with_value_fmt_t(common::humanize_data_size),
+                .with_value_fmt_t(humanize_data_size),
         );
         if self.detail_level > 0 {
             cols.push(
                 // watermark
                 ColumnFormat::new()
                     .with_style_spec("c")
-                    .with_value_fmt_t(common::humanize_relative_date),
+                    .with_value_fmt_t(humanize_relative_date),
             );
         }
         cols

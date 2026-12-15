@@ -8,7 +8,10 @@
 // by the Apache License, Version 2.0.
 
 mod r#impl;
+mod list_resources_scope;
+mod resource_changes;
 mod resource_facade_factory;
+mod resource_list_renderer;
 mod resource_manifest_discovery_service;
 mod resource_manifest_execution_service;
 mod resource_selection_resolution_service;
@@ -28,7 +31,10 @@ pub use r#impl::{
     is_resource_id,
     usage_error_at,
 };
+pub use list_resources_scope::*;
+pub use resource_changes::*;
 pub use resource_facade_factory::*;
+pub use resource_list_renderer::*;
 pub use resource_manifest_discovery_service::*;
 pub use resource_manifest_execution_service::*;
 pub use resource_selection_resolution_service::*;

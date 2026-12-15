@@ -521,6 +521,10 @@ struct WaitForRemoteDeletions {
 
 #[async_trait::async_trait]
 impl PostCommandAction for WaitForRemoteDeletions {
+    fn needs_transaction(&self) -> bool {
+        false
+    }
+
     async fn run(self: Box<Self>, _catalog: dill::Catalog) -> Result<(), CLIError> {
         let requested_count = self.deletions.len();
         let mut watched = DeletionsInProgress {
@@ -598,7 +602,7 @@ impl DeletionsInProgress {
 impl Watched for DeletionsInProgress {
     type Reading = Vec<Option<ResourcePhase>>;
 
-    async fn read(&self) -> Result<Self::Reading, CLIError> {
+    async fn read(&mut self) -> Result<Self::Reading, CLIError> {
         Ok(read_phases(self.resource_facade.as_ref(), &self.deletions).await?)
     }
 

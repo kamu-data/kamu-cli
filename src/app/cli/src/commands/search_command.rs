@@ -17,7 +17,7 @@ use kamu_accounts::{Principal, make_search_security_context};
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_datasets::DatasetSearchService;
 
-use super::{CLIError, Command, common};
+use super::{CLIError, Command};
 use crate::output::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -141,13 +141,13 @@ impl SearchCommand {
                 ColumnFormat::new().with_style_spec("l"), // Description
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity), // Blocks
+                    .with_value_fmt_t(humanize_quantity), // Blocks
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity), // Records
+                    .with_value_fmt_t(humanize_quantity), // Records
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_data_size), // Size
+                    .with_value_fmt_t(humanize_data_size), // Size
             ]);
 
         let mut alias = Vec::new();

@@ -1006,6 +1006,7 @@ visible to its own account only.
 | Create one | `kamu apply` with a manifest without a name, which gets a [generated one](resources-framework.md#generated-names) each time |
 | List those of some datasets | `kamu list tasks --target <alias, DID or pattern>`, repeatable, finished ones with `--include-deleted` |
 | See how one went | `kamu list tasks -w` in one row, `kamu get tasks/<name or ID>` in full |
+| Follow them as they run | `kamu list tasks --watch`, or `kamu get tasks/<name or ID> --watch` until it has finished |
 | Cancel one | `kamu delete tasks/<name or ID>`, with `--wait` until it has stopped |
 
 - `TaskListColumns` defines the columns of a listing: kind, target, status, outcome, creation and

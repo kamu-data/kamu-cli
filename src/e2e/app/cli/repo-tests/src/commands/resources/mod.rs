@@ -36,6 +36,7 @@ mod test_resources_task_access;
 mod test_resources_task_admission;
 mod test_resources_task_execution;
 mod test_resources_variableset;
+mod test_resources_watch;
 
 pub use test_resources_api_resources::*;
 pub use test_resources_apply_batch::*;
@@ -66,3 +67,4 @@ pub use test_resources_task_access::*;
 pub use test_resources_task_admission::*;
 pub use test_resources_task_execution::*;
 pub use test_resources_variableset::*;
+pub use test_resources_watch::*;

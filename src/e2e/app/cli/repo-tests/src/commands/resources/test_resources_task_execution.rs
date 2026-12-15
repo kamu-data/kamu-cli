@@ -9,6 +9,7 @@
 use std::time::{Duration, Instant};
 
 use kamu_cli_e2e_common::{KamuApiServerClient, KamuApiServerClientExt};
+use kamu_cli_puppet::RunningCommand;
 
 use crate::resources::ResourceCtx;
 
@@ -138,6 +139,64 @@ pub async fn test_resources_task_followed_through_cli(mut client: KamuApiServerC
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A listing follows a task from its creation to its outcome, and a `get` of
+/// another one ends with its deletion
+pub async fn test_resources_task_watched_on_api_server(mut client: KamuApiServerClient) {
+    let ctx = login_as_admin(&mut client).await;
+    apply_probe(&ctx, "long", "24h").await;
+    wait_any_running(&ctx).await;
+
+    let mut list = ctx.kamu().spawn(["list", "tasks", "--watch"]);
+    wait_row(&mut list, |row| row["Name"] == "long").await;
+
+    let mut get = ctx
+        .kamu()
+        .spawn(["get", "tasks/long", "--watch", "-o", "json"]);
+    let first = next_row(&mut get).await;
+    assert_eq!(first["status"]["phase"], "Ready", "{first:#}");
+
+    // Waits for the key of the first one, then ends at once
+    apply_probe(&ctx, "short", "0s").await;
+    let row = wait_row(&mut list, |row| row["Name"] == "short").await;
+    assert_eq!(row["Status"], "Queued", "{row:#}");
+    ctx.stdout(["--yes", "delete", "tasks/long"]).await;
+
+    let is_finished = |name: &'static str| {
+        move |row: &serde_json::Value| row["Name"] == name && row["Status"] == "Finished"
+    };
+    let row = wait_row(&mut list, is_finished("long")).await;
+    assert_eq!(row["Outcome"], "Cancelled", "{row:#}");
+    let row = wait_row(&mut list, is_finished("short")).await;
+    assert_eq!(row["Outcome"], "Success", "{row:#}");
+
+    let mut last = first;
+    while let Some(line) = get.next_line().await {
+        last = serde_json::from_str(&line).unwrap();
+    }
+    assert_eq!(last["status"]["phase"], "Deleted", "{last:#}");
+    assert!(get.wait().await.success());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn next_row(command: &mut RunningCommand) -> serde_json::Value {
+    let line = command.next_line().await.expect("the command has ended");
+    serde_json::from_str(&line).unwrap()
+}
+
+/// Skips rows until the expected one
+async fn wait_row(
+    command: &mut RunningCommand,
+    is_expected: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    loop {
+        let row = next_row(command).await;
+        if is_expected(&row) {
+            return row;
+        }
+    }
+}
 
 async fn login_as_admin(client: &mut KamuApiServerClient) -> ResourceCtx {
     let token = client.auth().login_with_password("kamu", "kamu.dev").await;

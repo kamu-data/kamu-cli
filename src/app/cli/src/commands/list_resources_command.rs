@@ -9,41 +9,30 @@
 
 use std::cmp::Ordering;
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
-use database_common::{PaginationOpts, collect_all_pages, sql_like_escape_literal};
-use datafusion::arrow::array::{
-    ArrayRef,
-    BooleanArray,
-    StringArray,
-    TimestampMicrosecondArray,
-    UInt64Array,
-};
-use datafusion::arrow::datatypes::{DataType, Field, Schema, TimeUnit};
-use datafusion::arrow::record_batch::RecordBatch;
-use internal_error::InternalError;
+use database_common::{PaginationOpts, collect_all_pages, sql_like_escape_literal, transaction};
 use kamu_resources::{
     ResourceLabelFilterInput,
-    ResourceListColumnDataType,
-    ResourceListColumnDescriptor,
-    ResourceListColumnValue,
-    ResourceListColumnVisibility,
-    ResourcePhase,
-    ResourceQuery,
     ResourceRef,
+    ResourceSelector,
     ResourceSummaryView,
-    ResourceTypeDescriptor,
     ResourceVisibility,
-    resource_type_name,
 };
 use kamu_resources_facade::{ResourceFacade, ResourceSearchTargets, SearchResourcesRequest};
 use odf::utils::data::format::RecordsWriter;
 
-use super::{CLIError, Command, common};
-use crate::accounts;
+use super::{CLIError, Command};
 use crate::output::*;
 use crate::resource_context::{ResolvedResourceContext, ResourceContextReporter};
+use crate::resources::{
+    ListResourcesScope,
+    ResourceChanges,
+    ResourceFacadeFactory,
+    ResourceListRenderer,
+};
+use crate::{PollingWatch, PostCommandAction, PostCommandActions, Watched, accounts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -64,6 +53,8 @@ pub struct ListResourcesCommand {
     owner: Option<ResourceRef>,
     targets: Option<ResourceSearchTargets>,
     visibility: ResourceVisibility,
+    watch: bool,
+    post_command_actions: Arc<PostCommandActions>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -82,6 +73,8 @@ impl ListResourcesCommand {
         owner: Option<ResourceRef>,
         targets: Option<ResourceSearchTargets>,
         visibility: ResourceVisibility,
+        watch: bool,
+        post_command_actions: Arc<PostCommandActions>,
     ) -> Self {
         let visibility = scope.effective_visibility(visibility);
         Self {
@@ -97,260 +90,15 @@ impl ListResourcesCommand {
             owner,
             targets,
             visibility,
+            watch,
+            post_command_actions,
         }
     }
 
-    fn generic_resource_columns(&self) -> Vec<ResourceGenericColumn> {
-        let mut columns = vec![ResourceGenericColumn::Name];
-
-        if self.is_all_scope() {
-            columns.push(ResourceGenericColumn::Type);
-        }
-
-        if self.detail_level > 0 {
-            columns.push(ResourceGenericColumn::Id);
-        }
-
-        columns.extend([ResourceGenericColumn::Phase, ResourceGenericColumn::Updated]);
-
-        if self.detail_level > 0 {
-            columns.extend([
-                ResourceGenericColumn::Generation,
-                ResourceGenericColumn::ObservedGeneration,
-                ResourceGenericColumn::ObservedAt,
-                ResourceGenericColumn::ReconciledGeneration,
-                ResourceGenericColumn::ReconciledAt,
-                ResourceGenericColumn::Age,
-                ResourceGenericColumn::Description,
-            ]);
-        }
-
-        columns
-    }
-
-    fn selected_resource_columns(&self) -> Vec<ResourceListColumnDescriptor> {
-        match &self.scope {
-            ListResourcesScope::All(_) | ListResourcesScope::Types(_) => Vec::new(),
-            ListResourcesScope::ByType(type_descriptor, _) => type_descriptor
-                .list_columns
-                .iter()
-                .filter(|column| {
-                    column.visibility == ResourceListColumnVisibility::Default
-                        || (self.detail_level > 0
-                            && column.visibility == ResourceListColumnVisibility::WideOnly)
-                })
-                .cloned()
-                .collect(),
-        }
-    }
-
-    fn is_all_scope(&self) -> bool {
-        self.scope.is_generic()
-    }
-
-    fn resource_schema(&self, extra_columns: &[ResourceListColumnDescriptor]) -> Arc<Schema> {
-        let tz = Some(Arc::from("+00:00"));
-        let mut fields = Vec::new();
-
-        for column in self.generic_resource_columns() {
-            fields.push(match column {
-                ResourceGenericColumn::Name => Field::new("Name", DataType::Utf8, false),
-                ResourceGenericColumn::Type => Field::new("Type", DataType::Utf8, false),
-                ResourceGenericColumn::Id => Field::new("ID", DataType::Utf8, false),
-                ResourceGenericColumn::Phase => Field::new("Phase", DataType::Utf8, true),
-                ResourceGenericColumn::Updated => Field::new(
-                    "Updated",
-                    DataType::Timestamp(TimeUnit::Microsecond, tz.clone()),
-                    false,
-                ),
-                ResourceGenericColumn::Description => {
-                    Field::new("Description", DataType::Utf8, true)
-                }
-                ResourceGenericColumn::Generation => {
-                    Field::new("Generation", DataType::UInt64, false)
-                }
-                ResourceGenericColumn::ObservedGeneration => {
-                    Field::new("Observed Gen", DataType::UInt64, true)
-                }
-                ResourceGenericColumn::ObservedAt => Field::new(
-                    "Observed At",
-                    DataType::Timestamp(TimeUnit::Microsecond, tz.clone()),
-                    true,
-                ),
-                ResourceGenericColumn::ReconciledGeneration => {
-                    Field::new("Reconciled Gen", DataType::UInt64, true)
-                }
-                ResourceGenericColumn::ReconciledAt => Field::new(
-                    "Reconciled At",
-                    DataType::Timestamp(TimeUnit::Microsecond, tz.clone()),
-                    true,
-                ),
-                ResourceGenericColumn::Age => Field::new(
-                    "Age",
-                    DataType::Timestamp(TimeUnit::Microsecond, tz.clone()),
-                    false,
-                ),
-            });
-        }
-
-        for column in extra_columns {
-            let data_type = match column.data_type {
-                ResourceListColumnDataType::String => DataType::Utf8,
-                ResourceListColumnDataType::UInt64 => DataType::UInt64,
-                ResourceListColumnDataType::Bool => DataType::Boolean,
-                ResourceListColumnDataType::DateTime => {
-                    DataType::Timestamp(TimeUnit::Microsecond, tz.clone())
-                }
-            };
-            fields.push(Field::new(column.header.clone(), data_type, true));
-        }
-
-        Arc::new(Schema::new(fields))
-    }
-
-    fn resource_records_format(
-        &self,
-        extra_columns: &[ResourceListColumnDescriptor],
-    ) -> RecordsFormat {
-        let mut column_formats = Vec::new();
-
-        for column in self.generic_resource_columns() {
-            column_formats.push(match column {
-                ResourceGenericColumn::Name
-                | ResourceGenericColumn::Type
-                | ResourceGenericColumn::Id
-                | ResourceGenericColumn::Description => ColumnFormat::new().with_style_spec("l"),
-                ResourceGenericColumn::Phase => ColumnFormat::new().with_style_spec("c"),
-                ResourceGenericColumn::Updated
-                | ResourceGenericColumn::Age
-                | ResourceGenericColumn::ObservedAt
-                | ResourceGenericColumn::ReconciledAt => ColumnFormat::new()
-                    .with_style_spec("c")
-                    .with_value_fmt_t(common::humanize_relative_date),
-                ResourceGenericColumn::Generation
-                | ResourceGenericColumn::ObservedGeneration
-                | ResourceGenericColumn::ReconciledGeneration => ColumnFormat::new()
-                    .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity),
-            });
-        }
-
-        for column in extra_columns {
-            column_formats.push(match column.data_type {
-                ResourceListColumnDataType::String => ColumnFormat::new().with_style_spec("l"),
-                ResourceListColumnDataType::UInt64 => ColumnFormat::new()
-                    .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity),
-                ResourceListColumnDataType::Bool => ColumnFormat::new().with_style_spec("c"),
-                ResourceListColumnDataType::DateTime => ColumnFormat::new()
-                    .with_style_spec("c")
-                    .with_value_fmt_t(common::humanize_relative_date),
-            });
-        }
-
-        RecordsFormat::new()
-            .with_default_column_format(ColumnFormat::default().with_null_value("-"))
-            .with_column_formats(column_formats)
-    }
-
-    fn resource_column_value<'a>(
-        resource: &'a ResourceSummaryView,
-        key: &str,
-    ) -> Option<&'a ResourceListColumnValue> {
-        resource
-            .list_values
-            .iter()
-            .find(|value| value.key == key)
-            .map(|value| &value.value)
-    }
-
-    fn resource_column_string(
-        resource: &ResourceSummaryView,
-        column: &ResourceListColumnDescriptor,
-    ) -> Result<Option<String>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::String(value)) => Ok(Some(value.clone())),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected string value but got {:?}",
-                column.key, other
-            )))),
-        }
-    }
-
-    fn resource_column_u64(
-        resource: &ResourceSummaryView,
-        column: &ResourceListColumnDescriptor,
-    ) -> Result<Option<u64>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::UInt64(value)) => Ok(Some(*value)),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected uint64 value but got {:?}",
-                column.key, other
-            )))),
-        }
-    }
-
-    fn resource_column_bool(
-        resource: &ResourceSummaryView,
-        column: &ResourceListColumnDescriptor,
-    ) -> Result<Option<bool>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::Bool(value)) => Ok(Some(*value)),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected bool value but got {:?}",
-                column.key, other
-            )))),
-        }
-    }
-
-    fn resource_column_date_time(
-        resource: &ResourceSummaryView,
-        column: &ResourceListColumnDescriptor,
-    ) -> Result<Option<DateTime<Utc>>, CLIError> {
-        match Self::resource_column_value(resource, &column.key) {
-            None => Ok(None),
-            Some(ResourceListColumnValue::DateTime(value)) => Ok(Some(*value)),
-            Some(other) => Err(CLIError::critical(InternalError::new(format!(
-                "List column '{}' expected date-time value but got {:?}",
-                column.key, other
-            )))),
-        }
-    }
-
-    async fn search_resources(
-        &self,
-        selectors: &[kamu_resources::ResourceSelector],
-    ) -> Result<Vec<ResourceSummaryView>, CLIError> {
-        let search = async |pagination| {
-            let response = self
-                .resource_facade
-                .search(SearchResourcesRequest {
-                    selectors: selectors.to_vec(),
-                    owner: self.owner.clone(),
-                    targets: self.targets.clone(),
-                    visibility: self.visibility,
-                    pagination,
-                })
-                .await?;
-            Ok(response.items)
-        };
-
-        if let Some(max_results) = self.max_results {
-            search(PaginationOpts::from_max_results(max_results.get())).await
-        } else {
-            collect_all_pages(RESOURCE_PAGE_SIZE, search).await
-        }
-    }
-
-    /// One listing path for every scope: `search` spans types, so a single-type
-    /// scope is just a one-selector case rather than a separate operation.
-    async fn load_resources(&self) -> Result<Vec<ResourceSummaryView>, CLIError> {
+    fn selectors(&self) -> Vec<ResourceSelector> {
         let label_filter = self.label_filter.as_ref();
 
-        let selectors = match &self.scope {
+        match &self.scope {
             ListResourcesScope::ByType(type_descriptor, query) => {
                 selectors_for_type(&type_descriptor.schema, query.as_ref(), label_filter)
             }
@@ -359,18 +107,50 @@ impl ListResourcesCommand {
                 .flat_map(|(type_descriptor, query)| {
                     selectors_for_type(&type_descriptor.schema, query.as_ref(), label_filter)
                 })
-                .collect::<Vec<_>>(),
+                .collect(),
             ListResourcesScope::All(query) => any_type_selectors(query.as_ref(), label_filter),
+        }
+    }
+
+    /// One listing path for every scope: `search` spans types, so a single-type
+    /// scope is just a one-selector case rather than a separate operation.
+    fn search_request(&self) -> SearchResourcesRequest {
+        SearchResourcesRequest {
+            selectors: self.selectors(),
+            owner: self.owner.clone(),
+            targets: self.targets.clone(),
+            visibility: self.visibility,
+            pagination: PaginationOpts::from_page(0, RESOURCE_PAGE_SIZE),
+        }
+    }
+
+    async fn load_resources(
+        &self,
+        request: &SearchResourcesRequest,
+    ) -> Result<Vec<ResourceSummaryView>, CLIError> {
+        let search = async |pagination| {
+            let response = self
+                .resource_facade
+                .search(SearchResourcesRequest {
+                    pagination,
+                    ..request.clone()
+                })
+                .await?;
+            Ok::<_, CLIError>(response.items)
         };
 
-        let mut resources = self.search_resources(&selectors).await?;
+        let mut resources = if let Some(max_results) = self.max_results {
+            search(PaginationOpts::from_max_results(max_results.get())).await?
+        } else {
+            collect_all_pages(RESOURCE_PAGE_SIZE, search).await?
+        };
 
         // A listing of deleted resources runs newest deletion first, so only
         // the live ones, which precede them, are sorted by name.
         let sorted_count = if self.visibility.includes_deleted() {
             resources
                 .iter()
-                .take_while(|resource| !Self::is_being_deleted_or_deleted(resource))
+                .take_while(|resource| !resource.is_deletion_requested())
                 .count()
         } else {
             resources.len()
@@ -387,216 +167,10 @@ impl ListResourcesCommand {
             .cmp(&rhs.name)
             .then_with(|| lhs.schema.cmp(&rhs.schema))
             .then_with(|| {
-                Self::is_being_deleted_or_deleted(lhs).cmp(&Self::is_being_deleted_or_deleted(rhs))
+                lhs.is_deletion_requested()
+                    .cmp(&rhs.is_deletion_requested())
             })
             .then_with(|| lhs.id.to_string().cmp(&rhs.id.to_string()))
-    }
-
-    fn is_being_deleted_or_deleted(resource: &ResourceSummaryView) -> bool {
-        match resource.status.as_ref().and_then(|status| status.phase) {
-            Some(ResourcePhase::Deleting | ResourcePhase::Deleted) => true,
-            Some(
-                ResourcePhase::Pending
-                | ResourcePhase::Reconciling
-                | ResourcePhase::Ready
-                | ResourcePhase::Degraded
-                | ResourcePhase::Failed,
-            )
-            | None => false,
-        }
-    }
-
-    fn make_writer(
-        &self,
-        extra_columns: &[ResourceListColumnDescriptor],
-    ) -> (Arc<Schema>, Box<dyn RecordsWriter>) {
-        let schema = self.resource_schema(extra_columns);
-        let records_format = self.resource_records_format(extra_columns);
-        let writer = self
-            .output_config
-            .get_records_writer(&schema, records_format);
-
-        (schema, writer)
-    }
-
-    fn generic_resource_arrays(
-        &self,
-        resources: &[ResourceSummaryView],
-    ) -> Result<Vec<ArrayRef>, CLIError> {
-        let mut columns: Vec<ArrayRef> = Vec::new();
-
-        for column in self.generic_resource_columns() {
-            columns.push(match column {
-                ResourceGenericColumn::Name => Arc::new(StringArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| resource.name.to_string())
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::Type => Arc::new(StringArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| {
-                            resource_type_name(&resource.schema)
-                                .map(|type_name| type_name.to_string())
-                        })
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(CLIError::critical)?,
-                )),
-                ResourceGenericColumn::Id => Arc::new(StringArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| resource.id.to_string())
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::Phase => Arc::new(StringArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| {
-                            resource
-                                .status
-                                .as_ref()
-                                .and_then(|status| status.phase.map(|phase| phase.to_string()))
-                        })
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::Updated => Arc::new(
-                    TimestampMicrosecondArray::from(
-                        resources
-                            .iter()
-                            .map(|resource| Some(resource.updated_at.timestamp_micros()))
-                            .collect::<Vec<_>>(),
-                    )
-                    .with_timezone_utc(),
-                ),
-                ResourceGenericColumn::Description => Arc::new(StringArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| resource.description.clone())
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::Generation => Arc::new(UInt64Array::from(
-                    resources
-                        .iter()
-                        .map(|resource| resource.generation)
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::ObservedGeneration => Arc::new(UInt64Array::from(
-                    resources
-                        .iter()
-                        .map(|resource| {
-                            resource
-                                .status
-                                .as_ref()
-                                .and_then(|status| status.observed_generation)
-                        })
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::ObservedAt => Arc::new(
-                    TimestampMicrosecondArray::from(
-                        resources
-                            .iter()
-                            .map(|resource| {
-                                resource.status.as_ref().and_then(|status| {
-                                    status.observed_at.map(|t| t.timestamp_micros())
-                                })
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .with_timezone_utc(),
-                ),
-                ResourceGenericColumn::ReconciledGeneration => Arc::new(UInt64Array::from(
-                    resources
-                        .iter()
-                        .map(|resource| {
-                            resource
-                                .status
-                                .as_ref()
-                                .and_then(|status| status.reconciled_generation)
-                        })
-                        .collect::<Vec<_>>(),
-                )),
-                ResourceGenericColumn::ReconciledAt => Arc::new(
-                    TimestampMicrosecondArray::from(
-                        resources
-                            .iter()
-                            .map(|resource| {
-                                resource.status.as_ref().and_then(|status| {
-                                    status.reconciled_at.map(|t| t.timestamp_micros())
-                                })
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .with_timezone_utc(),
-                ),
-                ResourceGenericColumn::Age => Arc::new(
-                    TimestampMicrosecondArray::from(
-                        resources
-                            .iter()
-                            .map(|resource| Some(resource.created_at.timestamp_micros()))
-                            .collect::<Vec<_>>(),
-                    )
-                    .with_timezone_utc(),
-                ),
-            });
-        }
-
-        Ok(columns)
-    }
-
-    fn extra_resource_arrays(
-        &self,
-        resources: &[ResourceSummaryView],
-        extra_columns: &[ResourceListColumnDescriptor],
-    ) -> Result<Vec<ArrayRef>, CLIError> {
-        let mut columns: Vec<ArrayRef> = Vec::new();
-
-        for column in extra_columns {
-            columns.push(match column.data_type {
-                ResourceListColumnDataType::String => Arc::new(StringArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| Self::resource_column_string(resource, column))
-                        .collect::<Result<Vec<_>, _>>()?,
-                )),
-                ResourceListColumnDataType::UInt64 => Arc::new(UInt64Array::from(
-                    resources
-                        .iter()
-                        .map(|resource| Self::resource_column_u64(resource, column))
-                        .collect::<Result<Vec<_>, _>>()?,
-                )),
-                ResourceListColumnDataType::Bool => Arc::new(BooleanArray::from(
-                    resources
-                        .iter()
-                        .map(|resource| Self::resource_column_bool(resource, column))
-                        .collect::<Result<Vec<_>, _>>()?,
-                )),
-                ResourceListColumnDataType::DateTime => Arc::new(
-                    resources
-                        .iter()
-                        .map(|resource| {
-                            Ok(Self::resource_column_date_time(resource, column)?
-                                .map(|time| time.timestamp_micros()))
-                        })
-                        .collect::<Result<TimestampMicrosecondArray, CLIError>>()?
-                        .with_timezone_utc(),
-                ),
-            });
-        }
-
-        Ok(columns)
-    }
-
-    fn make_record_batch(
-        &self,
-        schema: Arc<Schema>,
-        resources: &[ResourceSummaryView],
-        extra_columns: &[ResourceListColumnDescriptor],
-    ) -> Result<RecordBatch, CLIError> {
-        let mut columns = self.generic_resource_arrays(resources)?;
-        columns.extend(self.extra_resource_arrays(resources, extra_columns)?);
-
-        Ok(RecordBatch::try_new(schema, columns).unwrap())
     }
 }
 
@@ -615,17 +189,37 @@ impl Command for ListResourcesCommand {
     }
 
     async fn run(&self) -> Result<(), CLIError> {
-        let resources = self.load_resources().await?;
-        let extra_columns = self.selected_resource_columns();
-        let (schema, mut writer) = self.make_writer(&extra_columns);
+        let request = self.search_request();
+        let renderer = ResourceListRenderer::new(self.scope.clone(), self.detail_level);
+
+        let maybe_changes = if self.watch {
+            Some(ResourceChanges::prepare(self.resource_facade.as_ref(), request.clone()).await?)
+        } else {
+            None
+        };
+        let resources = self.load_resources(&request).await?;
 
         if self.output_config.format == OutputFormat::Table {
             self.resource_context_reporter
                 .report_usage("Fetching resources from context", &self.resolved_context);
         }
 
-        let records = self.make_record_batch(schema, &resources, &extra_columns)?;
-        writer.write_batch(&records)?;
+        if let Some(mut changes) = maybe_changes {
+            changes.start(&resources);
+            self.post_command_actions.add(WatchResourceList {
+                context_name: self.resolved_context.name().to_owned(),
+                changes,
+                renderer,
+                output_config: self.output_config.clone(),
+                listed: resources,
+            });
+            return Ok(());
+        }
+
+        let mut writer = self
+            .output_config
+            .get_records_writer(&renderer.schema(), renderer.records_format());
+        writer.write_batch(&renderer.record_batch(&resources)?)?;
         writer.finish()?;
 
         Ok(())
@@ -634,71 +228,88 @@ impl Command for ListResourcesCommand {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// What `kamu list` was asked to show.
-///
-/// Column shape follows the *arity* of the request, not its results: one type
-/// keeps that type's own columns, more than one falls back to generic columns
-/// plus `Type`. Letting the results decide would make the output schema depend
-/// on the data, so the same command could emit different columns on different
-/// days.
-#[derive(Debug, Clone)]
-pub enum ListResourcesScope {
-    /// One type, optionally narrowed by a name pattern or exact ID.
-    ByType(ResourceTypeDescriptor, Option<ResourceQuery>),
-    /// Two or more named types, each with its own query.
-    Types(Vec<(ResourceTypeDescriptor, Option<ResourceQuery>)>),
-    /// Every type, optionally narrowed by one query applying to all.
-    All(Option<ResourceQuery>),
+/// Prints the listing and then what changes in it, until interrupted
+struct WatchResourceList {
+    context_name: String,
+    changes: ResourceChanges,
+    renderer: ResourceListRenderer,
+    output_config: Arc<OutputConfig>,
+    listed: Vec<ResourceSummaryView>,
 }
 
-impl ListResourcesScope {
-    /// Whether the generic column set applies (`Type` column, no per-type
-    /// columns).
-    pub(crate) fn is_generic(&self) -> bool {
-        !matches!(self, Self::ByType(..))
+#[async_trait::async_trait]
+impl PostCommandAction for WatchResourceList {
+    fn needs_transaction(&self) -> bool {
+        false
     }
 
-    /// Ids find resources in any state, so a scope of ids alone includes
-    /// deleted ones; any other scope follows the requested visibility.
-    pub(crate) fn effective_visibility(&self, requested: ResourceVisibility) -> ResourceVisibility {
-        let only_ids = match self {
-            Self::ByType(_, query) | Self::All(query) => Self::is_id_query(query.as_ref()),
-            Self::Types(type_queries) => type_queries
-                .iter()
-                .all(|(_, query)| Self::is_id_query(query.as_ref())),
+    async fn run(self: Box<Self>, catalog: dill::Catalog) -> Result<(), CLIError> {
+        let mut watched = WatchedResourceList {
+            catalog,
+            context_name: self.context_name,
+            changes: self.changes,
+            writer: self
+                .output_config
+                .get_streaming_records_writer(self.renderer.records_format())?,
+            renderer: self.renderer,
         };
-
-        if only_ids {
-            requested.of_ids()
-        } else {
-            requested
+        if self.listed.is_empty() && !self.output_config.quiet {
+            eprintln!(
+                "{}",
+                console::style("No matching resources yet, waiting for changes").yellow()
+            );
         }
-    }
-
-    fn is_id_query(query: Option<&ResourceQuery>) -> bool {
-        match query {
-            Some(ResourceQuery::ExactIds(_)) => true,
-            Some(ResourceQuery::ExactNames(_) | ResourceQuery::NamePattern(_)) | None => false,
-        }
+        watched.print(&self.listed)?;
+        PollingWatch::unbounded().run(&mut watched).await
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResourceGenericColumn {
-    Name,
-    Type,
-    Id,
-    Phase,
-    Updated,
-    Description,
-    Generation,
-    ObservedGeneration,
-    ObservedAt,
-    ReconciledGeneration,
-    ReconciledAt,
-    Age,
+struct WatchedResourceList {
+    catalog: dill::Catalog,
+    context_name: String,
+    changes: ResourceChanges,
+    renderer: ResourceListRenderer,
+    writer: Box<dyn RecordsWriter + Send>,
+}
+
+impl WatchedResourceList {
+    fn print(&mut self, resources: &[ResourceSummaryView]) -> Result<(), CLIError> {
+        if !resources.is_empty() {
+            self.writer
+                .write_batch(&self.renderer.record_batch(resources)?)?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl Watched for WatchedResourceList {
+    type Reading = Vec<ResourceSummaryView>;
+
+    async fn read(&mut self) -> Result<Self::Reading, CLIError> {
+        let Self {
+            catalog,
+            context_name,
+            changes,
+            ..
+        } = self;
+        transaction!(
+            #[catalog(*catalog)]
+            |resource_facade_factory: Arc<dyn ResourceFacadeFactory>| -> Result<_, CLIError> {
+                let resource_facade =
+                    resource_facade_factory.get_resource_facade(Some(context_name))?;
+                Ok(changes.read(resource_facade.as_ref()).await?)
+            }
+        )
+    }
+
+    fn observe(&mut self, resources: Self::Reading) -> Result<ControlFlow<()>, CLIError> {
+        let changed = self.changes.accept(resources);
+        self.print(&changed)?;
+        Ok(ControlFlow::Continue(()))
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -781,7 +392,7 @@ fn selectors_for_query(
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, Utc};
-    use kamu_resources::{ResourceID, ResourceStatusSummaryView};
+    use kamu_resources::{ResourceID, ResourcePhase, ResourceStatusSummaryView};
     use pretty_assertions::assert_eq;
 
     use super::*;

@@ -10,6 +10,7 @@
 use std::any::Any;
 
 use chrono::{DateTime, Utc};
+use console::{Alignment, measure_text_width, pad_str};
 use datafusion::arrow::array::ArrayRef;
 use datafusion::arrow::datatypes::{DataType, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
@@ -327,6 +328,17 @@ pub struct ColumnFormatRef<'a> {
     value_fmt: Option<&'a ValueFormatterCallback>,
 }
 
+impl ColumnFormatRef<'_> {
+    /// The alignment letter of the `prettytable` style
+    fn alignment(&self) -> Alignment {
+        match self.style_spec.and_then(|spec| spec.chars().next_back()) {
+            Some('c') => Alignment::Center,
+            Some('r') => Alignment::Right,
+            _ => Alignment::Left,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TableWriter<W> {
@@ -416,3 +428,250 @@ where
         Ok(())
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Prints a table whose rows keep coming: each batch at once, under one header.
+///
+/// The first batch sets the width of each column. A longer value that comes
+/// later widens its column from its own batch on.
+pub struct StreamingTableWriter<W> {
+    out: W,
+    format: RecordsFormat,
+    widths: Vec<usize>,
+}
+
+impl<W> StreamingTableWriter<W>
+where
+    W: std::io::Write,
+{
+    pub fn new(format: RecordsFormat, out: W) -> Self {
+        Self {
+            out,
+            format,
+            widths: Vec::new(),
+        }
+    }
+
+    fn widen_columns(&mut self, rows: &[Vec<String>]) {
+        for row in rows {
+            for (width, cell) in self.widths.iter_mut().zip(row) {
+                *width = (*width).max(measure_text_width(cell));
+            }
+        }
+    }
+
+    fn write_header(&mut self, header: &[String]) -> Result<(), WriterError> {
+        self.write_separator('┌', '┬', '┐')?;
+        self.write_row(header, |_| Alignment::Center)?;
+        self.write_separator('├', '┼', '┤')
+    }
+
+    fn write_separator(
+        &mut self,
+        left: char,
+        junction: char,
+        right: char,
+    ) -> Result<(), WriterError> {
+        let line = self
+            .widths
+            .iter()
+            .map(|width| "─".repeat(width + 2))
+            .collect::<Vec<_>>()
+            .join(&junction.to_string());
+        writeln!(self.out, "{left}{line}{right}")?;
+        Ok(())
+    }
+
+    fn write_row(
+        &mut self,
+        cells: &[String],
+        alignment_of: impl Fn(usize) -> Alignment,
+    ) -> Result<(), WriterError> {
+        let line = cells
+            .iter()
+            .zip(&self.widths)
+            .enumerate()
+            .map(|(col, (cell, width))| {
+                format!(" {} ", pad_str(cell, *width, alignment_of(col), None))
+            })
+            .collect::<Vec<_>>()
+            .join("│");
+        writeln!(self.out, "│{line}│")?;
+        Ok(())
+    }
+}
+
+impl<W> RecordsWriter for StreamingTableWriter<W>
+where
+    W: std::io::Write,
+{
+    fn write_batch(&mut self, records: &RecordBatch) -> Result<(), WriterError> {
+        let alignments = (0..records.num_columns())
+            .map(|col| self.format.get_column_format(col).alignment())
+            .collect::<Vec<_>>();
+        let rows = (0..records.num_rows())
+            .map(|row| {
+                (0..records.num_columns())
+                    .map(|col| self.format.format(row, col, records.column(col)))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+
+        if self.widths.is_empty() {
+            let header = records
+                .schema()
+                .fields()
+                .iter()
+                .map(|field| field.name().clone())
+                .collect::<Vec<_>>();
+            self.widths = header.iter().map(|name| measure_text_width(name)).collect();
+            self.widen_columns(&rows);
+            self.write_header(&header)?;
+        } else {
+            self.widen_columns(&rows);
+        }
+
+        for row in &rows {
+            self.write_row(row, |col| alignments[col])?;
+        }
+        self.out.flush()?;
+        Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Prints one line per record, each complete as soon as it is written. The
+/// writers for output that ends put the line break before the next record.
+pub struct StreamingLinesWriter<W> {
+    out: W,
+    format: LinesFormat,
+    is_first: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum LinesFormat {
+    /// With one header
+    Csv,
+    NdJson,
+}
+
+impl<W> StreamingLinesWriter<W> {
+    pub fn new(format: LinesFormat, out: W) -> Self {
+        Self {
+            out,
+            format,
+            is_first: true,
+        }
+    }
+}
+
+impl<W> RecordsWriter for StreamingLinesWriter<W>
+where
+    W: std::io::Write,
+{
+    fn write_batch(&mut self, records: &RecordBatch) -> Result<(), WriterError> {
+        if records.num_rows() == 0 {
+            return Ok(());
+        }
+        match self.format {
+            LinesFormat::Csv => {
+                let options = CsvWriterOptions {
+                    header: self.is_first,
+                    ..CsvWriterOptions::default()
+                };
+                CsvWriter::new(&mut self.out, options).write_batch(records)?;
+            }
+            LinesFormat::NdJson => {
+                JsonLineDelimitedWriter::new(&mut self.out).write_batch(records)?;
+            }
+        }
+        writeln!(self.out)?;
+        self.out.flush()?;
+        self.is_first = false;
+        Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use datafusion::arrow::array::StringArray;
+    use datafusion::arrow::datatypes::Field;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    fn batch(rows: &[(&str, Option<&str>)]) -> RecordBatch {
+        let (names, outcomes): (Vec<_>, Vec<_>) = rows.iter().copied().unzip();
+        RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("Name", DataType::Utf8, false),
+                Field::new("Outcome", DataType::Utf8, true),
+            ])),
+            vec![
+                Arc::new(StringArray::from(names)),
+                Arc::new(StringArray::from(outcomes)),
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn test_streaming_table_has_one_header_and_widens_for_longer_values() {
+        let mut out = Vec::new();
+        let format = RecordsFormat::new().with_column_formats(vec![
+            ColumnFormat::new().with_style_spec("l"),
+            ColumnFormat::new().with_null_value("-"),
+        ]);
+        let mut writer = StreamingTableWriter::new(format, &mut out);
+        writer.write_batch(&batch(&[("task-é", None)])).unwrap();
+        writer
+            .write_batch(&batch(&[("task-longer", Some("Success"))]))
+            .unwrap();
+        writer.write_batch(&batch(&[("b", None)])).unwrap();
+
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            indoc::indoc!(
+                r#"
+                ┌────────┬─────────┐
+                │  Name  │ Outcome │
+                ├────────┼─────────┤
+                │ task-é │       - │
+                │ task-longer │ Success │
+                │ b           │       - │
+                "#
+            )
+        );
+    }
+
+    #[test]
+    fn test_streaming_lines_are_complete_after_each_batch() {
+        for (format, expected) in [
+            (
+                LinesFormat::Csv,
+                ["Name,Outcome\na,\n", "Name,Outcome\na,\nb,\n"],
+            ),
+            (
+                LinesFormat::NdJson,
+                [
+                    "{\"Name\":\"a\",\"Outcome\":null}\n",
+                    "{\"Name\":\"a\",\"Outcome\":null}\n{\"Name\":\"b\",\"Outcome\":null}\n",
+                ],
+            ),
+        ] {
+            let mut writer = StreamingLinesWriter::new(format, Vec::new());
+            for (name, expected) in ["a", "b"].into_iter().zip(expected) {
+                writer.write_batch(&batch(&[(name, None)])).unwrap();
+                assert_eq!(String::from_utf8(writer.out.clone()).unwrap(), expected);
+            }
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

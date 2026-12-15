@@ -354,7 +354,7 @@ pub async fn run(workspace_layout: WorkspaceLayout, args: cli::Cli) -> Result<()
         for action in post_command_actions.take() {
             transaction!(
                 #[catalog(cli_catalog)]
-                #[when(is_transactional)]
+                #[when(is_transactional && action.needs_transaction())]
                 |catalog| {
                     action.run(catalog).await?;
                 }
@@ -1270,6 +1270,9 @@ fn configure_output_format(args: &cli::Cli, workspace_svc: &WorkspaceService) ->
 
     let format = args.tabular_output_format().unwrap_or(if is_tty {
         OutputFormat::Table
+    } else if args.is_watch() {
+        // A JSON array has no end while the watch runs
+        OutputFormat::NdJson
     } else {
         OutputFormat::Json
     });

@@ -283,7 +283,7 @@ pub struct ResourceSearchFilter {
     /// Only the resources this one owns, whether or not it still exists
     pub owner_id: Option<ResourceID>,
     /// Only the resources that work on one of these datasets
-    /// ([`crate::DeclarativeResource::target_dataset_id`]), whether or not it
+    /// ([`crate::DeclarativeResource::TARGET_DATASET_ID`]), whether or not it
     /// still exists
     pub target_dataset_ids: Option<Vec<odf::DatasetID>>,
 }
