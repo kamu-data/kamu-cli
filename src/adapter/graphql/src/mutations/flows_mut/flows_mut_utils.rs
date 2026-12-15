@@ -269,23 +269,9 @@ pub(crate) struct FlowIncompatibleDatasetKind {
 impl FlowIncompatibleDatasetKind {
     /// Human-readable error message
     pub(crate) async fn message(&self) -> String {
-        format!(
-            "Expected a {} dataset, but a {} dataset was provided",
-            self.expected_dataset_kind, self.actual_dataset_kind,
-        )
-    }
-}
-
-impl std::fmt::Display for DatasetKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                DatasetKind::Root => "Root",
-                DatasetKind::Derivative => "Derivative",
-            }
-        )
+        let expected: &str = odf::DatasetKind::from(self.expected_dataset_kind).into();
+        let actual: &str = odf::DatasetKind::from(self.actual_dataset_kind).into();
+        format!("Expected a {expected} dataset, but a {actual} dataset was provided")
     }
 }
 

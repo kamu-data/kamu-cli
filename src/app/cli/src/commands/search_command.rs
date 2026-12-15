@@ -160,7 +160,7 @@ impl SearchCommand {
 
         for ds in result.datasets {
             alias.push(ds.alias.to_string());
-            kind.push(ds.kind.map(|k| format!("{k:?}")));
+            kind.push(ds.kind.map(<&str>::from));
             description.push(Option::<String>::None);
             blocks.push(ds.num_blocks);
             records.push(ds.num_records);

@@ -31,7 +31,9 @@ impl TaskStatusRules {
         };
         if !Self::is_allowed_transition(old_status, new_status) {
             return Err(Self::rejected(format!(
-                "TaskStatus cannot move from {old_status:?} to {new_status:?}"
+                "TaskStatus cannot move from {} to {}",
+                <&str>::from(old_status),
+                <&str>::from(new_status)
             )));
         }
 
@@ -96,14 +98,15 @@ impl TaskStatusRules {
         ];
         for (field, status, old, new) in recorded_by_transition {
             let entering = new_status == status && old_status != status;
+            let status: &str = status.into();
             if old.is_none() && new.is_some() && !entering {
                 return Err(Self::rejected(format!(
-                    "TaskTiming {field} is recorded only when TaskStatus becomes {status:?}"
+                    "TaskTiming {field} is recorded only when TaskStatus becomes {status}"
                 )));
             }
             if entering && new.is_none() {
                 return Err(Self::rejected(format!(
-                    "TaskStatus {status:?} needs TaskTiming {field}"
+                    "TaskStatus {status} needs TaskTiming {field}"
                 )));
             }
         }

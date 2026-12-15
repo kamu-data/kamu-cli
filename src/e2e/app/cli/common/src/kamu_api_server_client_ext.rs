@@ -698,7 +698,7 @@ impl DatasetApi<'_> {
             ))
             .variables(async_graphql::Variables::from_value(
                 async_graphql::value!({
-                    "datasetKind": format!("{dataset_kind:?}").to_uppercase(),
+                    "datasetKind": <&str>::from(dataset_kind).to_uppercase(),
                     "datasetAlias": dataset_alias,
                     "datasetVisibility": dataset_visibility_value,
                 }),
