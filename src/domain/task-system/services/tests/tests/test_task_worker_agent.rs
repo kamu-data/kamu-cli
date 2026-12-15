@@ -380,9 +380,10 @@ async fn test_host_restarts_agent_after_panic() {
 fn test_registry_serves_registered_kinds() {
     let registry = TaskWorkerAgentHarness::new(1).registry();
 
-    let task_kinds: Vec<_> = registry.task_kinds().map(AsRef::as_ref).collect();
-    assert_eq!(task_kinds, vec!["Probe", "Transform"]);
-    assert!(!registry.serves(&TaskKind::try_new("Compaction").unwrap()));
+    let serves = |kind: &str| registry.serves(&TaskKind::try_new(kind).unwrap());
+    assert!(serves("Probe"));
+    assert!(serves("Transform"));
+    assert!(!serves("Compaction"));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

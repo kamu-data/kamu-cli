@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 mod conditions;
-mod event;
 mod lifecycle_error;
 mod payloads;
 mod reconciliation;
@@ -22,7 +21,6 @@ mod task_list_columns;
 mod task_status_rules;
 
 pub use conditions::*;
-pub use event::*;
 pub use lifecycle_error::*;
 pub use payloads::*;
 pub use reconciliation::*;
