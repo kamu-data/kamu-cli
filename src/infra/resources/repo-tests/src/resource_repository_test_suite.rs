@@ -7,10 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::LazyLock;
 use std::{assert_matches, slice};
 
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use chrono::{TimeDelta, TimeZone, Utc};
 use database_common::PaginationOpts;
 use database_common::testing::{
     RacingTransactionOutcome,
@@ -22,161 +21,45 @@ use dill::Catalog;
 use event_sourcing::EventID;
 use futures::TryStreamExt;
 use internal_error::InternalError;
-use kamu_accounts::{Account, AccountRepository, AccountType};
-use kamu_resources::{
-    CreateResourceError,
-    Description,
-    ResourceAnnotations,
-    ResourceHandle,
-    ResourceHandleRow,
-    ResourceHeaders,
-    ResourceHeadersExt,
-    ResourceID,
-    ResourceLabelPair,
-    ResourceLabelProjectionRepository,
-    ResourceName,
-    ResourceOwnerProjectionRepository,
-    ResourcePhase,
-    ResourcePhaseCounts,
-    ResourcePurgeDeadline,
-    ResourceQuery,
-    ResourceRawEventQuery,
-    ResourceRepository,
-    ResourceScope,
-    ResourceSearchFilter,
-    ResourceSnapshot,
-    ResourceSnapshotUpdate,
-    ResourceStatus,
-    ResourceSummaryRow,
-    ResourceTargetProjectionRepository,
-    ResourceTypeQuery,
-    ResourceVisibility,
-    TypeRef,
-    TypeUri,
-    UpdateResourceError,
-    deleted_account_name_sentinel,
-    description_annotation_type_ref,
-    new_pending_resource_status,
-    owner_ids,
+use kamu_accounts::{Account, AccountRepository};
+use kamu_resources::*;
+
+use crate::{
+    KIND_A,
+    KIND_A_V2,
+    KIND_B,
+    KIND_C,
+    OTHER_KIND,
+    OwnedResourceDeletion,
+    ResourceRepositoryHarness,
+    TEST_KIND,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-static TEST_KIND: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("TestKind"));
-static OTHER_KIND: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("OtherKind"));
-static KIND_A: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("KindA"));
-static KIND_A_V2: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("KindA-v2"));
-static KIND_B: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("KindB"));
-static KIND_C: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("KindC"));
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub fn make_test_snapshot(
-    account: &odf::ResourceOwnerHandle,
-    schema: &TypeUri,
-    name: &str,
-) -> ResourceSnapshot {
-    let id = ResourceID::new(uuid::Uuid::new_v4());
-
-    ResourceSnapshot {
-        id,
-        schema: schema.clone(),
-        headers: ResourceHeaders::simple(Utc::now(), id, account.clone(), name),
-        spec: serde_json::json!({"key": "value"}),
-        status: None,
-        last_event_id: None,
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Searches of an account's active resources, with no filter
-struct ActiveResources<'a> {
-    repo: &'a dyn ResourceRepository,
-    account_id: &'a odf::AccountID,
-}
-
-impl<'a> ActiveResources<'a> {
-    fn of(repo: &'a dyn ResourceRepository, account_id: &'a odf::AccountID) -> Self {
-        Self { repo, account_id }
-    }
-
-    async fn search(&self, scope: &ResourceScope) -> Vec<ResourceHandleRow> {
-        self.repo
-            .search_resource_handles(
-                self.account_id,
-                scope,
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(100),
-            )
-            .await
-            .unwrap()
-    }
-
-    async fn count(&self, scope: &ResourceScope) -> usize {
-        self.repo
-            .count_search_resource_handles(
-                self.account_id,
-                scope,
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-            )
-            .await
-            .unwrap()
-    }
-
-    async fn list(&self, scope: &ResourceScope) -> Vec<ResourceSnapshot> {
-        self.repo
-            .list_resource_snapshots(
-                self.account_id,
-                scope,
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(100),
-            )
-            .try_collect()
-            .await
-            .unwrap()
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn status_with_phase(phase: ResourcePhase) -> ResourceStatus {
-    let mut status = new_pending_resource_status();
-    status.phase = phase;
-    status
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 pub async fn test_no_resources_initially(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_name = odf::AccountName::new_unchecked("test-account");
-    let account_id = odf::AccountID::new_seeded_ed25519(account_name.as_bytes());
-
-    let snapshots: Vec<_> = ActiveResources::of(repo.as_ref(), &account_id)
-        .list(&ResourceScope::default())
-        .await;
+    let snapshots: Vec<_> = harness.list(&ResourceScope::default()).await;
     assert_eq!(snapshots, []);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_create_and_find_resource(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "my-resource");
-    snapshot.id = repo.new_resource_id().await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "my-resource");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
     let id = snapshot.id;
 
-    repo.create_resource(&snapshot).await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
-    let found = repo.find_resource_snapshot_by_id(&id).await.unwrap();
+    let found = harness
+        .repo
+        .find_resource_snapshot_by_id(&id)
+        .await
+        .unwrap();
     assert!(found.is_some());
     let found = found.unwrap();
     assert_eq!(found.id, id);
@@ -184,9 +67,10 @@ pub async fn test_create_and_find_resource(catalog: &Catalog) {
     assert_eq!(found.headers.name, "my-resource");
     assert_eq!(found.last_event_id, None);
 
-    let found_id = repo
+    let found_id = harness
+        .repo
         .find_resource_id_by_name(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             &"my-resource".parse().unwrap(),
         )
@@ -194,7 +78,8 @@ pub async fn test_create_and_find_resource(catalog: &Catalog) {
         .unwrap();
     assert_eq!(found_id, Some(id));
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_snapshot(&ResourceRawEventQuery {
             schema: TEST_KIND.clone(),
             id,
@@ -204,7 +89,8 @@ pub async fn test_create_and_find_resource(catalog: &Catalog) {
     assert!(found.is_some());
     assert_eq!(found.unwrap().id, id);
 
-    let not_found = repo
+    let not_found = harness
+        .repo
         .find_resource_snapshot(&ResourceRawEventQuery {
             schema: OTHER_KIND.clone(),
             id,
@@ -217,12 +103,10 @@ pub async fn test_create_and_find_resource(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_create_find_update_resource_with_populated_labels_annotations(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "labeled-resource");
-    snapshot.id = repo.new_resource_id().await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "labeled-resource");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
     let id = snapshot.id;
 
     snapshot
@@ -243,9 +127,10 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
         serde_json::json!("https://github.com/open-data-fabric/spec").into(),
     );
 
-    repo.create_resource(&snapshot).await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_snapshot_by_id(&id)
         .await
         .unwrap()
@@ -275,11 +160,14 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
         ..found.clone()
     };
 
-    repo.update_resource(&updated_snapshot, found.last_event_id)
+    harness
+        .repo
+        .update_resource(&updated_snapshot, found.last_event_id)
         .await
         .unwrap();
 
-    let found_after_update = repo
+    let found_after_update = harness
+        .repo
         .find_resource_snapshot_by_id(&id)
         .await
         .unwrap()
@@ -294,26 +182,25 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_find_resource_snapshots_by_ids(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
+    let mut first = harness.snapshot(&TEST_KIND, "first");
+    first.id = harness.repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&OTHER_KIND, "second");
+    second.id = harness.repo.new_resource_id().await.unwrap();
+    let mut other_account = other.snapshot(&TEST_KIND, "other-account");
+    other_account.id = harness.repo.new_resource_id().await.unwrap();
+    let missing_id = harness.repo.new_resource_id().await.unwrap();
 
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "first");
-    first.id = repo.new_resource_id().await.unwrap();
-    let mut second = make_test_snapshot(&account_handle, &OTHER_KIND, "second");
-    second.id = repo.new_resource_id().await.unwrap();
-    let mut other_account = make_test_snapshot(&other_account_handle, &TEST_KIND, "other-account");
-    other_account.id = repo.new_resource_id().await.unwrap();
-    let missing_id = repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
+    harness.repo.create_resource(&second).await.unwrap();
+    harness.repo.create_resource(&other_account).await.unwrap();
 
-    repo.create_resource(&first).await.unwrap();
-    repo.create_resource(&second).await.unwrap();
-    repo.create_resource(&other_account).await.unwrap();
-
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_snapshots_by_ids(
-            &account_handle.did,
+            &harness.account.did,
             &[second.id, missing_id, first.id, other_account.id],
         )
         .await
@@ -328,9 +215,10 @@ pub async fn test_find_resource_snapshots_by_ids(catalog: &Catalog) {
     // Request order is the contract, so reversing the request must reverse the
     // result. Asserting only the forward case would pass against a backend that
     // returns an arbitrary-but-stable scan order.
-    let reversed = repo
+    let reversed = harness
+        .repo
         .find_resource_snapshots_by_ids(
-            &account_handle.did,
+            &harness.account.did,
             &[other_account.id, first.id, missing_id, second.id],
         )
         .await
@@ -346,33 +234,32 @@ pub async fn test_find_resource_snapshots_by_ids(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
-
-    let found = repo
-        .find_resource_handles_by_ids(Some(&account_handle.did), &[])
+    let found = harness
+        .repo
+        .find_resource_handles_by_ids(Some(&harness.account.did), &[])
         .await
         .unwrap();
     assert!(found.is_empty());
 
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "first");
-    first.id = repo.new_resource_id().await.unwrap();
+    let mut first = harness.snapshot(&TEST_KIND, "first");
+    first.id = harness.repo.new_resource_id().await.unwrap();
     // Different schema on purpose: unlike `search_resource_handles`, this
     // method has no schema filter, so a match here must still come back.
-    let mut second = make_test_snapshot(&account_handle, &OTHER_KIND, "second");
-    second.id = repo.new_resource_id().await.unwrap();
-    let mut other_account = make_test_snapshot(&other_account_handle, &TEST_KIND, "other-account");
-    other_account.id = repo.new_resource_id().await.unwrap();
-    let mut to_delete = make_test_snapshot(&account_handle, &TEST_KIND, "to-delete");
-    to_delete.id = repo.new_resource_id().await.unwrap();
-    let missing_id = repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&OTHER_KIND, "second");
+    second.id = harness.repo.new_resource_id().await.unwrap();
+    let mut other_account = other.snapshot(&TEST_KIND, "other-account");
+    other_account.id = harness.repo.new_resource_id().await.unwrap();
+    let mut to_delete = harness.snapshot(&TEST_KIND, "to-delete");
+    to_delete.id = harness.repo.new_resource_id().await.unwrap();
+    let missing_id = harness.repo.new_resource_id().await.unwrap();
 
-    repo.create_resource(&first).await.unwrap();
-    repo.create_resource(&second).await.unwrap();
-    repo.create_resource(&other_account).await.unwrap();
-    repo.create_resource(&to_delete).await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
+    harness.repo.create_resource(&second).await.unwrap();
+    harness.repo.create_resource(&other_account).await.unwrap();
+    harness.repo.create_resource(&to_delete).await.unwrap();
 
     let deleted = ResourceSnapshot {
         headers: ResourceHeaders {
@@ -382,18 +269,20 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
         },
         ..to_delete.clone()
     };
-    repo.update_resource(&deleted, None).await.unwrap();
+    harness.repo.update_resource(&deleted, None).await.unwrap();
 
-    let found = repo
-        .find_resource_handles_by_ids(Some(&account_handle.did), &[first.id])
+    let found = harness
+        .repo
+        .find_resource_handles_by_ids(Some(&harness.account.did), &[first.id])
         .await
         .unwrap();
     let found_ids = found.into_iter().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(found_ids, vec![*first.id.as_ref()]);
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_handles_by_ids(
-            Some(&account_handle.did),
+            Some(&harness.account.did),
             &[
                 first.id,
                 second.id,
@@ -418,7 +307,8 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
     );
 
     // Without an account, every account's are found
-    let in_any_account = repo
+    let in_any_account = harness
+        .repo
         .find_resource_handles_by_ids(None, &[other_account.id, missing_id, first.id])
         .await
         .unwrap();
@@ -432,15 +322,16 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
                 *other_account.id.as_ref(),
                 other_account.headers.account.did.clone()
             ),
-            (*first.id.as_ref(), account_handle.did.clone()),
+            (*first.id.as_ref(), harness.account.did.clone()),
         ]
     );
 
     // Reversing the request must reverse the result, which an arbitrary-but-
     // stable scan order would not do.
-    let reversed = repo
+    let reversed = harness
+        .repo
         .find_resource_handles_by_ids(
-            Some(&account_handle.did),
+            Some(&harness.account.did),
             &[
                 to_delete.id,
                 other_account.id,
@@ -465,35 +356,39 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_touch_live_resources(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
-    let touched = repo
-        .touch_live_resources(&account_handle.did, &[])
+    let touched = harness
+        .repo
+        .touch_live_resources(&harness.account.did, &[])
         .await
         .unwrap();
     assert_eq!(touched, []);
 
-    let live = make_test_snapshot(&account_handle, &TEST_KIND, "live");
-    let deleting = make_test_snapshot(&account_handle, &TEST_KIND, "deleting");
-    let deleted = make_test_snapshot(&account_handle, &OTHER_KIND, "deleted");
-    let other_account = make_test_snapshot(&other_account_handle, &TEST_KIND, "other-account");
+    let live = harness.snapshot(&TEST_KIND, "live");
+    let deleting = harness.snapshot(&TEST_KIND, "deleting");
+    let deleted = harness.snapshot(&OTHER_KIND, "deleted");
+    let other_account = other.snapshot(&TEST_KIND, "other-account");
     let missing_id = ResourceID::new(uuid::Uuid::new_v4());
     for snapshot in [&live, &deleting, &deleted, &other_account] {
-        repo.create_resource(snapshot).await.unwrap();
+        harness.repo.create_resource(snapshot).await.unwrap();
     }
-    request_deletion(repo.as_ref(), &deleting, None)
+    harness.try_request_deletion(&deleting, None).await.unwrap();
+    harness
+        .try_request_deletion(&deleted, Some(Utc::now()))
         .await
         .unwrap();
-    request_deletion(repo.as_ref(), &deleted, Some(Utc::now()))
+    let live_before = harness
+        .repo
+        .find_resource_snapshot_by_id(&live.id)
         .await
         .unwrap();
-    let live_before = repo.find_resource_snapshot_by_id(&live.id).await.unwrap();
 
-    let touched = repo
+    let touched = harness
+        .repo
         .touch_live_resources(
-            &account_handle.did,
+            &harness.account.did,
             &[
                 live.id,
                 deleting.id,
@@ -507,7 +402,11 @@ pub async fn test_touch_live_resources(catalog: &Catalog) {
     assert_eq!(touched, [live.id]);
 
     // The touch changes nothing a read sees
-    let live_after = repo.find_resource_snapshot_by_id(&live.id).await.unwrap();
+    let live_after = harness
+        .repo
+        .find_resource_snapshot_by_id(&live.id)
+        .await
+        .unwrap();
     assert_eq!(live_after, live_before);
 }
 
@@ -517,7 +416,7 @@ pub async fn test_touch_live_resources(catalog: &Catalog) {
 /// the in-memory manager fails its commit instead
 pub async fn test_touch_after_concurrent_deletion_request(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let owner = make_test_snapshot(&account_handle, &TEST_KIND, "owner");
+    let owner = ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "owner");
     let owner_id = owner.id;
     in_committed_transaction(catalog, {
         let owner = owner.clone();
@@ -531,8 +430,10 @@ pub async fn test_touch_after_concurrent_deletion_request(catalog: &Catalog) {
     let outcome = race_transactions(
         catalog,
         |catalog| async move {
-            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-            request_deletion(repo.as_ref(), &owner, None).await.unwrap();
+            ResourceRepositoryHarness::new(&catalog)
+                .try_request_deletion(&owner, None)
+                .await
+                .unwrap();
         },
         move |catalog| async move {
             let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
@@ -560,7 +461,7 @@ pub async fn test_touch_after_concurrent_deletion_request(catalog: &Catalog) {
 /// The deletion request waits for the touch, then requests the deletion
 pub async fn test_deletion_request_after_concurrent_touch(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let owner = make_test_snapshot(&account_handle, &TEST_KIND, "owner");
+    let owner = ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "owner");
     let owner_id = owner.id;
     in_committed_transaction(catalog, {
         let owner = owner.clone();
@@ -582,8 +483,9 @@ pub async fn test_deletion_request_after_concurrent_touch(catalog: &Catalog) {
             assert_eq!(touched, [owner_id]);
         },
         move |catalog| async move {
-            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-            request_deletion(repo.as_ref(), &owner, None).await
+            ResourceRepositoryHarness::new(&catalog)
+                .try_request_deletion(&owner, None)
+                .await
         },
     )
     .await;
@@ -605,39 +507,26 @@ pub async fn test_deletion_request_after_concurrent_touch(catalog: &Catalog) {
 #[derive(Debug)]
 struct OwnerNotLive;
 
-async fn request_deletion(
-    repo: &dyn ResourceRepository,
-    snapshot: &ResourceSnapshot,
-    deleted_at: Option<DateTime<Utc>>,
-) -> Result<(), UpdateResourceError> {
-    let mut snapshot = snapshot.clone();
-    snapshot.headers.deletion_requested_at = Some(Utc::now());
-    snapshot.headers.deleted_at = deleted_at;
-    repo.update_resource(&snapshot, snapshot.last_event_id)
-        .await
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_find_resource_snapshots_by_schema_and_ids(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
+    let mut first = harness.snapshot(&TEST_KIND, "first");
+    first.id = harness.repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&OTHER_KIND, "second");
+    second.id = harness.repo.new_resource_id().await.unwrap();
+    let mut third = other.snapshot(&TEST_KIND, "third");
+    third.id = harness.repo.new_resource_id().await.unwrap();
+    let missing_id = harness.repo.new_resource_id().await.unwrap();
 
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "first");
-    first.id = repo.new_resource_id().await.unwrap();
-    let mut second = make_test_snapshot(&account_handle, &OTHER_KIND, "second");
-    second.id = repo.new_resource_id().await.unwrap();
-    let mut third = make_test_snapshot(&other_account_handle, &TEST_KIND, "third");
-    third.id = repo.new_resource_id().await.unwrap();
-    let missing_id = repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
+    harness.repo.create_resource(&second).await.unwrap();
+    harness.repo.create_resource(&third).await.unwrap();
 
-    repo.create_resource(&first).await.unwrap();
-    repo.create_resource(&second).await.unwrap();
-    repo.create_resource(&third).await.unwrap();
-
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_snapshots_by_schema_and_ids(
             &TEST_KIND,
             &[second.id, missing_id, third.id, first.id],
@@ -654,7 +543,8 @@ pub async fn test_find_resource_snapshots_by_schema_and_ids(catalog: &Catalog) {
     assert_eq!(found_ids, vec![third.id, first.id]);
 
     // Reversing the request must reverse the result.
-    let reversed = repo
+    let reversed = harness
+        .repo
         .find_resource_snapshots_by_schema_and_ids(
             &TEST_KIND,
             &[first.id, third.id, missing_id, second.id],
@@ -671,13 +561,11 @@ pub async fn test_find_resource_snapshots_by_schema_and_ids(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_resource_handles(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    harness.create_searched().await;
 
-    seed_search_resource_handles(repo.as_ref(), &account_handle).await;
-
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("app-%".to_string())),
@@ -686,7 +574,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-beta", "app-alpha"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("APP-%".to_string())),
@@ -695,7 +583,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-beta", "app-alpha"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactNames(vec![
@@ -708,7 +596,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
     names.sort();
     assert_eq!(names, vec!["app-alpha", "db-alpha"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactNames(vec![
@@ -721,7 +609,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
     names.sort();
     assert_eq!(names, vec!["app-alpha", "db-alpha"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: TEST_KIND.clone(),
@@ -744,7 +632,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
         vec!["app-alpha", "app-beta", "app-delta", "app-gamma"]
     );
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("%".to_string())),
@@ -752,7 +640,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
         .await;
     assert_eq!(rows.len(), 3);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("app-other-%".to_string())),
@@ -760,7 +648,7 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
         .await;
     assert!(rows.is_empty());
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern(String::new())),
@@ -772,12 +660,11 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let ids = seed_search_resource_handles(repo.as_ref(), &account_handle).await;
+    let ids = harness.create_searched().await;
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
@@ -786,7 +673,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-alpha"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
@@ -796,8 +683,8 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
     names.sort();
     assert_eq!(names, vec!["app-alpha", "db-alpha"]);
 
-    let missing_id = repo.new_resource_id().await.unwrap();
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let missing_id = harness.repo.new_resource_id().await.unwrap();
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
@@ -806,7 +693,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-alpha"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             OTHER_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
@@ -814,7 +701,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
         .await;
     assert!(rows.is_empty());
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.other_account])),
@@ -822,7 +709,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
         .await;
     assert!(rows.is_empty());
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: TEST_KIND.clone(),
@@ -842,7 +729,7 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
     names.sort();
     assert_eq!(names, vec!["app-alpha", "app-gamma"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![])),
@@ -869,10 +756,9 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
 /// A vacuous row matches nothing, so the result is exactly what the non-vacuous
 /// row alone would return.
 pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    seed_search_resource_handles(repo.as_ref(), &account_handle).await;
+    harness.create_searched().await;
 
     for empty_query in [
         ResourceQuery::ExactIds(vec![]),
@@ -893,9 +779,7 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
             },
         ]);
 
-        let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-            .search(&scope)
-            .await;
+        let rows = harness.search(&scope).await;
         let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
         names.sort();
         assert_eq!(
@@ -905,9 +789,7 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
         );
 
         // The count shares the scope predicate, so it must agree.
-        let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
-            .count(&scope)
-            .await;
+        let count = harness.count(&scope).await;
         assert_eq!(count, 2);
     }
 }
@@ -915,14 +797,13 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let ids = seed_search_resource_handles(repo.as_ref(), &account_handle).await;
+    let ids = harness.create_searched().await;
 
     // `AnyType` finds a match regardless of which seeded schema it carries,
     // with no schema filter narrowing the search.
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::AnyType {
             query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
             account_id: None,
@@ -939,7 +820,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
 
     // Account scoping still applies under `AnyType` — it only removes the
     // schema filter, not the account filter.
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::AnyType {
             query: Some(ResourceQuery::ExactIds(vec![ids.other_account])),
             account_id: None,
@@ -948,7 +829,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
         .await;
     assert!(rows.is_empty(), "AnyType must not cross account boundaries");
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::AnyType {
             query: Some(ResourceQuery::NamePattern("app-%".to_string())),
             account_id: None,
@@ -963,7 +844,7 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
         "AnyType name-pattern search must span every schema"
     );
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::AnyType {
             query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
             account_id: None,
@@ -976,12 +857,11 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let ids = seed_search_resource_handles(repo.as_ref(), &account_handle).await;
+    let ids = harness.create_searched().await;
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
@@ -989,8 +869,8 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
         .await;
     assert_eq!(count, 2);
 
-    let missing_id = repo.new_resource_id().await.unwrap();
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let missing_id = harness.repo.new_resource_id().await.unwrap();
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
@@ -998,7 +878,7 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
         .await;
     assert_eq!(count, 1);
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactIds(vec![])),
@@ -1011,20 +891,18 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
 
 /// Pins escaping behavior for literal `_` inside a `NamePattern`.
 pub async fn test_search_resource_handles_pattern_special_characters(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     // "a-b" and "a_b" differ only in whether the middle character is a
     // literal underscore or a hyphen — an unescaped `_` in a LIKE pattern
     // would match both.
     for name in ["a-b", "a_b", "a-b-plain"] {
-        let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, name);
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        repo.create_resource(&snapshot).await.unwrap();
+        let mut snapshot = harness.snapshot(&TEST_KIND, name);
+        snapshot.id = harness.repo.new_resource_id().await.unwrap();
+        harness.repo.create_resource(&snapshot).await.unwrap();
     }
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("a_b".to_string())),
@@ -1033,7 +911,7 @@ pub async fn test_search_resource_handles_pattern_special_characters(catalog: &C
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["a_b"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("a-b-%".to_string())),
@@ -1059,13 +937,11 @@ pub async fn test_search_resource_handles_pattern_special_characters(catalog: &C
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_count_search_resource_handles(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    harness.create_searched().await;
 
-    seed_search_resource_handles(repo.as_ref(), &account_handle).await;
-
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("app-%".to_string())),
@@ -1073,7 +949,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
         .await;
     assert_eq!(count, 2);
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactNames(vec![
@@ -1084,7 +960,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
         .await;
     assert_eq!(count, 2);
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: TEST_KIND.clone(),
@@ -1102,7 +978,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
         .await;
     assert_eq!(count, 4);
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("app-other-%".to_string())),
@@ -1110,7 +986,7 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
         .await;
     assert_eq!(count, 0);
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactNames(vec![])),
@@ -1122,23 +998,22 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     // Stored names are always lowercase (as produced by try_new).
-    let mut alpha = make_test_snapshot(&account_handle, &TEST_KIND, "my-resource");
-    alpha.id = repo.new_resource_id().await.unwrap();
+    let mut alpha = harness.snapshot(&TEST_KIND, "my-resource");
+    alpha.id = harness.repo.new_resource_id().await.unwrap();
     let id = alpha.id;
-    repo.create_resource(&alpha).await.unwrap();
+    harness.repo.create_resource(&alpha).await.unwrap();
 
-    let mut beta = make_test_snapshot(&account_handle, &TEST_KIND, "other-resource");
-    beta.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&beta).await.unwrap();
+    let mut beta = harness.snapshot(&TEST_KIND, "other-resource");
+    beta.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&beta).await.unwrap();
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_id_by_name(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             &"My-Resource".parse().unwrap(),
         )
@@ -1146,9 +1021,10 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
         .unwrap();
     assert_eq!(found, Some(id));
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_id_by_name(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             &"MY-RESOURCE".parse().unwrap(),
         )
@@ -1156,9 +1032,10 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
         .unwrap();
     assert_eq!(found, Some(id));
 
-    let rows = repo
+    let rows = harness
+        .repo
         .resolve_resource_ids_by_names(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             &[
                 "My-Resource".parse().unwrap(),
@@ -1176,9 +1053,10 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
         .collect::<Vec<_>>();
     assert_eq!(names, vec!["my-resource", "other-resource"]);
 
-    let rows = repo
+    let rows = harness
+        .repo
         .resolve_resource_ids_by_names(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             &[
                 "OTHER-RESOURCE".parse().unwrap(),
@@ -1194,7 +1072,7 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
         .collect::<Vec<_>>();
     assert_eq!(names, vec!["other-resource", "my-resource"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::ExactNames(vec![
@@ -1205,7 +1083,7 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
     let names = rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["my-resource"]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let rows = harness
         .search(&ResourceScope::one_type(
             TEST_KIND.clone(),
             Some(ResourceQuery::NamePattern("MY-%".to_string())),
@@ -1217,71 +1095,6 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Seeds resources and their label projection rows.
-async fn seed_label_filtered_resources(
-    repo: &dyn ResourceRepository,
-    projection_repo: &dyn ResourceLabelProjectionRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-) {
-    for (name, labels) in [
-        ("prod-data", vec![("environment", "prod"), ("team", "data")]),
-        (
-            "prod-infra",
-            vec![("environment", "prod"), ("team", "infra")],
-        ),
-        (
-            "staging-data",
-            vec![("environment", "staging"), ("team", "data")],
-        ),
-    ] {
-        let mut snapshot = make_test_snapshot(account_handle, &TEST_KIND, name);
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        snapshot.headers.labels.entries = labels
-            .iter()
-            .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
-            .collect();
-
-        repo.create_resource(&snapshot).await.unwrap();
-
-        let entries = labels
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-            .collect::<Vec<_>>();
-        projection_repo
-            .replace_entries(&snapshot.id, &entries)
-            .await
-            .unwrap();
-    }
-}
-
-/// Seeds one labelled resource of an arbitrary type.
-async fn seed_labelled_resource(
-    repo: &dyn ResourceRepository,
-    projection_repo: &dyn ResourceLabelProjectionRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    schema: &TypeUri,
-    name: &str,
-    labels: &[(&str, &str)],
-) {
-    let mut snapshot = make_test_snapshot(account_handle, schema, name);
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    snapshot.headers.labels.entries = labels
-        .iter()
-        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
-        .collect();
-
-    repo.create_resource(&snapshot).await.unwrap();
-
-    let entries = labels
-        .iter()
-        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-        .collect::<Vec<_>>();
-    projection_repo
-        .replace_entries(&snapshot.id, &entries)
-        .await
-        .unwrap();
-}
-
 /// Per-row label pairs: two scope rows filtering by **different** labels.
 ///
 /// The capability the per-row `label_pairs` exist for. A backend that hoisted
@@ -1292,12 +1105,7 @@ async fn seed_labelled_resource(
 /// net for `SQLite`, whose scope predicate is built with a runtime
 /// `QueryBuilder` and so is not compile-time checked.
 pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
-
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     for (schema, name, labels) in [
         (&*KIND_A, "a-prod", vec![("environment", "prod")]),
@@ -1305,15 +1113,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
         (&*KIND_B, "b-prod", vec![("environment", "prod")]),
         (&*KIND_B, "b-staging", vec![("environment", "staging")]),
     ] {
-        seed_labelled_resource(
-            repo.as_ref(),
-            projection_repo.as_ref(),
-            &account_handle,
-            schema,
-            name,
-            &labels,
-        )
-        .await;
+        harness.create_labelled(schema, name, &labels).await;
     }
 
     // KindA filtered to prod, KindB filtered to staging — in one call.
@@ -1322,19 +1122,17 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
             schema: KIND_A.clone(),
             query: None,
             account_id: None,
-            label_pairs: label_pairs_of(&[("environment", "prod")]),
+            label_pairs: ResourceRepositoryHarness::label_pairs(&[("environment", "prod")]),
         },
         ResourceTypeQuery {
             schema: KIND_B.clone(),
             query: None,
             account_id: None,
-            label_pairs: label_pairs_of(&[("environment", "staging")]),
+            label_pairs: ResourceRepositoryHarness::label_pairs(&[("environment", "staging")]),
         },
     ]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .search(&scope)
-        .await;
+    let rows = harness.search(&scope).await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1344,9 +1142,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
     );
 
     // The count must agree with the rows, or pagination totals drift.
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .count(&scope)
-        .await;
+    let count = harness.count(&scope).await;
     assert_eq!(count, 2);
 
     // A filtered row beside an unfiltered one: the filter must not leak.
@@ -1355,7 +1151,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
             schema: KIND_A.clone(),
             query: None,
             account_id: None,
-            label_pairs: label_pairs_of(&[("environment", "prod")]),
+            label_pairs: ResourceRepositoryHarness::label_pairs(&[("environment", "prod")]),
         },
         ResourceTypeQuery {
             schema: KIND_B.clone(),
@@ -1365,9 +1161,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
         },
     ]);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .search(&mixed_scope)
-        .await;
+    let rows = harness.search(&mixed_scope).await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1377,9 +1171,7 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
     );
 
     // `list_resource_snapshots` shares the scope shape, so it must agree.
-    let snapshots = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .list(&scope)
-        .await;
+    let snapshots = harness.list(&scope).await;
     let mut names = snapshots
         .into_iter()
         .map(|s| s.headers.name.to_string())
@@ -1392,38 +1184,23 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
 
 /// `AnyType` carries label pairs for the whole scope, spanning every type.
 pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
-
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     for (schema, name, labels) in [
         (&*KIND_A, "any-a-prod", vec![("environment", "prod")]),
         (&*KIND_A, "any-a-staging", vec![("environment", "staging")]),
         (&*KIND_B, "any-b-prod", vec![("environment", "prod")]),
     ] {
-        seed_labelled_resource(
-            repo.as_ref(),
-            projection_repo.as_ref(),
-            &account_handle,
-            schema,
-            name,
-            &labels,
-        )
-        .await;
+        harness.create_labelled(schema, name, &labels).await;
     }
 
     let scope = ResourceScope::AnyType {
         query: None,
         account_id: None,
-        label_pairs: label_pairs_of(&[("environment", "prod")]),
+        label_pairs: ResourceRepositoryHarness::label_pairs(&[("environment", "prod")]),
     };
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .search(&scope)
-        .await;
+    let rows = harness.search(&scope).await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1432,147 +1209,76 @@ pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
         "an any-type scope must apply its labels across every type"
     );
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .count(&scope)
-        .await;
+    let count = harness.count(&scope).await;
     assert_eq!(count, 2);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The resolved `(key, value)` pairs a scope row carries.
-fn label_pairs_of(pairs: &[(&str, &str)]) -> Vec<ResourceLabelPair> {
-    pairs
-        .iter()
-        .map(|(key, value)| (TypeRef::Name((*key).parse().unwrap()), (*value).to_string()))
-        .collect()
-}
-
-/// One type, unnarrowed by name, filtered by `label_pairs`.
-fn one_type_scope_with_labels(label_pairs: Vec<ResourceLabelPair>) -> ResourceScope {
-    ResourceScope::Types(vec![ResourceTypeQuery {
-        schema: TEST_KIND.clone(),
-        query: None,
-        account_id: None,
-        label_pairs,
-    }])
-}
-
-async fn filtered_list_names(
-    repo: &dyn ResourceRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    label_pairs: Vec<ResourceLabelPair>,
-) -> Vec<String> {
-    let snapshots = ActiveResources::of(repo, &account_handle.did)
-        .list(&one_type_scope_with_labels(label_pairs))
-        .await;
-
-    let mut names = snapshots
-        .into_iter()
-        .map(|s| s.headers.name.to_string())
-        .collect::<Vec<_>>();
-    names.sort();
-    names
-}
-
 pub async fn test_list_resource_snapshots_label_filtering(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    seed_label_filtered_resources(repo.as_ref(), projection_repo.as_ref(), &account_handle).await;
+    harness.create_label_filtered().await;
 
-    let names = filtered_list_names(repo.as_ref(), &account_handle, Vec::new()).await;
+    let names = harness.list_names_with_labels(&[]).await;
     assert_eq!(names, vec!["prod-data", "prod-infra", "staging-data"]);
 
-    let names = filtered_list_names(
-        repo.as_ref(),
-        &account_handle,
-        label_pairs_of(&[("environment", "prod")]),
-    )
-    .await;
+    let names = harness
+        .list_names_with_labels(&[("environment", "prod")])
+        .await;
     assert_eq!(names, vec!["prod-data", "prod-infra"]);
 
-    let names = filtered_list_names(
-        repo.as_ref(),
-        &account_handle,
-        label_pairs_of(&[("environment", "prod"), ("team", "data")]),
-    )
-    .await;
+    let names = harness
+        .list_names_with_labels(&[("environment", "prod"), ("team", "data")])
+        .await;
     assert_eq!(names, vec!["prod-data"]);
 
-    let names = filtered_list_names(
-        repo.as_ref(),
-        &account_handle,
-        label_pairs_of(&[("environment", "nope")]),
-    )
-    .await;
+    let names = harness
+        .list_names_with_labels(&[("environment", "nope")])
+        .await;
     assert!(names.is_empty(), "expected no matches, got {names:?}");
 
-    let names = filtered_list_names(
-        repo.as_ref(),
-        &account_handle,
-        label_pairs_of(&[("no-such-label", "x")]),
-    )
-    .await;
+    let names = harness
+        .list_names_with_labels(&[("no-such-label", "x")])
+        .await;
     assert!(names.is_empty(), "expected no matches, got {names:?}");
 
-    let names = filtered_list_names(
-        repo.as_ref(),
-        &account_handle,
-        label_pairs_of(&[("environment", "PROD")]),
-    )
-    .await;
+    let names = harness
+        .list_names_with_labels(&[("environment", "PROD")])
+        .await;
     assert!(names.is_empty(), "expected no matches, got {names:?}");
 }
 
-pub async fn test_search_resource_handles_label_filtering(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    seed_label_filtered_resources(repo.as_ref(), projection_repo.as_ref(), &account_handle).await;
+pub async fn test_search_resource_handles_label_filtering(catalog: &Catalog) {
+    let harness = ResourceRepositoryHarness::new(catalog);
+
+    harness.create_label_filtered().await;
 
     let scope_with_pattern = |pattern: &str| {
         ResourceScope::Types(vec![ResourceTypeQuery {
             schema: TEST_KIND.clone(),
             query: Some(ResourceQuery::NamePattern(pattern.to_string())),
             account_id: None,
-            label_pairs: label_pairs_of(&[("environment", "prod")]),
+            label_pairs: ResourceRepositoryHarness::label_pairs(&[("environment", "prod")]),
         }])
     };
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .search(&scope_with_pattern("%"))
-        .await;
+    let rows = harness.search(&scope_with_pattern("%")).await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["prod-data", "prod-infra"]);
 
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .count(&scope_with_pattern("%"))
-        .await;
+    let count = harness.count(&scope_with_pattern("%")).await;
     assert_eq!(count, 2);
 
-    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .search(&scope_with_pattern("%-infra"))
-        .await;
+    let rows = harness.search(&scope_with_pattern("%-infra")).await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["prod-infra"]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-struct SeededSearchHandleIds {
-    app_alpha: ResourceID,
-    db_alpha: ResourceID,
-    app_gamma: ResourceID,
-    other_account: ResourceID,
-}
 
 /// Per-row account: a scope row may name its own account, and rows that do not
 /// fall back to the default scalar.
@@ -1581,16 +1287,13 @@ struct SeededSearchHandleIds {
 /// predicate is built with a runtime `QueryBuilder` and so is not compile-time
 /// checked.
 pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
-    seed_search_resource_handles(repo.as_ref(), &account_handle).await;
+    harness.create_searched().await;
 
     let search = async |scope: ResourceScope| {
-        let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
-            .search(&scope)
-            .await;
+        let rows = harness.search(&scope).await;
         let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
         names.sort();
         names
@@ -1602,7 +1305,7 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
         search(ResourceScope::Types(vec![ResourceTypeQuery {
             schema: TEST_KIND.clone(),
             query: None,
-            account_id: Some(other_account_handle.did.clone()),
+            account_id: Some(other.account.did.clone()),
             label_pairs: vec![],
         }]))
         .await,
@@ -1634,7 +1337,7 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
             ResourceTypeQuery {
                 schema: TEST_KIND.clone(),
                 query: None,
-                account_id: Some(other_account_handle.did.clone()),
+                account_id: Some(other.account.did.clone()),
                 label_pairs: vec![],
             },
         ]))
@@ -1648,7 +1351,7 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
         search(ResourceScope::Types(vec![ResourceTypeQuery {
             schema: TEST_KIND.clone(),
             query: Some(ResourceQuery::NamePattern("app-a%".to_string())),
-            account_id: Some(other_account_handle.did.clone()),
+            account_id: Some(other.account.did.clone()),
             label_pairs: vec![],
         }]))
         .await,
@@ -1662,7 +1365,7 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
     assert_eq!(
         search(ResourceScope::AnyType {
             query: None,
-            account_id: Some(other_account_handle.did.clone()),
+            account_id: Some(other.account.did.clone()),
             label_pairs: vec![],
         })
         .await,
@@ -1689,11 +1392,11 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
 
     // `count_search_resource_handles` shares the scope predicate with
     // `search_resource_handles`, so it must agree row-for-row.
-    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let count = harness
         .count(&ResourceScope::Types(vec![ResourceTypeQuery {
             schema: TEST_KIND.clone(),
             query: None,
-            account_id: Some(other_account_handle.did.clone()),
+            account_id: Some(other.account.did.clone()),
             label_pairs: vec![],
         }]))
         .await;
@@ -1702,127 +1405,75 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-async fn seed_search_resource_handles(
-    repo: &dyn ResourceRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-) -> SeededSearchHandleIds {
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
-
-    let mut ids = std::collections::HashMap::new();
-    // Results are ordered `updated_at DESC, resource_id DESC`. Seeding with a
-    // bare `Utc::now()` per row lets two rows share a timestamp, which drops
-    // the tiebreak onto a random v4 UUID and makes order assertions flip. Stagger
-    // the timestamps so `updated_at` alone decides, newest last in this list.
-    let base = Utc::now() - chrono::Duration::seconds(60);
-    for (index, (kind, name, account)) in [
-        (&*TEST_KIND, "app-alpha", account_handle.clone()),
-        (&*TEST_KIND, "app-beta", account_handle.clone()),
-        (&*TEST_KIND, "db-alpha", account_handle.clone()),
-        (&*OTHER_KIND, "app-gamma", account_handle.clone()),
-        (&*OTHER_KIND, "app-delta", account_handle.clone()),
-        (&*TEST_KIND, "app-other-account", other_account_handle),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut snapshot = make_test_snapshot(&account, kind, name);
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        snapshot.headers = ResourceHeaders::simple(
-            base + chrono::Duration::seconds(i64::try_from(index).unwrap()),
-            snapshot.id,
-            account.clone(),
-            name,
-        );
-        ids.insert(name, snapshot.id);
-        repo.create_resource(&snapshot).await.unwrap();
-    }
-
-    SeededSearchHandleIds {
-        app_alpha: ids["app-alpha"],
-        db_alpha: ids["db-alpha"],
-        app_gamma: ids["app-gamma"],
-        other_account: ids["app-other-account"],
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 pub async fn test_create_resource_duplicate_fails(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "duplicate-resource");
-    first.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&first).await.unwrap();
+    let mut first = harness.snapshot(&TEST_KIND, "duplicate-resource");
+    first.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
 
     // Same name - should be considered duplicate
-    let mut second = make_test_snapshot(&account_handle, &TEST_KIND, "duplicate-resource");
-    second.id = repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&TEST_KIND, "duplicate-resource");
+    second.id = harness.repo.new_resource_id().await.unwrap();
 
-    let result = repo.create_resource(&second).await;
+    let result = harness.repo.create_resource(&second).await;
     assert_matches!(result, Err(CreateResourceError::Duplicate(_)));
 
     // The transaction stays usable: the caller may look the first one up, or
     // create the second under another name
-    let found_id = repo
-        .find_resource_id_by_name(&account_handle.did, &TEST_KIND, &first.headers.name)
+    let found_id = harness
+        .repo
+        .find_resource_id_by_name(&harness.account.did, &TEST_KIND, &first.headers.name)
         .await
         .unwrap();
     assert_eq!(found_id, Some(first.id));
 
     second.headers.name = "other-resource".parse().unwrap();
-    repo.create_resource(&second).await.unwrap();
+    harness.repo.create_resource(&second).await.unwrap();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_create_resource_with_taken_id_fails(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let first = make_test_snapshot(&account_handle, &TEST_KIND, "first-resource");
-    repo.create_resource(&first).await.unwrap();
+    let first = harness.snapshot(&TEST_KIND, "first-resource");
+    harness.repo.create_resource(&first).await.unwrap();
 
     // Not a duplicate, which means a taken name
-    let mut second = make_test_snapshot(&account_handle, &TEST_KIND, "second-resource");
+    let mut second = harness.snapshot(&TEST_KIND, "second-resource");
     second.id = first.id;
 
-    let result = repo.create_resource(&second).await;
+    let result = harness.repo.create_resource(&second).await;
     assert_matches!(result, Err(CreateResourceError::Internal(_)));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_create_resource_duplicate_ignore_case_fails(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "duplicate-resource");
-    first.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&first).await.unwrap();
+    let mut first = harness.snapshot(&TEST_KIND, "duplicate-resource");
+    first.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
 
     // Same name but different case - should still be considered duplicate
-    let mut second = make_test_snapshot(&account_handle, &TEST_KIND, "Duplicate-Resource");
-    second.id = repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&TEST_KIND, "Duplicate-Resource");
+    second.id = harness.repo.new_resource_id().await.unwrap();
 
-    let result = repo.create_resource(&second).await;
+    let result = harness.repo.create_resource(&second).await;
     assert_matches!(result, Err(CreateResourceError::Duplicate(_)));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_update_resource(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "update-me");
-    snapshot.id = repo.new_resource_id().await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "update-me");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
     let id = snapshot.id;
-    repo.create_resource(&snapshot).await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
     let event_id = EventID::new(1);
     let mut annotations = snapshot.headers.annotations.entries.clone();
@@ -1843,9 +1494,10 @@ pub async fn test_update_resource(catalog: &Catalog) {
         ..snapshot.clone()
     };
 
-    repo.update_resource(&updated, None).await.unwrap();
+    harness.repo.update_resource(&updated, None).await.unwrap();
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_snapshot_by_id(&id)
         .await
         .unwrap()
@@ -1865,23 +1517,23 @@ pub async fn test_update_resource(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_status_generation_round_trips(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "status-counted");
-    snapshot.id = repo.new_resource_id().await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "status-counted");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
     snapshot.headers.status_generation = 4;
     let id = snapshot.id;
-    repo.create_resource(&snapshot).await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
     let read_status_generations = async || {
-        let by_id = repo
+        let by_id = harness
+            .repo
             .find_resource_snapshot_by_id(&id)
             .await
             .unwrap()
             .unwrap();
-        let by_query = repo
+        let by_query = harness
+            .repo
             .find_resource_snapshot(&ResourceRawEventQuery {
                 schema: TEST_KIND.clone(),
                 id,
@@ -1889,17 +1541,17 @@ pub async fn test_status_generation_round_trips(catalog: &Catalog) {
             .await
             .unwrap()
             .unwrap();
-        let by_ids = repo
-            .find_resource_snapshots_by_ids(&account_handle.did, &[id])
+        let by_ids = harness
+            .repo
+            .find_resource_snapshots_by_ids(&harness.account.did, &[id])
             .await
             .unwrap();
-        let by_schema_and_ids = repo
+        let by_schema_and_ids = harness
+            .repo
             .find_resource_snapshots_by_schema_and_ids(&TEST_KIND, &[id])
             .await
             .unwrap();
-        let listed: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
-            .list(&ResourceScope::default())
-            .await;
+        let listed: Vec<_> = harness.list(&ResourceScope::default()).await;
 
         [by_id, by_query]
             .into_iter()
@@ -1920,12 +1572,14 @@ pub async fn test_status_generation_round_trips(catalog: &Catalog) {
         last_event_id: Some(EventID::new(1)),
         ..snapshot.clone()
     };
-    repo.update_resources(&[ResourceSnapshotUpdate {
-        snapshot: updated,
-        expected_last_event_id: None,
-    }])
-    .await
-    .unwrap();
+    harness
+        .repo
+        .update_resources(&[ResourceSnapshotUpdate {
+            snapshot: updated,
+            expected_last_event_id: None,
+        }])
+        .await
+        .unwrap();
 
     assert_eq!(read_status_generations().await, [7; 5]);
 }
@@ -1933,16 +1587,15 @@ pub async fn test_status_generation_round_trips(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_update_resource_wrong_event_id_fails(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "concurrent-resource");
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&snapshot).await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "concurrent-resource");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
     // Resource has last_event_id = None, but we pass Some(...)
-    let result = repo
+    let result = harness
+        .repo
         .update_resource(&snapshot, Some(EventID::new(99)))
         .await;
     assert_matches!(result, Err(UpdateResourceError::ConcurrentModification(_)));
@@ -1951,13 +1604,11 @@ pub async fn test_update_resource_wrong_event_id_fails(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_update_resource_optimistic_locking(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "locked-resource");
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&snapshot).await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "locked-resource");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
     // First update: sets last_event_id to Some(1)
     let event_id_v1 = EventID::new(1);
@@ -1969,7 +1620,7 @@ pub async fn test_update_resource_optimistic_locking(catalog: &Catalog) {
         last_event_id: Some(event_id_v1),
         ..snapshot.clone()
     };
-    repo.update_resource(&v1, None).await.unwrap();
+    harness.repo.update_resource(&v1, None).await.unwrap();
 
     // Second update using correct expected_last_event_id
     let event_id_v2 = EventID::new(2);
@@ -1981,27 +1632,29 @@ pub async fn test_update_resource_optimistic_locking(catalog: &Catalog) {
         last_event_id: Some(event_id_v2),
         ..v1.clone()
     };
-    repo.update_resource(&v2, Some(event_id_v1)).await.unwrap();
+    harness
+        .repo
+        .update_resource(&v2, Some(event_id_v1))
+        .await
+        .unwrap();
 
     // Stale update using the old event id should fail
-    let result = repo.update_resource(&v2, Some(event_id_v1)).await;
+    let result = harness.repo.update_resource(&v2, Some(event_id_v1)).await;
     assert_matches!(result, Err(UpdateResourceError::ConcurrentModification(_)));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_update_resources(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let mut first = harness.snapshot(&TEST_KIND, "bulk-first");
+    first.id = harness.repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&TEST_KIND, "bulk-second");
+    second.id = harness.repo.new_resource_id().await.unwrap();
 
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "bulk-first");
-    first.id = repo.new_resource_id().await.unwrap();
-    let mut second = make_test_snapshot(&account_handle, &TEST_KIND, "bulk-second");
-    second.id = repo.new_resource_id().await.unwrap();
-
-    repo.create_resource(&first).await.unwrap();
-    repo.create_resource(&second).await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
+    harness.repo.create_resource(&second).await.unwrap();
 
     let first_event_id = EventID::new(1);
     let second_event_id = EventID::new(2);
@@ -2042,25 +1695,29 @@ pub async fn test_update_resources(catalog: &Catalog) {
         ..second.clone()
     };
 
-    repo.update_resources(&[
-        ResourceSnapshotUpdate {
-            snapshot: updated_first.clone(),
-            expected_last_event_id: None,
-        },
-        ResourceSnapshotUpdate {
-            snapshot: updated_second.clone(),
-            expected_last_event_id: None,
-        },
-    ])
-    .await
-    .unwrap();
+    harness
+        .repo
+        .update_resources(&[
+            ResourceSnapshotUpdate {
+                snapshot: updated_first.clone(),
+                expected_last_event_id: None,
+            },
+            ResourceSnapshotUpdate {
+                snapshot: updated_second.clone(),
+                expected_last_event_id: None,
+            },
+        ])
+        .await
+        .unwrap();
 
-    let found_first = repo
+    let found_first = harness
+        .repo
         .find_resource_snapshot_by_id(&first.id)
         .await
         .unwrap()
         .unwrap();
-    let found_second = repo
+    let found_second = harness
+        .repo
         .find_resource_snapshot_by_id(&second.id)
         .await
         .unwrap()
@@ -2100,17 +1757,15 @@ pub async fn test_update_resources(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_update_resources_wrong_event_id_fails(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let mut first = harness.snapshot(&TEST_KIND, "bulk-concurrent-first");
+    first.id = harness.repo.new_resource_id().await.unwrap();
+    let mut second = harness.snapshot(&TEST_KIND, "bulk-concurrent-second");
+    second.id = harness.repo.new_resource_id().await.unwrap();
 
-    let mut first = make_test_snapshot(&account_handle, &TEST_KIND, "bulk-concurrent-first");
-    first.id = repo.new_resource_id().await.unwrap();
-    let mut second = make_test_snapshot(&account_handle, &TEST_KIND, "bulk-concurrent-second");
-    second.id = repo.new_resource_id().await.unwrap();
-
-    repo.create_resource(&first).await.unwrap();
-    repo.create_resource(&second).await.unwrap();
+    harness.repo.create_resource(&first).await.unwrap();
+    harness.repo.create_resource(&second).await.unwrap();
 
     let updated_first = ResourceSnapshot {
         headers: ResourceHeaders {
@@ -2129,7 +1784,8 @@ pub async fn test_update_resources_wrong_event_id_fails(catalog: &Catalog) {
         ..second.clone()
     };
 
-    let result = repo
+    let result = harness
+        .repo
         .update_resources(&[
             ResourceSnapshotUpdate {
                 snapshot: updated_first,
@@ -2144,12 +1800,14 @@ pub async fn test_update_resources_wrong_event_id_fails(catalog: &Catalog) {
 
     assert_matches!(result, Err(UpdateResourceError::ConcurrentModification(_)));
 
-    let found_first = repo
+    let found_first = harness
+        .repo
         .find_resource_snapshot_by_id(&first.id)
         .await
         .unwrap()
         .unwrap();
-    let found_second = repo
+    let found_second = harness
+        .repo
         .find_resource_snapshot_by_id(&second.id)
         .await
         .unwrap()
@@ -2164,34 +1822,32 @@ pub async fn test_update_resources_wrong_event_id_fails(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_list_resource_snapshots_by_scope(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     for i in 1..=3_u32 {
-        let mut snapshot = make_test_snapshot(&account_handle, &KIND_A, &format!("resource-a-{i}"));
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        repo.create_resource(&snapshot).await.unwrap();
+        let mut snapshot = harness.snapshot(&KIND_A, &format!("resource-a-{i}"));
+        snapshot.id = harness.repo.new_resource_id().await.unwrap();
+        harness.repo.create_resource(&snapshot).await.unwrap();
     }
     for i in 1..=2_u32 {
-        let mut snapshot = make_test_snapshot(&account_handle, &KIND_B, &format!("resource-b-{i}"));
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        repo.create_resource(&snapshot).await.unwrap();
+        let mut snapshot = harness.snapshot(&KIND_B, &format!("resource-b-{i}"));
+        snapshot.id = harness.repo.new_resource_id().await.unwrap();
+        harness.repo.create_resource(&snapshot).await.unwrap();
     }
 
-    let kind_a: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let kind_a: Vec<_> = harness
         .list(&ResourceScope::one_type(KIND_A.clone(), None))
         .await;
     assert_eq!(kind_a.len(), 3);
     assert!(kind_a.iter().all(|s| s.schema == *KIND_A));
 
-    let kind_b: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let kind_b: Vec<_> = harness
         .list(&ResourceScope::one_type(KIND_B.clone(), None))
         .await;
     assert_eq!(kind_b.len(), 2);
     assert!(kind_b.iter().all(|s| s.schema == *KIND_B));
 
-    let kind_c: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let kind_c: Vec<_> = harness
         .list(&ResourceScope::one_type(KIND_C.clone(), None))
         .await;
     assert_eq!(kind_c, []);
@@ -2200,21 +1856,19 @@ pub async fn test_list_resource_snapshots_by_scope(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let mut app_a = harness.snapshot(&KIND_A, "app-alpha");
+    app_a.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&app_a).await.unwrap();
 
-    let mut app_a = make_test_snapshot(&account_handle, &KIND_A, "app-alpha");
-    app_a.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&app_a).await.unwrap();
+    let mut db_a = harness.snapshot(&KIND_A, "db-alpha");
+    db_a.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&db_a).await.unwrap();
 
-    let mut db_a = make_test_snapshot(&account_handle, &KIND_A, "db-alpha");
-    db_a.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&db_a).await.unwrap();
-
-    let mut app_b = make_test_snapshot(&account_handle, &KIND_B, "app-beta");
-    app_b.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&app_b).await.unwrap();
+    let mut app_b = harness.snapshot(&KIND_B, "app-beta");
+    app_b.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&app_b).await.unwrap();
 
     let names = |snapshots: Vec<ResourceSnapshot>| {
         let mut names = snapshots
@@ -2226,7 +1880,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     };
 
     // A name pattern narrows within one type.
-    let matched: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let matched: Vec<_> = harness
         .list(&ResourceScope::one_type(
             KIND_A.clone(),
             Some(ResourceQuery::NamePattern("app-%".to_string())),
@@ -2235,7 +1889,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(names(matched), vec!["app-alpha"]);
 
     // An exact ID is matched as an ID, never as a `LIKE` pattern.
-    let by_id: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let by_id: Vec<_> = harness
         .list(&ResourceScope::one_type(
             KIND_A.clone(),
             Some(ResourceQuery::ExactIds(vec![db_a.id])),
@@ -2244,7 +1898,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(names(by_id), vec!["db-alpha"]);
 
     // An ID belonging to another type yields nothing rather than erroring.
-    let wrong_type: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let wrong_type: Vec<_> = harness
         .list(&ResourceScope::one_type(
             KIND_B.clone(),
             Some(ResourceQuery::ExactIds(vec![db_a.id])),
@@ -2253,7 +1907,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(wrong_type, []);
 
     // Each type carries its own query, so one call can span several.
-    let multi_type: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let multi_type: Vec<_> = harness
         .list(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: KIND_A.clone(),
@@ -2272,7 +1926,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(names(multi_type), vec!["app-alpha", "app-beta"]);
 
     // A per-type query applies only to its own type.
-    let asymmetric: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let asymmetric: Vec<_> = harness
         .list(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: KIND_A.clone(),
@@ -2291,7 +1945,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(names(asymmetric), vec!["app-beta", "db-alpha"]);
 
     // A query spanning every type.
-    let any_type: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let any_type: Vec<_> = harness
         .list(&ResourceScope::any_type_with_query(
             ResourceQuery::NamePattern("app-%".to_string()),
         ))
@@ -2299,7 +1953,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(names(any_type), vec!["app-alpha", "app-beta"]);
 
     // Exact names across every type — the `AnyType` + `ExactNames` pairing.
-    let any_type_names: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let any_type_names: Vec<_> = harness
         .list(&ResourceScope::any_type_with_query(
             ResourceQuery::ExactNames(vec![
                 "app-alpha".parse().unwrap(),
@@ -2310,7 +1964,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     assert_eq!(names(any_type_names), vec!["app-alpha", "app-beta"]);
 
     // Per-type exact names in a multi-type scope.
-    let multi_type_names: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let multi_type_names: Vec<_> = harness
         .list(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: KIND_A.clone(),
@@ -2331,7 +1985,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     // Mixed query modes across rows — the pairing must bind each type to *its
     // own* query, so a cross-wired implementation would return the wrong rows
     // here even though every individual mode works in isolation.
-    let mixed: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let mixed: Vec<_> = harness
         .list(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: KIND_A.clone(),
@@ -2351,7 +2005,7 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
 
     // Swapping the two queries must change the result, proving the binding is
     // positional rather than "any query matches any type".
-    let mixed_swapped: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+    let mixed_swapped: Vec<_> = harness
         .list(&ResourceScope::types(vec![
             ResourceTypeQuery {
                 schema: KIND_A.clone(),
@@ -2374,15 +2028,14 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     );
 
     // An empty type list can never match, and must not degrade into "all".
-    let empty_scope: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .list(&ResourceScope::Types(Vec::new()))
-        .await;
+    let empty_scope: Vec<_> = harness.list(&ResourceScope::Types(Vec::new())).await;
     assert_eq!(empty_scope, []);
 
     // Pagination must apply after filtering, not before.
-    let first_page: Vec<_> = repo
+    let first_page: Vec<_> = harness
+        .repo
         .list_resource_snapshots(
-            &account_handle.did,
+            &harness.account.did,
             &ResourceScope::any_type_with_query(ResourceQuery::NamePattern("app-%".to_string())),
             ResourceVisibility::Active,
             &ResourceSearchFilter::default(),
@@ -2400,86 +2053,86 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_list_all_resource_snapshots(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
     for i in 1..=2_u32 {
-        let mut snapshot = make_test_snapshot(&account_handle, &KIND_A, &format!("resource-a-{i}"));
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        repo.create_resource(&snapshot).await.unwrap();
+        let mut snapshot = harness.snapshot(&KIND_A, &format!("resource-a-{i}"));
+        snapshot.id = harness.repo.new_resource_id().await.unwrap();
+        harness.repo.create_resource(&snapshot).await.unwrap();
     }
     for i in 1..=2_u32 {
-        let mut snapshot = make_test_snapshot(&account_handle, &KIND_B, &format!("resource-b-{i}"));
-        snapshot.id = repo.new_resource_id().await.unwrap();
-        repo.create_resource(&snapshot).await.unwrap();
+        let mut snapshot = harness.snapshot(&KIND_B, &format!("resource-b-{i}"));
+        snapshot.id = harness.repo.new_resource_id().await.unwrap();
+        harness.repo.create_resource(&snapshot).await.unwrap();
     }
 
     // Resources for a different account — must not appear in results
-    let mut other = make_test_snapshot(&other_account_handle, &KIND_A, "other-resource");
-    other.id = repo.new_resource_id().await.unwrap();
-    repo.create_resource(&other).await.unwrap();
+    let mut other = other.snapshot(&KIND_A, "other-resource");
+    other.id = harness.repo.new_resource_id().await.unwrap();
+    harness.repo.create_resource(&other).await.unwrap();
 
-    let all: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
-        .list(&ResourceScope::default())
-        .await;
+    let all: Vec<_> = harness.list(&ResourceScope::default()).await;
     assert_eq!(all.len(), 4);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_summarize_resources(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
-
-    let mut pending = make_test_snapshot(&account_handle, &KIND_A, "pending");
-    pending.id = repo.new_resource_id().await.unwrap();
+    let mut pending = harness.snapshot(&KIND_A, "pending");
+    pending.id = harness.repo.new_resource_id().await.unwrap();
     pending.status = None;
-    repo.create_resource(&pending).await.unwrap();
+    harness.repo.create_resource(&pending).await.unwrap();
 
-    let mut ready = make_test_snapshot(&account_handle, &KIND_A, "ready");
-    ready.id = repo.new_resource_id().await.unwrap();
-    ready.status = Some(status_with_phase(ResourcePhase::Ready));
-    repo.create_resource(&ready).await.unwrap();
+    let mut ready = harness.snapshot(&KIND_A, "ready");
+    ready.id = harness.repo.new_resource_id().await.unwrap();
+    ready.status = Some(ResourceRepositoryHarness::status(ResourcePhase::Ready));
+    harness.repo.create_resource(&ready).await.unwrap();
 
-    let mut pending_v2 = make_test_snapshot(&account_handle, &KIND_A, "pending-v2");
-    pending_v2.id = repo.new_resource_id().await.unwrap();
+    let mut pending_v2 = harness.snapshot(&KIND_A, "pending-v2");
+    pending_v2.id = harness.repo.new_resource_id().await.unwrap();
     pending_v2.schema = KIND_A_V2.clone();
     pending_v2.status = None;
-    repo.create_resource(&pending_v2).await.unwrap();
+    harness.repo.create_resource(&pending_v2).await.unwrap();
 
-    let mut failed = make_test_snapshot(&account_handle, &KIND_B, "failed");
-    failed.id = repo.new_resource_id().await.unwrap();
-    failed.status = Some(status_with_phase(ResourcePhase::Failed));
-    repo.create_resource(&failed).await.unwrap();
+    let mut failed = harness.snapshot(&KIND_B, "failed");
+    failed.id = harness.repo.new_resource_id().await.unwrap();
+    failed.status = Some(ResourceRepositoryHarness::status(ResourcePhase::Failed));
+    harness.repo.create_resource(&failed).await.unwrap();
 
-    let mut pending_b = make_test_snapshot(&account_handle, &KIND_B, "pending-b");
-    pending_b.id = repo.new_resource_id().await.unwrap();
+    let mut pending_b = harness.snapshot(&KIND_B, "pending-b");
+    pending_b.id = harness.repo.new_resource_id().await.unwrap();
     pending_b.status = None;
-    repo.create_resource(&pending_b).await.unwrap();
+    harness.repo.create_resource(&pending_b).await.unwrap();
 
-    let mut deleting = make_test_snapshot(&account_handle, &KIND_B, "deleting");
-    deleting.id = repo.new_resource_id().await.unwrap();
+    let mut deleting = harness.snapshot(&KIND_B, "deleting");
+    deleting.id = harness.repo.new_resource_id().await.unwrap();
     deleting.headers.deletion_requested_at = Some(Utc::now());
-    deleting.status = Some(status_with_phase(ResourcePhase::Deleting));
-    repo.create_resource(&deleting).await.unwrap();
+    deleting.status = Some(ResourceRepositoryHarness::status(ResourcePhase::Deleting));
+    harness.repo.create_resource(&deleting).await.unwrap();
 
-    let mut deleted = make_test_snapshot(&account_handle, &KIND_B, "deleted");
-    deleted.id = repo.new_resource_id().await.unwrap();
+    let mut deleted = harness.snapshot(&KIND_B, "deleted");
+    deleted.id = harness.repo.new_resource_id().await.unwrap();
     deleted.headers.deletion_requested_at = Some(Utc::now());
     deleted.headers.deleted_at = Some(Utc::now());
-    deleted.status = Some(status_with_phase(ResourcePhase::Deleted));
-    repo.create_resource(&deleted).await.unwrap();
+    deleted.status = Some(ResourceRepositoryHarness::status(ResourcePhase::Deleted));
+    harness.repo.create_resource(&deleted).await.unwrap();
 
-    let mut other_account = make_test_snapshot(&other_account_handle, &KIND_A, "other-account");
-    other_account.id = repo.new_resource_id().await.unwrap();
-    other_account.status = Some(status_with_phase(ResourcePhase::Reconciling));
-    repo.create_resource(&other_account).await.unwrap();
+    let mut other_account = other.snapshot(&KIND_A, "other-account");
+    other_account.id = harness.repo.new_resource_id().await.unwrap();
+    other_account.status = Some(ResourceRepositoryHarness::status(
+        ResourcePhase::Reconciling,
+    ));
+    harness.repo.create_resource(&other_account).await.unwrap();
 
-    let summary = repo.summarize_resources(account_handle.did).await.unwrap();
+    let summary = harness
+        .repo
+        .summarize_resources(harness.account.did)
+        .await
+        .unwrap();
 
     assert_eq!(
         summary,
@@ -2530,7 +2183,6 @@ pub async fn test_summarize_resources(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
     // Whole seconds: storages keep timestamps at different precisions
     let requested_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     let deleted_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 1, 0).unwrap();
@@ -2551,18 +2203,14 @@ pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
             ResourcePhase::Deleted,
         ),
     ] {
-        let account_handle = odf::ResourceOwnerHandle::new_user_seeded(account_name);
-        let snapshot = create_test_resource(repo.as_ref(), &account_handle, "doomed").await;
+        let harness = ResourceRepositoryHarness::of_account(catalog, account_name);
+        let snapshot = harness.create("doomed").await;
         let snapshot = match deleted_at {
-            Some(deleted_at) => {
-                delete_test_resource(repo.as_ref(), snapshot, requested_at, deleted_at).await
-            }
-            None => request_test_resource_deletion(repo.as_ref(), snapshot, requested_at).await,
+            Some(deleted_at) => harness.delete(&snapshot, requested_at, deleted_at).await,
+            None => harness.request_deletion(&snapshot, requested_at).await,
         };
 
-        for (read, found) in
-            read_test_snapshot_every_way(repo.as_ref(), &snapshot, &scope, visibility).await
-        {
+        for (read, found) in harness.read_every_way(&snapshot, &scope, visibility).await {
             assert_eq!(found.len(), 1, "{phase:?}, {read}");
             let headers = &found[0].headers;
             assert_eq!(headers.name.as_str(), "doomed", "{phase:?}, {read}");
@@ -2579,13 +2227,15 @@ pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
             );
         }
 
-        let by_ids = repo
-            .find_resource_handles_by_ids(Some(&account_handle.did), &[snapshot.id])
+        let by_ids = harness
+            .repo
+            .find_resource_handles_by_ids(Some(&harness.account.did), &[snapshot.id])
             .await
             .unwrap();
-        let searched = repo
+        let searched = harness
+            .repo
             .search_resource_handles(
-                &account_handle.did,
+                &harness.account.did,
                 &scope,
                 visibility,
                 &ResourceSearchFilter::default(),
@@ -2608,28 +2258,17 @@ pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
-    let create = |name| {
-        create_labelled_test_resource(
-            repo.as_ref(),
-            projection_repo.as_ref(),
-            &account_handle,
-            name,
-            ("env", "prod"),
-        )
-    };
+    let create = |name| harness.create_labelled(&TEST_KIND, name, &[("env", "prod")]);
     let t0 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     let live = create("live").await;
     let deleting = create("deleting").await;
-    let deleting =
-        request_test_resource_deletion(repo.as_ref(), deleting, t0 + TimeDelta::minutes(5)).await;
+    let deleting = harness
+        .request_deletion(&deleting, t0 + TimeDelta::minutes(5))
+        .await;
     let deleted = create("deleted").await;
-    let deleted = delete_test_resource(repo.as_ref(), deleted, t0, t0).await;
+    let deleted = harness.delete(&deleted, t0, t0).await;
 
     let names: Vec<ResourceName> = ["live", "deleting", "deleted"]
         .map(|name| name.parse().unwrap())
@@ -2641,13 +2280,15 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
         ),
         (
             "label-filtered",
-            one_type_scope_with_labels(label_pairs_of(&[("env", "prod")])),
+            ResourceRepositoryHarness::scope_with_labels(&[("env", "prod")]),
         ),
     ];
 
     for (name, expected) in names.iter().zip([Some(live.id), None, None]) {
         assert_eq!(
-            repo.find_resource_id_by_name(&account_handle.did, &TEST_KIND, name)
+            harness
+                .repo
+                .find_resource_id_by_name(&harness.account.did, &TEST_KIND, name)
                 .await
                 .unwrap(),
             expected,
@@ -2655,13 +2296,17 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
         );
     }
     assert_eq!(
-        repo.find_resource_ids_by_schema_and_label(&account_handle.did, &TEST_KIND, "env", "prod")
+        harness
+            .repo
+            .find_resource_ids_by_schema_and_label(&harness.account.did, &TEST_KIND, "env", "prod")
             .await
             .unwrap(),
         vec![live.id]
     );
     assert_eq!(
-        repo.find_resource_ids_by_schema_and_label_any_account(&TEST_KIND, "env", "prod")
+        harness
+            .repo
+            .find_resource_ids_by_schema_and_label_any_account(&TEST_KIND, "env", "prod")
             .await
             .unwrap(),
         vec![live.id]
@@ -2682,8 +2327,9 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
             vec![deleting.id, deleted.id],
         ),
     ] {
-        let resolved = repo
-            .resolve_resource_ids_by_names(&account_handle.did, &TEST_KIND, &names, visibility)
+        let resolved = harness
+            .repo
+            .resolve_resource_ids_by_names(&harness.account.did, &TEST_KIND, &names, visibility)
             .await
             .unwrap();
         assert_eq!(
@@ -2693,15 +2339,14 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
         );
 
         for (scope_name, scope) in &scopes {
-            let reads = ListingReads::run(
-                repo.as_ref(),
-                &account_handle.did,
-                scope,
-                visibility,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(10),
-            )
-            .await;
+            let reads = harness
+                .run_listing(
+                    scope,
+                    visibility,
+                    &ResourceSearchFilter::default(),
+                    PaginationOpts::from_max_results(10),
+                )
+                .await;
             assert_eq!(
                 reads.searched_ids(),
                 expected,
@@ -2724,39 +2369,41 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
     let name: ResourceName = "shared".parse().unwrap();
 
     // Deletions complete, and are requested, opposite to creation, so the order
     // below cannot come from creation time or ID
     let t0 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     let minutes = |minutes| t0 + TimeDelta::minutes(minutes);
-    let create = || create_test_resource(repo.as_ref(), &account_handle, "shared");
+    let create = || harness.create("shared");
 
     let newest_deleted = create().await;
-    let newest_deleted =
-        delete_test_resource(repo.as_ref(), newest_deleted, minutes(1), minutes(4)).await;
+    let newest_deleted = harness
+        .delete(&newest_deleted, minutes(1), minutes(4))
+        .await;
     let oldest_deleted = create().await;
-    let oldest_deleted =
-        delete_test_resource(repo.as_ref(), oldest_deleted, minutes(2), minutes(3)).await;
+    let oldest_deleted = harness
+        .delete(&oldest_deleted, minutes(2), minutes(3))
+        .await;
     let newest_deleting = create().await;
-    let newest_deleting =
-        request_test_resource_deletion(repo.as_ref(), newest_deleting, minutes(6)).await;
+    let newest_deleting = harness.request_deletion(&newest_deleting, minutes(6)).await;
     let oldest_deleting = create().await;
-    let oldest_deleting =
-        request_test_resource_deletion(repo.as_ref(), oldest_deleting, minutes(5)).await;
+    let oldest_deleting = harness.request_deletion(&oldest_deleting, minutes(5)).await;
     let live = create().await;
 
     // Writes to a deleted resource or one being deleted do not take the name back
-    update_test_resource(repo.as_ref(), &newest_deleted, |_| {}).await;
-    update_test_resource(repo.as_ref(), &oldest_deleting, |update| {
-        update.status = Some(status_with_phase(ResourcePhase::Deleting));
-    })
-    .await;
+    harness.update(&newest_deleted, |_| {}).await;
+    harness
+        .update(&oldest_deleting, |update| {
+            update.status = Some(ResourceRepositoryHarness::status(ResourcePhase::Deleting));
+        })
+        .await;
 
     assert_eq!(
-        repo.find_resource_id_by_name(&account_handle.did, &TEST_KIND, &name)
+        harness
+            .repo
+            .find_resource_id_by_name(&harness.account.did, &TEST_KIND, &name)
             .await
             .unwrap(),
         Some(live.id)
@@ -2779,9 +2426,10 @@ pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) 
             [deleting, deleted].concat(),
         ),
     ] {
-        let resolved = repo
+        let resolved = harness
+            .repo
             .resolve_resource_ids_by_names(
-                &account_handle.did,
+                &harness.account.did,
                 &TEST_KIND,
                 slice::from_ref(&name),
                 visibility,
@@ -2796,9 +2444,10 @@ pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) 
     }
 
     let differently_cased_name: ResourceName = "SHARED".parse().unwrap();
-    let resolved = repo
+    let resolved = harness
+        .repo
         .resolve_resource_ids_by_names(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             slice::from_ref(&differently_cased_name),
             ResourceVisibility::IncludeDeleting,
@@ -2812,10 +2461,10 @@ pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) 
     );
 
     // Last: on Postgres the failed insert aborts the transaction
-    let mut duplicate = make_test_snapshot(&account_handle, &TEST_KIND, "shared");
-    duplicate.id = repo.new_resource_id().await.unwrap();
+    let mut duplicate = harness.snapshot(&TEST_KIND, "shared");
+    duplicate.id = harness.repo.new_resource_id().await.unwrap();
     assert_matches!(
-        repo.create_resource(&duplicate).await,
+        harness.repo.create_resource(&duplicate).await,
         Err(CreateResourceError::Duplicate(_)),
         "a live resource still holds its name"
     );
@@ -2824,32 +2473,34 @@ pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     let t0 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     let minutes = |minutes| t0 + TimeDelta::minutes(minutes);
-    let create = |name| create_test_resource(repo.as_ref(), &account_handle, name);
+    let create = |name| harness.create(name);
 
     // Deletions are requested, and so last updated, in another order than they
     // complete
     let completed_last = create("completed-last").await;
-    let completed_last =
-        delete_test_resource(repo.as_ref(), completed_last, minutes(1), minutes(9)).await;
+    let completed_last = harness
+        .delete(&completed_last, minutes(1), minutes(9))
+        .await;
     let completed_first = create("completed-first").await;
-    let completed_first =
-        delete_test_resource(repo.as_ref(), completed_first, minutes(3), minutes(4)).await;
+    let completed_first = harness
+        .delete(&completed_first, minutes(3), minutes(4))
+        .await;
     let deleting = create("deleting").await;
-    let deleting = request_test_resource_deletion(repo.as_ref(), deleting, minutes(6)).await;
+    let deleting = harness.request_deletion(&deleting, minutes(6)).await;
 
     // Last updated among the others, yet listed before them
     let older_live = create("older-live").await;
     let newer_live = create("newer-live").await;
     for (live, updated_at) in [(&older_live, minutes(5)), (&newer_live, minutes(7))] {
-        update_test_resource(repo.as_ref(), live, |update| {
-            update.headers.updated_at = updated_at;
-        })
-        .await;
+        harness
+            .update(live, |update| {
+                update.headers.updated_at = updated_at;
+            })
+            .await;
     }
 
     let live = vec![newer_live.id, older_live.id];
@@ -2866,15 +2517,9 @@ pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(cata
         let mut listed = Vec::new();
         for offset in (0..expected.len()).step_by(2) {
             let page = PaginationOpts { limit: 2, offset };
-            let reads = ListingReads::run(
-                repo.as_ref(),
-                &account_handle.did,
-                &scope,
-                visibility,
-                &ResourceSearchFilter::default(),
-                page,
-            )
-            .await;
+            let reads = harness
+                .run_listing(&scope, visibility, &ResourceSearchFilter::default(), page)
+                .await;
             searched.extend(reads.searched_ids());
             listed.extend(reads.listed_ids());
         }
@@ -2887,9 +2532,9 @@ pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(cata
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let alice = odf::ResourceOwnerHandle::new_user_seeded("alice");
-    let bob = odf::ResourceOwnerHandle::new_user_seeded("bob");
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let alice = ResourceRepositoryHarness::of_account(catalog, "alice");
+    let bob = ResourceRepositoryHarness::of_account(catalog, "bob");
     // Whole seconds: storages keep timestamps at different precisions
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
@@ -2900,31 +2545,33 @@ pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
         (&alice, &*OTHER_KIND, "third"),
         (&bob, &*TEST_KIND, "kept-forever"),
     ] {
-        let snapshot = create_test_resource_of(repo.as_ref(), account, schema, name).await;
-        deleted.push(delete_test_resource(repo.as_ref(), snapshot, at(0), at(1)).await);
+        let snapshot = account.create_of(schema, name).await;
+        deleted.push(harness.delete(&snapshot, at(0), at(1)).await);
     }
-    create_test_resource(repo.as_ref(), &alice, "live").await;
+    alice.create("live").await;
 
     // Set out of order, to check the ordering of the due query
-    repo.set_purge_deadlines(&[
-        ResourcePurgeDeadline {
-            id: deleted[2].id,
-            purge_at: at(4),
-        },
-        ResourcePurgeDeadline {
-            id: deleted[0].id,
-            purge_at: at(2),
-        },
-        ResourcePurgeDeadline {
-            id: deleted[1].id,
-            purge_at: at(3),
-        },
-    ])
-    .await
-    .unwrap();
+    harness
+        .repo
+        .set_purge_deadlines(&[
+            ResourcePurgeDeadline {
+                id: deleted[2].id,
+                purge_at: at(4),
+            },
+            ResourcePurgeDeadline {
+                id: deleted[0].id,
+                purge_at: at(2),
+            },
+            ResourcePurgeDeadline {
+                id: deleted[1].id,
+                purge_at: at(3),
+            },
+        ])
+        .await
+        .unwrap();
 
     let due = |now, limit| {
-        let repo = repo.clone();
+        let repo = harness.repo.clone();
         async move {
             repo.find_resources_due_for_purge(now, limit)
                 .await
@@ -2951,7 +2598,11 @@ pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
 
     for (now, count) in [(at(1), 0), (at(2), 1), (at(3), 2), (at(5), 3)] {
         assert_eq!(
-            repo.count_resources_due_for_purge(now).await.unwrap(),
+            harness
+                .repo
+                .count_resources_due_for_purge(now)
+                .await
+                .unwrap(),
             count,
             "now={now}"
         );
@@ -2964,7 +2615,7 @@ pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
         (at(4), None),
     ] {
         assert_eq!(
-            repo.find_nearest_purge_at(now).await.unwrap(),
+            harness.repo.find_nearest_purge_at(now).await.unwrap(),
             nearest,
             "now={now}"
         );
@@ -2974,32 +2625,38 @@ pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_purge_deadline_is_kept_apart_from_snapshot(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
-    let snapshot = create_test_resource(repo.as_ref(), &account_handle, "deleted").await;
-    let deleted = delete_test_resource(repo.as_ref(), snapshot, at(0), at(1)).await;
+    let snapshot = harness.create("deleted").await;
+    let deleted = harness.delete(&snapshot, at(0), at(1)).await;
 
-    repo.set_purge_deadlines(&[
-        ResourcePurgeDeadline {
-            id: deleted.id,
-            purge_at: at(2),
-        },
-        ResourcePurgeDeadline {
-            id: ResourceID::new(uuid::Uuid::new_v4()),
-            purge_at: at(2),
-        },
-    ])
-    .await
-    .unwrap();
+    harness
+        .repo
+        .set_purge_deadlines(&[
+            ResourcePurgeDeadline {
+                id: deleted.id,
+                purge_at: at(2),
+            },
+            ResourcePurgeDeadline {
+                id: ResourceID::new(uuid::Uuid::new_v4()),
+                purge_at: at(2),
+            },
+        ])
+        .await
+        .unwrap();
 
-    update_test_resource(repo.as_ref(), &deleted, |updated| {
-        updated.headers.updated_at = at(3);
-    })
-    .await;
+    harness
+        .update(&deleted, |updated| {
+            updated.headers.updated_at = at(3);
+        })
+        .await;
 
-    let due = repo.find_resources_due_for_purge(at(5), 10).await.unwrap();
+    let due = harness
+        .repo
+        .find_resources_due_for_purge(at(5), 10)
+        .await
+        .unwrap();
     assert_eq!(
         due.iter()
             .map(|resource| (resource.id, resource.purge_at))
@@ -3008,14 +2665,16 @@ pub async fn test_purge_deadline_is_kept_apart_from_snapshot(catalog: &Catalog) 
         "the update leaves the deadline, and a missing resource gets none"
     );
 
-    repo.set_purge_deadlines(&[ResourcePurgeDeadline {
-        id: deleted.id,
-        purge_at: at(4),
-    }])
-    .await
-    .unwrap();
+    harness
+        .repo
+        .set_purge_deadlines(&[ResourcePurgeDeadline {
+            id: deleted.id,
+            purge_at: at(4),
+        }])
+        .await
+        .unwrap();
     assert_eq!(
-        repo.find_nearest_purge_at(at(2)).await.unwrap(),
+        harness.repo.find_nearest_purge_at(at(2)).await.unwrap(),
         Some(at(4))
     );
 }
@@ -3023,59 +2682,47 @@ pub async fn test_purge_deadline_is_kept_apart_from_snapshot(catalog: &Catalog) 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_purge_resources(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let labels = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
-    let owners = catalog
-        .get_one::<dyn ResourceOwnerProjectionRepository>()
-        .unwrap();
-    let targets = catalog
-        .get_one::<dyn ResourceTargetProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
     let target = odf::DatasetID::new_seeded_ed25519(b"target");
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
-    let live = create_test_resource(repo.as_ref(), &account_handle, "live").await;
+    let live = harness.create("live").await;
     let mut deleted = Vec::new();
     for name in ["due", "also-due", "not-yet-due"] {
-        let snapshot = create_labelled_test_resource(
-            repo.as_ref(),
-            labels.as_ref(),
-            &account_handle,
-            name,
-            ("team", "a"),
-        )
-        .await;
-        owners
-            .replace_owners(&snapshot.id, &[live.id])
-            .await
-            .unwrap();
-        targets
-            .replace_target(&snapshot.id, Some(&target))
-            .await
-            .unwrap();
-        deleted.push(delete_test_resource(repo.as_ref(), snapshot, at(0), at(1)).await);
+        let snapshot = harness
+            .create_labelled(&TEST_KIND, name, &[("team", "a")])
+            .await;
+        harness
+            .projections
+            .replace_owners(snapshot.id, &[live.id])
+            .await;
+        harness
+            .projections
+            .replace_target(snapshot.id, Some(&target))
+            .await;
+        deleted.push(harness.delete(&snapshot, at(0), at(1)).await);
     }
-    repo.set_purge_deadlines(&[
-        ResourcePurgeDeadline {
-            id: deleted[0].id,
-            purge_at: at(2),
-        },
-        ResourcePurgeDeadline {
-            id: deleted[1].id,
-            purge_at: at(2),
-        },
-        ResourcePurgeDeadline {
-            id: deleted[2].id,
-            purge_at: at(4),
-        },
-    ])
-    .await
-    .unwrap();
+    harness
+        .repo
+        .set_purge_deadlines(&[
+            ResourcePurgeDeadline {
+                id: deleted[0].id,
+                purge_at: at(2),
+            },
+            ResourcePurgeDeadline {
+                id: deleted[1].id,
+                purge_at: at(2),
+            },
+            ResourcePurgeDeadline {
+                id: deleted[2].id,
+                purge_at: at(4),
+            },
+        ])
+        .await
+        .unwrap();
 
-    let mut claimed = repo
+    let mut claimed = harness
+        .repo
         .claim_resources_for_purge(
             &[
                 deleted[0].id,
@@ -3093,15 +2740,24 @@ pub async fn test_purge_resources(catalog: &Catalog) {
     expected.sort();
     assert_eq!(claimed, expected, "only resources past their deadline");
     assert_eq!(
-        repo.claim_resources_for_purge(&expected, at(5))
+        harness
+            .repo
+            .claim_resources_for_purge(&expected, at(5))
             .await
             .unwrap(),
         [],
         "a claimed resource is not claimed again"
     );
-    assert_eq!(repo.count_resources_due_for_purge(at(3)).await.unwrap(), 0);
+    assert_eq!(
+        harness
+            .repo
+            .count_resources_due_for_purge(at(3))
+            .await
+            .unwrap(),
+        0
+    );
 
-    repo.purge_resources(&claimed).await.unwrap();
+    harness.repo.purge_resources(&claimed).await.unwrap();
 
     for (resource, is_purged) in [
         (&deleted[0], true),
@@ -3114,7 +2770,12 @@ pub async fn test_purge_resources(catalog: &Catalog) {
             id: resource.id,
         };
         assert_eq!(
-            repo.find_resource_snapshot(&query).await.unwrap().is_none(),
+            harness
+                .repo
+                .find_resource_snapshot(&query)
+                .await
+                .unwrap()
+                .is_none(),
             is_purged,
             "{}",
             resource.headers.name
@@ -3122,19 +2783,27 @@ pub async fn test_purge_resources(catalog: &Catalog) {
     }
     for (resource, is_purged) in [(&deleted[0], true), (&deleted[2], false)] {
         assert_eq!(
-            labels.find_entries(&resource.id).await.unwrap().is_empty(),
+            harness
+                .projections
+                .find_labels(resource.id)
+                .await
+                .is_empty(),
             is_purged,
             "labels of {}",
             resource.headers.name
         );
         assert_eq!(
-            owners.find_owners(&resource.id).await.unwrap().is_empty(),
+            harness
+                .projections
+                .find_owners(resource.id)
+                .await
+                .is_empty(),
             is_purged,
             "owners of {}",
             resource.headers.name
         );
         assert_eq!(
-            targets.find_target(&resource.id).await.unwrap().is_none(),
+            harness.projections.find_target(resource.id).await.is_none(),
             is_purged,
             "target of {}",
             resource.headers.name
@@ -3142,7 +2811,7 @@ pub async fn test_purge_resources(catalog: &Catalog) {
     }
 
     assert_eq!(
-        repo.find_nearest_purge_at(at(3)).await.unwrap(),
+        harness.repo.find_nearest_purge_at(at(3)).await.unwrap(),
         Some(at(4))
     );
 }
@@ -3150,53 +2819,50 @@ pub async fn test_purge_resources(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let owners = catalog
-        .get_one::<dyn ResourceOwnerProjectionRepository>()
-        .unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
-    let owner = create_test_resource(repo.as_ref(), &account_handle, "owner").await;
+    let owner = harness.create("owner").await;
     let owner_handle = ResourceHandle {
         id: owner.id,
-        ..make_owner_handle(&account_handle, "owner")
+        ..harness.owner_handle("owner")
     };
-    let owned = create_owned_resource(
-        catalog,
-        &account_handle,
-        &TEST_KIND,
-        "owned",
-        &[&owner_handle],
-        Utc::now(),
-        OwnedResourceDeletion::None,
-    )
-    .await;
+    let owned = harness
+        .create_owned(
+            &TEST_KIND,
+            "owned",
+            &[&owner_handle],
+            Utc::now(),
+            OwnedResourceDeletion::None,
+        )
+        .await;
 
-    let owner = delete_test_resource(repo.as_ref(), owner, at(0), at(1)).await;
-    repo.set_purge_deadlines(&[ResourcePurgeDeadline {
-        id: owner.id,
-        purge_at: at(2),
-    }])
-    .await
-    .unwrap();
-    let claimed = repo
+    let owner = harness.delete(&owner, at(0), at(1)).await;
+    harness
+        .repo
+        .set_purge_deadlines(&[ResourcePurgeDeadline {
+            id: owner.id,
+            purge_at: at(2),
+        }])
+        .await
+        .unwrap();
+    let claimed = harness
+        .repo
         .claim_resources_for_purge(&[owner.id], at(3))
         .await
         .unwrap();
     assert_eq!(claimed, [owner.id]);
-    repo.purge_resources(&claimed).await.unwrap();
+    harness.repo.purge_resources(&claimed).await.unwrap();
 
-    assert_eq!(owners.find_owners(&owned.id).await.unwrap(), [owner.id]);
-    let reads = ListingReads::run(
-        repo.as_ref(),
-        &account_handle.did,
-        &ResourceScope::any_type(),
-        ResourceVisibility::Active,
-        &owned_by(owner.id),
-        PaginationOpts::from_max_results(10),
-    )
-    .await;
+    assert_eq!(harness.projections.find_owners(owned.id).await, [owner.id]);
+    let reads = harness
+        .run_listing(
+            &ResourceScope::any_type(),
+            ResourceVisibility::Active,
+            &ResourceRepositoryHarness::owned_by(owner.id),
+            PaginationOpts::from_max_results(10),
+        )
+        .await;
     assert_eq!(reads.searched_ids(), [owned.id]);
     assert_eq!(reads.listed_ids(), [owned.id]);
     assert_eq!(reads.count, 1);
@@ -3204,313 +2870,32 @@ pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-async fn create_test_resource(
-    repo: &dyn ResourceRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    name: &str,
-) -> ResourceSnapshot {
-    create_test_resource_of(repo, account_handle, &TEST_KIND, name).await
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn create_test_resource_of(
-    repo: &dyn ResourceRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    schema: &TypeUri,
-    name: &str,
-) -> ResourceSnapshot {
-    let mut snapshot = make_test_snapshot(account_handle, schema, name);
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    snapshot.status = Some(new_pending_resource_status());
-    snapshot.last_event_id = Some(EventID::new(1));
-    repo.create_resource(&snapshot).await.unwrap();
-    snapshot
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn create_labelled_test_resource(
-    repo: &dyn ResourceRepository,
-    projection_repo: &dyn ResourceLabelProjectionRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    name: &str,
-    (label_key, label_value): (&str, &str),
-) -> ResourceSnapshot {
-    let mut snapshot = make_test_snapshot(account_handle, &TEST_KIND, name);
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    snapshot.headers.id = snapshot.id;
-    snapshot.status = Some(new_pending_resource_status());
-    snapshot.last_event_id = Some(EventID::new(1));
-    snapshot.headers.labels.entries.insert(
-        label_key.parse().unwrap(),
-        serde_json::json!(label_value).into(),
-    );
-    repo.create_resource(&snapshot).await.unwrap();
-    projection_repo
-        .replace_entries(
-            &snapshot.id,
-            &[(label_key.to_string(), label_value.to_string())],
-        )
-        .await
-        .unwrap();
-    snapshot
-}
-
-/// Writes `snapshot` as it is once its deletion was requested.
-async fn request_test_resource_deletion(
-    repo: &dyn ResourceRepository,
-    snapshot: ResourceSnapshot,
-    requested_at: DateTime<Utc>,
-) -> ResourceSnapshot {
-    update_test_resource(repo, &snapshot, |deleting| {
-        deleting.headers.deletion_requested_at = Some(requested_at);
-        deleting.headers.updated_at = requested_at;
-        deleting.status = Some(status_with_phase(ResourcePhase::Deleting));
-    })
-    .await
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A resource as apply creates it: its first generation, not reconciled yet
-async fn create_pending_test_resource(
-    repo: &dyn ResourceRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    name: &str,
-) -> ResourceSnapshot {
-    let mut snapshot = make_test_snapshot(account_handle, &TEST_KIND, name);
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    snapshot.headers.generation = 1;
-    snapshot.status = Some(new_pending_resource_status());
-    snapshot.last_event_id = Some(EventID::new(1));
-    repo.create_resource(&snapshot).await.unwrap();
-    snapshot
-}
-
-/// Writes `snapshot` as it is once its current generation was reconciled.
-async fn mark_test_resource_reconciled(
-    repo: &dyn ResourceRepository,
-    snapshot: ResourceSnapshot,
-) -> ResourceSnapshot {
-    let mut reconciled = snapshot.clone();
-    let mut status = status_with_phase(ResourcePhase::Ready);
-    status.reconciled_generation = Some(snapshot.headers.generation);
-    reconciled.status = Some(status);
-    reconciled.last_event_id = Some(EventID::new(
-        snapshot.last_event_id.unwrap().into_inner() + 1,
-    ));
-    repo.update_resource(&reconciled, snapshot.last_event_id)
-        .await
-        .unwrap();
-    reconciled
-}
-
-/// Writes `snapshot` with its next generation, as an apply of a changed spec
-/// does, keeping the status of the earlier one.
-async fn bump_test_resource_generation(repo: &dyn ResourceRepository, snapshot: &ResourceSnapshot) {
-    let mut updated = snapshot.clone();
-    updated.headers.generation += 1;
-    updated.last_event_id = Some(EventID::new(
-        snapshot.last_event_id.unwrap().into_inner() + 1,
-    ));
-    repo.update_resource(&updated, snapshot.last_event_id)
-        .await
-        .unwrap();
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Writes `snapshot` as it is once its deletion was requested, then completed.
-async fn delete_test_resource(
-    repo: &dyn ResourceRepository,
-    snapshot: ResourceSnapshot,
-    requested_at: DateTime<Utc>,
-    deleted_at: DateTime<Utc>,
-) -> ResourceSnapshot {
-    let deleting = request_test_resource_deletion(repo, snapshot, requested_at).await;
-
-    update_test_resource(repo, &deleting, |deleted| {
-        deleted.headers.deleted_at = Some(deleted_at);
-        deleted.status = Some(status_with_phase(ResourcePhase::Deleted));
-    })
-    .await
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Writes `snapshot` with `change` applied, as the event after its last one.
-async fn update_test_resource(
-    repo: &dyn ResourceRepository,
-    snapshot: &ResourceSnapshot,
-    change: impl FnOnce(&mut ResourceSnapshot),
-) -> ResourceSnapshot {
-    let mut updated = snapshot.clone();
-    change(&mut updated);
-    updated.last_event_id = Some(EventID::new(
-        snapshot.last_event_id.unwrap().into_inner() + 1,
-    ));
-    repo.update_resource(&updated, snapshot.last_event_id)
-        .await
-        .unwrap();
-    updated
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Reads `snapshot` back through every read that returns snapshots, each result
-/// labelled by its read. The listing runs over `scope` with `visibility`.
-async fn read_test_snapshot_every_way(
-    repo: &dyn ResourceRepository,
-    snapshot: &ResourceSnapshot,
-    scope: &ResourceScope,
-    visibility: ResourceVisibility,
-) -> [(&'static str, Vec<ResourceSnapshot>); 5] {
-    let account_id = &snapshot.headers.account.did;
-    let ids = [snapshot.id];
-
-    [
-        (
-            "by schema and id",
-            repo.find_resource_snapshot(&ResourceRawEventQuery {
-                schema: snapshot.schema.clone(),
-                id: snapshot.id,
-            })
-            .await
-            .unwrap()
-            .into_iter()
-            .collect(),
-        ),
-        (
-            "by id",
-            repo.find_resource_snapshot_by_id(&snapshot.id)
-                .await
-                .unwrap()
-                .into_iter()
-                .collect(),
-        ),
-        (
-            "by schema and ids",
-            repo.find_resource_snapshots_by_schema_and_ids(&snapshot.schema, &ids)
-                .await
-                .unwrap(),
-        ),
-        (
-            "by ids",
-            repo.find_resource_snapshots_by_ids(account_id, &ids)
-                .await
-                .unwrap(),
-        ),
-        (
-            "listed",
-            repo.list_resource_snapshots(
-                account_id,
-                scope,
-                visibility,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(10),
-            )
-            .try_collect()
-            .await
-            .unwrap(),
-        ),
-    ]
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// One query's results through each read that runs it
-struct ListingReads {
-    searched: Vec<ResourceHandleRow>,
-    count: usize,
-    listed: Vec<ResourceSnapshot>,
-}
-
-impl ListingReads {
-    /// Runs one query through `search_resource_handles`,
-    /// `count_search_resource_handles` and `list_resource_snapshots`
-    async fn run(
-        repo: &dyn ResourceRepository,
-        account_id: &odf::AccountID,
-        scope: &ResourceScope,
-        visibility: ResourceVisibility,
-        filter: &ResourceSearchFilter,
-        pagination: PaginationOpts,
-    ) -> Self {
-        Self {
-            searched: repo
-                .search_resource_handles(account_id, scope, visibility, filter, pagination)
-                .await
-                .unwrap(),
-            count: repo
-                .count_search_resource_handles(account_id, scope, visibility, filter)
-                .await
-                .unwrap(),
-            listed: repo
-                .list_resource_snapshots(account_id, scope, visibility, filter, pagination)
-                .try_collect()
-                .await
-                .unwrap(),
-        }
-    }
-
-    fn searched_ids(&self) -> Vec<ResourceID> {
-        self.searched
-            .iter()
-            .map(|row| ResourceID::new(row.id))
-            .collect()
-    }
-
-    fn listed_ids(&self) -> Vec<ResourceID> {
-        self.listed.iter().map(|snapshot| snapshot.id).collect()
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn make_test_account(handle: &odf::ResourceOwnerHandle) -> Account {
-    let name = handle.name.as_str();
-    Account {
-        id: handle.did.clone(),
-        resource_id: handle.id,
-        account_name: handle.name.clone(),
-        email: email_utils::Email::parse(&format!("{name}@example.com")).unwrap(),
-        display_name: name.to_string(),
-        account_type: AccountType::User,
-        avatar_url: None,
-        registered_at: Utc::now(),
-        provider: "unit-test-provider".to_string(),
-        provider_identity_key: name.to_string(),
-    }
-}
-
 /// Pins the JOIN-on-read design's key correctness property: because the
 /// owning account's name is never denormalized into the `resources`
 /// row/snapshot, an account rename is reflected **immediately** on the next
 /// read — no stale name, no backfill required. This is the reason a JOIN
-/// (or, for the inmem backend, a live account-repo lookup) was chosen over
+/// (or, for the inmem backend, a live account-harness.repo lookup) was chosen over
 /// copying the name at write time.
 pub async fn test_account_rename_reflected_immediately_in_headers(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::of_account(catalog, "rename-me");
     let account_repo = catalog.get_one::<dyn AccountRepository>().unwrap();
 
-    let original_handle = odf::ResourceOwnerHandle::new_user_seeded("rename-me");
-    let original_account = make_test_account(&original_handle);
-    account_repo.save_account(&original_account).await.unwrap();
+    let original_account = harness.save_account().await;
 
-    let mut snapshot = make_test_snapshot(&original_handle, &TEST_KIND, "owned-resource");
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    snapshot.headers.owner_references = Some(vec![make_owner_handle(&original_handle, "owner")]);
+    let mut snapshot = harness.snapshot(&TEST_KIND, "owned-resource");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
+    snapshot.headers.owner_references = Some(vec![harness.owner_handle("owner")]);
     let id = snapshot.id;
-    repo.create_resource(&snapshot).await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
-    let before_rename = repo
+    let before_rename = harness
+        .repo
         .find_resource_snapshot_by_id(&id)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(before_rename.headers.account.did, original_account.id);
-    assert_eq!(before_rename.headers.account.name, original_handle.name);
+    assert_eq!(before_rename.headers.account.name, harness.account.name);
 
     let new_name = odf::AccountName::new_unchecked("renamed");
     let renamed_account = Account {
@@ -3519,12 +2904,13 @@ pub async fn test_account_rename_reflected_immediately_in_headers(catalog: &Cata
     };
     account_repo.update_account(&renamed_account).await.unwrap();
 
-    let after_rename = repo
+    let after_rename = harness
+        .repo
         .find_resource_snapshot_by_id(&id)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(after_rename.headers.account.did, original_handle.did);
+    assert_eq!(after_rename.headers.account.did, harness.account.did);
     assert_eq!(
         after_rename.headers.account.name, new_name,
         "account rename must be reflected immediately on re-read, without any resource-side update"
@@ -3543,25 +2929,25 @@ pub async fn test_account_rename_reflected_immediately_in_headers(catalog: &Cata
 /// account that no longer exists. Reads must not fail in that window — they
 /// fall back to a sentinel account name instead of erroring or panicking.
 pub async fn test_deleted_account_falls_back_to_sentinel_name(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::of_account(catalog, "no-such-account");
 
     // Deliberately do NOT seed an `accounts` row for this id — simulates the
     // account having been deleted (or never synced) while its resources
     // still exist.
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("no-such-account");
 
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "orphaned-resource");
-    snapshot.id = repo.new_resource_id().await.unwrap();
+    let mut snapshot = harness.snapshot(&TEST_KIND, "orphaned-resource");
+    snapshot.id = harness.repo.new_resource_id().await.unwrap();
     let id = snapshot.id;
-    repo.create_resource(&snapshot).await.unwrap();
+    harness.repo.create_resource(&snapshot).await.unwrap();
 
-    let found = repo
+    let found = harness
+        .repo
         .find_resource_snapshot_by_id(&id)
         .await
         .unwrap()
         .unwrap();
 
-    assert_eq!(found.headers.account.did, account_handle.did);
+    assert_eq!(found.headers.account.did, harness.account.did);
     assert_eq!(
         found.headers.account.name,
         deleted_account_name_sentinel(),
@@ -3571,78 +2957,42 @@ pub async fn test_deleted_account_falls_back_to_sentinel_name(catalog: &Catalog)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Seeds one labelled resource with an explicit `created_at`, so ordering
-/// assertions do not depend on wall-clock spacing between inserts.
-async fn seed_labelled_resource_created_at(
-    repo: &dyn ResourceRepository,
-    projection_repo: &dyn ResourceLabelProjectionRepository,
-    account_handle: &odf::ResourceOwnerHandle,
-    schema: &TypeUri,
-    name: &str,
-    created_at: DateTime<Utc>,
-    labels: &[(&str, &str)],
-) -> ResourceID {
-    let mut snapshot = make_test_snapshot(account_handle, schema, name);
-    snapshot.id = repo.new_resource_id().await.unwrap();
-    snapshot.headers.id = snapshot.id;
-    snapshot.headers.created_at = created_at;
-    snapshot.headers.updated_at = created_at;
-    snapshot.headers.labels.entries = labels
-        .iter()
-        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
-        .collect();
-
-    repo.create_resource(&snapshot).await.unwrap();
-
-    let entries = labels
-        .iter()
-        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-        .collect::<Vec<_>>();
-    projection_repo
-        .replace_entries(&snapshot.id, &entries)
-        .await
-        .unwrap();
-
-    snapshot.id
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 pub async fn test_find_unsettled_resource_ids_selects_by_lifecycle(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let pending = create_pending_test_resource(repo.as_ref(), &account_handle, "pending").await;
+    let pending = harness.create_pending("pending").await;
 
-    let reconciled =
-        create_pending_test_resource(repo.as_ref(), &account_handle, "reconciled").await;
-    mark_test_resource_reconciled(repo.as_ref(), reconciled).await;
+    let reconciled = harness.create_pending("reconciled").await;
+    harness.mark_reconciled(&reconciled).await;
 
-    let updated = create_pending_test_resource(repo.as_ref(), &account_handle, "updated").await;
-    let updated = mark_test_resource_reconciled(repo.as_ref(), updated).await;
-    bump_test_resource_generation(repo.as_ref(), &updated).await;
+    let updated = harness.create_pending("updated").await;
+    let updated = harness.mark_reconciled(&updated).await;
+    harness.bump_generation(&updated).await;
 
-    let deleting = create_pending_test_resource(repo.as_ref(), &account_handle, "deleting").await;
-    let deleting = request_test_resource_deletion(repo.as_ref(), deleting, Utc::now()).await;
+    let deleting = harness.create_pending("deleting").await;
+    let deleting = harness.request_deletion(&deleting, Utc::now()).await;
 
-    let deleted = create_pending_test_resource(repo.as_ref(), &account_handle, "deleted").await;
-    let deleted = request_test_resource_deletion(repo.as_ref(), deleted, Utc::now()).await;
+    let deleted = harness.create_pending("deleted").await;
+    let deleted = harness.request_deletion(&deleted, Utc::now()).await;
     let mut completed = deleted.clone();
     completed.headers.deleted_at = Some(Utc::now());
     completed.last_event_id = Some(EventID::new(
         deleted.last_event_id.unwrap().into_inner() + 1,
     ));
-    repo.update_resource(&completed, deleted.last_event_id)
+    harness
+        .repo
+        .update_resource(&completed, deleted.last_event_id)
         .await
         .unwrap();
 
-    let mut other_kind = make_test_snapshot(&account_handle, &OTHER_KIND, "other-kind");
-    other_kind.id = repo.new_resource_id().await.unwrap();
+    let mut other_kind = harness.snapshot(&OTHER_KIND, "other-kind");
+    other_kind.id = harness.repo.new_resource_id().await.unwrap();
     other_kind.headers.generation = 1;
     other_kind.status = Some(new_pending_resource_status());
-    repo.create_resource(&other_kind).await.unwrap();
+    harness.repo.create_resource(&other_kind).await.unwrap();
 
-    let ids = repo
+    let ids = harness
+        .repo
         .find_unsettled_resource_ids(&TEST_KIND, None, 10)
         .await
         .unwrap();
@@ -3655,24 +3005,21 @@ pub async fn test_find_unsettled_resource_ids_selects_by_lifecycle(catalog: &Cat
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_find_unsettled_resource_ids_pages_in_id_order(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
 
     let mut all = Vec::new();
     for name in ["res-a", "res-b", "res-c"] {
-        all.push(
-            create_pending_test_resource(repo.as_ref(), &account_handle, name)
-                .await
-                .id,
-        );
+        all.push(harness.create_pending(name).await.id);
     }
     all.sort();
 
-    let first_page = repo
+    let first_page = harness
+        .repo
         .find_unsettled_resource_ids(&TEST_KIND, None, 2)
         .await
         .unwrap();
-    let second_page = repo
+    let second_page = harness
+        .repo
         .find_unsettled_resource_ids(&TEST_KIND, first_page.last(), 2)
         .await
         .unwrap();
@@ -3686,11 +3033,12 @@ pub async fn test_find_unsettled_resource_ids_pages_in_id_order(catalog: &Catalo
 pub async fn test_find_resource_ids_by_schema_and_label_returns_nothing_initially(
     catalog: &Catalog,
 ) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let ids = repo
+    let ids = harness
+        .repo
         .find_resource_ids_by_schema_and_label(
-            &odf::ResourceOwnerHandle::new_user_seeded("test-account").did,
+            &harness.account.did,
             &TEST_KIND,
             "environment",
             "prod",
@@ -3707,48 +3055,37 @@ pub async fn test_find_resource_ids_by_schema_and_label_returns_nothing_initiall
 /// explicit ordering column. Seeded out of chronological order so a backend
 /// that returns insertion order fails.
 pub async fn test_find_resource_ids_by_schema_and_label_orders_by_created_at(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let base = Utc::now() - chrono::Duration::days(3);
 
-    let middle = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &TEST_KIND,
-        "middle",
-        base + chrono::Duration::hours(2),
-        &[("environment", "prod")],
-    )
-    .await;
-    let oldest = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &TEST_KIND,
-        "oldest",
-        base,
-        &[("environment", "prod")],
-    )
-    .await;
-    let newest = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &TEST_KIND,
-        "newest",
-        base + chrono::Duration::hours(4),
-        &[("environment", "prod")],
-    )
-    .await;
+    let middle = harness
+        .create_labelled_at(
+            &TEST_KIND,
+            "middle",
+            base + chrono::Duration::hours(2),
+            &[("environment", "prod")],
+        )
+        .await
+        .id;
+    let oldest = harness
+        .create_labelled_at(&TEST_KIND, "oldest", base, &[("environment", "prod")])
+        .await
+        .id;
+    let newest = harness
+        .create_labelled_at(
+            &TEST_KIND,
+            "newest",
+            base + chrono::Duration::hours(4),
+            &[("environment", "prod")],
+        )
+        .await
+        .id;
 
-    let ids = repo
+    let ids = harness
+        .repo
         .find_resource_ids_by_schema_and_label(
-            &account_handle.did,
+            &harness.account.did,
             &TEST_KIND,
             "environment",
             "prod",
@@ -3770,60 +3107,30 @@ pub async fn test_find_resource_ids_by_schema_and_label_orders_by_created_at(cat
 pub async fn test_find_resource_ids_by_schema_and_label_discriminates_schema_and_value(
     catalog: &Catalog,
 ) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
 
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let now = Utc::now();
 
-    let wanted = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &KIND_A,
-        "wanted",
-        now,
-        &[("environment", "prod")],
-    )
-    .await;
+    let wanted = harness
+        .create_labelled_at(&KIND_A, "wanted", now, &[("environment", "prod")])
+        .await
+        .id;
     // Same label, different schema.
-    seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &KIND_B,
-        "other-schema",
-        now,
-        &[("environment", "prod")],
-    )
-    .await;
+    harness
+        .create_labelled_at(&KIND_B, "other-schema", now, &[("environment", "prod")])
+        .await;
     // Same schema and key, different value.
-    seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &KIND_A,
-        "other-value",
-        now,
-        &[("environment", "staging")],
-    )
-    .await;
+    harness
+        .create_labelled_at(&KIND_A, "other-value", now, &[("environment", "staging")])
+        .await;
     // Same schema and value, different key.
-    seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_handle,
-        &KIND_A,
-        "other-key",
-        now,
-        &[("team", "prod")],
-    )
-    .await;
+    harness
+        .create_labelled_at(&KIND_A, "other-key", now, &[("team", "prod")])
+        .await;
 
-    let ids = repo
-        .find_resource_ids_by_schema_and_label(&account_handle.did, &KIND_A, "environment", "prod")
+    let ids = harness
+        .repo
+        .find_resource_ids_by_schema_and_label(&harness.account.did, &KIND_A, "environment", "prod")
         .await
         .unwrap();
 
@@ -3836,41 +3143,29 @@ pub async fn test_find_resource_ids_by_schema_and_label_discriminates_schema_and
 /// caller data, so without it one account's resource would be picked up by
 /// another account's lookup purely by carrying the same label value.
 pub async fn test_find_resource_ids_by_schema_and_label_excludes_other_accounts(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let one = ResourceRepositoryHarness::of_account(catalog, "account-one");
+    let two = ResourceRepositoryHarness::of_account(catalog, "account-two");
 
     let now = Utc::now();
 
-    let first = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &odf::ResourceOwnerHandle::new_user_seeded("account-one"),
-        &TEST_KIND,
-        "owned-by-one",
-        now,
-        &[("environment", "prod")],
-    )
-    .await;
-    let second = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &odf::ResourceOwnerHandle::new_user_seeded("account-two"),
-        &TEST_KIND,
-        "owned-by-two",
-        now + chrono::Duration::hours(1),
-        &[("environment", "prod")],
-    )
-    .await;
-
-    let ids = repo
-        .find_resource_ids_by_schema_and_label(
-            &odf::ResourceOwnerHandle::new_user_seeded("account-one").did,
+    let first = one
+        .create_labelled_at(&TEST_KIND, "owned-by-one", now, &[("environment", "prod")])
+        .await
+        .id;
+    let second = two
+        .create_labelled_at(
             &TEST_KIND,
-            "environment",
-            "prod",
+            "owned-by-two",
+            now + chrono::Duration::hours(1),
+            &[("environment", "prod")],
         )
+        .await
+        .id;
+
+    let ids = harness
+        .repo
+        .find_resource_ids_by_schema_and_label(&one.account.did, &TEST_KIND, "environment", "prod")
         .await
         .unwrap();
 
@@ -3883,13 +3178,9 @@ pub async fn test_find_resource_ids_by_schema_and_label_excludes_other_accounts(
 
     // And the other account sees only its own, so this is a filter rather than
     // a blanket restriction to one privileged account.
-    let ids = repo
-        .find_resource_ids_by_schema_and_label(
-            &odf::ResourceOwnerHandle::new_user_seeded("account-two").did,
-            &TEST_KIND,
-            "environment",
-            "prod",
-        )
+    let ids = harness
+        .repo
+        .find_resource_ids_by_schema_and_label(&two.account.did, &TEST_KIND, "environment", "prod")
         .await
         .unwrap();
 
@@ -3903,35 +3194,28 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_spans_accoun
 ) {
     // The defining property of the account-free variant: it reaches across
     // accounts, in global `created_at` order rather than grouped by owner.
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let one = ResourceRepositoryHarness::of_account(catalog, "account-one");
+    let two = ResourceRepositoryHarness::of_account(catalog, "account-two");
 
     let now = Utc::now();
 
-    let first = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &odf::ResourceOwnerHandle::new_user_seeded("account-one"),
-        &TEST_KIND,
-        "owned-by-one",
-        now,
-        &[("environment", "prod")],
-    )
-    .await;
-    let second = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &odf::ResourceOwnerHandle::new_user_seeded("account-two"),
-        &TEST_KIND,
-        "owned-by-two",
-        now + chrono::Duration::hours(1),
-        &[("environment", "prod")],
-    )
-    .await;
+    let first = one
+        .create_labelled_at(&TEST_KIND, "owned-by-one", now, &[("environment", "prod")])
+        .await
+        .id;
+    let second = two
+        .create_labelled_at(
+            &TEST_KIND,
+            "owned-by-two",
+            now + chrono::Duration::hours(1),
+            &[("environment", "prod")],
+        )
+        .await
+        .id;
 
-    let ids = repo
+    let ids = harness
+        .repo
         .find_resource_ids_by_schema_and_label_any_account(&TEST_KIND, "environment", "prod")
         .await
         .unwrap();
@@ -3943,13 +3227,9 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_spans_accoun
     );
 
     // The scoped variant must be unaffected by the new one's existence.
-    let scoped = repo
-        .find_resource_ids_by_schema_and_label(
-            &odf::ResourceOwnerHandle::new_user_seeded("account-one").did,
-            &TEST_KIND,
-            "environment",
-            "prod",
-        )
+    let scoped = harness
+        .repo
+        .find_resource_ids_by_schema_and_label(&one.account.did, &TEST_KIND, "environment", "prod")
         .await
         .unwrap();
 
@@ -3967,31 +3247,19 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
 ) {
     // Reaching across accounts must not weaken the other three filters the
     // scoped variant enforces: liveness, schema, and the exact label pair.
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let projection_repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let one = ResourceRepositoryHarness::of_account(catalog, "account-one");
+    let two = ResourceRepositoryHarness::of_account(catalog, "account-two");
 
-    let account_one = odf::ResourceOwnerHandle::new_user_seeded("account-one");
-    let account_two = odf::ResourceOwnerHandle::new_user_seeded("account-two");
     let now = Utc::now();
 
-    let wanted = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_one,
-        &TEST_KIND,
-        "wanted",
-        now,
-        &[("environment", "prod")],
-    )
-    .await;
+    let wanted = one
+        .create_labelled_at(&TEST_KIND, "wanted", now, &[("environment", "prod")])
+        .await
+        .id;
 
     // Wrong label value
-    seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_two,
+    two.create_labelled_at(
         &TEST_KIND,
         "wrong-value",
         now + chrono::Duration::hours(1),
@@ -4000,10 +3268,7 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
     .await;
 
     // Wrong label key
-    seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_two,
+    two.create_labelled_at(
         &TEST_KIND,
         "wrong-key",
         now + chrono::Duration::hours(2),
@@ -4012,29 +3277,32 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
     .await;
 
     // Right label, but soft-deleted
-    let doomed = seed_labelled_resource_created_at(
-        repo.as_ref(),
-        projection_repo.as_ref(),
-        &account_two,
-        &TEST_KIND,
-        "doomed",
-        now + chrono::Duration::hours(3),
-        &[("environment", "prod")],
-    )
-    .await;
+    let doomed = two
+        .create_labelled_at(
+            &TEST_KIND,
+            "doomed",
+            now + chrono::Duration::hours(3),
+            &[("environment", "prod")],
+        )
+        .await
+        .id;
 
-    let mut snapshot = repo
+    let mut snapshot = harness
+        .repo
         .find_resource_snapshot_by_id(&doomed)
         .await
         .unwrap()
         .unwrap();
     snapshot.headers.deletion_requested_at = Some(Utc::now());
     snapshot.headers.deleted_at = Some(Utc::now());
-    repo.update_resource(&snapshot, snapshot.last_event_id)
+    harness
+        .repo
+        .update_resource(&snapshot, snapshot.last_event_id)
         .await
         .unwrap();
 
-    let ids = repo
+    let ids = harness
+        .repo
         .find_resource_ids_by_schema_and_label_any_account(&TEST_KIND, "environment", "prod")
         .await
         .unwrap();
@@ -4050,7 +3318,8 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
 
 pub async fn test_rolled_back_create_leaves_no_resource(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "rolled-back");
+    let snapshot =
+        ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "rolled-back");
     let id = snapshot.id;
 
     in_rolled_back_transaction(catalog, |catalog| async move {
@@ -4081,7 +3350,8 @@ pub async fn test_rolled_back_create_leaves_no_resource(catalog: &Catalog) {
 
 pub async fn test_update_resource_in_concurrent_transactions(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "racing-resource");
+    let snapshot =
+        ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "racing-resource");
     in_committed_transaction(catalog, {
         let snapshot = snapshot.clone();
         |catalog| async move {
@@ -4129,8 +3399,8 @@ pub async fn test_update_resource_in_concurrent_transactions(catalog: &Catalog) 
 
 pub async fn test_create_same_name_in_concurrent_transactions(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let first = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
-    let second = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let first = ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
+    let second = ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
     let first_id = first.id;
 
     let outcome = race_transactions(
@@ -4187,8 +3457,9 @@ pub async fn test_create_same_name_in_concurrent_transactions(catalog: &Catalog)
 
 pub async fn test_create_name_freed_by_concurrent_deletion_request(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let holder = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
-    let successor = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let holder = ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
+    let successor =
+        ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
     let (holder_id, successor_id) = (holder.id, successor.id);
 
     in_committed_transaction(catalog, |catalog| async move {
@@ -4239,9 +3510,11 @@ pub async fn test_create_name_freed_by_concurrent_deletion_request(catalog: &Cat
 
 pub async fn test_create_name_twice_while_concurrent_deletion_request_frees_it(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let holder = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
-    let first_successor = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
-    let second_successor = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let holder = ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
+    let first_successor =
+        ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
+    let second_successor =
+        ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, "contested");
     let (holder_id, second_successor_id) = (holder.id, second_successor.id);
 
     in_committed_transaction(catalog, |catalog| async move {
@@ -4295,8 +3568,8 @@ pub async fn test_create_name_twice_while_concurrent_deletion_request_frees_it(c
 pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let now = Utc::now();
-    let snapshots =
-        ["first", "second"].map(|name| make_test_snapshot(&account_handle, &TEST_KIND, name));
+    let snapshots = ["first", "second"]
+        .map(|name| ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, name));
     let mut due_ids = snapshots
         .iter()
         .map(|snapshot| snapshot.id)
@@ -4345,86 +3618,43 @@ pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn make_owner_handle(account_handle: &odf::ResourceOwnerHandle, name: &str) -> ResourceHandle {
-    ResourceHandle {
-        account: account_handle.clone(),
-        r#type: TEST_KIND.clone(),
-        id: ResourceID::new(uuid::Uuid::new_v4()),
-        did: None,
-        name: name.parse().unwrap(),
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 pub async fn test_owner_references_round_trip(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    catalog
-        .get_one::<dyn AccountRepository>()
-        .unwrap()
-        .save_account(&make_test_account(&account_handle))
-        .await
-        .unwrap();
+    let harness = ResourceRepositoryHarness::new(catalog);
+    harness.save_account().await;
 
-    let mut snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "owned");
+    let mut snapshot = harness.snapshot(&TEST_KIND, "owned");
     snapshot.headers.owner_references = Some(vec![
-        make_owner_handle(&account_handle, "first"),
-        make_owner_handle(&account_handle, "second"),
+        harness.owner_handle("first"),
+        harness.owner_handle("second"),
     ]);
-    repo.create_resource(&snapshot).await.unwrap();
-    assert_owner_references(repo.as_ref(), &snapshot).await;
+    harness.repo.create_resource(&snapshot).await.unwrap();
+    harness.assert_owner_references(&snapshot).await;
 
     snapshot.headers.owner_references = None;
-    repo.update_resource(&snapshot, None).await.unwrap();
-    assert_owner_references(repo.as_ref(), &snapshot).await;
+    harness.repo.update_resource(&snapshot, None).await.unwrap();
+    harness.assert_owner_references(&snapshot).await;
 
-    snapshot.headers.owner_references = Some(vec![make_owner_handle(&account_handle, "third")]);
-    repo.update_resource(&snapshot, None).await.unwrap();
-    assert_owner_references(repo.as_ref(), &snapshot).await;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Checks every read that returns snapshots
-async fn assert_owner_references(repo: &dyn ResourceRepository, expected: &ResourceSnapshot) {
-    for (read, found) in read_test_snapshot_every_way(
-        repo,
-        expected,
-        &ResourceScope::default(),
-        ResourceVisibility::Active,
-    )
-    .await
-    {
-        let found = found
-            .into_iter()
-            .map(|snapshot| snapshot.headers.owner_references)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            found,
-            vec![expected.headers.owner_references.clone()],
-            "{read}"
-        );
-    }
+    snapshot.headers.owner_references = Some(vec![harness.owner_handle("third")]);
+    harness.repo.update_resource(&snapshot, None).await.unwrap();
+    harness.assert_owner_references(&snapshot).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_by_owner(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let other_account = odf::ResourceOwnerHandle::new_user_seeded("other-account");
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
-    let first = make_owner_handle(&account, "first");
-    let second = make_owner_handle(&account, "second");
+    let first = harness.owner_handle("first");
+    let second = harness.owner_handle("second");
 
     // Deletion runs opposite to the last update, so that the order of
     // resources being deleted shows which of the two the listing sorts by
     use OwnedResourceDeletion as D;
     for (account, schema, name, owners, updated_at, deletion) in [
         (
-            &account,
+            &harness,
             &*TEST_KIND,
             "of-first",
             vec![&first],
@@ -4432,7 +3662,7 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
             D::None,
         ),
         (
-            &account,
+            &harness,
             &*OTHER_KIND,
             "of-both",
             vec![&first, &second],
@@ -4440,16 +3670,16 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
             D::None,
         ),
         (
-            &account,
+            &harness,
             &*TEST_KIND,
             "of-second",
             vec![&second],
             at(2),
             D::None,
         ),
-        (&account, &*TEST_KIND, "of-none", vec![], at(4), D::None),
+        (&harness, &*TEST_KIND, "of-none", vec![], at(4), D::None),
         (
-            &account,
+            &harness,
             &*TEST_KIND,
             "deleting-of-first",
             vec![&first],
@@ -4457,7 +3687,7 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
             D::Requested(at(8)),
         ),
         (
-            &account,
+            &harness,
             &*TEST_KIND,
             "deleted-of-first",
             vec![&first],
@@ -4465,7 +3695,7 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
             D::Completed(at(7)),
         ),
         (
-            &other_account,
+            &other,
             &*TEST_KIND,
             "of-other-account",
             vec![&first],
@@ -4473,10 +3703,9 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
             D::None,
         ),
     ] {
-        create_owned_resource(
-            catalog, account, schema, name, &owners, updated_at, deletion,
-        )
-        .await;
+        account
+            .create_owned(schema, name, &owners, updated_at, deletion)
+            .await;
     }
 
     // In the order of `list_resource_snapshots`: by last update, newest first.
@@ -4515,15 +3744,14 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
         ),
         (unknown, &any_type, V::IncludeDeleted, vec![]),
     ] {
-        let reads = ListingReads::run(
-            repo.as_ref(),
-            &account.did,
-            scope,
-            visibility,
-            &owned_by(owner_id),
-            PaginationOpts::from_max_results(10),
-        )
-        .await;
+        let reads = harness
+            .run_listing(
+                scope,
+                visibility,
+                &ResourceRepositoryHarness::owned_by(owner_id),
+                PaginationOpts::from_max_results(10),
+            )
+            .await;
 
         let searched = reads
             .searched
@@ -4546,13 +3774,9 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_by_target(catalog: &Catalog) {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let targets = catalog
-        .get_one::<dyn ResourceTargetProjectionRepository>()
-        .unwrap();
-    let account = odf::ResourceOwnerHandle::new_test("test-account");
-    let other_account = odf::ResourceOwnerHandle::new_test("other-account");
-    let owner = make_owner_handle(&account, "owner");
+    let harness = ResourceRepositoryHarness::new(catalog);
+    let other = ResourceRepositoryHarness::of_account(catalog, "other-account");
+    let owner = harness.owner_handle("owner");
     let first = odf::DatasetID::new_seeded_ed25519(b"first");
     let second = odf::DatasetID::new_seeded_ed25519(b"second");
     let unknown = odf::DatasetID::new_seeded_ed25519(b"unknown");
@@ -4561,25 +3785,25 @@ pub async fn test_search_by_target(catalog: &Catalog) {
     use OwnedResourceDeletion as D;
     for (account, name, target, owners, updated_at, deletion) in [
         (
-            &account,
+            &harness,
             "first-old",
             Some(&first),
             vec![&owner],
             at(1),
             D::None,
         ),
-        (&account, "first-new", Some(&first), vec![], at(3), D::None),
+        (&harness, "first-new", Some(&first), vec![], at(3), D::None),
         (
-            &account,
+            &harness,
             "second",
             Some(&second),
             vec![&owner],
             at(2),
             D::None,
         ),
-        (&account, "untargeted", None, vec![&owner], at(4), D::None),
+        (&harness, "untargeted", None, vec![&owner], at(4), D::None),
         (
-            &account,
+            &harness,
             "first-deleted",
             Some(&first),
             vec![],
@@ -4587,7 +3811,7 @@ pub async fn test_search_by_target(catalog: &Catalog) {
             D::Completed(at(6)),
         ),
         (
-            &other_account,
+            &other,
             "first-elsewhere",
             Some(&first),
             vec![],
@@ -4595,11 +3819,13 @@ pub async fn test_search_by_target(catalog: &Catalog) {
             D::None,
         ),
     ] {
-        let snapshot = create_owned_resource(
-            catalog, account, &TEST_KIND, name, &owners, updated_at, deletion,
-        )
-        .await;
-        targets.replace_target(&snapshot.id, target).await.unwrap();
+        let snapshot = account
+            .create_owned(&TEST_KIND, name, &owners, updated_at, deletion)
+            .await;
+        harness
+            .projections
+            .replace_target(snapshot.id, target)
+            .await;
     }
 
     use ResourceVisibility as V;
@@ -4671,18 +3897,17 @@ pub async fn test_search_by_target(catalog: &Catalog) {
         ),
         (vec![], None, V::IncludeDeleted, page(0, 10), 0, vec![]),
     ] {
-        let reads = ListingReads::run(
-            repo.as_ref(),
-            &account.did,
-            &ResourceScope::one_type(TEST_KIND.clone(), None),
-            visibility,
-            &ResourceSearchFilter {
-                owner_id,
-                target_dataset_ids: Some(targets.iter().copied().cloned().collect()),
-            },
-            page,
-        )
-        .await;
+        let reads = harness
+            .run_listing(
+                &ResourceScope::one_type(TEST_KIND.clone(), None),
+                visibility,
+                &ResourceSearchFilter {
+                    owner_id,
+                    target_dataset_ids: Some(targets.iter().copied().cloned().collect()),
+                },
+                page,
+            )
+            .await;
 
         let case = format!("{targets:?} {owner_id:?} {visibility:?}");
         let searched = reads
@@ -4693,70 +3918,6 @@ pub async fn test_search_by_target(catalog: &Catalog) {
         assert_eq!(searched, expected, "{case}");
         assert_eq!(reads.listed_ids(), reads.searched_ids(), "{case}");
         assert_eq!(reads.count, total, "{case}");
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// How far the deletion of a resource made by [`create_owned_resource`] went
-#[derive(Debug, Clone, Copy)]
-enum OwnedResourceDeletion {
-    None,
-    Requested(DateTime<Utc>),
-    Completed(DateTime<Utc>),
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn create_owned_resource(
-    catalog: &Catalog,
-    account: &odf::ResourceOwnerHandle,
-    schema: &TypeUri,
-    name: &str,
-    owners: &[&ResourceHandle],
-    updated_at: DateTime<Utc>,
-    deletion: OwnedResourceDeletion,
-) -> ResourceSnapshot {
-    let mut snapshot = make_test_snapshot(account, schema, name);
-    let headers = &mut snapshot.headers;
-    headers.owner_references =
-        (!owners.is_empty()).then(|| owners.iter().copied().cloned().collect());
-    headers.updated_at = updated_at;
-    match deletion {
-        OwnedResourceDeletion::None => {}
-        OwnedResourceDeletion::Requested(requested_at) => {
-            headers.deletion_requested_at = Some(requested_at);
-        }
-        OwnedResourceDeletion::Completed(deleted_at) => {
-            headers.deletion_requested_at = Some(deleted_at);
-            headers.deleted_at = Some(deleted_at);
-        }
-    }
-
-    catalog
-        .get_one::<dyn ResourceRepository>()
-        .unwrap()
-        .create_resource(&snapshot)
-        .await
-        .unwrap();
-    catalog
-        .get_one::<dyn ResourceOwnerProjectionRepository>()
-        .unwrap()
-        .replace_owners(
-            &snapshot.id,
-            &owner_ids(snapshot.headers.owner_references.as_ref()),
-        )
-        .await
-        .unwrap();
-    snapshot
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn owned_by(owner_id: ResourceID) -> ResourceSearchFilter {
-    ResourceSearchFilter {
-        owner_id: Some(owner_id),
-        ..Default::default()
     }
 }
 

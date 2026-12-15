@@ -16,10 +16,9 @@ use kamu_resources::{
     ResourceOwnerProjectionRepository,
     ResourceRepository,
     ResourceTargetProjectionRepository,
-    TypeUri,
 };
 
-use crate::make_test_snapshot;
+use crate::{ResourceRepositoryHarness, TEST_KIND};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -37,7 +36,7 @@ impl<'a> ResourceProjectionHarness<'a> {
     /// exist. What the entry points to, such as an owner or a dataset, need not
     pub async fn create_resource(&self, name: &str) -> ResourceID {
         let account = odf::ResourceOwnerHandle::new_test("test-account");
-        let snapshot = make_test_snapshot(&account, &TypeUri::new_unchecked("TestKind"), name);
+        let snapshot = ResourceRepositoryHarness::snapshot_of(&account, &TEST_KIND, name);
 
         self.repo::<dyn ResourceRepository>()
             .create_resource(&snapshot)
@@ -55,12 +54,14 @@ impl<'a> ResourceProjectionHarness<'a> {
     }
 
     pub async fn assert_labels(&self, id: ResourceID, expected: &[(&str, &str)]) {
-        let found = self
-            .repo::<dyn ResourceLabelProjectionRepository>()
+        assert_eq!(self.find_labels(id).await, Self::labels(expected));
+    }
+
+    pub async fn find_labels(&self, id: ResourceID) -> Vec<(String, String)> {
+        self.repo::<dyn ResourceLabelProjectionRepository>()
             .find_entries(&id)
             .await
-            .unwrap();
-        assert_eq!(found, Self::labels(expected));
+            .unwrap()
     }
 
     /// IDs of two owners that need not exist, in the order they are found
