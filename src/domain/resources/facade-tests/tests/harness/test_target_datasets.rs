@@ -89,12 +89,13 @@ impl TestTargetDatasets {
                 .as_ref(),
             &catalog.get_one::<Principal>().unwrap(),
             TenancyConfig::MultiTenant,
-            patterns,
+            &patterns,
         )
         .await?;
+        datasets.unreadable.ensure_found()?;
         Ok(ResourceSearchTargets::Resolved {
             readable: datasets.handles,
-            unreadable_ids: datasets.unreadable_ids,
+            unreadable_ids: datasets.unreadable.ids,
         })
     }
 

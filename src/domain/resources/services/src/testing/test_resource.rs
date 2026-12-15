@@ -89,28 +89,11 @@ pub type TestResourceState = EventSourcedResourceState<TestResourceStateModel>;
 // TestResourceLifecycleError
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, thiserror::Error)]
-pub enum TestResourceLifecycleError {
-    #[error(transparent)]
-    HeadersValidation(#[from] ResourceHeadersValidationError),
-
-    #[error(transparent)]
-    SpecValidation(#[from] TestResourceSpecValidationError),
-
-    #[error("resource invariant violation: {0}")]
-    InvariantViolation(Box<ProjectionError<TestResourceState>>),
-
-    #[error(transparent)]
-    StatusConflict(#[from] ResourceStatusConflictError),
-
-    #[error(transparent)]
-    DeletionInProgress(#[from] ResourceDeletionInProgressError),
-
-    #[error(transparent)]
-    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
-}
-
-kamu_resources::impl_resource_lifecycle_error!(TestResourceLifecycleError, TestResourceState);
+kamu_resources::declare_resource_lifecycle_error!(
+    TestResourceLifecycleError,
+    TestResourceSpecValidationError,
+    TestResourceState
+);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceReconcileError

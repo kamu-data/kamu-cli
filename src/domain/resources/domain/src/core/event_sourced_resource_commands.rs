@@ -45,14 +45,33 @@ pub trait StatusConflictOf: From<ResourceStatusConflictError> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Implements [`InvariantViolationOf`], [`StatusConflictOf`] and
-/// [`IntoApplyResourceRejection`](crate::IntoApplyResourceRejection) for a
-/// lifecycle error enum with the variants `HeadersValidation`,
-/// `SpecValidation`, `InvariantViolation`, `StatusConflict`,
-/// `DeletionInProgress` and `SpecChangeRejected`.
+/// Declares the lifecycle error enum of a resource type, with its
+/// [`InvariantViolationOf`], [`StatusConflictOf`] and
+/// [`IntoApplyResourceRejection`](crate::IntoApplyResourceRejection).
 #[macro_export]
-macro_rules! impl_resource_lifecycle_error {
-    ($lifecycle_error:ty, $state:ty) => {
+macro_rules! declare_resource_lifecycle_error {
+    ($lifecycle_error:ident, $spec_validation_error:ty, $state:ty) => {
+        #[derive(Debug, ::thiserror::Error)]
+        pub enum $lifecycle_error {
+            #[error(transparent)]
+            HeadersValidation(#[from] $crate::ResourceHeadersValidationError),
+
+            #[error(transparent)]
+            SpecValidation(#[from] $spec_validation_error),
+
+            #[error("resource invariant violation: {0}")]
+            InvariantViolation(::std::boxed::Box<::event_sourcing::ProjectionError<$state>>),
+
+            #[error(transparent)]
+            StatusConflict(#[from] $crate::ResourceStatusConflictError),
+
+            #[error(transparent)]
+            DeletionInProgress(#[from] $crate::ResourceDeletionInProgressError),
+
+            #[error(transparent)]
+            SpecChangeRejected(#[from] $crate::ResourceSpecChangeRejectedError),
+        }
+
         impl $crate::IntoApplyResourceRejection for $lifecycle_error {
             fn into_apply_resource_rejection(self) -> $crate::ApplyResourceLifecycleErrorHandling {
                 use $crate::{

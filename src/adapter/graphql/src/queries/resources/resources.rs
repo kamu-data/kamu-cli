@@ -452,13 +452,14 @@ async fn find_search_targets(
         dataset_permission_checker.as_ref(),
         &principal,
         *tenancy_config,
-        patterns.into_iter().map(Into::into).collect(),
+        &patterns.into_iter().map(Into::into).collect::<Vec<_>>(),
     )
     .await?;
+    datasets.unreadable.ensure_found()?;
 
     Ok(Some(ResourceSearchTargets::Resolved {
         readable: datasets.handles,
-        unreadable_ids: datasets.unreadable_ids,
+        unreadable_ids: datasets.unreadable.ids,
     }))
 }
 

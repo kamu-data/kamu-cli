@@ -15,6 +15,8 @@ use chrono::{DateTime, Utc};
 use kamu::domain::*;
 use strum::EnumCount as _;
 
+use crate::output::Spinner;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -47,7 +49,7 @@ impl PrettyIngestProgress {
             state: Mutex::new(PrettyIngestProgressState {
                 stage: PollingIngestStage::CheckCache,
                 curr_progress_style: ProgressStyle::Spinner,
-                curr_progress: multi_progress.add(Self::new_spinner(&Self::spinner_message(
+                curr_progress: multi_progress.add(Spinner::start(&Self::spinner_message(
                     dataset_handle,
                     0,
                     "Checking for updates",
@@ -75,29 +77,16 @@ impl PrettyIngestProgress {
         pb
     }
 
-    fn new_spinner(msg: &str) -> indicatif::ProgressBar {
-        let pb = indicatif::ProgressBar::hidden();
-        let style = indicatif::ProgressStyle::default_spinner()
-            .template("{spinner:.cyan} {msg}")
-            .unwrap();
-        pb.set_style(style);
-        pb.set_message(msg.to_owned());
-        pb.enable_steady_tick(Duration::from_millis(100));
-        pb
-    }
-
     fn spinner_message<T: Display>(
         dataset_handle: &odf::DatasetHandle,
         step: u32,
         msg: T,
     ) -> String {
-        let step_str = format!("[{}/{}]", step + 1, PollingIngestStage::COUNT);
-        let dataset = format!("({})", dataset_handle.alias);
-        format!(
-            "{} {} {}",
-            console::style(step_str).bold().dim(),
+        Spinner::step_message(
+            step + 1,
+            PollingIngestStage::COUNT,
             msg,
-            console::style(dataset).dim(),
+            &dataset_handle.alias,
         )
     }
 
@@ -151,7 +140,7 @@ impl PollingIngestListener for PrettyIngestProgress {
                 ))
                 .yellow(),
             ));
-        state.curr_progress = self.multi_progress.add(Self::new_spinner(""));
+        state.curr_progress = self.multi_progress.add(Spinner::start(""));
     }
 
     fn on_stage_progress(&self, stage: PollingIngestStage, n: u64, out_of: TotalSteps) {
@@ -166,7 +155,7 @@ impl PollingIngestListener for PrettyIngestProgress {
             state.curr_progress = match state.curr_progress_style {
                 ProgressStyle::Spinner => self
                     .multi_progress
-                    .add(Self::new_spinner(&self.message_for_stage(stage))),
+                    .add(Spinner::start(&self.message_for_stage(stage))),
                 ProgressStyle::Bar => self.multi_progress.add(Self::new_progress_bar(
                     &self.dataset_handle.alias.to_string(),
                     n,
@@ -236,7 +225,7 @@ impl PollingIngestListener for PrettyIngestProgress {
                             PollingIngestStage::Commit as u32,
                             console::style("Data source is uncacheable").yellow(),
                         ));
-                    state.curr_progress = self.multi_progress.add(Self::new_spinner(""));
+                    state.curr_progress = self.multi_progress.add(Spinner::start(""));
                 }
                 state
                     .curr_progress

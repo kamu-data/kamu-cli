@@ -7,76 +7,33 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::LazyLock;
-
 use database_common::testing::{in_committed_transaction, in_rolled_back_transaction};
 use dill::Catalog;
-use kamu_resources::{ResourceID, ResourceRepository, ResourceTargetProjectionRepository, TypeUri};
 
-use crate::make_test_snapshot;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-static TEST_KIND: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("TestKind"));
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-// Only the resource must exist: the index knows nothing of datasets
-async fn create_test_resource(catalog: &Catalog, name: &str) -> ResourceID {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-
-    let account = odf::ResourceOwnerHandle::new_test("test-account");
-    let snapshot = make_test_snapshot(&account, &TEST_KIND, name);
-    let id = snapshot.id;
-
-    repo.create_resource(&snapshot).await.unwrap();
-
-    id
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn replace_target(catalog: &Catalog, id: ResourceID, dataset_id: Option<&odf::DatasetID>) {
-    catalog
-        .get_one::<dyn ResourceTargetProjectionRepository>()
-        .unwrap()
-        .replace_target(&id, dataset_id)
-        .await
-        .unwrap();
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn find_target(catalog: &Catalog, id: ResourceID) -> Option<odf::DatasetID> {
-    catalog
-        .get_one::<dyn ResourceTargetProjectionRepository>()
-        .unwrap()
-        .find_target(&id)
-        .await
-        .unwrap()
-}
+use crate::ResourceProjectionHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_replace_target(catalog: &Catalog) {
-    let resource = create_test_resource(catalog, "resource").await;
-    let other = create_test_resource(catalog, "other").await;
+    let harness = ResourceProjectionHarness::new(catalog);
+    let resource = harness.create_resource("resource").await;
+    let other = harness.create_resource("other").await;
     let first = odf::DatasetID::new_seeded_ed25519(b"first");
     let second = odf::DatasetID::new_seeded_ed25519(b"second");
 
-    assert_eq!(find_target(catalog, resource).await, None);
+    assert_eq!(harness.find_target(resource).await, None);
 
-    replace_target(catalog, resource, Some(&first)).await;
-    replace_target(catalog, other, Some(&first)).await;
-    assert_eq!(find_target(catalog, resource).await, Some(first.clone()));
+    harness.replace_target(resource, Some(&first)).await;
+    harness.replace_target(other, Some(&first)).await;
+    assert_eq!(harness.find_target(resource).await, Some(first.clone()));
 
-    replace_target(catalog, resource, Some(&second)).await;
-    assert_eq!(find_target(catalog, resource).await, Some(second));
+    harness.replace_target(resource, Some(&second)).await;
+    assert_eq!(harness.find_target(resource).await, Some(second));
 
-    replace_target(catalog, resource, None).await;
-    assert_eq!(find_target(catalog, resource).await, None);
+    harness.replace_target(resource, None).await;
+    assert_eq!(harness.find_target(resource).await, None);
 
-    assert_eq!(find_target(catalog, other).await, Some(first));
+    assert_eq!(harness.find_target(other).await, Some(first));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -87,24 +44,26 @@ pub async fn test_rolled_back_replace_keeps_previous_target(catalog: &Catalog) {
     let id = in_committed_transaction(catalog, |catalog| {
         let target = target.clone();
         async move {
-            let id = create_test_resource(&catalog, "rolled-back-target").await;
-            replace_target(&catalog, id, Some(&target)).await;
+            let harness = ResourceProjectionHarness::new(&catalog);
+            let id = harness.create_resource("rolled-back-target").await;
+            harness.replace_target(id, Some(&target)).await;
             id
         }
     })
     .await;
 
     in_rolled_back_transaction(catalog, |catalog| async move {
-        replace_target(&catalog, id, None).await;
+        let harness = ResourceProjectionHarness::new(&catalog);
+        harness.replace_target(id, None).await;
     })
     .await;
 
-    let found =
-        in_committed_transaction(
-            catalog,
-            |catalog| async move { find_target(&catalog, id).await },
-        )
-        .await;
+    let found = in_committed_transaction(catalog, |catalog| async move {
+        ResourceProjectionHarness::new(&catalog)
+            .find_target(id)
+            .await
+    })
+    .await;
     assert_eq!(found, Some(target));
 }
 

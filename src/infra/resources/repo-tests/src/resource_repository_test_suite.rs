@@ -90,6 +90,59 @@ pub fn make_test_snapshot(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Searches of an account's active resources, with no filter
+struct ActiveResources<'a> {
+    repo: &'a dyn ResourceRepository,
+    account_id: &'a odf::AccountID,
+}
+
+impl<'a> ActiveResources<'a> {
+    fn of(repo: &'a dyn ResourceRepository, account_id: &'a odf::AccountID) -> Self {
+        Self { repo, account_id }
+    }
+
+    async fn search(&self, scope: &ResourceScope) -> Vec<ResourceHandleRow> {
+        self.repo
+            .search_resource_handles(
+                self.account_id,
+                scope,
+                ResourceVisibility::Active,
+                &ResourceSearchFilter::default(),
+                PaginationOpts::from_max_results(100),
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn count(&self, scope: &ResourceScope) -> usize {
+        self.repo
+            .count_search_resource_handles(
+                self.account_id,
+                scope,
+                ResourceVisibility::Active,
+                &ResourceSearchFilter::default(),
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn list(&self, scope: &ResourceScope) -> Vec<ResourceSnapshot> {
+        self.repo
+            .list_resource_snapshots(
+                self.account_id,
+                scope,
+                ResourceVisibility::Active,
+                &ResourceSearchFilter::default(),
+                PaginationOpts::from_max_results(100),
+            )
+            .try_collect()
+            .await
+            .unwrap()
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 fn status_with_phase(phase: ResourcePhase) -> ResourceStatus {
     let mut status = new_pending_resource_status();
     status.phase = phase;
@@ -104,17 +157,9 @@ pub async fn test_no_resources_initially(catalog: &Catalog) {
     let account_name = odf::AccountName::new_unchecked("test-account");
     let account_id = odf::AccountID::new_seeded_ed25519(account_name.as_bytes());
 
-    let snapshots: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_id,
-            &ResourceScope::default(),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let snapshots: Vec<_> = ActiveResources::of(repo.as_ref(), &account_id)
+        .list(&ResourceScope::default())
+        .await;
     assert_eq!(snapshots, []);
 }
 
@@ -632,101 +677,66 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
 
     seed_search_resource_handles(repo.as_ref(), &account_handle).await;
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("app-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("app-%".to_string())),
+        ))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-beta", "app-alpha"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("APP-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("APP-%".to_string())),
+        ))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-beta", "app-alpha"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactNames(vec![
-                    "app-alpha".parse().unwrap(),
-                    "db-alpha".parse().unwrap(),
-                ])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactNames(vec![
+                "app-alpha".parse().unwrap(),
+                "db-alpha".parse().unwrap(),
+            ])),
+        ))
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["app-alpha", "db-alpha"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactNames(vec![
-                    "App-Alpha".parse().unwrap(),
-                    "DB-ALPHA".parse().unwrap(),
-                ])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactNames(vec![
+                "App-Alpha".parse().unwrap(),
+                "DB-ALPHA".parse().unwrap(),
+            ])),
+        ))
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["app-alpha", "db-alpha"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: TEST_KIND.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: OTHER_KIND.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: TEST_KIND.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: OTHER_KIND.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -734,49 +744,28 @@ pub async fn test_search_resource_handles(catalog: &Catalog) {
         vec!["app-alpha", "app-beta", "app-delta", "app-gamma"]
     );
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("%".to_string())),
+        ))
+        .await;
     assert_eq!(rows.len(), 3);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("app-other-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("app-other-%".to_string())),
+        ))
+        .await;
     assert!(rows.is_empty());
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern(String::new())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern(String::new())),
+        ))
+        .await;
     assert!(rows.is_empty());
 }
 
@@ -788,123 +777,77 @@ pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
     let ids = seed_search_resource_handles(repo.as_ref(), &account_handle).await;
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
+        ))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-alpha"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
+        ))
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["app-alpha", "db-alpha"]);
 
     let missing_id = repo.new_resource_id().await.unwrap();
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
+        ))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["app-alpha"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                OTHER_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            OTHER_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
+        ))
+        .await;
     assert!(rows.is_empty());
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.other_account])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.other_account])),
+        ))
+        .await;
     assert!(rows.is_empty());
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: TEST_KIND.clone(),
-                    query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: OTHER_KIND.clone(),
-                    query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: TEST_KIND.clone(),
+                query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: OTHER_KIND.clone(),
+                query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["app-alpha", "app-gamma"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(TEST_KIND.clone(), Some(ResourceQuery::ExactIds(vec![]))),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![])),
+        ))
+        .await;
     assert!(rows.is_empty());
 }
 
@@ -950,16 +893,9 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
             },
         ]);
 
-        let rows = repo
-            .search_resource_handles(
-                &account_handle.did,
-                &scope,
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(10),
-            )
-            .await
-            .unwrap();
+        let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+            .search(&scope)
+            .await;
         let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
         names.sort();
         assert_eq!(
@@ -969,15 +905,9 @@ pub async fn test_search_resource_handles_partially_vacuous_scope(catalog: &Cata
         );
 
         // The count shares the scope predicate, so it must agree.
-        let count = repo
-            .count_search_resource_handles(
-                &account_handle.did,
-                &scope,
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-            )
-            .await
-            .unwrap();
+        let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+            .count(&scope)
+            .await;
         assert_eq!(count, 2);
     }
 }
@@ -992,20 +922,13 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
 
     // `AnyType` finds a match regardless of which seeded schema it carries,
     // with no schema filter narrowing the search.
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::AnyType {
-                query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::AnyType {
+            query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
+            account_id: None,
+            label_pairs: vec![],
+        })
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1016,36 +939,22 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
 
     // Account scoping still applies under `AnyType` — it only removes the
     // schema filter, not the account filter.
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::AnyType {
-                query: Some(ResourceQuery::ExactIds(vec![ids.other_account])),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::AnyType {
+            query: Some(ResourceQuery::ExactIds(vec![ids.other_account])),
+            account_id: None,
+            label_pairs: vec![],
+        })
+        .await;
     assert!(rows.is_empty(), "AnyType must not cross account boundaries");
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::AnyType {
-                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::AnyType {
+            query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+            account_id: None,
+            label_pairs: vec![],
+        })
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1054,19 +963,13 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
         "AnyType name-pattern search must span every schema"
     );
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::AnyType {
-                query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::AnyType {
+            query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
+            account_id: None,
+            label_pairs: vec![],
+        })
+        .await;
     assert_eq!(count, 2);
 }
 
@@ -1078,44 +981,29 @@ pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
     let ids = seed_search_resource_handles(repo.as_ref(), &account_handle).await;
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
+        ))
+        .await;
     assert_eq!(count, 2);
 
     let missing_id = repo.new_resource_id().await.unwrap();
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
+        ))
+        .await;
     assert_eq!(count, 1);
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(TEST_KIND.clone(), Some(ResourceQuery::ExactIds(vec![]))),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactIds(vec![])),
+        ))
+        .await;
     assert_eq!(count, 0);
 }
 
@@ -1136,35 +1024,21 @@ pub async fn test_search_resource_handles_pattern_special_characters(catalog: &C
         repo.create_resource(&snapshot).await.unwrap();
     }
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("a_b".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("a_b".to_string())),
+        ))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["a_b"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("a-b-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("a-b-%".to_string())),
+        ))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["a-b-plain"]);
 
@@ -1191,84 +1065,57 @@ pub async fn test_count_search_resource_handles(catalog: &Catalog) {
 
     seed_search_resource_handles(repo.as_ref(), &account_handle).await;
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("app-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("app-%".to_string())),
+        ))
+        .await;
     assert_eq!(count, 2);
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactNames(vec![
-                    "App-Alpha".parse().unwrap(),
-                    "DB-ALPHA".parse().unwrap(),
-                ])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactNames(vec![
+                "App-Alpha".parse().unwrap(),
+                "DB-ALPHA".parse().unwrap(),
+            ])),
+        ))
+        .await;
     assert_eq!(count, 2);
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: TEST_KIND.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: OTHER_KIND.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: TEST_KIND.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: OTHER_KIND.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     assert_eq!(count, 4);
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("app-other-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("app-other-%".to_string())),
+        ))
+        .await;
     assert_eq!(count, 0);
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(TEST_KIND.clone(), Some(ResourceQuery::ExactNames(vec![]))),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactNames(vec![])),
+        ))
+        .await;
     assert_eq!(count, 0);
 }
 
@@ -1347,37 +1194,23 @@ pub async fn test_resource_name_case_insensitive(catalog: &Catalog) {
         .collect::<Vec<_>>();
     assert_eq!(names, vec!["other-resource", "my-resource"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::ExactNames(vec![
-                    "MY-RESOURCE".parse().unwrap(),
-                ])),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::ExactNames(vec![
+                "MY-RESOURCE".parse().unwrap(),
+            ])),
+        ))
+        .await;
     let names = rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["my-resource"]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                TEST_KIND.clone(),
-                Some(ResourceQuery::NamePattern("MY-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&ResourceScope::one_type(
+            TEST_KIND.clone(),
+            Some(ResourceQuery::NamePattern("MY-%".to_string())),
+        ))
+        .await;
     let names = rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["my-resource"]);
 }
@@ -1499,16 +1332,9 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
         },
     ]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &scope,
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&scope)
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1518,15 +1344,9 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
     );
 
     // The count must agree with the rows, or pagination totals drift.
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &scope,
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&scope)
+        .await;
     assert_eq!(count, 2);
 
     // A filtered row beside an unfiltered one: the filter must not leak.
@@ -1545,16 +1365,9 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
         },
     ]);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &mixed_scope,
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&mixed_scope)
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1564,17 +1377,9 @@ pub async fn test_search_resource_handles_per_row_labels(catalog: &Catalog) {
     );
 
     // `list_resource_snapshots` shares the scope shape, so it must agree.
-    let snapshots = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &scope,
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect::<Vec<_>>()
-        .await
-        .unwrap();
+    let snapshots = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&scope)
+        .await;
     let mut names = snapshots
         .into_iter()
         .map(|s| s.headers.name.to_string())
@@ -1616,16 +1421,9 @@ pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
         label_pairs: label_pairs_of(&[("environment", "prod")]),
     };
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &scope,
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&scope)
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(
@@ -1634,15 +1432,9 @@ pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
         "an any-type scope must apply its labels across every type"
     );
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &scope,
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&scope)
+        .await;
     assert_eq!(count, 2);
 }
 
@@ -1671,17 +1463,9 @@ async fn filtered_list_names(
     account_handle: &odf::ResourceOwnerHandle,
     label_pairs: Vec<ResourceLabelPair>,
 ) -> Vec<String> {
-    let snapshots = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &one_type_scope_with_labels(label_pairs),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .try_collect::<Vec<_>>()
-        .await
-        .unwrap();
+    let snapshots = ActiveResources::of(repo, &account_handle.did)
+        .list(&one_type_scope_with_labels(label_pairs))
+        .await;
 
     let mut names = snapshots
         .into_iter()
@@ -1762,41 +1546,21 @@ pub async fn test_search_resource_handles_label_filtering(catalog: &Catalog) {
         }])
     };
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &scope_with_pattern("%"),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&scope_with_pattern("%"))
+        .await;
     let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["prod-data", "prod-infra"]);
 
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &scope_with_pattern("%"),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&scope_with_pattern("%"))
+        .await;
     assert_eq!(count, 2);
 
-    let rows = repo
-        .search_resource_handles(
-            &account_handle.did,
-            &scope_with_pattern("%-infra"),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(10),
-        )
-        .await
-        .unwrap();
+    let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .search(&scope_with_pattern("%-infra"))
+        .await;
     let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
     assert_eq!(names, vec!["prod-infra"]);
 }
@@ -1824,16 +1588,9 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
     seed_search_resource_handles(repo.as_ref(), &account_handle).await;
 
     let search = async |scope: ResourceScope| {
-        let rows = repo
-            .search_resource_handles(
-                &account_handle.did,
-                &scope,
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(100),
-            )
-            .await
-            .unwrap();
+        let rows = ActiveResources::of(repo.as_ref(), &account_handle.did)
+            .search(&scope)
+            .await;
         let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
         names.sort();
         names
@@ -1932,20 +1689,14 @@ pub async fn test_search_resource_handles_per_row_account(catalog: &Catalog) {
 
     // `count_search_resource_handles` shares the scope predicate with
     // `search_resource_handles`, so it must agree row-for-row.
-    let count = repo
-        .count_search_resource_handles(
-            &account_handle.did,
-            &ResourceScope::Types(vec![ResourceTypeQuery {
-                schema: TEST_KIND.clone(),
-                query: None,
-                account_id: Some(other_account_handle.did.clone()),
-                label_pairs: vec![],
-            }]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-        )
-        .await
-        .unwrap();
+    let count = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .count(&ResourceScope::Types(vec![ResourceTypeQuery {
+            schema: TEST_KIND.clone(),
+            query: None,
+            account_id: Some(other_account_handle.did.clone()),
+            label_pairs: vec![],
+        }]))
+        .await;
     assert_eq!(count, 1, "count must honour the per-row account too");
 }
 
@@ -2146,17 +1897,9 @@ pub async fn test_status_generation_round_trips(catalog: &Catalog) {
             .find_resource_snapshots_by_schema_and_ids(&TEST_KIND, &[id])
             .await
             .unwrap();
-        let listed: Vec<_> = repo
-            .list_resource_snapshots(
-                &account_handle.did,
-                &ResourceScope::default(),
-                ResourceVisibility::Active,
-                &ResourceSearchFilter::default(),
-                PaginationOpts::from_max_results(100),
-            )
-            .try_collect()
-            .await
-            .unwrap();
+        let listed: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+            .list(&ResourceScope::default())
+            .await;
 
         [by_id, by_query]
             .into_iter()
@@ -2436,45 +2179,21 @@ pub async fn test_list_resource_snapshots_by_scope(catalog: &Catalog) {
         repo.create_resource(&snapshot).await.unwrap();
     }
 
-    let kind_a: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::one_type(KIND_A.clone(), None),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let kind_a: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::one_type(KIND_A.clone(), None))
+        .await;
     assert_eq!(kind_a.len(), 3);
     assert!(kind_a.iter().all(|s| s.schema == *KIND_A));
 
-    let kind_b: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::one_type(KIND_B.clone(), None),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let kind_b: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::one_type(KIND_B.clone(), None))
+        .await;
     assert_eq!(kind_b.len(), 2);
     assert!(kind_b.iter().all(|s| s.schema == *KIND_B));
 
-    let kind_c: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::one_type(KIND_C.clone(), None),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let kind_c: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::one_type(KIND_C.clone(), None))
+        .await;
     assert_eq!(kind_c, []);
 }
 
@@ -2507,217 +2226,147 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     };
 
     // A name pattern narrows within one type.
-    let matched: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::one_type(
-                KIND_A.clone(),
-                Some(ResourceQuery::NamePattern("app-%".to_string())),
-            ),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let matched: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::one_type(
+            KIND_A.clone(),
+            Some(ResourceQuery::NamePattern("app-%".to_string())),
+        ))
+        .await;
     assert_eq!(names(matched), vec!["app-alpha"]);
 
     // An exact ID is matched as an ID, never as a `LIKE` pattern.
-    let by_id: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::one_type(KIND_A.clone(), Some(ResourceQuery::ExactIds(vec![db_a.id]))),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let by_id: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::one_type(
+            KIND_A.clone(),
+            Some(ResourceQuery::ExactIds(vec![db_a.id])),
+        ))
+        .await;
     assert_eq!(names(by_id), vec!["db-alpha"]);
 
     // An ID belonging to another type yields nothing rather than erroring.
-    let wrong_type: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::one_type(KIND_B.clone(), Some(ResourceQuery::ExactIds(vec![db_a.id]))),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let wrong_type: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::one_type(
+            KIND_B.clone(),
+            Some(ResourceQuery::ExactIds(vec![db_a.id])),
+        ))
+        .await;
     assert_eq!(wrong_type, []);
 
     // Each type carries its own query, so one call can span several.
-    let multi_type: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: KIND_A.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: KIND_B.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let multi_type: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: KIND_A.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: KIND_B.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     assert_eq!(names(multi_type), vec!["app-alpha", "app-beta"]);
 
     // A per-type query applies only to its own type.
-    let asymmetric: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: KIND_A.clone(),
-                    query: Some(ResourceQuery::NamePattern("db-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: KIND_B.clone(),
-                    query: None,
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let asymmetric: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: KIND_A.clone(),
+                query: Some(ResourceQuery::NamePattern("db-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: KIND_B.clone(),
+                query: None,
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     assert_eq!(names(asymmetric), vec!["app-beta", "db-alpha"]);
 
     // A query spanning every type.
-    let any_type: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::any_type_with_query(ResourceQuery::NamePattern("app-%".to_string())),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let any_type: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::any_type_with_query(
+            ResourceQuery::NamePattern("app-%".to_string()),
+        ))
+        .await;
     assert_eq!(names(any_type), vec!["app-alpha", "app-beta"]);
 
     // Exact names across every type — the `AnyType` + `ExactNames` pairing.
-    let any_type_names: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::any_type_with_query(ResourceQuery::ExactNames(vec![
+    let any_type_names: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::any_type_with_query(
+            ResourceQuery::ExactNames(vec![
                 "app-alpha".parse().unwrap(),
                 "app-beta".parse().unwrap(),
-            ])),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+            ]),
+        ))
+        .await;
     assert_eq!(names(any_type_names), vec!["app-alpha", "app-beta"]);
 
     // Per-type exact names in a multi-type scope.
-    let multi_type_names: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: KIND_A.clone(),
-                    query: Some(ResourceQuery::ExactNames(vec!["db-alpha".parse().unwrap()])),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: KIND_B.clone(),
-                    query: Some(ResourceQuery::ExactNames(vec!["app-beta".parse().unwrap()])),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let multi_type_names: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: KIND_A.clone(),
+                query: Some(ResourceQuery::ExactNames(vec!["db-alpha".parse().unwrap()])),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: KIND_B.clone(),
+                query: Some(ResourceQuery::ExactNames(vec!["app-beta".parse().unwrap()])),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     assert_eq!(multi_type_names.len(), 2);
 
     // Mixed query modes across rows — the pairing must bind each type to *its
     // own* query, so a cross-wired implementation would return the wrong rows
     // here even though every individual mode works in isolation.
-    let mixed: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: KIND_A.clone(),
-                    query: Some(ResourceQuery::ExactIds(vec![db_a.id])),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: KIND_B.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let mixed: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: KIND_A.clone(),
+                query: Some(ResourceQuery::ExactIds(vec![db_a.id])),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: KIND_B.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     assert_eq!(names(mixed), vec!["app-beta", "db-alpha"]);
 
     // Swapping the two queries must change the result, proving the binding is
     // positional rather than "any query matches any type".
-    let mixed_swapped: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::types(vec![
-                ResourceTypeQuery {
-                    schema: KIND_A.clone(),
-                    query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-                ResourceTypeQuery {
-                    schema: KIND_B.clone(),
-                    query: Some(ResourceQuery::ExactIds(vec![db_a.id])),
-                    account_id: None,
-                    label_pairs: vec![],
-                },
-            ]),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let mixed_swapped: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::types(vec![
+            ResourceTypeQuery {
+                schema: KIND_A.clone(),
+                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
+                account_id: None,
+                label_pairs: vec![],
+            },
+            ResourceTypeQuery {
+                schema: KIND_B.clone(),
+                query: Some(ResourceQuery::ExactIds(vec![db_a.id])),
+                account_id: None,
+                label_pairs: vec![],
+            },
+        ]))
+        .await;
     assert_eq!(
         names(mixed_swapped),
         vec!["app-alpha"],
@@ -2725,17 +2374,9 @@ pub async fn test_list_resource_snapshots_with_queries(catalog: &Catalog) {
     );
 
     // An empty type list can never match, and must not degrade into "all".
-    let empty_scope: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::Types(Vec::new()),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let empty_scope: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::Types(Vec::new()))
+        .await;
     assert_eq!(empty_scope, []);
 
     // Pagination must apply after filtering, not before.
@@ -2780,17 +2421,9 @@ pub async fn test_list_all_resource_snapshots(catalog: &Catalog) {
     other.id = repo.new_resource_id().await.unwrap();
     repo.create_resource(&other).await.unwrap();
 
-    let all: Vec<_> = repo
-        .list_resource_snapshots(
-            &account_handle.did,
-            &ResourceScope::default(),
-            ResourceVisibility::Active,
-            &ResourceSearchFilter::default(),
-            PaginationOpts::from_max_results(100),
-        )
-        .try_collect()
-        .await
-        .unwrap();
+    let all: Vec<_> = ActiveResources::of(repo.as_ref(), &account_handle.did)
+        .list(&ResourceScope::default())
+        .await;
     assert_eq!(all.len(), 4);
 }
 
@@ -3060,7 +2693,7 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
         );
 
         for (scope_name, scope) in &scopes {
-            let reads = run_listing_reads(
+            let reads = ListingReads::run(
                 repo.as_ref(),
                 &account_handle.did,
                 scope,
@@ -3233,7 +2866,7 @@ pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(cata
         let mut listed = Vec::new();
         for offset in (0..expected.len()).step_by(2) {
             let page = PaginationOpts { limit: 2, offset };
-            let reads = run_listing_reads(
+            let reads = ListingReads::run(
                 repo.as_ref(),
                 &account_handle.did,
                 &scope,
@@ -3555,7 +3188,7 @@ pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: 
     repo.purge_resources(&claimed).await.unwrap();
 
     assert_eq!(owners.find_owners(&owned.id).await.unwrap(), [owner.id]);
-    let reads = run_listing_reads(
+    let reads = ListingReads::run(
         repo.as_ref(),
         &account_handle.did,
         &ResourceScope::any_type(),
@@ -3794,6 +3427,33 @@ struct ListingReads {
 }
 
 impl ListingReads {
+    /// Runs one query through `search_resource_handles`,
+    /// `count_search_resource_handles` and `list_resource_snapshots`
+    async fn run(
+        repo: &dyn ResourceRepository,
+        account_id: &odf::AccountID,
+        scope: &ResourceScope,
+        visibility: ResourceVisibility,
+        filter: &ResourceSearchFilter,
+        pagination: PaginationOpts,
+    ) -> Self {
+        Self {
+            searched: repo
+                .search_resource_handles(account_id, scope, visibility, filter, pagination)
+                .await
+                .unwrap(),
+            count: repo
+                .count_search_resource_handles(account_id, scope, visibility, filter)
+                .await
+                .unwrap(),
+            listed: repo
+                .list_resource_snapshots(account_id, scope, visibility, filter, pagination)
+                .try_collect()
+                .await
+                .unwrap(),
+        }
+    }
+
     fn searched_ids(&self) -> Vec<ResourceID> {
         self.searched
             .iter()
@@ -3803,35 +3463,6 @@ impl ListingReads {
 
     fn listed_ids(&self) -> Vec<ResourceID> {
         self.listed.iter().map(|snapshot| snapshot.id).collect()
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Runs one query through `search_resource_handles`,
-/// `count_search_resource_handles` and `list_resource_snapshots`
-async fn run_listing_reads(
-    repo: &dyn ResourceRepository,
-    account_id: &odf::AccountID,
-    scope: &ResourceScope,
-    visibility: ResourceVisibility,
-    filter: &ResourceSearchFilter,
-    pagination: PaginationOpts,
-) -> ListingReads {
-    ListingReads {
-        searched: repo
-            .search_resource_handles(account_id, scope, visibility, filter, pagination)
-            .await
-            .unwrap(),
-        count: repo
-            .count_search_resource_handles(account_id, scope, visibility, filter)
-            .await
-            .unwrap(),
-        listed: repo
-            .list_resource_snapshots(account_id, scope, visibility, filter, pagination)
-            .try_collect()
-            .await
-            .unwrap(),
     }
 }
 
@@ -4884,7 +4515,7 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
         ),
         (unknown, &any_type, V::IncludeDeleted, vec![]),
     ] {
-        let reads = run_listing_reads(
+        let reads = ListingReads::run(
             repo.as_ref(),
             &account.did,
             scope,
@@ -5040,7 +4671,7 @@ pub async fn test_search_by_target(catalog: &Catalog) {
         ),
         (vec![], None, V::IncludeDeleted, page(0, 10), 0, vec![]),
     ] {
-        let reads = run_listing_reads(
+        let reads = ListingReads::run(
             repo.as_ref(),
             &account.did,
             &ResourceScope::one_type(TEST_KIND.clone(), None),

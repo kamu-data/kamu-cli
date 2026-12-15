@@ -24,6 +24,8 @@ mod resource_summary_service;
 mod resource_target_lookup_service;
 mod resource_type_lookup_service;
 mod resource_update_times;
+#[cfg(test)]
+mod test_resource_views;
 
 pub use current_targets::*;
 pub(crate) use delete_request_resolver::*;
@@ -52,6 +54,8 @@ pub use resource_summary_service::*;
 pub use resource_target_lookup_service::*;
 pub use resource_type_lookup_service::*;
 pub(crate) use resource_update_times::*;
+#[cfg(test)]
+pub(crate) use test_resource_views::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

@@ -173,10 +173,7 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         "--include-deleted",
         "--watch",
     ]);
-    let mut next_target = async || {
-        let line = watch.next_line().await.expect("the watch has ended");
-        serde_json::from_str::<serde_json::Value>(&line).unwrap()["Target"].clone()
-    };
+    let mut next_target = async || watch.next_json().await["Target"].clone();
     for _ in ["scores.a", "scores.b"] {
         next_target().await;
     }
@@ -232,10 +229,7 @@ async fn check_watch_follows_access(
         "--watch",
     ];
     let mut watch = ctx.kamu().spawn(watch_args);
-    let mut next_target = async || {
-        let line = watch.next_line().await.expect("the watch has ended");
-        serde_json::from_str::<serde_json::Value>(&line).unwrap()["Target"].clone()
-    };
+    let mut next_target = async || watch.next_json().await["Target"].clone();
     assert_eq!(next_target().await, "alice/scores");
 
     let datasets = alice.dataset();
@@ -267,8 +261,7 @@ async fn check_watch_follows_access(
     assert_eq!(tasks.as_array().unwrap().len(), 2, "{tasks:#}");
     let mut late_watch = ctx.kamu().spawn(watch_args);
     for _ in 0..2 {
-        let line = late_watch.next_line().await.expect("the watch has ended");
-        assert!(line.contains("alice/totals"), "{line}");
+        assert_eq!(late_watch.next_json().await["Target"], "alice/totals");
     }
     ctx.assert_failure(
         ["list", "tasks", "--target", "alice/scores", "--watch"],

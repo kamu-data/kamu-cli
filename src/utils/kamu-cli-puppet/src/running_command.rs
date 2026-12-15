@@ -44,6 +44,13 @@ impl RunningCommand {
             .unwrap()
     }
 
+    /// The next line of the output, which must come, as JSON
+    #[cfg(feature = "extensions")]
+    pub async fn next_json(&mut self) -> serde_json::Value {
+        let line = self.next_line().await.expect("the command has ended");
+        serde_json::from_str(&line).unwrap()
+    }
+
     /// Waits for the command to end, which it must do by itself
     pub async fn wait(mut self) -> ExitStatus {
         timeout(Self::TIMEOUT, self.child.wait())
