@@ -301,18 +301,24 @@ impl ResourceVisibilityArgs {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Cli {
-    /// Whether the command prints a table that keeps growing
-    pub fn is_watch(&self) -> bool {
-        matches!(&self.command, Command::List(List { watch: true, .. }))
-    }
-
-    pub fn tabular_output_format(&self) -> Option<OutputFormat> {
-        match &self.command {
-            Command::List(c) => c.output_format,
+    pub fn tabular_output(&self) -> TabularOutput {
+        let format = match &self.command {
+            Command::List(c) => {
+                return TabularOutput {
+                    format: c.output_format,
+                    is_growing: c.watch,
+                };
+            }
             Command::Context(c) => match &c.subcommand {
                 Some(ContextSubCommand::List(sc)) => sc.output_format,
                 Some(ContextSubCommand::ApiResources(sc)) => sc.output_format,
-                _ => None,
+                Some(
+                    ContextSubCommand::Add(_)
+                    | ContextSubCommand::Delete(_)
+                    | ContextSubCommand::Check(_)
+                    | ContextSubCommand::Use(_),
+                )
+                | None => None,
             },
             Command::Repo(c) => match &c.subcommand {
                 RepoSubCommand::Alias(sc) => match &sc.subcommand {
@@ -350,8 +356,23 @@ impl Cli {
             | Command::Ui(_)
             | Command::Verify(_)
             | Command::Version(_) => None,
+        };
+        TabularOutput {
+            format,
+            is_growing: false,
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How a command prints its table, if it prints one
+#[derive(Debug, Clone, Copy)]
+pub struct TabularOutput {
+    /// The format asked for
+    pub format: Option<OutputFormat>,
+    /// Rows keep coming until the command is stopped
+    pub is_growing: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

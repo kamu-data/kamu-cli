@@ -38,6 +38,7 @@ use kamu_task_system_services::{
 use messaging_outbox::{DummyOutboxImpl, Outbox};
 use sqlx::PgPool;
 use time_source::SystemTimeSourceDefault;
+use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -100,7 +101,7 @@ impl QueueTransitionsHarness {
             "recoverable": false,
         }))
         .unwrap();
-        let id = odf::ResourceID::new(uuid::Uuid::new_v4());
+        let id = odf::ResourceID::new(Uuid::new_v4());
         let mut task =
             TaskResource::try_create(Utc::now(), id, headers, spec, &provenance).unwrap();
 

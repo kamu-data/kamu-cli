@@ -206,6 +206,7 @@ mod tests {
         SearchResourcesResponse,
     };
     use pretty_assertions::assert_eq;
+    use uuid::Uuid;
 
     use super::*;
     use crate::resources::task_summary_view;
@@ -227,79 +228,34 @@ mod tests {
                 IncludeDeleted => [
                     vec![
                         task_summary_view("live", 10, ResourcePhase::Ready),
-                        deleting(),
+                        ListingHarness::deleting(),
                     ],
                     vec![task_summary_view("deleted", 50, ResourcePhase::Deleted)],
                 ],
                 DeletedOnly => [
-                    vec![deleting()],
+                    vec![ListingHarness::deleting()],
                     vec![task_summary_view("deleted", 50, ResourcePhase::Deleted)],
                 ],
                 IncludeDeleting | ResourceVisibility::Active => [
                     vec![
-                        deleting(),
+                        ListingHarness::deleting(),
                         task_summary_view("live", 10, ResourcePhase::Ready),
                     ],
                     vec![task_summary_view("fresh", 50, ResourcePhase::Ready)],
                 ],
             };
-            let names = load(visibility, searches, deletion_requested_at).await;
+            let names = ListingHarness::new(searches, deletion_requested_at)
+                .load(visibility)
+                .await;
             assert_eq!(names, expected, "{visibility:?} {deletion_requested_at:?}");
         }
-    }
-
-    /// Names of the first two resources
-    async fn load(
-        visibility: ResourceVisibility,
-        searches: [Vec<ResourceSummaryView>; 2],
-        deletion_requested_at: Option<i64>,
-    ) -> Vec<String> {
-        let responses = Mutex::new(VecDeque::from(searches));
-        let mut facade = MockResourceFacade::new();
-        facade.expect_search().times(2).returning(move |_| {
-            Ok(SearchResourcesResponse {
-                total_count: None,
-                items: responses.lock().unwrap().pop_front().unwrap(),
-            })
-        });
-        facade.expect_get().returning(move |refs, _, _| {
-            let [resource_ref] = refs.as_slice() else {
-                panic!("only one resource is being deleted: {refs:?}");
-            };
-            let id = resource_ref.id.unwrap();
-            Ok(match deletion_requested_at {
-                Some(requested_at) => BatchResourceResponse {
-                    successes: vec![BatchResourceSuccess {
-                        request_index: 0,
-                        item: resource(id, requested_at),
-                    }],
-                    problems: Vec::new(),
-                },
-                None => BatchResourceResponse {
-                    successes: Vec::new(),
-                    problems: vec![BatchResourceProblem {
-                        request_index: 0,
-                        error: ResourceIDNotFoundError(id).into(),
-                    }],
-                },
-            })
-        });
-
-        let request = SearchResourcesRequest::new(Vec::new(), PaginationOpts::from_page(0, 1));
-        ResourceListing::new(Arc::new(facade), visibility, NonZeroUsize::new(2))
-            .load(&[request.clone(), request])
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|resource| resource.name.to_string())
-            .collect()
     }
 
     #[test]
     fn test_live_resource_is_listed_before_those_being_deleted_under_its_name() {
         // The ids would order them the other way round
         let with_id = |id, view| ResourceSummaryView {
-            id: ResourceID::new(uuid::Uuid::from_u128(id)),
+            id: ResourceID::new(Uuid::from_u128(id)),
             ..view
         };
         let mut resources = [
@@ -326,26 +282,83 @@ mod tests {
         );
     }
 
-    fn deleting() -> ResourceSummaryView {
-        task_summary_view("deleting", 90, ResourcePhase::Deleting)
+    struct ListingHarness {
+        facade: MockResourceFacade,
     }
 
-    fn resource(id: ResourceID, deletion_requested_at: i64) -> Resource {
-        let account = odf::ResourceOwnerHandle {
-            r#type: odf::metadata::auth::User::type_uri().clone(),
-            id: ResourceID::new(uuid::Uuid::new_v4()),
-            did: odf::AccountID::new_seeded_ed25519(b"alice"),
-            name: "alice".parse().unwrap(),
-        };
-        let requested_at = DateTime::from_timestamp(deletion_requested_at, 0).unwrap();
-        Resource {
-            schema: odf::metadata::tasks::Task::type_uri().clone(),
-            headers: ResourceHeaders {
-                deletion_requested_at: Some(requested_at),
-                ..ResourceHeaders::simple(requested_at, id, account, "deleting")
-            },
-            spec: serde_json::Value::Null,
-            status: new_pending_resource_status(),
+    impl ListingHarness {
+        /// The node answers two searches, then says when the deletion of
+        /// a resource was requested, if it finds it
+        fn new(
+            searches: [Vec<ResourceSummaryView>; 2],
+            deletion_requested_at: Option<i64>,
+        ) -> Self {
+            let responses = Mutex::new(VecDeque::from(searches));
+            let mut facade = MockResourceFacade::new();
+            facade.expect_search().times(2).returning(move |_| {
+                Ok(SearchResourcesResponse {
+                    total_count: None,
+                    items: responses.lock().unwrap().pop_front().unwrap(),
+                })
+            });
+            facade.expect_get().returning(move |refs, _, _| {
+                let [resource_ref] = refs.as_slice() else {
+                    panic!("only one resource is being deleted: {refs:?}");
+                };
+                let id = resource_ref.id.unwrap();
+                Ok(match deletion_requested_at {
+                    Some(requested_at) => BatchResourceResponse {
+                        successes: vec![BatchResourceSuccess {
+                            request_index: 0,
+                            item: Self::resource(id, requested_at),
+                        }],
+                        problems: Vec::new(),
+                    },
+                    None => BatchResourceResponse {
+                        successes: Vec::new(),
+                        problems: vec![BatchResourceProblem {
+                            request_index: 0,
+                            error: ResourceIDNotFoundError(id).into(),
+                        }],
+                    },
+                })
+            });
+            Self { facade }
+        }
+
+        /// Names of the first two resources
+        async fn load(self, visibility: ResourceVisibility) -> Vec<String> {
+            let request = SearchResourcesRequest::new(Vec::new(), PaginationOpts::from_page(0, 1));
+            ResourceListing::new(Arc::new(self.facade), visibility, NonZeroUsize::new(2))
+                .load(&[request.clone(), request])
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|resource| resource.name.to_string())
+                .collect()
+        }
+
+        fn deleting() -> ResourceSummaryView {
+            task_summary_view("deleting", 90, ResourcePhase::Deleting)
+        }
+
+        fn resource(id: ResourceID, deletion_requested_at: i64) -> Resource {
+            let account = odf::ResourceOwnerHandle {
+                r#type: odf::metadata::auth::User::type_uri().clone(),
+                id: ResourceID::new(Uuid::new_v4()),
+                did: odf::AccountID::new_seeded_ed25519(b"alice"),
+                name: "alice".parse().unwrap(),
+            };
+            let requested_at = DateTime::from_timestamp(deletion_requested_at, 0).unwrap();
+            Resource {
+                schema: odf::metadata::tasks::Task::type_uri().clone(),
+                headers: ResourceHeaders {
+                    deletion_requested_at: Some(requested_at),
+                    ..ResourceHeaders::simple(requested_at, id, account, "deleting")
+                },
+                spec: serde_json::Value::Null,
+                status: new_pending_resource_status(),
+            }
         }
     }
 }

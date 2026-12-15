@@ -17,6 +17,7 @@ use kamu_resources::{
     ResourceRepository,
     ResourceTargetProjectionRepository,
 };
+use uuid::Uuid;
 
 use crate::{ResourceRepositoryHarness, TEST_KIND};
 
@@ -66,7 +67,7 @@ impl<'a> ResourceProjectionHarness<'a> {
 
     /// IDs of two owners that need not exist, in the order they are found
     pub fn owner_ids() -> [ResourceID; 2] {
-        let mut ids = [(); 2].map(|()| ResourceID::new(uuid::Uuid::new_v4()));
+        let mut ids = [(); 2].map(|()| ResourceID::new(Uuid::new_v4()));
         ids.sort();
         ids
     }

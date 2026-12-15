@@ -18,6 +18,7 @@ use event_sourcing::EventID;
 use futures::TryStreamExt;
 use kamu_accounts::{Account, AccountRepository, AccountType};
 use kamu_resources::*;
+use uuid::Uuid;
 
 use crate::ResourceProjectionHarness;
 
@@ -64,7 +65,7 @@ impl<'a> ResourceRepositoryHarness<'a> {
         schema: &TypeUri,
         name: &str,
     ) -> ResourceSnapshot {
-        let id = ResourceID::new(uuid::Uuid::new_v4());
+        let id = ResourceID::new(Uuid::new_v4());
 
         ResourceSnapshot {
             id,
@@ -92,7 +93,7 @@ impl<'a> ResourceRepositoryHarness<'a> {
         ResourceHandle {
             account: self.account.clone(),
             r#type: TEST_KIND.clone(),
-            id: ResourceID::new(uuid::Uuid::new_v4()),
+            id: ResourceID::new(Uuid::new_v4()),
             did: None,
             name: name.parse().unwrap(),
         }
@@ -114,6 +115,34 @@ impl<'a> ResourceRepositoryHarness<'a> {
             account_id: None,
             label_pairs: Self::label_pairs(labels),
         }])
+    }
+
+    /// Resources of [`TEST_KIND`] that `query` finds
+    pub fn scope_of(query: ResourceQuery) -> ResourceScope {
+        ResourceScope::one_type(TEST_KIND.clone(), Some(query))
+    }
+
+    /// Resources of [`TEST_KIND`] and of [`OTHER_KIND`] that `query` finds
+    pub fn scope_of_both_kinds(query: &ResourceQuery) -> ResourceScope {
+        ResourceScope::types(
+            [&*TEST_KIND, &*OTHER_KIND]
+                .into_iter()
+                .map(|schema| ResourceTypeQuery {
+                    schema: schema.clone(),
+                    query: Some(query.clone()),
+                    account_id: None,
+                    label_pairs: Vec::new(),
+                })
+                .collect(),
+        )
+    }
+
+    pub fn name_pattern(pattern: &str) -> ResourceQuery {
+        ResourceQuery::NamePattern(pattern.to_string())
+    }
+
+    pub fn exact_names(names: &[&str]) -> ResourceQuery {
+        ResourceQuery::ExactNames(names.iter().map(|name| name.parse().unwrap()).collect())
     }
 
     pub fn owned_by(owner_id: ResourceID) -> ResourceSearchFilter {
@@ -401,6 +430,15 @@ impl<'a> ResourceRepositoryHarness<'a> {
             )
             .await
             .unwrap()
+    }
+
+    /// The names [`Self::search`] finds, in the order of the results
+    pub async fn search_names(&self, scope: &ResourceScope) -> Vec<String> {
+        self.search(scope)
+            .await
+            .into_iter()
+            .map(|row| row.name)
+            .collect()
     }
 
     pub async fn count(&self, scope: &ResourceScope) -> usize {

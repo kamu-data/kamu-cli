@@ -15,6 +15,7 @@ use database_common::testing::{RacingTransactionOutcome, in_committed_transactio
 use dill::Catalog;
 use kamu_task_system::*;
 use pretty_assertions::assert_matches;
+use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -181,7 +182,7 @@ impl<'a> Entry<'a> {
 
     pub fn into_new_entry(self) -> NewTaskQueueEntry {
         NewTaskQueueEntry {
-            task_id: odf::ResourceID::new(uuid::Uuid::new_v4()),
+            task_id: odf::ResourceID::new(Uuid::new_v4()),
             task_kind: QueueHarness::kind(self.kind),
             concurrency_key: self.key.map(ConcurrencyKey::new),
             priority: TaskPriority::new(self.priority),

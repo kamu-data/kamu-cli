@@ -11,6 +11,7 @@ use database_common::TransactionRefT;
 use dill::{component, interface};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{ResourceID, ResourceTargetProjectionRepository};
+use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -32,7 +33,7 @@ impl ResourceTargetProjectionRepository for PostgresResourceTargetProjectionRepo
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
-        let resource_id: &uuid::Uuid = resource_id.as_ref();
+        let resource_id: &Uuid = resource_id.as_ref();
 
         let Some(dataset_id) = dataset_id else {
             sqlx::query!(
@@ -71,7 +72,7 @@ impl ResourceTargetProjectionRepository for PostgresResourceTargetProjectionRepo
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
-        let resource_id: &uuid::Uuid = resource_id.as_ref();
+        let resource_id: &Uuid = resource_id.as_ref();
 
         let maybe_row = sqlx::query!(
             r#"

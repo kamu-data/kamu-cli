@@ -182,6 +182,7 @@ mod tests {
     use chrono::{DateTime, TimeZone, Utc};
     use kamu_resources::new_pending_resource_status;
     use odf::metadata::tasks::TaskStatus::{Finished, Pending, Queued, Running};
+    use uuid::Uuid;
 
     use super::*;
 
@@ -348,7 +349,7 @@ mod tests {
             principal: odf::metadata::auth::PrincipalHandle {
                 account: None,
                 r#type: odf::metadata::auth::User::type_uri().clone(),
-                id: odf::metadata::resources::ResourceID::new(uuid::Uuid::from_u128(1)),
+                id: odf::metadata::resources::ResourceID::new(Uuid::from_u128(1)),
                 did: None,
                 name: odf::metadata::resources::ResourceName::new_unchecked(name),
             },

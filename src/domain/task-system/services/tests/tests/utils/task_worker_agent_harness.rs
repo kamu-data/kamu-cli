@@ -28,6 +28,7 @@ use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics, TaskWorkerRe
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use retry_backoff::{RetryBackoff, RetryBackoffType};
 use time_source::SystemTimeSourceDefault;
+use uuid::Uuid;
 use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 
 use super::{
@@ -152,7 +153,7 @@ impl TaskWorkerAgentHarness {
 
     pub async fn enqueue(&self, task_kind: &str, key: Option<&str>) -> odf::ResourceID {
         let entry = NewTaskQueueEntry {
-            task_id: odf::ResourceID::new(uuid::Uuid::new_v4()),
+            task_id: odf::ResourceID::new(Uuid::new_v4()),
             task_kind: TaskKind::try_new(task_kind).unwrap(),
             concurrency_key: key.map(ConcurrencyKey::new),
             priority: TaskPriority::default(),

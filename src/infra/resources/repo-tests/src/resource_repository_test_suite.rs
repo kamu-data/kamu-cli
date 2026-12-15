@@ -21,6 +21,7 @@ use dill::Catalog;
 use event_sourcing::EventID;
 use internal_error::InternalError;
 use kamu_resources::*;
+use uuid::Uuid;
 
 use crate::{
     KIND_A,
@@ -363,7 +364,7 @@ pub async fn test_touch_live_resources(catalog: &Catalog) {
     let deleting = harness.snapshot(&TEST_KIND, "deleting");
     let deleted = harness.snapshot(&OTHER_KIND, "deleted");
     let other_account = other.snapshot(&TEST_KIND, "other-account");
-    let missing_id = ResourceID::new(uuid::Uuid::new_v4());
+    let missing_id = ResourceID::new(Uuid::new_v4());
     for snapshot in [&live, &deleting, &deleted, &other_account] {
         harness.repo.create_resource(snapshot).await.unwrap();
     }
@@ -554,181 +555,77 @@ pub async fn test_find_resource_snapshots_by_schema_and_ids(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_resource_handles(catalog: &Catalog) {
-    let harness = ResourceRepositoryHarness::new(catalog);
+    use ResourceRepositoryHarness as H;
 
+    let harness = H::new(catalog);
     harness.create_searched().await;
 
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern("app-%".to_string())),
-        ))
-        .await;
-    let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    assert_eq!(names, vec!["app-beta", "app-alpha"]);
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern("APP-%".to_string())),
-        ))
-        .await;
-    let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    assert_eq!(names, vec!["app-beta", "app-alpha"]);
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactNames(vec![
-                "app-alpha".parse().unwrap(),
-                "db-alpha".parse().unwrap(),
-            ])),
-        ))
-        .await;
-    let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(names, vec!["app-alpha", "db-alpha"]);
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactNames(vec![
-                "App-Alpha".parse().unwrap(),
-                "DB-ALPHA".parse().unwrap(),
-            ])),
-        ))
-        .await;
-    let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(names, vec!["app-alpha", "db-alpha"]);
-
-    let rows = harness
-        .search(&ResourceScope::types(vec![
-            ResourceTypeQuery {
-                schema: TEST_KIND.clone(),
-                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceTypeQuery {
-                schema: OTHER_KIND.clone(),
-                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                account_id: None,
-                label_pairs: vec![],
-            },
-        ]))
-        .await;
-    let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(
-        names,
-        vec!["app-alpha", "app-beta", "app-delta", "app-gamma"]
-    );
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern("%".to_string())),
-        ))
-        .await;
-    assert_eq!(rows.len(), 3);
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern("app-other-%".to_string())),
-        ))
-        .await;
-    assert!(rows.is_empty());
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern(String::new())),
-        ))
-        .await;
-    assert!(rows.is_empty());
+    // The newest first
+    let both_apps = ["app-beta", "app-alpha"].as_slice();
+    let exact = ["db-alpha", "app-alpha"].as_slice();
+    for (scope, expected) in [
+        (H::scope_of(H::name_pattern("app-%")), both_apps),
+        (H::scope_of(H::name_pattern("APP-%")), both_apps),
+        (
+            H::scope_of(H::exact_names(&["app-alpha", "db-alpha"])),
+            exact,
+        ),
+        (
+            H::scope_of(H::exact_names(&["App-Alpha", "DB-ALPHA"])),
+            exact,
+        ),
+        (
+            H::scope_of_both_kinds(&H::name_pattern("app-%")),
+            &["app-delta", "app-gamma", "app-beta", "app-alpha"],
+        ),
+        (
+            H::scope_of(H::name_pattern("%")),
+            &["db-alpha", "app-beta", "app-alpha"],
+        ),
+        (H::scope_of(H::name_pattern("app-other-%")), &[]),
+        (H::scope_of(H::name_pattern("")), &[]),
+    ] {
+        assert_eq!(harness.search_names(&scope).await, expected, "{scope:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_search_resource_handles_exact_ids(catalog: &Catalog) {
-    let harness = ResourceRepositoryHarness::new(catalog);
+    use ResourceRepositoryHarness as H;
 
+    let harness = H::new(catalog);
     let ids = harness.create_searched().await;
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
-        ))
-        .await;
-    let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    assert_eq!(names, vec!["app-alpha"]);
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
-        ))
-        .await;
-    let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(names, vec!["app-alpha", "db-alpha"]);
-
     let missing_id = harness.repo.new_resource_id().await.unwrap();
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
-        ))
-        .await;
-    let names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    assert_eq!(names, vec!["app-alpha"]);
 
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            OTHER_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.app_alpha])),
-        ))
-        .await;
-    assert!(rows.is_empty());
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.other_account])),
-        ))
-        .await;
-    assert!(rows.is_empty());
-
-    let rows = harness
-        .search(&ResourceScope::types(vec![
-            ResourceTypeQuery {
-                schema: TEST_KIND.clone(),
-                query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceTypeQuery {
-                schema: OTHER_KIND.clone(),
-                query: Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.app_gamma])),
-                account_id: None,
-                label_pairs: vec![],
-            },
-        ]))
-        .await;
-    let mut names = rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(names, vec!["app-alpha", "app-gamma"]);
-
-    let rows = harness
-        .search(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![])),
-        ))
-        .await;
-    assert!(rows.is_empty());
+    let exact_ids = |ids: &[ResourceID]| ResourceQuery::ExactIds(ids.to_vec());
+    // The newest first
+    for (scope, expected) in [
+        (
+            H::scope_of(exact_ids(&[ids.app_alpha])),
+            ["app-alpha"].as_slice(),
+        ),
+        (
+            H::scope_of(exact_ids(&[ids.app_alpha, ids.db_alpha])),
+            &["db-alpha", "app-alpha"],
+        ),
+        (
+            H::scope_of(exact_ids(&[ids.app_alpha, missing_id])),
+            &["app-alpha"],
+        ),
+        (
+            ResourceScope::one_type(OTHER_KIND.clone(), Some(exact_ids(&[ids.app_alpha]))),
+            &[],
+        ),
+        (H::scope_of(exact_ids(&[ids.other_account])), &[]),
+        (
+            H::scope_of_both_kinds(&exact_ids(&[ids.app_alpha, ids.app_gamma])),
+            &["app-gamma", "app-alpha"],
+        ),
+        (H::scope_of(exact_ids(&[])), &[]),
+    ] {
+        assert_eq!(harness.search_names(&scope).await, expected, "{scope:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -850,34 +747,20 @@ pub async fn test_search_resource_handles_any_type(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_count_search_resource_handles_exact_ids(catalog: &Catalog) {
-    let harness = ResourceRepositoryHarness::new(catalog);
+    use ResourceRepositoryHarness as H;
 
+    let harness = H::new(catalog);
     let ids = harness.create_searched().await;
-
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, ids.db_alpha])),
-        ))
-        .await;
-    assert_eq!(count, 2);
-
     let missing_id = harness.repo.new_resource_id().await.unwrap();
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![ids.app_alpha, missing_id])),
-        ))
-        .await;
-    assert_eq!(count, 1);
 
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactIds(vec![])),
-        ))
-        .await;
-    assert_eq!(count, 0);
+    for (ids, expected) in [
+        (vec![ids.app_alpha, ids.db_alpha], 2),
+        (vec![ids.app_alpha, missing_id], 1),
+        (vec![], 0),
+    ] {
+        let scope = H::scope_of(ResourceQuery::ExactIds(ids));
+        assert_eq!(harness.count(&scope).await, expected, "{scope:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -930,62 +813,20 @@ pub async fn test_search_resource_handles_pattern_special_characters(catalog: &C
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_count_search_resource_handles(catalog: &Catalog) {
-    let harness = ResourceRepositoryHarness::new(catalog);
+    use ResourceRepositoryHarness as H;
 
+    let harness = H::new(catalog);
     harness.create_searched().await;
 
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern("app-%".to_string())),
-        ))
-        .await;
-    assert_eq!(count, 2);
-
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactNames(vec![
-                "App-Alpha".parse().unwrap(),
-                "DB-ALPHA".parse().unwrap(),
-            ])),
-        ))
-        .await;
-    assert_eq!(count, 2);
-
-    let count = harness
-        .count(&ResourceScope::types(vec![
-            ResourceTypeQuery {
-                schema: TEST_KIND.clone(),
-                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                account_id: None,
-                label_pairs: vec![],
-            },
-            ResourceTypeQuery {
-                schema: OTHER_KIND.clone(),
-                query: Some(ResourceQuery::NamePattern("app-%".to_string())),
-                account_id: None,
-                label_pairs: vec![],
-            },
-        ]))
-        .await;
-    assert_eq!(count, 4);
-
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::NamePattern("app-other-%".to_string())),
-        ))
-        .await;
-    assert_eq!(count, 0);
-
-    let count = harness
-        .count(&ResourceScope::one_type(
-            TEST_KIND.clone(),
-            Some(ResourceQuery::ExactNames(vec![])),
-        ))
-        .await;
-    assert_eq!(count, 0);
+    for (scope, expected) in [
+        (H::scope_of(H::name_pattern("app-%")), 2),
+        (H::scope_of(H::exact_names(&["App-Alpha", "DB-ALPHA"])), 2),
+        (H::scope_of_both_kinds(&H::name_pattern("app-%")), 4),
+        (H::scope_of(H::name_pattern("app-other-%")), 0),
+        (H::scope_of(H::exact_names(&[])), 0),
+    ] {
+        assert_eq!(harness.count(&scope).await, expected, "{scope:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1210,36 +1051,22 @@ pub async fn test_search_resource_handles_any_type_labels(catalog: &Catalog) {
 
 pub async fn test_list_resource_snapshots_label_filtering(catalog: &Catalog) {
     let harness = ResourceRepositoryHarness::new(catalog);
-
     harness.create_label_filtered().await;
 
-    let names = harness.list_names_with_labels(&[]).await;
-    assert_eq!(names, vec!["prod-data", "prod-infra", "staging-data"]);
-
-    let names = harness
-        .list_names_with_labels(&[("environment", "prod")])
-        .await;
-    assert_eq!(names, vec!["prod-data", "prod-infra"]);
-
-    let names = harness
-        .list_names_with_labels(&[("environment", "prod"), ("team", "data")])
-        .await;
-    assert_eq!(names, vec!["prod-data"]);
-
-    let names = harness
-        .list_names_with_labels(&[("environment", "nope")])
-        .await;
-    assert!(names.is_empty(), "expected no matches, got {names:?}");
-
-    let names = harness
-        .list_names_with_labels(&[("no-such-label", "x")])
-        .await;
-    assert!(names.is_empty(), "expected no matches, got {names:?}");
-
-    let names = harness
-        .list_names_with_labels(&[("environment", "PROD")])
-        .await;
-    assert!(names.is_empty(), "expected no matches, got {names:?}");
+    for (labels, expected) in [
+        (
+            [].as_slice(),
+            ["prod-data", "prod-infra", "staging-data"].as_slice(),
+        ),
+        (&[("environment", "prod")], &["prod-data", "prod-infra"]),
+        (&[("environment", "prod"), ("team", "data")], &["prod-data"]),
+        (&[("environment", "nope")], &[]),
+        (&[("no-such-label", "x")], &[]),
+        (&[("environment", "PROD")], &[]),
+    ] {
+        let names = harness.list_names_with_labels(labels).await;
+        assert_eq!(names, expected, "{labels:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2628,7 +2455,7 @@ pub async fn test_purge_deadline_is_kept_apart_from_snapshot(catalog: &Catalog) 
                 purge_at: at(2),
             },
             ResourcePurgeDeadline {
-                id: ResourceID::new(uuid::Uuid::new_v4()),
+                id: ResourceID::new(Uuid::new_v4()),
                 purge_at: at(2),
             },
         ])
@@ -2718,7 +2545,7 @@ pub async fn test_purge_resources(catalog: &Catalog) {
                 deleted[1].id,
                 deleted[2].id,
                 live.id,
-                ResourceID::new(uuid::Uuid::new_v4()),
+                ResourceID::new(Uuid::new_v4()),
             ],
             at(3),
         )
@@ -3675,7 +3502,7 @@ pub async fn test_search_by_owner(catalog: &Catalog) {
     use ResourceVisibility as V;
     let any_type = ResourceScope::any_type();
     let one_type = ResourceScope::one_type(TEST_KIND.clone(), None);
-    let unknown = ResourceID::new(uuid::Uuid::new_v4());
+    let unknown = ResourceID::new(Uuid::new_v4());
     for (owner_id, scope, visibility, expected) in [
         (first.id, &any_type, V::Active, vec!["of-both", "of-first"]),
         (first.id, &one_type, V::Active, vec!["of-first"]),
