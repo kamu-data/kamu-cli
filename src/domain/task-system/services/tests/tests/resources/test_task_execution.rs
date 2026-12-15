@@ -48,7 +48,7 @@ use kamu_task_system_services::{
 };
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
-use time_source::FakeSystemTimeSource;
+use time_source::{FakeSystemTimeSource, SystemTimeSource};
 
 use crate::tests::utils::RunningAgent;
 
@@ -755,6 +755,7 @@ enum ClaimEnding {
 #[dill::component(pub)]
 struct ScriptedClaimedTaskWorker {
     catalog: CatalogWeakRef,
+    time_source: Arc<dyn SystemTimeSource>,
     script: Arc<ExecutionScript>,
 }
 
@@ -768,7 +769,8 @@ impl TaskWorker for ScriptedClaimedTaskWorker {
         entry: ClaimedTaskQueueEntry,
         cancel: CancellationToken,
     ) -> Result<TaskExecutionEnd, InternalError> {
-        let task = ClaimedTask::load(self.catalog.upgrade(), entry).await?;
+        let task =
+            ClaimedTask::load(self.catalog.upgrade(), self.time_source.clone(), entry).await?;
         let staged = task.attempt_id().to_string();
         let _running = self.script.start(*task.state().id(), &staged);
 

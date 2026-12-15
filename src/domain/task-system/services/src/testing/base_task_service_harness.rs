@@ -510,7 +510,7 @@ impl BaseTaskServiceHarness {
         })
         .await;
         assert_eq!(entry.entry().task_id, *id);
-        ClaimedTask::load(self.catalog.clone(), entry)
+        ClaimedTask::load(self.catalog.clone(), self.catalog.get_one().unwrap(), entry)
             .await
             .unwrap()
     }

@@ -17,6 +17,7 @@ use internal_error::{InternalError, ResultIntoInternal};
 
 use super::records_writers::*;
 pub use super::records_writers::{ColumnFormat, RecordsFormat};
+use super::{LinesFormat, StreamingLinesWriter, StreamingTableWriter};
 use crate::CLIError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

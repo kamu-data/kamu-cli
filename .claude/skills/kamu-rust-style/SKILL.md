@@ -225,6 +225,9 @@ A macro never generates a dill component: use one generic component instead
   macro the module exports.
 - One concept per file. A module that grows several independent concepts becomes a directory with
   a file per type, with its errors and its tests in files of their own.
+- In the CLI app, `src/app/cli/src/commands/` holds only types implementing `Command` and what is
+  private to one of them. What a command is split into goes where its role belongs: logic,
+  post-command actions and their errors to `services/`, printers and writers to `output/`.
 
 ### Types, methods and helpers
 

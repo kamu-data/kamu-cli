@@ -48,7 +48,8 @@ impl TaskWorker for ProbeTaskWorker {
         entry: ClaimedTaskQueueEntry,
         cancel: CancellationToken,
     ) -> Result<TaskExecutionEnd, InternalError> {
-        let task = ClaimedTask::load(self.catalog.upgrade(), entry).await?;
+        let task =
+            ClaimedTask::load(self.catalog.upgrade(), self.time_source.clone(), entry).await?;
         let TaskResourceSpec::Probe(spec) = task.state().spec() else {
             return Err(InternalError::new("The task claimed as a probe is not one"));
         };

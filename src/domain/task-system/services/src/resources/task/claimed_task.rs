@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use chrono::TimeDelta;
 use database_common::transaction;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::InternalError;
 use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch};
 use kamu_task_system::{ClaimToken, ClaimedTaskQueueEntry, TaskResourceState};
 use time_source::SystemTimeSource;
@@ -42,9 +42,9 @@ impl ClaimedTask {
     /// `catalog` opens the transactions, so it must not belong to one
     pub async fn load(
         catalog: dill::Catalog,
+        time_source: Arc<dyn SystemTimeSource>,
         entry: ClaimedTaskQueueEntry,
     ) -> Result<Self, InternalError> {
-        let time_source = catalog.get_one().int_err()?;
         let state = Self::read(&catalog, &entry).await?;
         Ok(Self {
             catalog,
