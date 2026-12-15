@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use async_graphql::value;
-use chrono::{DateTime, Duration, DurationRound, Utc};
+use chrono::{DateTime, Duration, Utc};
 use futures::TryStreamExt;
 use indoc::indoc;
 use kamu_accounts::DEFAULT_ACCOUNT_NAME_STR;
@@ -83,7 +83,7 @@ async fn test_trigger_ingest_root_dataset() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
 
     let response = harness
         .list_flows_query(&create_result.dataset_handle.id)
@@ -223,7 +223,7 @@ async fn test_trigger_ingest_root_dataset() {
         })
     );
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
@@ -296,7 +296,7 @@ async fn test_trigger_ingest_root_dataset() {
         })
     );
 
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -448,16 +448,16 @@ async fn test_trigger_reset_root_dataset_flow() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
     let flow_task_id = harness.mimic_flow_scheduled("0", schedule_time).await;
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
 
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -678,7 +678,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
 
     let response = harness
         .list_flows_query(&create_derived_result.dataset_handle.id)
@@ -755,12 +755,12 @@ async fn test_trigger_execute_transform_derived_dataset() {
     let flow_task_id = harness.mimic_flow_scheduled("0", schedule_time).await;
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
 
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -904,7 +904,7 @@ async fn test_trigger_compaction_root_dataset() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
 
     let response = harness
         .list_flows_query(&create_result.dataset_handle.id)
@@ -1034,7 +1034,7 @@ async fn test_trigger_compaction_root_dataset() {
         })
     );
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
@@ -1100,7 +1100,7 @@ async fn test_trigger_compaction_root_dataset() {
         })
     );
 
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
 
     let new_head = odf::Multihash::from_digest_sha3_256(b"new-slice");
     harness
@@ -1233,7 +1233,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
 
     let response = harness
         .list_flows_query(&create_result.dataset_handle.id)
@@ -1363,7 +1363,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
         })
     );
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
@@ -1429,7 +1429,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
         })
     );
 
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
 
     let new_head = odf::Multihash::from_digest_sha3_256(b"new-slice");
     harness
@@ -1951,7 +1951,7 @@ async fn test_list_flows_with_ordering() {
         .extract_flow_id_from_trigger_response(&response_json, "triggerResetToMetadataFlow")
         .to_owned();
 
-    let now = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let now = harness.now();
     let earliest_scheduled_at = now + Duration::minutes(10);
     let middle_scheduled_at = now + Duration::minutes(20);
     let latest_scheduled_at = now + Duration::minutes(30);
@@ -3555,15 +3555,15 @@ async fn test_execute_transform_flow_error_after_compaction() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
     let flow_task_id = harness.mimic_flow_scheduled("0", schedule_time).await;
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
 
     let new_head = odf::Multihash::from_digest_sha3_256(b"new-slice");
     harness
@@ -3685,15 +3685,15 @@ async fn test_execute_transform_flow_error_after_compaction() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
     let flow_task_id = harness.mimic_flow_scheduled("1", schedule_time).await;
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "1")]);
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
-    let complete_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -3870,7 +3870,7 @@ async fn test_config_snapshot_returned_correctly() {
         })
     );
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
 
     let response = harness
         .list_flows_query(&create_result.dataset_handle.id)
@@ -4038,16 +4038,16 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
 
     // Main run attempt: failure
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
     let flow_task_id = harness.mimic_flow_scheduled("0", schedule_time).await;
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
 
-    let complete_time_0 = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time_0 = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -4132,12 +4132,12 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
 
     let flow_task_id = harness.mimic_flow_scheduled("0", next_scheduled_at_0).await;
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
 
-    let complete_time_1 = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time_1 = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -4222,12 +4222,12 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
 
     let flow_task_id = harness.mimic_flow_scheduled("0", next_scheduled_at_1).await;
 
-    let running_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let running_time = harness.now();
     harness
         .mimic_task_running(flow_task_id, flow_task_metadata.clone(), running_time)
         .await;
 
-    let complete_time_2 = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let complete_time_2 = harness.now();
     harness
         .mimic_task_completed(
             flow_task_id,
@@ -4417,7 +4417,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
     let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
+    let schedule_time = harness.now();
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
