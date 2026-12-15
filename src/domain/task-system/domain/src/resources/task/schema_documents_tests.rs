@@ -25,6 +25,7 @@ use crate::{
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
     TASK_CONDITION_TIMING_SCHEMA_DOC,
     TaskErrorPayload,
+    TaskInternalError,
     TaskResourceSpecInput,
     TaskTiming,
     UnsupportedTaskKind,
@@ -69,6 +70,7 @@ fn document(name: &str) -> Value {
         "ExecutionAttemptsExhausted" => {
             include_str!("../../../../schemas/tasks/v1alpha1/ExecutionAttemptsExhausted.json")
         }
+        "InternalError" => include_str!("../../../../schemas/tasks/v1alpha1/InternalError.json"),
         _ => panic!("no schema document '{name}'"),
     };
     let document: Value = serde_json::from_str(text).unwrap();
@@ -258,6 +260,9 @@ fn test_error_payload_documents_match() {
     check(&ExecutionAttemptsExhausted {
         attempts: 3,
         last_error: "panicked".to_string(),
+    });
+    check(&TaskInternalError {
+        message: "engine unavailable".to_string(),
     });
 }
 

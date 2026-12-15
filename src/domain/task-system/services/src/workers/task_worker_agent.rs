@@ -15,6 +15,7 @@ use database_common::transaction;
 use dill::{CatalogWeakRef, Singleton, component, interface, scope};
 use futures::FutureExt as _;
 use internal_error::InternalError;
+use kamu_resources_services::ResourceControllerStep;
 use kamu_task_system::*;
 use observability::tracing::root_span;
 use time_source::SystemTimeSource;
@@ -95,9 +96,7 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                 worker_id = %entry.claim().worker_id,
                 "Releasing an abandoned task claim"
             );
-            transaction!(|lifecycle: Arc<dyn TaskClaimLifecycle>| {
-                lifecycle.on_abandoned(&entry).await?;
-            });
+            self.report_ending(&entry, &ClaimEnding::Abandoned).await?;
             self.metrics
                 .on_ended(&self.task_kind, TaskExecutionEnding::Abandoned);
         }
@@ -126,6 +125,7 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                     skipped.push(sequence);
                     continue;
                 }
+                Err(ClaimNextError::Interrupted) => continue,
                 Err(ClaimNextError::Internal(e)) => {
                     self.on_loop_error(&e, "Task claim failed, retrying at the next wakeup");
                     return;
@@ -215,13 +215,11 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         self.metrics.on_ended(&self.task_kind, outcome.ending());
 
         let task_id = entry.entry().task_id;
-        match outcome {
-            TaskExecutionOutcome::Finished => {}
+        let ending = match outcome {
+            TaskExecutionOutcome::Finished => return Ok(()),
             TaskExecutionOutcome::Cancelled => {
                 tracing::info!(%task_id, "Task execution stopped on a shutdown");
-                transaction!(|lifecycle: Arc<dyn TaskClaimLifecycle>| {
-                    lifecycle.on_shutdown(&entry).await?;
-                });
+                ClaimEnding::ShutDown
             }
             TaskExecutionOutcome::Errored(error) => {
                 tracing::error!(
@@ -230,18 +228,44 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                     error_msg = %error,
                     "Task execution failed"
                 );
-                transaction!(|lifecycle: Arc<dyn TaskClaimLifecycle>| {
-                    lifecycle.on_error(&entry, &error).await?;
-                });
+                ClaimEnding::Errored(error)
             }
             TaskExecutionOutcome::Panicked(message) => {
                 tracing::error!(%task_id, panic = %message, "Task execution panicked");
-                transaction!(|lifecycle: Arc<dyn TaskClaimLifecycle>| {
-                    lifecycle.on_panic(&entry, &message).await?;
-                });
+                ClaimEnding::Panicked(message)
             }
-        }
-        Ok(())
+        };
+        self.report_ending(&entry, &ending).await
+    }
+
+    /// Calls the integration's hook for a claim still held, again in a fresh
+    /// transaction when another writer interrupts it: an error here ends the
+    /// run and every execution with it
+    async fn report_ending(
+        &self,
+        entry: &ClaimedTaskQueueEntry,
+        ending: &ClaimEnding,
+    ) -> Result<(), InternalError> {
+        ResourceControllerStep::run(&entry.entry().task_id, || async {
+            let result = transaction!(
+                |lifecycle: Arc<dyn TaskClaimLifecycle>| -> Result<(), TaskClaimLifecycleError> {
+                    match ending {
+                        ClaimEnding::Errored(error) => lifecycle.on_error(entry, error).await,
+                        ClaimEnding::Panicked(message) => lifecycle.on_panic(entry, message).await,
+                        ClaimEnding::ShutDown => lifecycle.on_shutdown(entry).await,
+                        ClaimEnding::Abandoned => lifecycle.on_abandoned(entry).await,
+                    }
+                }
+            );
+            match result {
+                Ok(()) => Ok(ResourceControllerStep::Done),
+                Err(TaskClaimLifecycleError::Interrupted) => {
+                    Ok(ResourceControllerStep::Interrupted)
+                }
+                Err(TaskClaimLifecycleError::Internal(err)) => Err(err),
+            }
+        })
+        .await
     }
 
     async fn wait_wake(&self, wakeup_listener: &dyn WakeupListener) -> Result<(), InternalError> {
@@ -347,11 +371,25 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// How an execution ended with its claim still held
+enum ClaimEnding {
+    Errored(InternalError),
+    Panicked(String),
+    ShutDown,
+    Abandoned,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(thiserror::Error, Debug)]
 enum ClaimNextError {
     /// The entry was refused or claimed by another claimer; skip it
     #[error("Task queue entry {sequence} skipped")]
     Skipped { sequence: i64 },
+
+    /// Another writer changed the task during the claim; claim again
+    #[error("Task changed concurrently")]
+    Interrupted,
 
     #[error(transparent)]
     Internal(#[from] InternalError),
@@ -364,6 +402,15 @@ impl From<ClaimTaskError> for ClaimNextError {
                 sequence: e.sequence,
             },
             ClaimTaskError::Internal(e) => Self::Internal(e),
+        }
+    }
+}
+
+impl From<TaskClaimLifecycleError> for ClaimNextError {
+    fn from(e: TaskClaimLifecycleError) -> Self {
+        match e {
+            TaskClaimLifecycleError::Interrupted => Self::Interrupted,
+            TaskClaimLifecycleError::Internal(e) => Self::Internal(e),
         }
     }
 }

@@ -976,6 +976,12 @@ pub struct BackgroundAgentsTaskWorkersConfig {
     /// Tasks running at once, by task kind. 0 is treated as 1
     #[config(default, combine(merge))]
     pub concurrency_by_kind: BTreeMap<String, usize>,
+
+    /// How many times a task goes back to the queue after its execution
+    /// crashed or was cut off. The next crash fails the task; 0 fails it on
+    /// its first crash. A graceful shutdown does not count
+    #[config(default = TaskWorkersConfig::DEFAULT_MAX_RESCHEDULE_ATTEMPTS)]
+    pub max_reschedule_attempts: u32,
 }
 
 impl BackgroundAgentsTaskWorkersConfig {
@@ -1000,6 +1006,7 @@ impl BackgroundAgentsTaskWorkersConfig {
         Ok(TaskWorkersConfig {
             default_concurrency: NonZeroUsize::new(self.concurrency).unwrap_or(NonZeroUsize::MIN),
             concurrency_by_kind,
+            max_reschedule_attempts: self.max_reschedule_attempts,
         })
     }
 }
@@ -1283,6 +1290,7 @@ mod tests {
         let config = BackgroundAgentsTaskWorkersConfig {
             concurrency: 0,
             concurrency_by_kind: BTreeMap::from([("Transform".to_string(), 4)]),
+            ..BackgroundAgentsTaskWorkersConfig::default()
         };
 
         let config = config.into_system().unwrap();
@@ -1303,6 +1311,7 @@ mod tests {
         let config = BackgroundAgentsTaskWorkersConfig {
             concurrency: 1,
             concurrency_by_kind: BTreeMap::from([("Not a kind".to_string(), 2)]),
+            ..BackgroundAgentsTaskWorkersConfig::default()
         };
 
         assert!(config.into_system().is_err());

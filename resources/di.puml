@@ -211,9 +211,11 @@ interface "SyncFromJob" <<i>>
 interface "SyncService" <<i>>
 interface "SyncToJob" <<i>>
 interface "SystemTimeSource" <<i>>
+interface "TaskClaimLifecycle" <<i>>
 interface "TaskEventStore" <<i>>
 interface "TaskQueueRepository" <<i>>
 interface "TaskQueueWakeupSource" <<i>>
+interface "TaskWorkerDescriptor" <<i>>
 interface "TaskWorkerWakeupSource" <<i>>
 interface "TransformExecutor" <<i>>
 interface "TransformJob" <<i>>
@@ -400,6 +402,7 @@ class "Pool<Sqlite>" <<singleton>>
 class "PredefinedAccountsConfig" <<singleton>>
 class "PredefinedAccountsRegistrator"
 class "Principal" <<singleton>>
+class "ProbeTaskWorker"
 class "ProvenanceServiceImpl"
 class "PullDatasetUseCaseImpl"
 class "PullRequestPlannerImpl"
@@ -555,11 +558,13 @@ class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
 class "SystemTimeSourceDefault" <<agnostic>>
+class "TaskClaimLifecycleImpl"
 class "TaskController"
 class "TaskQueueTransitions"
 class "TaskResourceOperationGuard"
 class "TaskResourcePlacement"
 class "TaskSpecPreApply"
+class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
 class "TaskWorkerMetrics" <<singleton>>
 class "TaskWorkerRegistry" <<singleton>>
 class "TaskWorkersConfig" <<singleton>>
@@ -1474,6 +1479,10 @@ class "WsSmartTransferProtocolClient"
 "SignEip712UseCaseImpl"  --> "Principal"
 "SignEip712UseCaseImpl"  --> "IdentityConfig"
 "SimpleResourceReconciler<StorageResource>" <|-- "StorageReconcilerImpl"
+"TaskClaimLifecycle" <|-- "TaskClaimLifecycleImpl"
+"TaskClaimLifecycleImpl"  --> "SystemTimeSource"
+"TaskClaimLifecycleImpl"  --> "TaskWorkersConfig"
+"TaskClaimLifecycleImpl"  --> "TaskQueueTransitions"
 "InitOnStartup" <|-- "TaskController"
 "ResourceController" <|-- "TaskController"
 "MessageConsumer" <|-- "TaskController"
@@ -1481,6 +1490,7 @@ class "WsSmartTransferProtocolClient"
 "TaskController"  --> "Catalog"
 "TaskController"  --> "SystemTimeSource"
 "TaskController"  --> "TaskWorkerRegistry"
+"TaskQueueTransitions"  --> "EventStore<EventSourcedResourceState<TaskResourceStateModel>>"
 "TaskQueueTransitions"  --> "ResourceLifecycleService<TaskResource>"
 "TaskQueueTransitions"  --> "TaskQueueRepository"
 "ResourceOperationGuard<TaskResource>" <|-- "TaskResourceOperationGuard"
@@ -1493,6 +1503,17 @@ class "WsSmartTransferProtocolClient"
 "TaskSpecPreApply"  --> "RebacService"
 "TaskSpecPreApply"  --> "DatasetEntryService"
 "TaskSpecPreApply"  --> "DatasetPermissionChecker"
+"ProbeTaskWorker"  --> "CatalogWeakRef"
+"ProbeTaskWorker"  --> "SystemTimeSource"
+"BackgroundAgent" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "ProbeTaskWorker"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<ProbeTaskWorker>"  --> "WakeupListenerConfig"
 "MetricsProvider" <|-- "TaskWorkerMetrics"
 "TaskWorkerRegistry" "*" --> "TaskWorkerDescriptor"
 "TaskEventStore" <|-- "SqliteTaskEventStore"

@@ -10,39 +10,34 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use database_common::testing::in_committed_transaction;
-use event_sourcing::EventStore;
 use init_on_startup::InitOnStartup;
 use kamu_accounts::Principal;
 use kamu_resources::{
     CreationOrigin,
     CreationProvenance,
     DeclarativeResourceState,
-    ResourceConditionsPatch,
     ResourceController,
     ResourceID,
     ResourceLifecycleService,
     ResourcePhase,
 };
 use kamu_task_system::{
-    ClaimToken,
     KamuTaskKind,
     NewTaskQueueEntry,
     TaskErrorPayload,
     TaskExecutionIdentity,
     TaskKind,
-    TaskLifecycleConditions,
     TaskPriority,
     TaskQueueEntry,
     TaskQueueRepository,
     TaskResource,
     TaskResourceState,
-    TaskTiming,
     UnsupportedTaskKind,
     WorkerId,
 };
 use kamu_task_system_services::TaskController;
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled, TaskOutcomeFailed, TaskStatus};
+use odf::metadata::tasks::{TaskOutcome, TaskOutcomeFailed, TaskStatus};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -56,7 +51,7 @@ async fn test_admission_queues_the_task_to_run_as_its_creator() {
     harness.settle().await;
 
     let task = harness.task(&id).await;
-    let lifecycle = TaskControllerHarness::lifecycle(&task);
+    let lifecycle = BaseTaskServiceHarness::lifecycle(&task);
     assert_eq!(lifecycle.status, TaskStatus::Queued);
     assert!(lifecycle.timing.queued_at.is_some());
     assert_eq!(task.status().phase, ResourcePhase::Ready);
@@ -100,7 +95,7 @@ async fn test_a_kind_no_worker_serves_is_rejected_and_deleted() {
 
     let task = harness.task(&id).await;
     assert_eq!(task.status().phase, ResourcePhase::Deleted);
-    let lifecycle = TaskControllerHarness::lifecycle(&task);
+    let lifecycle = BaseTaskServiceHarness::lifecycle(&task);
     assert_eq!(lifecycle.status, TaskStatus::Finished);
     assert!(lifecycle.timing.finished_at.is_some());
     assert_eq!(lifecycle.timing.cancellation_requested_at, None);
@@ -175,7 +170,7 @@ async fn test_a_running_task_is_deleted_once_its_worker_finishes_it() {
     let harness = TaskControllerHarness::serving(&["Probe"]).await;
     let id = harness.apply_probe(None).await;
     harness.settle().await;
-    let claim_token = harness.start_running(&id).await;
+    let task = harness.claim_task(&id).await;
 
     harness.request_deletion(&id).await;
     harness.settle().await;
@@ -183,11 +178,11 @@ async fn test_a_running_task_is_deleted_once_its_worker_finishes_it() {
     let waiting = harness.task(&id).await;
     assert_eq!(waiting.status().phase, ResourcePhase::Deleting);
     assert_eq!(
-        TaskControllerHarness::lifecycle(&waiting).status,
+        BaseTaskServiceHarness::lifecycle(&waiting).status,
         TaskStatus::Running
     );
 
-    harness.finish_cancelled(&id, &claim_token).await;
+    task.cancel().await.unwrap();
     harness.settle().await;
 
     harness.assert_cancelled(&id).await;
@@ -220,7 +215,7 @@ async fn test_an_admission_interrupted_after_its_start_is_resumed_at_startup() {
 
     let task = harness.task(&id).await;
     assert_eq!(
-        TaskControllerHarness::lifecycle(&task).status,
+        BaseTaskServiceHarness::lifecycle(&task).status,
         TaskStatus::Queued
     );
     assert_eq!(task.status().phase, ResourcePhase::Ready);
@@ -253,7 +248,7 @@ async fn test_admission_writes_its_conditions_and_queue_entry_together() {
 
     let task = harness.task(&id).await;
     assert_eq!(
-        TaskControllerHarness::lifecycle(&task).status,
+        BaseTaskServiceHarness::lifecycle(&task).status,
         TaskStatus::Pending
     );
     assert_eq!(TaskControllerHarness::identity(&task), None);
@@ -263,7 +258,7 @@ async fn test_admission_writes_its_conditions_and_queue_entry_together() {
     harness.process(&id).await;
 
     assert_eq!(
-        TaskControllerHarness::lifecycle(&harness.task(&id).await).status,
+        BaseTaskServiceHarness::lifecycle(&harness.task(&id).await).status,
         TaskStatus::Queued
     );
 }
@@ -290,21 +285,22 @@ impl TaskControllerHarness {
         let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
             served_task_kinds: task_kinds.to_vec(),
             transactional,
+            ..BaseTaskServiceHarnessOpts::default()
         })
         .await;
         Self { base }
     }
 
-    fn probe_spec(concurrency_key: Option<&str>) -> serde_json::Value {
+    fn probe(concurrency_key: Option<&str>) -> serde_json::Value {
         match concurrency_key {
-            Some(key) => json!({"kind": KamuTaskKind::Probe.uri(), "concurrencyKey": key}),
-            None => json!({"kind": KamuTaskKind::Probe.uri()}),
+            Some(key) => BaseTaskServiceHarness::probe_spec(json!({"concurrencyKey": key})),
+            None => BaseTaskServiceHarness::probe_spec(json!({})),
         }
     }
 
     async fn apply_probe(&self, concurrency_key: Option<&str>) -> ResourceID {
         *self
-            .apply_task_as_admin(Self::probe_spec(concurrency_key))
+            .apply_task_as_admin(Self::probe(concurrency_key))
             .await
             .id()
     }
@@ -312,12 +308,7 @@ impl TaskControllerHarness {
     /// Applied with the provenance of work of the node itself
     async fn apply_probe_by_node(&self) -> ResourceID {
         let mut params = self
-            .apply_params(
-                BaseTaskServiceHarness::ADMIN,
-                None,
-                None,
-                Self::probe_spec(None),
-            )
+            .apply_params(BaseTaskServiceHarness::ADMIN, None, None, Self::probe(None))
             .await;
         params.provenance = CreationProvenance {
             principal: Principal::Node.handle().unwrap(),
@@ -336,50 +327,6 @@ impl TaskControllerHarness {
             .id()
     }
 
-    /// Applies the task's manifest again with a label, which changes its
-    /// generation and nothing else
-    async fn relabel_probe(&self, task: &TaskResourceState) {
-        let mut params = self
-            .apply_params(
-                BaseTaskServiceHarness::ADMIN,
-                Some(BaseTaskServiceHarness::ADMIN),
-                Some(task.headers().name.as_str()),
-                Self::probe_spec(None),
-            )
-            .await;
-        params
-            .headers
-            .labels
-            .as_mut()
-            .unwrap()
-            .entries
-            .insert("env".parse().unwrap(), json!("prod").into());
-        self.apply_use_case()
-            .apply(params)
-            .await
-            .unwrap()
-            .expect_applied();
-    }
-
-    async fn task(&self, id: &ResourceID) -> TaskResourceState {
-        let id = *id;
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            let event_store = catalog
-                .get_one::<dyn EventStore<TaskResourceState>>()
-                .unwrap();
-            TaskResource::load(&id, event_store.as_ref())
-                .await
-                .unwrap()
-                .as_ref()
-                .clone()
-        })
-        .await
-    }
-
-    fn lifecycle(task: &TaskResourceState) -> TaskLifecycleConditions {
-        TaskLifecycleConditions::read(&task.status().conditions).unwrap()
-    }
-
     fn identity(task: &TaskResourceState) -> Option<odf::metadata::auth::PrincipalHandle> {
         task.status()
             .conditions
@@ -387,22 +334,6 @@ impl TaskControllerHarness {
             .transpose()
             .unwrap()
             .map(|identity| identity.principal)
-    }
-
-    async fn assert_cancelled(&self, id: &ResourceID) {
-        let task = self.task(id).await;
-        assert_eq!(task.status().phase, ResourcePhase::Deleted);
-        let lifecycle = Self::lifecycle(&task);
-        assert_eq!(lifecycle.status, TaskStatus::Finished);
-        assert_eq!(
-            lifecycle.outcome,
-            Some(TaskOutcome::Cancelled(TaskOutcomeCancelled {}))
-        );
-        assert!(lifecycle.timing.finished_at.is_some());
-        assert_eq!(
-            lifecycle.timing.cancellation_requested_at,
-            task.headers().deletion_requested_at
-        );
     }
 
     fn lifecycle_service(
@@ -431,17 +362,6 @@ impl TaskControllerHarness {
         self.controller().run_initialization().await.unwrap();
     }
 
-    async fn request_deletion(&self, id: &ResourceID) {
-        let id = *id;
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            Self::lifecycle_service(&catalog)
-                .request_deletion(&[id])
-                .await
-                .unwrap();
-        })
-        .await;
-    }
-
     async fn begin_reconciliation(&self, id: &ResourceID) {
         let id = *id;
         in_committed_transaction(self.catalog(), |catalog| async move {
@@ -461,13 +381,6 @@ impl TaskControllerHarness {
                 .claim(&task_kind, &WorkerId::new("test"), Utc::now(), &[])
                 .await
                 .unwrap()
-        })
-        .await
-    }
-
-    async fn queue_is_empty(&self) -> bool {
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            Self::queue(&catalog).stats().await.unwrap().is_empty()
         })
         .await
     }
@@ -494,48 +407,6 @@ impl TaskControllerHarness {
         let id = *id;
         in_committed_transaction(self.catalog(), |catalog| async move {
             Self::queue(&catalog).remove(&id).await.unwrap();
-        })
-        .await;
-    }
-
-    /// Claims the task's entry and records it `Running`, as a worker does
-    async fn start_running(&self, id: &ResourceID) -> ClaimToken {
-        let task = self.task(id).await;
-        let entry = self.claim("Probe").await.unwrap();
-        assert_eq!(entry.task_id, *id);
-        let lifecycle = Self::lifecycle(&task);
-        let patch = ResourceConditionsPatch::new()
-            .set(TaskStatus::Running)
-            .set(TaskTiming {
-                started_at: Some(Utc::now()),
-                ..lifecycle.timing
-            });
-        self.update_conditions(&task, patch).await;
-        entry.claim.unwrap().claim_token
-    }
-
-    /// Completes the claim and records the task cancelled, as a worker that
-    /// saw the deletion request does
-    async fn finish_cancelled(&self, id: &ResourceID, claim_token: &ClaimToken) {
-        let task = self.task(id).await;
-        let patch =
-            Self::lifecycle(&task).cancelled(Utc::now(), task.headers().deletion_requested_at);
-        let claim_token = *claim_token;
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            Self::queue(&catalog).complete(&claim_token).await.unwrap();
-        })
-        .await;
-        self.update_conditions(&task, patch).await;
-    }
-
-    async fn update_conditions(&self, task: &TaskResourceState, patch: ResourceConditionsPatch) {
-        let id = *task.id();
-        let expected = task.headers().status_generation;
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            Self::lifecycle_service(&catalog)
-                .update_conditions(&id, expected, &patch)
-                .await
-                .unwrap();
         })
         .await;
     }

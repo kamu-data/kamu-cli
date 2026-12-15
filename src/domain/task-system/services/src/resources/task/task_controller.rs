@@ -370,7 +370,10 @@ enum TaskStepError {
 impl From<TaskQueueTransitionError> for TaskStepError {
     fn from(err: TaskQueueTransitionError) -> Self {
         match err {
-            TaskQueueTransitionError::Interrupted => Self::Interrupted,
+            // The controller changes only unclaimed entries
+            TaskQueueTransitionError::Interrupted | TaskQueueTransitionError::ClaimLost => {
+                Self::Interrupted
+            }
             TaskQueueTransitionError::Internal(err) => Self::Internal(err),
         }
     }

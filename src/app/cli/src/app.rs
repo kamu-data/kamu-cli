@@ -583,8 +583,7 @@ pub fn configure_base_catalog(
     kamu_resources_services::register_dependencies(&mut b);
     kamu_configuration_services::register_dependencies(&mut b);
     kamu_storage_services::register_dependencies(&mut b);
-    kamu_task_system_services::register_worker_runtime_dependencies(&mut b);
-    kamu_task_system_services::register_task_resource_dependencies(&mut b);
+    kamu_task_system_services::register_dependencies(&mut b);
 
     kamu_auth_rebac_services::register_dependencies(&mut b, workspace_status.is_indexing_needed());
 
@@ -688,7 +687,7 @@ pub fn configure_server_catalog(
     kamu_adapter_task_dataset::register_dependencies(&mut b);
     kamu_adapter_task_webhook::register_dependencies(&mut b);
 
-    kamu_task_system_services::register_dependencies(&mut b);
+    kamu_task_system_services::register_server_dependencies(&mut b);
 
     kamu_flow_system_services::register_dependencies(&mut b);
 

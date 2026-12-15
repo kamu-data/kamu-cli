@@ -35,7 +35,8 @@ webhooks.
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
 | Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
 | Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
-| Find the file for X | [§18 Reference map](#18-filecrate-reference-map) |
+| Know how a `Task` resource runs, or add a worker | [§18 Running a task](#18-running-a-task) |
+| Find the file for X | [§19 Reference map](#19-filecrate-reference-map) |
 
 ---
 
@@ -90,8 +91,8 @@ flowchart TD
 
 | Crate | Path | Holds |
 | --- | --- | --- |
-| `kamu-task-system` | `src/domain/task-system/domain` | aggregate, events, state projection, plan/definition/outcome types and their macros, service and repository traits, `TaskProgressMessage` |
-| `kamu-task-system-services` | `src/domain/task-system/services` | `TaskSchedulerImpl`, `TaskAgentImpl`, `TaskAgentMetrics`, `ProbeTaskPlanner`, `ProbeTaskRunner` |
+| `kamu-task-system` | `src/domain/task-system/domain` | aggregate, events, state projection, plan/definition/outcome types and their macros, service and repository traits, `TaskProgressMessage`; the queue and worker types, the `Task` resource |
+| `kamu-task-system-services` | `src/domain/task-system/services` | `TaskSchedulerImpl`, `TaskAgentImpl`, `TaskAgentMetrics`, `ProbeTaskPlanner`, `ProbeTaskRunner`; the worker runtime and the services of the `Task` resource |
 | `kamu-task-system-inmem` / `-postgres` / `-sqlite` | `src/infra/task-system/*` | `TaskEventStore`, `TaskQueueWakeupSource`, `TaskQueueRepository` and `TaskWorkerWakeupSource` per backend |
 | `kamu-task-system-repo-tests` | `src/infra/task-system/repo-tests` | the shared `TaskEventStore` and `TaskQueueRepository` suites run against every backend |
 | `kamu-adapter-task-dataset` | `src/adapter/task-dataset` | dataset plans, definitions, results, errors, planners, runners |
@@ -847,7 +848,7 @@ name as associated constants). Each worker gets an agent of its own, the generic
 ([background-agents.md](background-agents.md)), so the agent host restarts a failing kind alone.
 The runtime knows nothing of what a task is: it only claims, and every other change to a claimed
 entry belongs to the integration, a `TaskClaimLifecycle` resolved from a transaction the runtime
-opens for each call.
+opens for each call. The hooks over the `Task` resource are in [§18](#18-running-a-task).
 
 | Moment | Runtime | Lifecycle hook |
 | --- | --- | --- |
@@ -879,17 +880,20 @@ worker must not use `spawn_blocking` or detach any other work: such work outlive
 future awaiting it and would run next to the attempt that replaces it. A tracked helper for
 blocking work comes with the first worker that needs one; until then, the ban holds.
 
-**Failures of the runtime.** A failed claim transaction, including an `on_claim` error, or a
-failed read of the queue's statistics leaves no claim behind: the agent logs it, counts it
-(`task_worker_loop_errors_total`) and tries again at its next wakeup, keeping its executions. Any
-other hook's error leaves its entry claimed, so it ends the run: the host restarts the agent, and
-the restart's abandoned pass recovers the claims the run left, its healthy executions' included,
-at the cost of a reschedule attempt each.
+**Interrupted hooks.** A hook whose task another writer changed meanwhile returns `Interrupted`. Its
+transaction is rolled back, and the runtime claims again or calls the hook again at once, the latter
+up to 10 times.
+
+**Failures of the runtime.** A failed claim transaction, including an `on_claim` error, or a failed
+read of the queue's statistics leaves no claim behind: the agent logs it, counts it
+(`task_worker_loop_errors_total`) and tries again at its next wakeup, keeping its executions. An
+internal error of any other hook leaves its entry claimed, so it ends the run: the host restarts the
+agent, and the restart's abandoned pass recovers the claims the run left, its healthy executions'
+included, at the cost of a reschedule attempt each.
 
 | Detail | Rule |
 | --- | --- |
 | Served kinds | `TaskWorkerRegistry`: one kind per registered worker, read by admission. Every process registers the workers, a CLI command included, though only the API server hosts their agents, so both admit the same kinds. Two workers of one kind are a misconfiguration |
-| Attempt identity | The claim token: an attempt stages its output only under destinations derived from it |
 | `worker_id` | `{process}/{kind}/{slot}`, `process` generated once per process; a label, never compared |
 | Metrics | [metrics.md](metrics.md#task-workers) |
 
@@ -908,7 +912,7 @@ A task is also an ordinary resource of type `Task` (`TaskResource`, schema
 `https://opendatafabric.org/schemas/tasks/v1alpha1/Task`), following RFC-019 and ODF's Tasks and Flows
 spec: an immutable spec holds the intent, and status conditions hold everything learned while
 executing it. Its lifecycle controller (§17) admits, rejects, cancels and finalizes tasks. The type
-and its controller are registered in every process (`register_task_resource_dependencies`), because a
+and its controller are registered in every process (`register_dependencies`), because a
 CLI command applies tasks too.
 
 **Spec.** `kind` is one of ODF's kinds, or a Kamu kind named by its schema URI
@@ -975,8 +979,9 @@ The spec is immutable: a changed spec is rejected in plan and apply, and an iden
 - `cancellationRequestedAt` is written only by the transition into `Finished`, whose writer sees
   whether deletion was requested before the task finished.
 
-Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`) implement
-`TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`.
+Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`,
+`InternalError`) implement `TaskErrorPayload`, which writes them as an ODF `TaskError` with a short
+`kind`.
 
 **Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
 owns its target, and an explicit account that differs is rejected. Administrators and the node pass
@@ -1050,12 +1055,78 @@ catch nothing these two miss.
 | `Finished` | Complete the deletion |
 
 A queue change and the status change that records it are made together by `TaskQueueTransitions`, in
-the caller's transaction: enqueue with `Queued`, and removal with `Cancelled`. An entry already queued,
-or claimed meanwhile, interrupts the step, which is redone on the current state.
+the caller's transaction: enqueue with `Queued`, and removal with `Cancelled`, next to the changes
+of a claimed entry ([§18](#18-running-a-task)). An entry already queued, or claimed meanwhile,
+interrupts the step, which is redone on the current state.
 
 ---
 
-## 18. File/crate reference map
+## 18. Running a task
+
+`TaskClaimLifecycleImpl` implements the runtime's hooks ([§15](#15-worker-runtime)) over the `Task`
+resource, and a worker sees its task through `ClaimedTask`. Both change the queue entry and the task
+through `TaskQueueTransitions`, in one transaction.
+
+**Hooks:**
+
+| Hook | Effect | When deletion was requested |
+| --- | --- | --- |
+| `on_claim` | `Running`, with `startedAt` at the first start | Refused; the controller cancels the task |
+| `on_error` | `Finished` with a recoverable `Failed`, whose `error` is `InternalError`. The details are only logged | The same: the task did fail |
+| `on_panic`, `on_abandoned` | Back to `Queued`, counting a reschedule attempt. Once `backgroundAgents.taskWorkers.maxRescheduleAttempts` were counted, `Finished` with a recoverable `Failed`, whose `error` is `ExecutionAttemptsExhausted` | `Finished` with `Cancelled` |
+| `on_shutdown` | Back to `Queued`, not counted | `Finished` with `Cancelled` |
+
+A task requeued keeps its place. Nothing here waits before a retry: that is left to whoever
+scheduled the task. A hook finding the claim gone changes nothing, since a worker may finish its
+task and then panic: what it recorded stands.
+
+**`ClaimedTask`**, each write in a transaction of its own:
+
+| Method | Use |
+| --- | --- |
+| `save_conditions` | Records a plan or progress. Its result says whether cancellation was requested |
+| `finish` | The worker's own changes, the outcome, the end of the claim and the deletion request, all in one transaction. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled without the worker's changes, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
+| `cancel` | `finish` with `Cancelled` |
+| `cancellation_requested` | A future to race against long work; it reads the task every 5 seconds |
+| `attempt_id` | The identity an attempt stages its output under, so that a retry never uses what an abandoned attempt left |
+
+**Two guards protect every write:**
+
+- The **claim token** stops an execution that lost its claim: the write fails with `ClaimLost`, and the
+  worker stops at once. The check locks the entry until the transaction ends.
+- The **status generation** detects a writer racing this transaction, such as a deletion request. The
+  transaction is rolled back and redone, up to 10 times, so the changes a worker passes to `finish`
+  may run more than once, and must be confined to the transaction.
+
+**Lock order.** A transaction changes a queue entry that others can see before its task. A claim can
+only lock them in that order, and the opposite one deadlocks with it on Postgres.
+
+**Cancelling a running task** is its deletion. The worker notices it at a write or through
+`cancellation_requested`, and calls `cancel`, or finishes normally when its changes can no longer be
+taken back. Either way the controller then completes the deletion ([§17](#17-task-controller)).
+
+**Adding a worker:**
+
+1. Implement `TaskWorker` with the kind's queue name (`TaskResourceSpec::task_kind`). Load the
+   `ClaimedTask` first, race long work against the shutdown token and `cancellation_requested`, and end
+   with `finish` or `cancel`. `ProbeTaskWorker` is the smallest example.
+2. Return `Finished` after ending the claim or on `ClaimLost`, and `Cancelled` on a shutdown.
+3. Add the worker and its `TaskWorkerAgent` to `register_worker_dependencies`. Admission then accepts
+   the kind, in CLI commands too.
+
+`Probe` is the only kind with a worker.
+
+### Rejected approaches
+
+| Approach | Why |
+| --- | --- |
+| Noticing cancellation only at the worker's next write | A long engine run or fetch writes nothing for a long time, and would run to its end |
+| Failing a hook, or a worker's write, on a concurrent change of the task | An edited label would end the agent's run and charge every healthy execution a reschedule attempt |
+| Delaying a requeue after a crash | The queue holds only work that may run at once; a delayed retry belongs to the flow |
+
+---
+
+## 19. File/crate reference map
 
 | Concern | Path |
 | --- | --- |
@@ -1071,7 +1142,7 @@ or claimed meanwhile, interrupts the step, which is redone on the current state.
 | `TaskScheduler`, `TaskAgent`, `TaskDefinitionPlanner`, `TaskRunner` | `src/domain/task-system/domain/src/services/` |
 | `TaskWorker`, `TaskWorkerDescriptor`, `TaskClaimLifecycle`, `TaskExecutionEnd`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
 | Scheduler, agent, metrics, probe planner and runner | `src/domain/task-system/services/src/` |
-| `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry` | `src/domain/task-system/services/src/workers/` |
+| `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
 | Worker runtime tests, scripted worker and lifecycle | `src/domain/task-system/services/tests/tests/test_task_worker_agent.rs`, `tests/tests/utils/` |
 | Store and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Store and queue test suites | `src/infra/task-system/repo-tests/src/` |
@@ -1082,7 +1153,7 @@ or claimed meanwhile, interrupts the step, which is redone on the current state.
 | Flow controllers building plans | `src/adapter/flow-dataset/src/flow_controllers/`, `src/adapter/flow-webhook/src/flow_controllers/` |
 | GraphQL task types, failure reasons | `src/adapter/graphql/src/queries/tasks/`, `src/adapter/graphql/src/scalars/task_{id,status}.rs` |
 | `Task` resource: spec forms, conditions, payloads, status rules | `src/domain/task-system/domain/src/resources/task/` |
-| `Task` pre-apply, placement, guard, condition schemas, controller, queue transitions | `src/domain/task-system/services/src/resources/task/` |
+| `Task` pre-apply, placement, guard, condition schemas, controller, queue transitions, claim hooks, `ClaimedTask` | `src/domain/task-system/services/src/resources/task/` |
 | `Task` schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
 | `Task` test harness and tests | `src/domain/task-system/services/src/testing/`, `services/tests/tests/resources/` |
 | App wiring | `src/app/cli/src/app.rs`, `src/app/cli/src/database.rs` |

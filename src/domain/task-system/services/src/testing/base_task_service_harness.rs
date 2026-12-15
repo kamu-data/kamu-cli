@@ -11,6 +11,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
+use database_common::testing::in_committed_transaction;
+use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_accounts::{AccountHandle, Principal, RequestOrigin};
 use kamu_accounts_services::AccountServiceImpl;
 use kamu_auth_rebac::{AccountPropertyName, RebacService};
@@ -37,9 +40,13 @@ use kamu_resources::{
     ApplyResourceRejection,
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
+    DeclarativeResourceState,
+    ResourceID,
+    ResourceLifecycleService,
     ResourceOperationError,
     ResourceOperationGuard,
     ResourceOperationRequest,
+    ResourcePhase,
 };
 use kamu_resources_services::request_creation_provenance;
 use kamu_resources_services::testing::{
@@ -47,23 +54,46 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarnessOpts,
 };
 use kamu_task_system::{
+    ClaimedTaskQueueEntry,
     KamuTaskKind,
+    TaskClaimDecision,
+    TaskClaimLifecycle,
+    TaskKind,
+    TaskLifecycleConditions,
+    TaskQueueRepository,
     TaskResource,
     TaskResourceSpecInput,
     TaskResourceState,
     TaskWorkerDescriptor,
+    TaskWorkersConfig,
+    WorkerId,
 };
-use kamu_task_system_inmem::{InMemoryTaskQueueRepository, InMemoryTaskQueueState};
+use kamu_task_system_inmem::{
+    InMemoryTaskQueueRepository,
+    InMemoryTaskQueueState,
+    InMemoryTaskWorkerWakeupSource,
+};
+use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled, TaskStatus};
 
 use crate::testing::FakeTaskWorkerDescriptor;
-use crate::{TaskWorkerRegistry, register_task_resource_dependencies};
+use crate::{
+    ClaimedTask,
+    register_task_resource_dependencies,
+    register_worker_runtime_dependencies,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Default)]
 pub struct BaseTaskServiceHarnessOpts {
-    /// Kinds a worker is registered for, so their tasks are admitted
+    /// Kinds admitted without a worker to run them
     pub served_task_kinds: Vec<&'static str>,
+    /// Registers the workers of other kinds with their agents, which the test
+    /// runs itself
+    pub register_workers: Option<fn(&mut CatalogBuilder)>,
+    pub workers_config: TaskWorkersConfig,
+    /// See `BaseResourceServiceHarnessOpts::fake_time`
+    pub fake_time: bool,
     /// See `BaseResourceServiceHarnessOpts::transactional`
     pub transactional: bool,
 }
@@ -96,6 +126,7 @@ impl BaseTaskServiceHarness {
 
         let resource_opts = BaseResourceServiceHarnessOpts {
             transactional: opts.transactional,
+            fake_time: opts.fake_time,
             ..BaseResourceServiceHarnessOpts::default()
         };
         let base = BaseResourceServiceHarness::new_with_opts_and_additional_dependencies(
@@ -112,10 +143,16 @@ impl BaseTaskServiceHarness {
 
                 b.add::<InMemoryTaskQueueState>();
                 b.add::<InMemoryTaskQueueRepository>();
-                b.add::<TaskWorkerRegistry>();
+                b.add::<InMemoryTaskWorkerWakeupSource>();
+                b.add_value(opts.workers_config);
+                register_worker_runtime_dependencies(b);
                 for task_kind in opts.served_task_kinds {
                     b.add_value(FakeTaskWorkerDescriptor::new(task_kind))
                         .bind::<dyn TaskWorkerDescriptor, FakeTaskWorkerDescriptor>();
+                }
+
+                if let Some(register_workers) = opts.register_workers {
+                    register_workers(b);
                 }
 
                 register_task_resource_dependencies(b);
@@ -337,9 +374,135 @@ impl BaseTaskServiceHarness {
             .state
     }
 
+    /// A `Probe` spec with the given fields
+    pub fn probe_spec(fields: serde_json::Value) -> serde_json::Value {
+        let mut spec = fields;
+        spec["kind"] = KamuTaskKind::Probe.uri().into();
+        spec
+    }
+
+    /// Applies the task's manifest again with a label, which changes its
+    /// generation and nothing else
+    pub async fn relabel_probe(&self, task: &TaskResourceState) {
+        let mut params = self
+            .apply_params(
+                Self::ADMIN,
+                Some(Self::ADMIN),
+                Some(task.headers().name.as_str()),
+                serde_json::to_value(task.spec()).unwrap(),
+            )
+            .await;
+        params
+            .headers
+            .labels
+            .as_mut()
+            .unwrap()
+            .entries
+            .insert("env".parse().unwrap(), serde_json::json!("prod").into());
+        self.apply_use_case()
+            .apply(params)
+            .await
+            .unwrap()
+            .expect_applied();
+    }
+
+    pub async fn task(&self, id: &ResourceID) -> TaskResourceState {
+        let id = *id;
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            let event_store = catalog
+                .get_one::<dyn EventStore<TaskResourceState>>()
+                .unwrap();
+            TaskResource::load(&id, event_store.as_ref())
+                .await
+                .unwrap()
+                .as_ref()
+                .clone()
+        })
+        .await
+    }
+
+    pub fn lifecycle(task: &TaskResourceState) -> TaskLifecycleConditions {
+        TaskLifecycleConditions::read(&task.status().conditions).unwrap()
+    }
+
+    pub async fn assert_cancelled(&self, id: &ResourceID) {
+        let task = self.task(id).await;
+        assert_eq!(task.status().phase, ResourcePhase::Deleted);
+        let lifecycle = Self::lifecycle(&task);
+        assert_eq!(lifecycle.status, TaskStatus::Finished);
+        assert_eq!(
+            lifecycle.outcome,
+            Some(TaskOutcome::Cancelled(TaskOutcomeCancelled {}))
+        );
+        assert!(lifecycle.timing.finished_at.is_some());
+        assert_eq!(
+            lifecycle.timing.cancellation_requested_at,
+            task.headers().deletion_requested_at
+        );
+    }
+
+    pub async fn request_deletion(&self, id: &ResourceID) {
+        let id = *id;
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn ResourceLifecycleService<TaskResource>>()
+                .unwrap()
+                .request_deletion(&[id])
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+
+    pub async fn queue_is_empty(&self) -> bool {
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn TaskQueueRepository>()
+                .unwrap()
+                .stats()
+                .await
+                .unwrap()
+                .is_empty()
+        })
+        .await
+    }
+
+    /// Claims the task, next in the queue of its kind, and records it
+    /// `Running`, as the worker runtime does
+    pub async fn claim_task(&self, id: &ResourceID) -> ClaimedTask {
+        let entry = in_committed_transaction(&self.catalog, |catalog| async move {
+            let entry = catalog
+                .get_one::<dyn TaskQueueRepository>()
+                .unwrap()
+                .claim(
+                    &TaskKind::try_new("Probe").unwrap(),
+                    &WorkerId::new("test"),
+                    Utc::now(),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let entry = ClaimedTaskQueueEntry::try_from(entry).unwrap();
+            let decision = catalog
+                .get_one::<dyn TaskClaimLifecycle>()
+                .unwrap()
+                .on_claim(&entry)
+                .await
+                .unwrap();
+            assert_eq!(decision, TaskClaimDecision::Accept);
+            entry
+        })
+        .await;
+        assert_eq!(entry.entry().task_id, *id);
+        ClaimedTask::load(self.catalog.clone(), entry)
+            .await
+            .unwrap()
+    }
+
     /// Applies a `Probe` task, which has no target, as an administrator
     pub async fn apply_probe_as_admin(&self) -> TaskResourceState {
-        self.apply_task_as_admin(serde_json::json!({"kind": KamuTaskKind::Probe.uri()}))
+        self.apply_task_as_admin(Self::probe_spec(serde_json::json!({})))
             .await
     }
 

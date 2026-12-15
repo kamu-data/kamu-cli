@@ -15,7 +15,8 @@ use crate::ClaimedTaskQueueEntry;
 /// The integration's side of a worker's claims. The worker runtime only
 /// claims; every other change to a claimed entry is made here. Each call runs
 /// in a transaction the runtime opens for it, and the implementation is
-/// resolved from that transaction, so its own writes commit with the call
+/// resolved from that transaction, so its own writes commit with the call. An
+/// interrupted call is rolled back and made again in a fresh transaction
 #[async_trait::async_trait]
 pub trait TaskClaimLifecycle: Send + Sync {
     /// In the transaction of the claim: a refused claim is rolled back, and
@@ -23,28 +24,34 @@ pub trait TaskClaimLifecycle: Send + Sync {
     async fn on_claim(
         &self,
         entry: &ClaimedTaskQueueEntry,
-    ) -> Result<TaskClaimDecision, InternalError>;
+    ) -> Result<TaskClaimDecision, TaskClaimLifecycleError>;
 
     /// The execution returned an error: an answer, not a crash
     async fn on_error(
         &self,
         entry: &ClaimedTaskQueueEntry,
         error: &InternalError,
-    ) -> Result<(), InternalError>;
+    ) -> Result<(), TaskClaimLifecycleError>;
 
     /// The execution panicked
     async fn on_panic(
         &self,
         entry: &ClaimedTaskQueueEntry,
         panic_message: &str,
-    ) -> Result<(), InternalError>;
+    ) -> Result<(), TaskClaimLifecycleError>;
 
     /// The execution stopped on a shutdown with its claim still held
-    async fn on_shutdown(&self, entry: &ClaimedTaskQueueEntry) -> Result<(), InternalError>;
+    async fn on_shutdown(
+        &self,
+        entry: &ClaimedTaskQueueEntry,
+    ) -> Result<(), TaskClaimLifecycleError>;
 
     /// The claim was left by an execution that no longer runs: reported when
     /// the agent of its kind starts, before it claims anything
-    async fn on_abandoned(&self, entry: &ClaimedTaskQueueEntry) -> Result<(), InternalError>;
+    async fn on_abandoned(
+        &self,
+        entry: &ClaimedTaskQueueEntry,
+    ) -> Result<(), TaskClaimLifecycleError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -53,6 +60,18 @@ pub trait TaskClaimLifecycle: Send + Sync {
 pub enum TaskClaimDecision {
     Accept,
     Refuse,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, thiserror::Error)]
+pub enum TaskClaimLifecycleError {
+    /// Another writer changed the task during the call
+    #[error("Task changed concurrently")]
+    Interrupted,
+
+    #[error(transparent)]
+    Internal(#[from] InternalError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

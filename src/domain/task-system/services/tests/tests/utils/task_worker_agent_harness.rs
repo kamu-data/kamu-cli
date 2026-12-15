@@ -35,6 +35,7 @@ use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 use super::{
     ClaimFailure,
     ClaimRaces,
+    HookFailure,
     LifecycleCall,
     LifecycleRecorder,
     ProbeKind,
@@ -258,7 +259,7 @@ impl TaskWorkerAgentHarness {
             AgentFailure::HookError => {
                 let failing_probe = self.enqueue("Probe", None).await;
                 self.wait_started(failing_probe, 1).await;
-                self.recorder.fail_next_hook();
+                self.recorder.fail_next_hook(HookFailure::Error);
                 self.command(failing_probe, WorkerCommand::Fail);
             }
             AgentFailure::ClaimPanic => {
@@ -328,7 +329,7 @@ pub struct RunningAgent {
 }
 
 impl RunningAgent {
-    fn spawn<F, Fut>(run: F) -> Self
+    pub fn spawn<F, Fut>(run: F) -> Self
     where
         F: FnOnce(CancellationToken) -> Fut,
         Fut: Future<Output = Result<(), InternalError>> + Send + 'static,

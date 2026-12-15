@@ -14,6 +14,7 @@ use pretty_assertions::assert_eq;
 use crate::tests::utils::{
     AgentFailure,
     ClaimFailure,
+    HookFailure,
     LifecycleCall,
     ProbeKind,
     TaskWorkerAgentHarness,
@@ -307,13 +308,49 @@ async fn test_failed_claim_retried_at_next_wakeup() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_interrupted_claim_tried_again_at_once() {
+    let harness = TaskWorkerAgentHarness::new(1);
+    harness.fail_next_claim(ClaimFailure::Interrupted);
+    let task_id = harness.enqueue("Probe", None).await;
+
+    let agent = harness.start_agent::<ProbeKind>();
+    harness.wait_started(task_id, 1).await;
+
+    agent.stop().await.unwrap();
+    assert_eq!(harness.loop_errors_total("Probe"), 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_interrupted_hook_called_again() {
+    let harness = TaskWorkerAgentHarness::new(2);
+    let failing = harness.enqueue("Probe", None).await;
+    let healthy = harness.enqueue("Probe", None).await;
+    let agent = harness.start_agent::<ProbeKind>();
+    harness.wait_started(healthy, 1).await;
+
+    harness.recorder().fail_next_hook(HookFailure::Interrupted);
+    harness.command(failing, WorkerCommand::Fail);
+    harness.wait_call(&LifecycleCall::Errored(failing)).await;
+
+    // The run went on, with its other execution
+    harness.command(healthy, WorkerCommand::Finish);
+    harness.wait_executions_ended().await;
+    agent.stop().await.unwrap();
+    assert_eq!(harness.starts_of(healthy), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_failing_hook_fails_the_run() {
     let harness = TaskWorkerAgentHarness::new(1);
     let task_id = harness.enqueue("Probe", None).await;
 
     let agent = harness.start_agent::<ProbeKind>();
     harness.wait_started(task_id, 1).await;
-    harness.recorder().fail_next_hook();
+    harness.recorder().fail_next_hook(HookFailure::Error);
     harness.command(task_id, WorkerCommand::Fail);
 
     assert!(agent.join().await.is_err());

@@ -20,7 +20,8 @@ use kamu_adapter_oauth::GithubAuthenticationConfig;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
-use kamu_task_system_services::TaskWorkerRegistry;
+use kamu_task_system::{TaskClaimLifecycle, TaskKind, TaskWorker};
+use kamu_task_system_services::{ProbeTaskWorker, TaskWorkerRegistry};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -93,11 +94,12 @@ fn test_di_cli_graph_validates(
     assert!(validate_result.is_ok(), "{}", validate_result.unwrap_err());
 
     // Admission asks it in CLI commands too
-    harness
+    let registry = harness
         .cli_catalog_builder()
         .build()
         .get_one::<TaskWorkerRegistry>()
         .unwrap();
+    assert!(registry.serves(&TaskKind::try_new(ProbeTaskWorker::KIND).unwrap()));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -182,7 +184,14 @@ fn test_di_server_background_catalog_acts_as_node(
     let background_agents = background_catalog
         .get::<dill::AllOf<dyn BackgroundAgent>>()
         .unwrap();
-    assert!(!background_agents.is_empty());
+    assert!(
+        background_agents
+            .iter()
+            .any(|agent| agent.agent_name() == ProbeTaskWorker::AGENT_NAME)
+    );
+    background_catalog
+        .get_one::<dyn TaskClaimLifecycle>()
+        .unwrap();
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();

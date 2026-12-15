@@ -44,7 +44,8 @@
   &quot;shutdownTimeout&quot;: &quot;10s&quot;,
   &quot;taskWorkers&quot;: {
     &quot;concurrency&quot;: 1,
-    &quot;concurrencyByKind&quot;: {}
+    &quot;concurrencyByKind&quot;: {},
+    &quot;maxRescheduleAttempts&quot;: 3
   }
 }</code></pre></td>
 <td>Background agents configuration (outbox, flow system events, tasks)</td>
@@ -558,7 +559,8 @@ on a shutdown, before they are aborted
 <td><a href="#backgroundagentstaskworkersconfig"><code>BackgroundAgentsTaskWorkersConfig</code></a></td>
 <td><pre><code class="language-json">{
   &quot;concurrency&quot;: 1,
-  &quot;concurrencyByKind&quot;: {}
+  &quot;concurrencyByKind&quot;: {},
+  &quot;maxRescheduleAttempts&quot;: 3
 }</code></pre></td>
 <td>Agents running queued tasks, one per task kind, in the API server</td>
 </tr>
@@ -610,6 +612,18 @@ the kind. 0 is treated as 1
 <td><code>object</code></td>
 <td><code class="language-json">{}</code></td>
 <td>Tasks running at once, by task kind. 0 is treated as 1</td>
+</tr>
+<tr>
+<td><code>maxRescheduleAttempts</code></td>
+<td><code>integer</code></td>
+<td><code class="language-json">3</code></td>
+<td>
+
+How many times a task goes back to the queue after its execution
+crashed or was cut off. The next crash fails the task; 0 fails it on
+its first crash. A graceful shutdown does not count
+
+</td>
 </tr>
 </tbody>
 </table>

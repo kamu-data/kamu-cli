@@ -19,9 +19,15 @@ pub struct TaskWorkersConfig {
     pub default_concurrency: NonZeroUsize,
 
     pub concurrency_by_kind: BTreeMap<TaskKind, NonZeroUsize>,
+
+    /// Requeues allowed after an execution crashed or left its claim: the
+    /// crash after the last one fails the task, and 0 fails it on its first
+    pub max_reschedule_attempts: u32,
 }
 
 impl TaskWorkersConfig {
+    pub const DEFAULT_MAX_RESCHEDULE_ATTEMPTS: u32 = 3;
+
     pub fn concurrency_of(&self, task_kind: &TaskKind) -> NonZeroUsize {
         self.concurrency_by_kind
             .get(task_kind)
@@ -35,6 +41,7 @@ impl Default for TaskWorkersConfig {
         Self {
             default_concurrency: NonZeroUsize::MIN,
             concurrency_by_kind: BTreeMap::new(),
+            max_reschedule_attempts: Self::DEFAULT_MAX_RESCHEDULE_ATTEMPTS,
         }
     }
 }
