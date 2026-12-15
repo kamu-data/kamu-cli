@@ -69,5 +69,4 @@ uuid = { version = "1", default-features = false, features = [
 mockall = { optional = true, version = "0.15", default-features = false }
 
 [dev-dependencies]
-mockall = { version = "0.15", default-features = false }
 pretty_assertions = { version = "1" }

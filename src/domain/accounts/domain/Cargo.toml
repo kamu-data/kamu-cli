@@ -69,7 +69,6 @@ schemars = { version = "1", default-features = false, features = [
 ] }
 serde = "1"
 serde_json = { version = "1", default-features = false }
-serde_with = { version = "3", default-features = false }
 setty = { version = "1", default-features = false }
 strum = { version = "0.28", features = [
     "derive",
