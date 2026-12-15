@@ -252,7 +252,10 @@ pub struct SearchResourcesInput {
     /// datasets' owners. Reading the datasets is enough to list their tasks
     /// there. A pattern matches existing datasets the caller may read, of the
     /// caller's own account unless it names another. An empty list matches
-    /// nothing
+    /// nothing. An ID of a dataset the caller cannot read, such as a deleted
+    /// one, is searched for in the caller's own account only: together with
+    /// datasets of other accounts it fails the search, so search for it
+    /// separately
     pub targets: Option<Vec<DatasetRefPattern<'static>>>,
     /// Which resources to match
     #[graphql(default)]

@@ -53,6 +53,12 @@ async fn test_readable_datasets_lookup_multi_tenant() {
             vec!["bob/%.bar", "alice/public.foo"],
             &["alice/public.foo", "bob/public.bar"],
         ),
+        // Each once
+        (
+            &alice,
+            vec!["alice/public.foo", "%.foo", "alice/public.foo"],
+            &["alice/private.foo", "alice/public.foo"],
+        ),
         (&alice, vec!["bob/private%"], nothing),
         (&alice, vec!["missing/%"], nothing),
         (&alice, vec![], nothing),

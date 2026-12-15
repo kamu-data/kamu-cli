@@ -309,6 +309,23 @@ async fn test_failed_claim_retried_at_next_wakeup() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_failed_claim_does_not_hold_back_other_entries() {
+    let harness = TaskWorkerAgentHarness::new(1);
+    harness.fail_next_claim(ClaimFailure::Error);
+    let failing = harness.enqueue("Probe", None).await;
+    let next = harness.enqueue("Probe", None).await;
+
+    let agent = harness.start_agent::<ProbeKind>();
+    harness.wait_started(next, 1).await;
+    assert_eq!(harness.starts_of(failing), 0);
+
+    agent.stop().await.unwrap();
+    assert_eq!(harness.loop_errors_total("Probe"), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_interrupted_claim_tried_again_at_once() {
     let harness = TaskWorkerAgentHarness::new(1);
     harness.fail_next_claim(ClaimFailure::Interrupted);

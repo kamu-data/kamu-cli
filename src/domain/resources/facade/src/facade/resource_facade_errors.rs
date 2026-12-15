@@ -313,6 +313,20 @@ pub enum BatchResourceError {
     Internal(#[from] InternalError),
 }
 
+impl BatchResourceError {
+    /// Whether the caller is unknown, or denied access to the account
+    pub fn is_access_refused(&self) -> bool {
+        match self {
+            Self::AccountAccess(_) => true,
+            Self::RemoteRequest(err) => err.is_access_refused(),
+            Self::UnsupportedSelector(_)
+            | Self::AccountResolution(_)
+            | Self::InvalidLabelFilter(_)
+            | Self::Internal(_) => false,
+        }
+    }
+}
+
 impl From<AnonymousPrincipalError> for BatchResourceError {
     fn from(err: AnonymousPrincipalError) -> Self {
         Self::AccountAccess(err.into())
@@ -360,6 +374,24 @@ pub enum ListResourcesError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl ListResourcesError {
+    /// Whether the caller is unknown, or denied access to the account
+    pub fn is_access_refused(&self) -> bool {
+        match self {
+            Self::AccountAccess(_) => true,
+            Self::RemoteRequest(err) => err.is_access_refused(),
+            Self::UnsupportedSelector(_)
+            | Self::AccountResolution(_)
+            | Self::InvalidLabelFilter(_)
+            | Self::UnrepresentableScope(_)
+            | Self::OwnerLookup(_)
+            | Self::TargetLookup(_)
+            | Self::UnsupportedSelectorField(_)
+            | Self::Internal(_) => false,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

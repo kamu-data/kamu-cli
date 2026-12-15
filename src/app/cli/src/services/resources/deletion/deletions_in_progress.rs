@@ -21,7 +21,7 @@ use kamu_resources_facade::{
 
 use super::DeleteResourceTarget;
 use crate::output::{DeleteResourcesPrinter, OutputConfig};
-use crate::{CLIError, Watched};
+use crate::{CLIError, Watched, WatchedReadError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -94,7 +94,7 @@ impl DeletionsInProgress {
 impl Watched for DeletionsInProgress {
     type Reading = Vec<Option<ResourcePhase>>;
 
-    async fn read(&mut self) -> Result<Self::Reading, CLIError> {
+    async fn read(&mut self) -> Result<Self::Reading, WatchedReadError> {
         Ok(Self::read_phases(self.resource_facade.as_ref(), &self.deletions).await?)
     }
 

@@ -32,13 +32,17 @@ impl Guard for LoggedInGuard {
     async fn check(&self, ctx: &Context<'_>) -> Result<()> {
         let current_account_subject = from_catalog_n!(ctx, CurrentAccountSubject);
         if let CurrentAccountSubject::Anonymous(reason) = current_account_subject.as_ref() {
-            Err(async_graphql::Error::new(match reason {
+            let message = match reason {
                 AnonymousAccountReason::NoAuthenticationProvided => {
                     ANONYMOUS_ACCESS_FORBIDDEN_MESSAGE
                 }
                 AnonymousAccountReason::AuthenticationInvalid => INVALID_ACCESS_TOKEN_MESSAGE,
                 AnonymousAccountReason::AuthenticationExpired => EXPIRED_ACCESS_TOKEN_MESSAGE,
-            }))
+            };
+            Err(GqlError::gql_extended(message, |extensions| {
+                extensions.set("code", GqlError::UNAUTHENTICATED_CODE);
+            })
+            .into())
         } else {
             Ok(())
         }

@@ -7,10 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures::{TryStreamExt, stream};
-use internal_error::InternalError;
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
 use kamu_core::TenancyConfig;
 use kamu_datasets::{
@@ -41,17 +43,69 @@ impl ReadableDatasetsLookup {
         &self,
         dataset_ref_patterns: &[odf::DatasetRefPattern],
     ) -> Result<ReadableDatasets, InternalError> {
+        let readable_by_id = self.find_by_ids(dataset_ref_patterns).await?;
         let mut found = ReadableDatasets::default();
 
         for dataset_ref_pattern in dataset_ref_patterns {
-            let readable = self.find_by_pattern(dataset_ref_pattern).await?;
+            let readable = match Self::id_of(dataset_ref_pattern) {
+                Some(dataset_id) => readable_by_id
+                    .get(dataset_id)
+                    .cloned()
+                    .into_iter()
+                    .collect(),
+                None => self.find_by_pattern(dataset_ref_pattern).await?,
+            };
             if readable.is_empty() {
                 found.unreadable.note(dataset_ref_pattern);
             }
             found.handles.extend(readable);
         }
 
+        let mut ids = HashSet::new();
+        found.handles.retain(|handle| ids.insert(handle.id.clone()));
         Ok(found)
+    }
+
+    /// Looks up the datasets given by ID in one batch, as there may be many.
+    /// Leaves out what is missing or not readable
+    async fn find_by_ids(
+        &self,
+        dataset_ref_patterns: &[odf::DatasetRefPattern],
+    ) -> Result<HashMap<odf::DatasetID, odf::DatasetHandle>, InternalError> {
+        let dataset_ids = dataset_ref_patterns
+            .iter()
+            .filter_map(Self::id_of)
+            .map(Cow::Borrowed)
+            .collect::<HashSet<_>>();
+        let resolution = self
+            .dataset_registry
+            .resolve_multiple_dataset_handles_by_ids(&dataset_ids.into_iter().collect::<Vec<_>>())
+            .await
+            .int_err()?;
+        for (_, error) in resolution.unresolved_datasets {
+            match error {
+                odf::DatasetRefUnresolvedError::NotFound(_) => {}
+                odf::DatasetRefUnresolvedError::Internal(error) => return Err(error),
+            }
+        }
+
+        let candidates = resolution.resolved_handles.into_iter().map(Ok);
+        self.dataset_permission_checker
+            .filtered_datasets_stream(
+                &self.principal,
+                Box::pin(stream::iter(candidates)),
+                DatasetPermission::Read,
+            )
+            .map_ok(|handle| (handle.id.clone(), handle))
+            .try_collect()
+            .await
+    }
+
+    fn id_of(dataset_ref_pattern: &odf::DatasetRefPattern) -> Option<&odf::DatasetID> {
+        match dataset_ref_pattern {
+            odf::DatasetRefPattern::Ref(dataset_ref) => dataset_ref.id(),
+            odf::DatasetRefPattern::Pattern(_) => None,
+        }
     }
 
     /// Returns nothing for a dataset that is missing or not readable
@@ -98,6 +152,7 @@ impl ReadableDatasetsLookup {
 
 #[derive(Debug, Default)]
 pub struct ReadableDatasets {
+    /// Each dataset once, however many references and patterns match it
     pub handles: Vec<odf::DatasetHandle>,
     pub unreadable: UnreadableDatasets,
 }

@@ -39,6 +39,15 @@ impl CurrentTargets {
         Ok(self.unreadable.ensure_found()?)
     }
 
+    /// Whether the targets match nothing that could be searched for
+    pub fn is_empty(&self) -> bool {
+        self.unreadable.ids.is_empty()
+            && match &self.readable {
+                ReadableTargets::Local(handles) => handles.is_empty(),
+                ReadableTargets::Remote(ids) => ids.is_empty(),
+            }
+    }
+
     pub fn readable_ids(&self) -> HashSet<odf::DatasetID> {
         match &self.readable {
             ReadableTargets::Local(handles) => {
