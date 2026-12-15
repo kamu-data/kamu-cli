@@ -172,7 +172,7 @@ pub struct UnreadableDatasets {
 impl UnreadableDatasets {
     /// Notes a reference or pattern that gave no dataset. A pattern may match
     /// nothing, so it is not noted
-    pub fn note(&mut self, dataset_ref_pattern: &odf::DatasetRefPattern) {
+    fn note(&mut self, dataset_ref_pattern: &odf::DatasetRefPattern) {
         if let odf::DatasetRefPattern::Ref(dataset_ref) = dataset_ref_pattern {
             match dataset_ref.id() {
                 Some(id) => self.ids.push(id.clone()),

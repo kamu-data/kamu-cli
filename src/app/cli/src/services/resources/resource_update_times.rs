@@ -70,16 +70,6 @@ impl ResourceUpdateTimes {
         self.see(resources);
     }
 
-    /// Takes in the times of other targets. A reading of both must have been
-    /// made since the other times began: what it did not find, and is older than
-    /// either start, is no change
-    pub fn merge(&mut self, other: Self) {
-        if let (Some(live), Some(other_live)) = (&mut self.live, other.live) {
-            live.merge(&other_live);
-        }
-        self.deleted.merge(&other.deleted);
-    }
-
     pub fn is_live_read(&self) -> bool {
         self.live.is_some()
     }
@@ -137,13 +127,6 @@ impl UpdateTimes {
         }
         self.newest_before
             .map(ResourceUpdateTimes::before_commit_lag)
-    }
-
-    fn merge(&mut self, other: &Self) {
-        self.newest = self.newest.max(other.newest);
-        self.readings_since_newest = self.readings_since_newest.min(other.readings_since_newest);
-        self.newest_before = self.newest_before.max(other.newest_before);
-        self.started_at = self.started_at.max(other.started_at);
     }
 }
 

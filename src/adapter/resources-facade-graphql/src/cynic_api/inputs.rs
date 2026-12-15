@@ -7,9 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use internal_error::InternalError;
 use kamu_resources as domain;
-use kamu_resources_facade::{ResourceSearchTargets, SearchResourcesRequest, SpecViewOpts};
+use kamu_resources_facade::{SearchResourcesRequest, SpecViewOpts};
 
 use crate::cynic_api::fragments::ResourceManifestFormat;
 use crate::cynic_api::scalars::{AccountName, DatasetRefPattern};
@@ -212,38 +211,21 @@ pub(crate) struct SearchResourcesInput {
     pub visibility: ResourceVisibilityInput,
 }
 
-impl SearchResourcesInput {
-    fn dataset_ref_patterns(
-        targets: &ResourceSearchTargets,
-    ) -> Result<Vec<DatasetRefPattern>, InternalError> {
-        match targets {
-            ResourceSearchTargets::Remote(patterns) => {
-                Ok(patterns.iter().map(Into::into).collect())
-            }
-            ResourceSearchTargets::Resolved { .. } => Err(InternalError::new(
-                "Datasets resolved locally given to a remote resource facade",
-            )),
-        }
-    }
-}
-
-impl TryFrom<&SearchResourcesRequest> for SearchResourcesInput {
-    type Error = InternalError;
-
-    fn try_from(value: &SearchResourcesRequest) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<&SearchResourcesRequest> for SearchResourcesInput {
+    fn from(value: &SearchResourcesRequest) -> Self {
+        Self {
             // Always sent explicitly. The field is nullable so that omitting it
             // spans every type, but the facade has already resolved that to a
             // concrete selector list by this point.
             selectors: Some(resource_selector_inputs(&value.selectors)),
             owner: value.owner.as_ref().map(Into::into),
+            // Only IDs: the server decides itself which ones the caller may read
             targets: value
                 .targets
                 .as_ref()
-                .map(Self::dataset_ref_patterns)
-                .transpose()?,
+                .map(|targets| targets.dataset_ids().map(Into::into).collect()),
             visibility: value.visibility.into(),
-        })
+        }
     }
 }
 

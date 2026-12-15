@@ -28,10 +28,8 @@ use super::{CLIError, Command};
 use crate::output::*;
 use crate::resource_context::{ResolvedResourceContext, ResourceContextReporter};
 use crate::resources::{
-    CurrentTargets,
     ListResourcesScope,
     ResourceChanges,
-    ResourceChangesReading,
     ResourceFacadeFactory,
     ResourceListRenderer,
     ResourceListing,
@@ -228,27 +226,35 @@ impl Command for ListResourcesCommand {
     }
 
     async fn run(&self) -> Result<(), CLIError> {
-        // Before the listing, which then has the resources of all of them
-        let current_targets = self
-            .resource_target_lookup_service
-            .find_current_targets(&self.resolved_context, &self.target_datasets)
-            .await?;
-        if let Some(targets) = &current_targets {
-            targets.ensure_found()?;
-        }
-        let request = self.search_request();
-        let searches = CurrentTargets::searches(current_targets.as_ref(), &request);
+        let targets = if self.target_datasets.is_empty() {
+            None
+        } else {
+            let targets = self
+                .resource_target_lookup_service
+                .find_targets(&self.resolved_context, &self.target_datasets)
+                .await?;
+            if self.watch && targets.is_empty() {
+                return Err(CLIError::usage_error(
+                    "No dataset matches --target, so there is nothing to watch",
+                ));
+            }
+            Some(targets)
+        };
+        let target_ids = targets.as_ref().map(|targets| {
+            targets
+                .dataset_ids()
+                .map(|id| odf::DatasetRefPattern::Ref(id.as_local_ref()))
+                .collect::<Vec<_>>()
+        });
+        let request = SearchResourcesRequest {
+            targets,
+            ..self.search_request()
+        };
+        let searches = request.clone().split_by_target_access();
         let renderer = ResourceListRenderer::new(self.scope.clone(), self.detail_level);
 
         let maybe_changes = if self.watch {
-            Some(
-                ResourceChanges::prepare(
-                    self.resource_facade.as_ref(),
-                    request,
-                    current_targets.as_ref(),
-                )
-                .await?,
-            )
+            Some(ResourceChanges::prepare(self.resource_facade.as_ref(), request).await?)
         } else {
             None
         };
@@ -269,7 +275,7 @@ impl Command for ListResourcesCommand {
             changes.start(&resources);
             self.post_command_actions.add(WatchResourceList {
                 resolved_context: self.resolved_context.clone(),
-                target_datasets: self.target_datasets.clone(),
+                target_ids,
                 changes,
                 renderer,
                 output_config: self.output_config.clone(),
@@ -293,7 +299,8 @@ impl Command for ListResourcesCommand {
 /// Prints the listing and then what changes in it, until interrupted
 struct WatchResourceList {
     resolved_context: ResolvedResourceContext,
-    target_datasets: Vec<odf::DatasetRefPattern>,
+    /// Datasets the targets matched at the start
+    target_ids: Option<Vec<odf::DatasetRefPattern>>,
     changes: ResourceChanges,
     renderer: ResourceListRenderer,
     output_config: Arc<OutputConfig>,
@@ -310,13 +317,12 @@ impl PostCommandAction for WatchResourceList {
         let mut watched = WatchedResourceList {
             catalog,
             resolved_context: self.resolved_context,
-            target_datasets: self.target_datasets,
+            target_ids: self.target_ids,
             changes: self.changes,
             writer: self
                 .output_config
                 .get_streaming_records_writer(self.renderer.records_format())?,
             renderer: self.renderer,
-            missing_targets: Vec::new(),
         };
         if self.listed.is_empty() && !self.output_config.quiet {
             eprintln!(
@@ -334,11 +340,11 @@ impl PostCommandAction for WatchResourceList {
 struct WatchedResourceList {
     catalog: dill::Catalog,
     resolved_context: ResolvedResourceContext,
-    target_datasets: Vec<odf::DatasetRefPattern>,
+    /// Datasets the targets matched at the start
+    target_ids: Option<Vec<odf::DatasetRefPattern>>,
     changes: ResourceChanges,
     renderer: ResourceListRenderer,
     writer: Box<dyn RecordsWriter + Send>,
-    missing_targets: Vec<odf::DatasetRef>,
 }
 
 impl WatchedResourceList {
@@ -349,39 +355,17 @@ impl WatchedResourceList {
         }
         Ok(())
     }
-
-    /// Reports the targets no longer found, and those found again
-    fn report_missing_targets(&mut self, missing: &[odf::DatasetRef]) {
-        for dataset_ref in missing {
-            if !self.missing_targets.contains(dataset_ref) {
-                eprintln!(
-                    "{}: Dataset not found: {dataset_ref}. Watching the other targets, and for \
-                     its return",
-                    console::style("Warning").yellow().bold()
-                );
-            }
-        }
-        for dataset_ref in &self.missing_targets {
-            if !missing.contains(dataset_ref) {
-                eprintln!(
-                    "{}: {dataset_ref}",
-                    console::style("Dataset found again").green().bold()
-                );
-            }
-        }
-        self.missing_targets = missing.to_vec();
-    }
 }
 
 #[async_trait::async_trait]
 impl Watched for WatchedResourceList {
-    type Reading = ResourceChangesReading;
+    type Reading = Vec<ResourceSummaryView>;
 
     async fn read(&mut self) -> Result<Self::Reading, WatchedReadError> {
         let Self {
             catalog,
             resolved_context,
-            target_datasets,
+            target_ids,
             changes,
             ..
         } = self;
@@ -393,16 +377,20 @@ impl Watched for WatchedResourceList {
                 let resource_facade =
                     resource_facade_factory.get_resource_facade(Some(resolved_context.name()))?;
                 // Who may read which dataset may have changed since the last reading
-                let targets = resource_target_lookup_service
-                    .find_current_targets(resolved_context, target_datasets)
-                    .await?;
+                let targets = match target_ids {
+                    Some(target_ids) => Some(
+                        resource_target_lookup_service
+                            .find_targets(resolved_context, target_ids)
+                            .await?,
+                    ),
+                    None => None,
+                };
                 Ok(changes.read(resource_facade.as_ref(), targets).await?)
             }
         )
     }
 
     fn observe(&mut self, reading: Self::Reading) -> Result<ControlFlow<()>, CLIError> {
-        self.report_missing_targets(reading.missing_targets());
         let changed = self.changes.accept(reading);
         self.print(&changed)?;
         Ok(ControlFlow::Continue(()))

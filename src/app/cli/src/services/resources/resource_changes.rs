@@ -7,14 +7,19 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use database_common::PaginationOpts;
 use kamu_resources::{ResourceID, ResourceSummaryView, ResourceVisibility};
-use kamu_resources_facade::{ListResourcesError, ResourceFacade, SearchResourcesRequest};
+use kamu_resources_facade::{
+    ListResourcesError,
+    ResourceFacade,
+    ResourceSearchTargets,
+    SearchResourcesRequest,
+};
 
-use crate::resources::{CurrentTargets, ResourceUpdateTimes};
+use crate::resources::ResourceUpdateTimes;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -27,15 +32,11 @@ use crate::resources::{CurrentTargets, ResourceUpdateTimes};
 ///
 /// Deletions are always found, whatever the visibility of the search, and so is
 /// a resource created and deleted between two readings. A resource that stops
-/// matching the search is not reported. One that starts matching along with its
-/// target dataset is, though it did not change itself.
+/// matching the search is not reported.
 pub(crate) struct ResourceChanges {
     request: SearchResourcesRequest,
     seen: HashMap<ResourceID, ResourceSummaryView>,
     times: ResourceUpdateTimes,
-    /// The target datasets that the last reading could read
-    known_targets: HashSet<odf::DatasetID>,
-    joining: Option<JoiningTargets>,
 }
 
 impl ResourceChanges {
@@ -46,12 +47,11 @@ impl ResourceChanges {
     pub async fn prepare(
         resource_facade: &dyn ResourceFacade,
         request: SearchResourcesRequest,
-        current_targets: Option<&CurrentTargets>,
     ) -> Result<Self, ListResourcesError> {
         // Shown or not, what is there already is no change when found later
         let is_live_read = request.visibility != ResourceVisibility::DeletedOnly;
         let mut resources = Vec::new();
-        for request in CurrentTargets::searches(current_targets, &request) {
+        for request in request.clone().split_by_target_access() {
             if is_live_read {
                 resources.extend(
                     Self::read_first(resource_facade, &request, ResourceVisibility::Active).await?,
@@ -67,10 +67,6 @@ impl ResourceChanges {
             request,
             seen: HashMap::new(),
             times: ResourceUpdateTimes::starting_with(is_live_read, &resources),
-            known_targets: current_targets
-                .map(CurrentTargets::readable_ids)
-                .unwrap_or_default(),
-            joining: None,
         };
         changes.start(&resources);
         Ok(changes)
@@ -84,185 +80,56 @@ impl ResourceChanges {
         }
     }
 
-    /// Reads what may have changed, for [`Self::accept`]. `current_targets` are
-    /// there if the search has targets
+    /// Reads what may have changed, for [`Self::accept`]. `targets` are the
+    /// datasets of the search as they can be read now
     pub async fn read(
         &self,
         resource_facade: &dyn ResourceFacade,
-        current_targets: Option<CurrentTargets>,
-    ) -> Result<ResourceChangesReading, ListResourcesError> {
-        let added_ids = current_targets
-            .as_ref()
-            .map(|targets| &targets.readable_ids() - &self.known_targets)
-            .unwrap_or_default();
-        let is_joining = |id: &odf::DatasetID| {
-            self.joining
-                .as_ref()
-                .is_some_and(|joining| joining.ids.contains(id))
-        };
-
-        let requests = match &current_targets {
-            // Even then one search is sent: a caller whose token expired finds
-            // no target, and only the search tells them why
-            Some(targets) if targets.is_empty() => {
-                CurrentTargets::searches(Some(targets), &self.request)
-            }
-            Some(_) | None => self.requests(current_targets.as_ref(), |id| {
-                !is_joining(id) && !added_ids.contains(id)
-            }),
+        targets: Option<ResourceSearchTargets>,
+    ) -> Result<Vec<ResourceSummaryView>, ListResourcesError> {
+        let request = SearchResourcesRequest {
+            targets,
+            ..self.request.clone()
         };
         let mut latest = Vec::new();
-        for request in requests {
-            latest.extend(Self::read_since(resource_facade, &request, &self.times).await?);
+        for request in request.split_by_target_access() {
+            latest.extend(self.read_since_seen(resource_facade, &request).await?);
         }
-
-        let mut joining = Vec::new();
-        if let (Some(targets), Some(JoiningTargets { times, .. })) =
-            (&current_targets, &self.joining)
-        {
-            for request in self.requests(Some(targets), is_joining) {
-                joining.extend(Self::read_since(resource_facade, &request, times).await?);
-            }
-        }
-
-        let mut added = Vec::new();
-        let mut added_deletions = Vec::new();
-        if !added_ids.is_empty() {
-            for request in self.requests(current_targets.as_ref(), |id| added_ids.contains(id)) {
-                // Deletions first, as before the first listing
-                added_deletions.extend(
-                    Self::read_first(resource_facade, &request, ResourceVisibility::DeletedOnly)
-                        .await?,
-                );
-                added.extend(
-                    Self::read_latest(resource_facade, &request, request.visibility, None).await?,
-                );
-            }
-        }
-
-        Ok(ResourceChangesReading {
-            latest,
-            joining,
-            added,
-            added_deletions,
-            added_ids,
-            current_targets,
-        })
+        Ok(latest)
     }
 
     /// Keeps what did change, the oldest change first
-    pub fn accept(&mut self, reading: ResourceChangesReading) -> Vec<ResourceSummaryView> {
-        let ResourceChangesReading {
-            latest,
-            joining,
-            added,
-            added_deletions,
-            added_ids,
-            current_targets,
-        } = reading;
-
-        let mut changed = Vec::new();
-        for (is_new, resource) in Self::take_reading(&mut self.times, latest) {
-            self.accept_if(is_new, resource, &mut changed);
-        }
-
-        if let Some(JoiningTargets { mut times, .. }) = self.joining.take() {
-            for (is_new, resource) in Self::take_reading(&mut times, joining) {
-                self.accept_if(is_new, resource, &mut changed);
-            }
-            self.times.merge(times);
-        }
-
-        if !added_ids.is_empty() {
-            self.joining = Some(JoiningTargets {
-                ids: added_ids,
-                times: ResourceUpdateTimes::starting_with(
-                    self.times.is_live_read(),
-                    added.iter().chain(&added_deletions),
-                ),
-            });
-        }
-        for resource in added {
-            self.accept_if(true, resource, &mut changed);
-        }
-        // What was deleted before its target was added is history, unless it was
-        // seen live
-        for resource in added_deletions {
-            if self.seen.contains_key(&resource.id) {
-                self.accept_if(false, resource, &mut changed);
-            } else {
-                self.see(&resource);
-            }
-        }
-
-        self.known_targets = current_targets
-            .as_ref()
-            .map(CurrentTargets::readable_ids)
-            .unwrap_or_default();
-        changed.sort_by_key(|resource| resource.updated_at);
-        changed
-    }
-
-    /// The searches for the resources of the selected targets, or the only one
-    /// if the search has no targets
-    fn requests(
-        &self,
-        current_targets: Option<&CurrentTargets>,
-        is_selected: impl Fn(&odf::DatasetID) -> bool,
-    ) -> Vec<SearchResourcesRequest> {
-        match current_targets {
-            Some(targets) => targets.narrow(&self.request, is_selected),
-            None => vec![self.request.clone()],
-        }
-    }
-
-    /// Takes a resource that differs from what was seen of it, or is seen for
-    /// the first time and `is_new`
-    fn accept_if(
-        &mut self,
-        is_new: bool,
-        resource: ResourceSummaryView,
-        changed: &mut Vec<ResourceSummaryView>,
-    ) {
-        let is_change = match self.seen.get(&resource.id) {
-            Some(seen) => *seen != resource && seen.updated_at <= resource.updated_at,
-            None => is_new,
-        };
-        if is_change {
-            self.see(&resource);
-            changed.push(resource);
-        }
-    }
-
-    /// Orders what a reading found, and tells whether each would be new if it was
-    /// not seen yet
-    fn take_reading(
-        times: &mut ResourceUpdateTimes,
-        mut latest: Vec<ResourceSummaryView>,
-    ) -> Vec<(bool, ResourceSummaryView)> {
-        times.see_reading(&latest);
+    pub fn accept(&mut self, mut latest: Vec<ResourceSummaryView>) -> Vec<ResourceSummaryView> {
+        self.times.see_reading(&latest);
         // Stable: a resource deleted while being read is first found live
         latest.sort_by_key(|resource| resource.updated_at);
+        latest.retain(|resource| {
+            let is_change = match self.seen.get(&resource.id) {
+                Some(seen) => seen != resource && seen.updated_at <= resource.updated_at,
+                None => self.times.is_new(resource),
+            };
+            if is_change {
+                self.seen.insert(resource.id, resource.clone());
+            }
+            is_change
+        });
         latest
-            .into_iter()
-            .map(|resource| (times.is_new(&resource), resource))
-            .collect()
     }
 
-    /// Reads what was updated or deleted since `times`, and some before
-    async fn read_since(
+    /// Reads what was updated or deleted since the last reading, and some before
+    async fn read_since_seen(
+        &self,
         resource_facade: &dyn ResourceFacade,
         request: &SearchResourcesRequest,
-        times: &ResourceUpdateTimes,
     ) -> Result<Vec<ResourceSummaryView>, ListResourcesError> {
         let mut resources = Vec::new();
-        if times.is_live_read() {
+        if self.times.is_live_read() {
             resources.extend(
                 Self::read_latest(
                     resource_facade,
                     request,
                     ResourceVisibility::Active,
-                    times.live_read_until(),
+                    self.times.live_read_until(),
                 )
                 .await?,
             );
@@ -272,7 +139,7 @@ impl ResourceChanges {
                 resource_facade,
                 request,
                 ResourceVisibility::DeletedOnly,
-                times.deleted_read_until(),
+                self.times.deleted_read_until(),
             )
             .await?,
         );
@@ -344,60 +211,18 @@ impl ResourceChanges {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Target datasets that started matching with the last reading.
-///
-/// Their history may be newer than what that reading found of the other
-/// targets, so they keep their own times until the others are read once more.
-struct JoiningTargets {
-    ids: HashSet<odf::DatasetID>,
-    times: ResourceUpdateTimes,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// What one reading found, changed or not
-pub(crate) struct ResourceChangesReading {
-    /// Of a search without targets, or of the targets neither `joining` nor
-    /// `added`
-    latest: Vec<ResourceSummaryView>,
-    /// Of the targets added by the reading before
-    joining: Vec<ResourceSummaryView>,
-    /// The listing of the targets added since
-    added: Vec<ResourceSummaryView>,
-    /// The latest deletions of the targets added since
-    added_deletions: Vec<ResourceSummaryView>,
-    added_ids: HashSet<odf::DatasetID>,
-    current_targets: Option<CurrentTargets>,
-}
-
-impl ResourceChangesReading {
-    /// The targets given by name that could not be found
-    pub fn missing_targets(&self) -> &[odf::DatasetRef] {
-        self.current_targets
-            .as_ref()
-            .map_or(&[], CurrentTargets::missing)
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 #[cfg(test)]
 mod tests {
     use std::cmp::Reverse;
     use std::mem::take;
     use std::sync::{Arc, Mutex};
 
-    use kamu::UnreadableDatasets;
     use kamu_resources::ResourcePhase;
-    use kamu_resources_facade::{
-        MockResourceFacade,
-        ResourceSearchTargets,
-        SearchResourcesResponse,
-    };
-    use pretty_assertions::{assert_eq, assert_ne};
+    use kamu_resources_facade::{MockResourceFacade, SearchResourcesResponse};
+    use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::resources::{ReadableTargets, task_summary_view};
+    use crate::resources::task_summary_view;
 
     #[tokio::test]
     async fn test_reports_what_appears_changes_and_gets_deleted() {
@@ -467,93 +292,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_reports_what_an_added_target_brings_in() {
-        let mut server = Server::with([("a/task", 1000)]);
-        server.put("b/old", 1, ResourcePhase::Ready);
-        server.put("b/history", 2000, ResourcePhase::Deleted);
-        let mut changes = server.watch_targets(&["a"]).await;
-        assert_eq!(server.read_targets(&mut changes, &["a"]).await, [""; 0]);
-
-        // Found despite its time, and its deleted resources are no news
-        server.put("a/new", 2001, ResourcePhase::Ready);
-        assert_eq!(
-            server.read_targets(&mut changes, &["a", "b"]).await,
-            ["b/old Ready", "a/new Ready"]
-        );
-        assert_eq!(
-            server.read_targets(&mut changes, &["a", "b"]).await,
-            [""; 0]
-        );
-
-        // What happens to a lost target shows once it is back
-        server.put("b/old", 2002, ResourcePhase::Deleted);
-        server.put("a/new", 2003, ResourcePhase::Failed);
-        assert_eq!(
-            server.read_targets(&mut changes, &["a"]).await,
-            ["a/new Failed"]
-        );
-        assert_eq!(
-            server.read_targets(&mut changes, &["a", "b"]).await,
-            ["b/old Deleted"]
-        );
-    }
-
-    #[tokio::test]
-    async fn test_an_added_target_hides_no_deletions_of_others() {
-        let mut server = Server::with([("a/task", 100)]);
-        server.put("a/history", 100, ResourcePhase::Deleted);
-        for i in 0..30 {
-            server.put(&format!("b/{i}"), 2000 + i * 60, ResourcePhase::Deleted);
-        }
-        let mut changes = server.watch_targets(&["a"]).await;
-        assert_eq!(
-            server.read_targets(&mut changes, &["a", "b"]).await,
-            [""; 0]
-        );
-
-        // Committed after the reading got to `a`, and before it got to `b`
-        server.put("a/missed", 1000, ResourcePhase::Deleted);
-        server.put("b/new", 4000, ResourcePhase::Deleted);
-        assert_eq!(
-            server.read_targets(&mut changes, &["a", "b"]).await,
-            ["a/missed Deleted", "b/new Deleted"]
-        );
-        for _ in 0..2 {
-            assert_eq!(
-                server.read_targets(&mut changes, &["a", "b"]).await,
-                [""; 0]
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_reads_on_when_a_target_given_by_id_gets_unreadable() {
-        let mut server = Server::with([("a/task", 1), ("b/task", 2)]);
-        let mut changes = server.watch_targets(&["a", "b"]).await;
-
-        server.put("a/task", 3, ResourcePhase::Failed);
-        server.put("b/task", 4, ResourcePhase::Deleted);
-        let targets = Server::targets(&["a"], &["b"]);
-        assert_eq!(
-            server.read(&mut changes, Some(targets)).await,
-            ["a/task Failed", "b/task Deleted"]
-        );
-    }
-
-    #[tokio::test]
-    async fn test_starts_with_a_target_given_by_id_unreadable() {
+    async fn test_follows_a_target_that_loses_and_regains_access() {
         let mut server = Server::with([("a/task", 1), ("b/task", 2)]);
         server.put("b/history", 3, ResourcePhase::Deleted);
-        let targets = || Some(Server::targets(&["a"], &["b"]));
-        let mut changes = server.watch_current(targets().unwrap()).await;
-        assert_eq!(server.read(&mut changes, targets()).await, [""; 0]);
+        let both = || Server::targets(&["a", "b"], &[]);
+        let only_a = || Server::targets(&["a"], &["b"]);
 
-        server.put("a/task", 4, ResourcePhase::Failed);
-        server.put("b/task", 5, ResourcePhase::Deleted);
-        assert_eq!(
-            server.read(&mut changes, targets()).await,
-            ["a/task Failed", "b/task Deleted"]
-        );
+        for start in [both(), only_a()] {
+            let mut server = server.clone();
+            let mut changes = server.watch_targets(start).await;
+            assert_eq!(server.read_targets(&mut changes, only_a()).await, [""; 0]);
+
+            // Searched for in the caller's own account, as a deleted dataset is
+            server.put("a/task", 4, ResourcePhase::Failed);
+            server.put("b/task", 5, ResourcePhase::Deleted);
+            assert_eq!(
+                server.read_targets(&mut changes, only_a()).await,
+                ["a/task Failed", "b/task Deleted"]
+            );
+
+            server.put("b/new", 6, ResourcePhase::Ready);
+            assert_eq!(
+                server.read_targets(&mut changes, both()).await,
+                ["b/new Ready"]
+            );
+        }
     }
 
     #[tokio::test]
@@ -600,18 +363,8 @@ mod tests {
         assert_eq!(server.take_request_count(), 2);
     }
 
-    #[tokio::test]
-    async fn test_asks_the_server_even_when_no_target_is_found() {
-        let server = Server::with([("a/task", 1)]);
-        let mut changes = server.watch_targets(&["a"]).await;
-
-        server.take_request_count();
-        assert_eq!(server.read_targets(&mut changes, &[]).await, [""; 0]);
-        assert_ne!(server.take_request_count(), 0);
-    }
-
     /// Answers searches in the order a server does
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct Server {
         resources: HashMap<String, ResourceSummaryView>,
         request_count: Arc<Mutex<usize>>,
@@ -677,21 +430,19 @@ mod tests {
                     PaginationOpts::from_max_results(max_results.unwrap_or(1000)),
                 )
             };
-            let mut changes = ResourceChanges::prepare(&facade, request.clone(), None)
+            let mut changes = ResourceChanges::prepare(&facade, request.clone())
                 .await
                 .unwrap();
             changes.start(&facade.search(request).await.unwrap().items);
             changes
         }
 
-        async fn watch_targets(&self, datasets: &[&str]) -> ResourceChanges {
-            self.watch_current(Self::targets(datasets, &[])).await
-        }
-
-        async fn watch_current(&self, targets: CurrentTargets) -> ResourceChanges {
-            let request =
-                SearchResourcesRequest::new(Vec::new(), PaginationOpts::from_max_results(1000));
-            ResourceChanges::prepare(&self.facade(), request, Some(&targets))
+        async fn watch_targets(&self, targets: ResourceSearchTargets) -> ResourceChanges {
+            let request = SearchResourcesRequest {
+                targets: Some(targets),
+                ..SearchResourcesRequest::new(Vec::new(), PaginationOpts::from_max_results(1000))
+            };
+            ResourceChanges::prepare(&self.facade(), request)
                 .await
                 .unwrap()
         }
@@ -700,27 +451,23 @@ mod tests {
             odf::DatasetID::new_seeded_ed25519(name.as_bytes())
         }
 
-        fn targets(readable: &[&str], unreadable: &[&str]) -> CurrentTargets {
-            let handles = readable
-                .iter()
-                .map(|name| {
-                    odf::DatasetHandle::new(
-                        Self::dataset_id(name),
-                        odf::DatasetAlias::new(None, name.parse().unwrap()),
-                        odf::DatasetKind::Root,
-                    )
-                })
-                .collect();
-            CurrentTargets::new(
-                ReadableTargets::Local(handles),
-                UnreadableDatasets {
-                    ids: unreadable
-                        .iter()
-                        .map(|name| Self::dataset_id(name))
-                        .collect(),
-                    missing: Vec::new(),
-                },
-            )
+        fn targets(readable: &[&str], unreadable: &[&str]) -> ResourceSearchTargets {
+            ResourceSearchTargets {
+                readable: readable
+                    .iter()
+                    .map(|name| {
+                        odf::DatasetHandle::new(
+                            Self::dataset_id(name),
+                            odf::DatasetAlias::new(None, name.parse().unwrap()),
+                            odf::DatasetKind::Root,
+                        )
+                    })
+                    .collect(),
+                unreadable_ids: unreadable
+                    .iter()
+                    .map(|name| Self::dataset_id(name))
+                    .collect(),
+            }
         }
 
         /// The description of a resource names its target
@@ -728,23 +475,14 @@ mod tests {
             resource: &ResourceSummaryView,
             targets: Option<&ResourceSearchTargets>,
         ) -> bool {
-            match targets {
-                None => true,
-                Some(ResourceSearchTargets::Resolved {
-                    readable,
-                    unreadable_ids,
-                }) => {
-                    // The access rules refuse such a search in another account
-                    assert!(readable.is_empty() || unreadable_ids.is_empty());
-                    let id = resource.description.as_deref().map(Self::dataset_id);
-                    readable
-                        .iter()
-                        .map(|handle| &handle.id)
-                        .chain(unreadable_ids)
-                        .any(|target_id| Some(target_id) == id.as_ref())
-                }
-                Some(ResourceSearchTargets::Remote(_)) => unreachable!(),
-            }
+            targets.is_none_or(|targets| {
+                // The access rules refuse such a search in another account
+                assert!(targets.readable.is_empty() || targets.unreadable_ids.is_empty());
+                let id = resource.description.as_deref().map(Self::dataset_id);
+                targets
+                    .dataset_ids()
+                    .any(|target| Some(target) == id.as_ref())
+            })
         }
 
         /// Name and phase of each change
@@ -755,15 +493,15 @@ mod tests {
         async fn read_targets(
             &self,
             changes: &mut ResourceChanges,
-            datasets: &[&str],
+            targets: ResourceSearchTargets,
         ) -> Vec<String> {
-            self.read(changes, Some(Self::targets(datasets, &[]))).await
+            self.read(changes, Some(targets)).await
         }
 
         async fn read(
             &self,
             changes: &mut ResourceChanges,
-            targets: Option<CurrentTargets>,
+            targets: Option<ResourceSearchTargets>,
         ) -> Vec<String> {
             let reading = changes.read(&self.facade(), targets).await.unwrap();
             changes

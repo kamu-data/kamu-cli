@@ -1125,7 +1125,7 @@ List datasets or resources
 * `--owner <OWNER>` — Narrow the listing to resources owned by the given one: `type/name`, `type/<id>` or `<id>`. A name must be that of a live resource; an ID also finds the resources of an owner that is gone
 * `--target <DATASET>` — List only the resources that work on the given datasets, such as their tasks (repeatable). Takes an ID, a name, or a pattern such as `my.%` or `account/%`. Datasets of another account list them in that account, for anyone who can read the datasets
 * `--include-deleted` — Also include deleted resources, until they are purged
-* `--watch` — After listing the resources, print those that appear, change or get deleted, until interrupted. Deletions are shown whatever the visibility. Prints a table, `ndjson` or `csv`
+* `--watch` — After listing the resources, print those that appear, change or get deleted, until interrupted. Deletions are shown whatever the visibility. With `--target`, follows the datasets that match at the start. Prints a table, `ndjson` or `csv`
 
 **Examples:**
 

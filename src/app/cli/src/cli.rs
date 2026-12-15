@@ -1565,7 +1565,8 @@ pub struct List {
 
     /// After listing the resources, print those that appear, change or get
     /// deleted, until interrupted. Deletions are shown whatever the visibility.
-    /// Prints a table, `ndjson` or `csv`
+    /// With `--target`, follows the datasets that match at the start. Prints a
+    /// table, `ndjson` or `csv`
     #[arg(long)]
     pub watch: bool,
 }

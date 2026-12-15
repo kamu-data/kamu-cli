@@ -406,3 +406,35 @@ pub(crate) struct BatchResourceProblem {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(cynic::QueryFragment, Debug, Clone)]
+pub(crate) struct Dataset {
+    pub id: odf::DatasetID,
+    pub alias: odf::DatasetAlias,
+    pub kind: DatasetKind,
+}
+
+impl From<Dataset> for odf::DatasetHandle {
+    fn from(value: Dataset) -> Self {
+        Self::new(value.id, value.alias, value.kind.into())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(cynic::Enum, Debug, Clone, Copy)]
+pub(crate) enum DatasetKind {
+    Root,
+    Derivative,
+}
+
+impl From<DatasetKind> for odf::DatasetKind {
+    fn from(value: DatasetKind) -> Self {
+        match value {
+            DatasetKind::Root => Self::Root,
+            DatasetKind::Derivative => Self::Derivative,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

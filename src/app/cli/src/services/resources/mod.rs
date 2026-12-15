@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod current_targets;
 mod delete_request_resolver;
 mod deletion;
 mod dependencies;
@@ -29,7 +28,6 @@ mod resource_update_times;
 #[cfg(test)]
 mod test_resource_views;
 
-pub use current_targets::*;
 pub(crate) use delete_request_resolver::*;
 pub(crate) use deletion::*;
 pub use dependencies::*;

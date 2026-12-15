@@ -10,12 +10,14 @@
 use database_common::PaginationOpts;
 use kamu_resources::{ResourceOwnerRef, ResourceSelector, ResourceVisibility};
 use kamu_resources_facade::{ListResourcesError, SearchResourcesRequest};
-use pretty_assertions::{assert_eq, assert_matches};
+use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::contract_test;
 use crate::harness::{
     FacadeContractHarness,
     LocalFacadeHarnessOpts,
+    RemoteGraphqlFacadeHarness,
     TestAccount,
     TestTargetDatasets,
 };
@@ -103,34 +105,31 @@ pub async fn test_target_filters_in_the_account_of_the_dataset(h: &impl FacadeCo
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 // RF-217
-contract_test!(
-    unreadable_target_is_reported_as_a_missing_one,
-    super::test_unreadable_target_is_reported_as_a_missing_one,
-    opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
-);
+#[test_log::test(tokio::test)]
+async fn raw_graphql_search_looks_targets_up_by_name_and_pattern() {
+    let h = RemoteGraphqlFacadeHarness::new_with_opts(
+        LocalFacadeHarnessOpts::with_guarded_test_resources(),
+    )
+    .await;
+    create_targeting(&h, TestAccount::Alice, "alice-public", PUBLIC).await;
+    create_targeting(&h, TestAccount::Alice, "alice-private", PRIVATE).await;
 
-pub async fn test_unreadable_target_is_reported_as_a_missing_one(h: &impl FacadeContractHarness) {
-    for name in [PRIVATE, "missing"] {
-        let target = TestTargetDatasets::by_alias(TestAccount::Alice, name);
-        let readable = TestTargetDatasets::by_alias(TestAccount::Alice, PUBLIC);
-        let err = search(
-            h,
-            TestAccount::Bob,
-            ResourceSelector::of_type(test_resource_type()),
-            vec![readable, target.clone()],
-        )
-        .await
-        .unwrap_err();
-
-        assert_matches!(
-            &err,
-            ListResourcesError::TargetLookup(err)
-                if Some(&err.dataset_ref) == target.as_dataset_ref()
-        );
-        assert_eq!(
-            err.to_string(),
-            format!("Cannot search by target: Dataset not found: alice/{name}")
-        );
+    for (targets, expected) in [
+        (vec!["alice/public-dataset"], json!({"totalCount": 1})),
+        (vec!["alice/%"], json!({"totalCount": 1})),
+        (vec!["alice/missing%"], json!({"totalCount": 0})),
+        // One the caller may not read is reported as a missing one is
+        (
+            vec!["alice/public-dataset", "alice/private-dataset"],
+            json!({"message": "Dataset not found: alice/private-dataset"}),
+        ),
+        (
+            vec!["alice/public-dataset", "alice/missing"],
+            json!({"message": "Dataset not found: alice/missing"}),
+        ),
+    ] {
+        let found = search_raw(&h, TestAccount::Bob, &targets).await;
+        assert_eq!(found, expected, "{targets:?}");
     }
 }
 
@@ -242,6 +241,38 @@ async fn search(
     let names = sorted_handle_names(handles.items);
     assert_eq!(sorted_summary_names(summaries.items), names);
     Ok(names)
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The total count a GraphQL search by targets finds, or its problem
+async fn search_raw(
+    h: &RemoteGraphqlFacadeHarness,
+    actor: TestAccount,
+    targets: &[&str],
+) -> serde_json::Value {
+    let response = h
+        .execute_raw_graphql(
+            actor,
+            async_graphql::Request::new(indoc::indoc!(
+                r#"
+                query ($query: SearchResourcesInput!) {
+                  resources {
+                    handlesBySelectors(query: $query) {
+                      ... on ResourceHandleConnection { totalCount }
+                      ... on ResourceTargetLookupProblem { message }
+                    }
+                  }
+                }
+                "#
+            ))
+            .variables(async_graphql::Variables::from_json(
+                json!({"query": {"targets": targets}}),
+            )),
+        )
+        .await;
+    assert_eq!(response.errors, []);
+    response.data.into_json().unwrap()["resources"]["handlesBySelectors"].take()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

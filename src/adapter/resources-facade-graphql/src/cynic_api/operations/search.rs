@@ -66,7 +66,7 @@ impl SearchHandlesVariables {
     pub(crate) fn new(request: &SearchResourcesRequest) -> Result<Self, InternalError> {
         let (page, per_page) = request.pagination.as_page_params(Self::DEFAULT_PAGE_SIZE)?;
         Ok(Self {
-            query: request.try_into()?,
+            query: request.into(),
             page,
             per_page,
             with_total_count: request.with_total_count,

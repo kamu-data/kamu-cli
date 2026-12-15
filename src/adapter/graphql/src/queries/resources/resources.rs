@@ -445,7 +445,7 @@ async fn find_search_targets(
         .await?;
     datasets.unreadable.ensure_found()?;
 
-    Ok(Some(ResourceSearchTargets::Resolved {
+    Ok(Some(ResourceSearchTargets {
         readable: datasets.handles,
         unreadable_ids: datasets.unreadable.ids,
     }))

@@ -138,34 +138,19 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         assert_eq!(targets, expected, "{target}");
     }
 
-    ctx.add_root_dataset("renamed").await;
-    ctx.apply_compaction("renamed").await;
-    ctx.add_root_dataset("lost").await;
-
+    // The watch keeps to the datasets matched at the start, whatever their names
     let mut watch = WatchReader::start(
         &ctx,
-        &[
-            "tasks",
-            "--target",
-            "scores.%",
-            "--target",
-            "lost",
-            "--include-deleted",
-        ],
+        &["tasks", "--target", "scores.%", "--include-deleted"],
     );
     for _ in ["scores.a", "scores.b"] {
         watch.next_target().await;
     }
-    // Each reading looks the datasets up again, and goes on without a lost one
-    ctx.assert_success(["rename", "lost", "found"], None).await;
-    for dataset in ["other", "scores.c"] {
-        ctx.add_root_dataset(dataset).await;
-        ctx.apply_compaction(dataset).await;
-    }
-    assert_eq!(watch.next_target().await, "kamu/scores.c");
-    // The task is older than the last change seen, and shows the name given to it
-    ctx.assert_success(["rename", "renamed", "scores.d"], None)
+    ctx.add_root_dataset("scores.c").await;
+    ctx.apply_compaction("scores.c").await;
+    ctx.assert_success(["rename", "scores.a", "renamed"], None)
         .await;
+    ctx.apply_compaction("renamed").await;
     assert_eq!(watch.next_target().await, "kamu/renamed");
 
     ctx.assert_failure(
@@ -173,12 +158,17 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         Some(&["Dataset not found: missing"]),
     )
     .await;
+    ctx.assert_failure(
+        ["list", "tasks", "--target", "missing%", "--watch"],
+        Some(&["No dataset matches --target, so there is nothing to watch"]),
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The reader watches one dataset by ID and others by a pattern, loses the
-/// first and gets access to another
+/// The reader watches one dataset by ID and others by a pattern, and loses and
+/// regains access to the first
 async fn check_watch_follows_access(
     harness: &TaskAccessHarness,
     reader_id: &odf::AccountID,
@@ -186,7 +176,9 @@ async fn check_watch_follows_access(
 ) {
     let admin = &harness.admin;
     let dataset_id = harness.create_private_dataset("totals").await;
-    admin.apply_compaction("alice/totals").await;
+    harness
+        .grant(&dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .await;
 
     let lost_did = lost_dataset_id.to_string();
     let ctx = harness.login("reader").await;
@@ -203,21 +195,17 @@ async fn check_watch_follows_access(
 
     harness.revoke(lost_dataset_id, reader_id).await;
     admin.apply_compaction("alice/scores").await;
-    harness
-        .grant(&dataset_id, reader_id, AccountToDatasetRelation::Reader)
-        .await;
-    assert_eq!(watch.next_target().await, "alice/totals");
     admin.apply_compaction("alice/totals").await;
     assert_eq!(watch.next_target().await, "alice/totals");
 
     // A listing also starts with a target that is lost already
-    let tasks = ctx.list_json(&listing).await;
-    assert_eq!(tasks.as_array().unwrap().len(), 2, "{tasks:#}");
+    assert_eq!(ctx.list_names_of(&listing).await.len(), 1);
 
     harness
         .grant(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)
         .await;
-    assert_eq!(watch.next_target().await, "alice/scores");
+    admin.apply_compaction("alice/scores").await;
+    watch.wait_row(|row| row["Target"] == "alice/scores").await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

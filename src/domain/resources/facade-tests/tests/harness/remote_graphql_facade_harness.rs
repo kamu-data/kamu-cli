@@ -189,10 +189,10 @@ impl FacadeContractHarness for RemoteGraphqlFacadeHarness {
 
     async fn search_targets(
         &self,
-        _account: TestAccount,
+        account: TestAccount,
         patterns: Vec<odf::DatasetRefPattern>,
     ) -> Result<ResourceSearchTargets, ListResourcesError> {
-        Ok(ResourceSearchTargets::Remote(patterns))
+        self.local.search_targets(account, patterns).await
     }
 
     fn creation_origin(&self) -> CreationOrigin {
