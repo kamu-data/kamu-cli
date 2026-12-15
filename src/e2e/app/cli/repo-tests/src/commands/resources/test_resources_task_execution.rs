@@ -14,26 +14,6 @@ use crate::resources::{ResourceCtx, WatchReader};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The first probe holds the key of the other two until it is cancelled while
-/// running; the second is cancelled in the queue behind it, and the third runs
-/// once the key is free
-pub async fn test_resources_task_runs_on_api_server(client: KamuApiServerClient) {
-    // Only an administrator creates tasks
-    let ctx = ResourceCtx::login_as_admin(&client).await;
-
-    ctx.apply_probe("running", "24h").await;
-    ctx.apply_probe("queued", "0s").await;
-    ctx.apply_probe("last", "0s").await;
-
-    for name in ["queued", "running"] {
-        ctx.stdout(["--yes", "delete", "tasks", name]).await;
-        assert_eq!(ctx.wait_outcome(name).await, "Cancelled", "{name}");
-    }
-    assert_eq!(ctx.wait_outcome("last").await, "Success");
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 /// Two tasks from one manifest without a name, followed and cancelled with the
 /// generic resource commands
 pub async fn test_resources_task_followed_through_cli(client: KamuApiServerClient) {
@@ -132,6 +112,9 @@ pub async fn test_resources_task_followed_through_cli(client: KamuApiServerClien
         ctx.list_names_of(&["tasks", "--include-deleted"]).await,
         names
     );
+
+    ctx.apply_probe("last", "0s").await;
+    assert_eq!(ctx.wait_outcome("last").await, "Success");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

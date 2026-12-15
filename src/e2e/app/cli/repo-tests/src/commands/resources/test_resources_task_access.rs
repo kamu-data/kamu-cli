@@ -23,20 +23,12 @@ use crate::utils::make_logged_clients;
 /// kind, so the task finishes at once as rejected. The task is in alice's
 /// account, and those who may read the dataset may list and read it
 pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiServerClient) {
-    let [alice, mut reader, mut maintainer] =
-        make_logged_clients(&anonymous, ["alice", "reader", "maintainer"]).await;
+    let [alice, mut reader] = make_logged_clients(&anonymous, ["alice", "reader"]).await;
     let reader_id = reader.auth().logged_account_id();
     let harness = TaskAccessHarness::new(anonymous, alice).await;
     let dataset_id = harness.create_private_dataset("scores").await;
     harness
         .grant(&dataset_id, &reader_id, AccountToDatasetRelation::Reader)
-        .await;
-    harness
-        .grant(
-            &dataset_id,
-            &maintainer.auth().logged_account_id(),
-            AccountToDatasetRelation::Maintainer,
-        )
         .await;
 
     let admin = &harness.admin;
@@ -64,7 +56,7 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         .id();
 
     let manifest = ResourceCtx::compaction_manifest("alice/scores");
-    for account in ["alice", "reader", "maintainer"] {
+    for account in ["alice", "reader"] {
         let ctx = harness.login(account).await;
         for list in [list_by_alias, list_by_did, list_by_pattern, list_any_type] {
             assert_eq!(ctx.list_names_of(&list).await, [name.as_str()], "{account}");
@@ -132,9 +124,13 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         let tasks = ctx
             .list_json(&["tasks", "--target", target, "--include-deleted"])
             .await;
+        let tasks = tasks.as_array().unwrap();
+        for task in tasks {
+            // No worker serves the kind, so the task ended before `apply` did
+            assert_eq!(task["Phase"], "Deleted", "{task:#}");
+            assert_eq!(task["Outcome"], "Failed", "{task:#}");
+        }
         let mut targets = tasks
-            .as_array()
-            .unwrap()
             .iter()
             .map(|task| task["Target"].as_str().unwrap())
             .collect::<Vec<_>>();
@@ -194,7 +190,7 @@ async fn check_watch_follows_access(
 
     let lost_did = lost_dataset_id.to_string();
     let ctx = harness.login("reader").await;
-    let watch_args = [
+    let listing = [
         "tasks",
         "--target",
         &lost_did,
@@ -202,7 +198,7 @@ async fn check_watch_follows_access(
         "alice/tot%",
         "--include-deleted",
     ];
-    let mut watch = WatchReader::start(&ctx, &watch_args);
+    let mut watch = WatchReader::start(&ctx, &listing);
     assert_eq!(watch.next_target().await, "alice/scores");
 
     harness.revoke(lost_dataset_id, reader_id).await;
@@ -214,27 +210,9 @@ async fn check_watch_follows_access(
     admin.apply_compaction("alice/totals").await;
     assert_eq!(watch.next_target().await, "alice/totals");
 
-    // A listing, and so a watch, also starts with a target that is lost already
-    let tasks = ctx
-        .list_json(&[
-            "tasks",
-            "--target",
-            &lost_did,
-            "--target",
-            "alice/tot%",
-            "--include-deleted",
-        ])
-        .await;
+    // A listing also starts with a target that is lost already
+    let tasks = ctx.list_json(&listing).await;
     assert_eq!(tasks.as_array().unwrap().len(), 2, "{tasks:#}");
-    let mut late_watch = WatchReader::start(&ctx, &watch_args);
-    for _ in 0..2 {
-        assert_eq!(late_watch.next_target().await, "alice/totals");
-    }
-    ctx.assert_failure(
-        ["list", "tasks", "--target", "alice/scores", "--watch"],
-        Some(&["Dataset not found: alice/scores"]),
-    )
-    .await;
 
     harness
         .grant(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)

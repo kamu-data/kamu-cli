@@ -294,22 +294,7 @@ async fn test_completions_do_not_hold_back_the_wakeup_wait() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_failed_claim_retried_at_next_wakeup() {
-    let harness = TaskWorkerAgentHarness::new(1);
-    harness.fail_next_claim(ClaimFailure::Error);
-    let task_id = harness.enqueue("Probe", None).await;
-
-    let agent = harness.start_agent::<ProbeKind>();
-    harness.wait_started(task_id, 1).await;
-
-    agent.stop().await.unwrap();
-    assert_eq!(harness.loop_errors_total("Probe"), 1);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test_log::test(tokio::test)]
-async fn test_failed_claim_does_not_hold_back_other_entries() {
+async fn test_failed_claim_is_retried_at_next_wakeup_after_other_entries() {
     let harness = TaskWorkerAgentHarness::new(1);
     harness.fail_next_claim(ClaimFailure::Error);
     let failing = harness.enqueue("Probe", None).await;
@@ -318,6 +303,9 @@ async fn test_failed_claim_does_not_hold_back_other_entries() {
     let agent = harness.start_agent::<ProbeKind>();
     harness.wait_started(next, 1).await;
     assert_eq!(harness.starts_of(failing), 0);
+
+    harness.command(next, WorkerCommand::Finish);
+    harness.wait_started(failing, 1).await;
 
     agent.stop().await.unwrap();
     assert_eq!(harness.loop_errors_total("Probe"), 1);

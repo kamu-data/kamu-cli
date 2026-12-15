@@ -21,7 +21,9 @@ kamu_cli_resource_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::commands::test_resources_delete_semantics,
     options = Options::default().with_kamu_config(
         kamu_cli_e2e_repo_tests::resources::fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG
-    )
+    ),
+    sqlite_only = "checks how the CLI reads delete selectors; the deletion visibility scenario \
+                   covers deletions in both databases"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
