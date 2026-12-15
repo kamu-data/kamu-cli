@@ -49,6 +49,7 @@ pub(crate) enum ResourceListColumnDataType {
     #[cynic(rename = "U_INT_64")]
     UInt64,
     Bool,
+    DateTime,
 }
 
 impl From<ResourceListColumnDataType> for kamu_resources::ResourceListColumnDataType {
@@ -57,6 +58,7 @@ impl From<ResourceListColumnDataType> for kamu_resources::ResourceListColumnData
             ResourceListColumnDataType::String => Self::String,
             ResourceListColumnDataType::UInt64 => Self::UInt64,
             ResourceListColumnDataType::Bool => Self::Bool,
+            ResourceListColumnDataType::DateTime => Self::DateTime,
         }
     }
 }

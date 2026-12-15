@@ -3008,6 +3008,12 @@ Reference to a local dataset by ID or alias
 scalar DatasetRef
 
 """
+Reference to a local dataset by ID or alias, or a pattern of aliases with
+`%` as the wildcard in the dataset name (`account/prefix%`)
+"""
+scalar DatasetRefPattern
+
+"""
 Reference to a remote dataset by ID, alias or URL
 """
 scalar DatasetRefRemote
@@ -7164,7 +7170,7 @@ type ResourceHandleEdge {
 """
 Result of listing resource handles by selectors
 """
-union ResourceHandleListOutcome = ResourceHandleConnection | ResourceUnsupportedSelectorProblem | ResourceAccountResolutionProblem | ResourceInvalidLabelFilterProblem | ResourceOwnerLookupProblem
+union ResourceHandleListOutcome = ResourceHandleConnection | ResourceUnsupportedSelectorProblem | ResourceAccountResolutionProblem | ResourceInvalidLabelFilterProblem | ResourceOwnerLookupProblem | ResourceTargetLookupProblem
 
 """
 Kind of resource header validation failure
@@ -7414,6 +7420,10 @@ enum ResourceListColumnDataType {
 	Boolean value, read from `boolValue`
 	"""
 	BOOL
+	"""
+	Point in time, read from `dateTimeValue`
+	"""
+	DATE_TIME
 }
 
 """
@@ -7458,6 +7468,10 @@ type ResourceListColumnValueView {
 	Value of a `BOOL` column, null otherwise
 	"""
 	boolValue: Boolean
+	"""
+	Value of a `DATE_TIME` column, null otherwise
+	"""
+	dateTimeValue: DateTime
 }
 
 """
@@ -7477,7 +7491,7 @@ enum ResourceListColumnVisibility {
 """
 Result of listing resources by selectors
 """
-union ResourceListOutcome = ResourceConnection | ResourceUnsupportedSelectorProblem | ResourceAccountResolutionProblem | ResourceInvalidLabelFilterProblem | ResourceOwnerLookupProblem
+union ResourceListOutcome = ResourceConnection | ResourceUnsupportedSelectorProblem | ResourceAccountResolutionProblem | ResourceInvalidLabelFilterProblem | ResourceOwnerLookupProblem | ResourceTargetLookupProblem
 
 """
 Reason a resource reference could not be resolved
@@ -7877,6 +7891,20 @@ type ResourceSummary {
 	Values of the type-specific list columns
 	"""
 	listValues: [ResourceListColumnValueView!]!
+}
+
+"""
+The caller can read no dataset of the given name to search by
+"""
+type ResourceTargetLookupProblem {
+	"""
+	Reference to the dataset as supplied by the caller
+	"""
+	datasetRef: DatasetRef!
+	"""
+	Human-readable explanation
+	"""
+	message: String!
 }
 
 """
@@ -8286,6 +8314,15 @@ input SearchResourcesInput {
 	state, even purged; by name it must be live.
 	"""
 	owner: ResourceRefInput
+	"""
+	Matches only the resources that work on one of these datasets, such as
+	their tasks. Selectors naming no account then search the accounts of the
+	datasets' owners. Reading the datasets is enough to list their tasks
+	there. A pattern matches existing datasets the caller may read, of the
+	caller's own account unless it names another. An empty list matches
+	nothing
+	"""
+	targets: [DatasetRefPattern!]
 	"""
 	Which resources to match
 	"""

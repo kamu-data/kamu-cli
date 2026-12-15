@@ -98,6 +98,7 @@ pub(crate) struct ResourceListColumnValueView {
     pub string_value: Option<String>,
     pub uint64_value: Option<Uint64>,
     pub bool_value: Option<bool>,
+    pub date_time_value: Option<DateTime<Utc>>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -207,6 +208,13 @@ pub(crate) enum ResourceLookupProblem {
 #[derive(cynic::QueryFragment, Debug, Clone)]
 pub(crate) struct ResourceOwnerLookupProblem {
     pub problem: ResourceLookupProblem,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(cynic::QueryFragment, Debug, Clone)]
+pub(crate) struct ResourceTargetLookupProblem {
+    pub dataset_ref: odf::DatasetRef,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

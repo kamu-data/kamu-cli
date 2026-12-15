@@ -21,6 +21,11 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Takes the dataset a resource works on from its spec, if it has one
+pub type TargetDatasetIdFn<TSpec> = fn(&TSpec) -> Option<odf::DatasetID>;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub trait DeclarativeResource:
     Sized + Send + Sync + std::fmt::Debug + AsRef<Self::ResourceState>
 {
@@ -44,6 +49,12 @@ pub trait DeclarativeResource:
     /// The type's retention policy, which the node's configuration may
     /// override; `None` takes the node's default
     const RETENTION_POLICY: Option<ResourceRetentionPolicy> = None;
+
+    /// Takes the dataset a resource works on from its spec; `None` for a type
+    /// whose resources work on no dataset. Searches filter by it, and may list
+    /// such resources to whoever can read the dataset, if the type's
+    /// [`ResourceOperationGuard`](crate::ResourceOperationGuard) allows it
+    const TARGET_DATASET_ID: Option<TargetDatasetIdFn<Self::Spec>> = None;
 
     /// Decides whether an apply may change the spec of an existing resource
     /// from `current` to `new`, which always differ. `new` is prepared but not

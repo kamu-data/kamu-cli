@@ -14,6 +14,7 @@ use kamu_resources::{
     ApplyResourceRejectionCategory,
     Resource,
     ResourceID,
+    ResourceIDNotFoundError,
     ResourcePresentation,
     ResourceRef,
     ResourceSchemaProvider,
@@ -26,6 +27,7 @@ use kamu_resources_facade::{
     ApplyManifestError,
     ApplyManifestRequest,
     BatchResourceError,
+    BatchResourceProblem,
     ListResourcesError,
     ResourceLookupProblem,
     ResourceManifestFormat,
@@ -45,6 +47,7 @@ use crate::helpers::{
     assert_plan_and_apply_rejected,
     assert_single_batch_problem,
     create_variable_set,
+    ref_by_id,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -642,7 +645,171 @@ pub async fn test_owners_the_caller_may_not_read_are_not_found(h: &impl FacadeCo
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-214
+contract_test!(
+    id_without_an_account_finds_resources_of_any_account,
+    super::test_id_without_an_account_finds_resources_of_any_account,
+    opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
+);
+
+pub async fn test_id_without_an_account_finds_resources_of_any_account(
+    h: &impl FacadeContractHarness,
+) {
+    let alice = h.account_name(TestAccount::Alice);
+    let bob = h.account_name(TestAccount::Bob);
+    let own = create(h, TestAccount::Alice, "own", "plain").await;
+    let shared = create(h, TestAccount::Bob, "shared", &format!("read:{alice}")).await;
+    let hidden = create(h, TestAccount::Bob, "hidden", "plain").await;
+    // Of a type whose guard refuses the whole account
+    let variables = create_variable_set(h, TestAccount::Bob, "variables").await;
+    let missing = ResourceID::new(Uuid::new_v4());
+
+    let typed = |id| ResourceRef {
+        account: None,
+        ..by_id(&bob, id)
+    };
+    let refs = vec![
+        typed(own),
+        ref_by_id(shared),
+        typed(shared),
+        ref_by_id(hidden),
+        typed(hidden),
+        ref_by_id(variables),
+        typed(variables),
+        ref_by_id(missing),
+    ];
+    let expected_found = [(0, own), (1, shared), (2, shared)];
+    let expected_missing = [
+        (3, hidden),
+        (4, hidden),
+        (5, variables),
+        (6, variables),
+        (7, missing),
+    ]
+    .map(|(index, id)| {
+        (
+            index,
+            ResourceLookupProblem::IDNotFound(id_not_found(id)).to_string(),
+        )
+    });
+
+    let facade = h.facade_for(TestAccount::Alice);
+    let describe = |problems: Vec<BatchResourceProblem<ResourceLookupProblem>>| {
+        problems
+            .into_iter()
+            .map(|problem| (problem.request_index, problem.error.to_string()))
+            .collect::<Vec<_>>()
+    };
+
+    let got = facade
+        .get(
+            refs.clone(),
+            SpecViewOpts::ENCRYPTED,
+            ResourceVisibility::Active,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        got.successes
+            .iter()
+            .map(|success| (success.request_index, success.item.headers.id))
+            .collect::<Vec<_>>(),
+        expected_found
+    );
+    assert_eq!(got.successes[1].item.headers.account.name, bob);
+    assert_eq!(describe(got.problems), expected_missing);
+
+    let handles = facade
+        .get_handles(refs, ResourceVisibility::Active)
+        .await
+        .unwrap();
+    assert_eq!(
+        handles
+            .successes
+            .iter()
+            .map(|success| (success.request_index, success.item.id))
+            .collect::<Vec<_>>(),
+        expected_found
+    );
+    assert_eq!(describe(handles.problems), expected_missing);
+
+    // A name is checked against what the caller may read only
+    let misnamed = |id| ResourceRef {
+        name: Some("another".parse().unwrap()),
+        ..typed(id)
+    };
+    let problems = get_problems(
+        h,
+        TestAccount::Alice,
+        vec![misnamed(shared), misnamed(hidden)],
+    )
+    .await;
+    assert_matches!(
+        &problems[..],
+        [
+            (0, ResourceLookupProblem::NameMismatch(_)),
+            (1, ResourceLookupProblem::IDNotFound(_)),
+        ]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-215
+contract_test!(
+    delete_by_id_without_an_account_follows_the_guard,
+    super::test_delete_by_id_without_an_account_follows_the_guard,
+    opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
+);
+
+pub async fn test_delete_by_id_without_an_account_follows_the_guard(
+    h: &impl FacadeContractHarness,
+) {
+    let alice = h.account_name(TestAccount::Alice);
+    let deletable = create(h, TestAccount::Bob, "deletable", &format!("delete:{alice}")).await;
+    let readable = create(h, TestAccount::Bob, "readable", &format!("read:{alice}")).await;
+    let hidden = create(h, TestAccount::Bob, "hidden", "plain").await;
+
+    let response = h
+        .facade_for(TestAccount::Alice)
+        .delete([deletable, readable, hidden].map(ref_by_id).to_vec())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response
+            .successes
+            .iter()
+            .map(|success| (success.request_index, success.item.id))
+            .collect::<Vec<_>>(),
+        [(0, deletable)]
+    );
+    assert_matches!(
+        &response.problems[..],
+        [
+            BatchResourceProblem {
+                request_index: 1,
+                error: ResourceLookupProblem::Access(_),
+            },
+            BatchResourceProblem {
+                request_index: 2,
+                error: ResourceLookupProblem::IDNotFound(_),
+            },
+        ]
+    );
+    assert_eq!(get(h, TestAccount::Bob, None, "hidden").await.len(), 1);
+    assert_eq!(get(h, TestAccount::Bob, None, "readable").await.len(), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Helpers
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn id_not_found(id: ResourceID) -> ResourceIDNotFoundError {
+    ResourceIDNotFoundError(id)
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Plan or apply fails as an account access denial
@@ -657,7 +824,7 @@ fn assert_apply_access_denied(err: &ApplyManifestError) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn test_resource_type() -> TypeRef {
+pub(super) fn test_resource_type() -> TypeRef {
     TestResource::PRESENTATION
         .canonical_selector
         .as_str()
@@ -737,7 +904,7 @@ async fn apply(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-async fn create(
+pub(super) async fn create(
     h: &impl FacadeContractHarness,
     owner: TestAccount,
     name: &str,

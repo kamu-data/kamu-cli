@@ -89,6 +89,10 @@ pub(crate) fn map_search_outcome(
         O::ResourceOwnerLookupProblem(problem) => Err(ListResourcesError::OwnerLookup(
             map_batch_lookup_problem(problem.problem)?,
         )),
+        O::ResourceTargetLookupProblem(problem) => Err(odf::DatasetNotFoundError {
+            dataset_ref: problem.dataset_ref,
+        }
+        .into()),
         O::Unknown => Err(ListResourcesError::Internal(InternalError::new(
             "Remote search returned an unrecognized ResourceListOutcome variant",
         ))),
@@ -128,6 +132,10 @@ pub(crate) fn map_search_handles_outcome(
         O::ResourceOwnerLookupProblem(problem) => Err(ListResourcesError::OwnerLookup(
             map_batch_lookup_problem(problem.problem)?,
         )),
+        O::ResourceTargetLookupProblem(problem) => Err(odf::DatasetNotFoundError {
+            dataset_ref: problem.dataset_ref,
+        }
+        .into()),
         O::Unknown => Err(ListResourcesError::Internal(InternalError::new(
             "Remote search returned an unrecognized ResourceHandleListOutcome variant",
         ))),

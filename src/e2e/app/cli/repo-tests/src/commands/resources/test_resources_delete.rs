@@ -164,7 +164,48 @@ pub async fn test_resources_delete_semantics(ctx: ResourceCtx) {
     ctx.assert_resource_present("vs", app_vars).await;
     ctx.assert_resource_present("ss", app_secrets).await;
 
-    // -- 8. Cross-type all deletes everything ---------------------------------
+    // -- 8. `--wait` ends once the resource is deleted ------------------------
+    ctx.apply_variable_set("awaited-vars", "value").await;
+    ctx.assert_success(
+        ["delete", "vs", "awaited-vars", "--force", "--wait"],
+        Some(&[
+            "Deleted: VariableSet/awaited-vars",
+            r"Summary 1 item\(s\): 1 deleted, 0 ignored, 0 failed",
+        ]),
+    )
+    .await;
+    for (args, error) in [
+        (
+            vec!["delete", "vs", "--wait", "--dry-run"],
+            "cannot be used with",
+        ),
+        (
+            vec!["delete", "vs", "--timeout", "30s"],
+            "required arguments were not provided",
+        ),
+        (
+            vec![
+                "delete",
+                "vs",
+                "--wait",
+                "--timeout",
+                "18446744073709551615s",
+            ],
+            "must be at most",
+        ),
+        (
+            vec!["delete", "player-scores", "--wait"],
+            "--wait is supported only when deleting resources",
+        ),
+        (
+            vec!["list", "datasets", "--target", "player-scores"],
+            "--target is supported only when listing resources",
+        ),
+    ] {
+        ctx.assert_failure(args, Some(&[error])).await;
+    }
+
+    // -- 9. Cross-type all deletes everything ---------------------------------
     ctx.assert_deleted_in_any_order(
         ["delete", "%/%", "--force"],
         &[

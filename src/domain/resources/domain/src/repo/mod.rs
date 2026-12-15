@@ -15,6 +15,7 @@ mod resource_raw_event_query;
 mod resource_raw_event_store;
 mod resource_removal_listener;
 mod resource_repository;
+mod resource_target_projection_repository;
 
 pub use resource_label_projection_repository::*;
 pub use resource_owner_projection_repository::*;
@@ -24,3 +25,4 @@ pub use resource_raw_event_query::*;
 pub use resource_raw_event_store::*;
 pub use resource_removal_listener::*;
 pub use resource_repository::*;
+pub use resource_target_projection_repository::*;

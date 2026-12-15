@@ -77,11 +77,12 @@ pub trait ResourceRepository: Send + Sync {
     ) -> Result<Option<ResourceID>, InternalError>;
 
     /// Returns rows in the order their IDs appear in `ids`, in any state. IDs
-    /// that do not exist or belong to another account are absent, so the result
-    /// may be shorter than the request but never reordered.
+    /// that do not exist or, when an account is given, belong to another one are
+    /// absent, so the result may be shorter than the request but never
+    /// reordered. Without an account the caller checks access to each row's.
     async fn find_resource_handles_by_ids(
         &self,
-        account_id: &odf::AccountID,
+        account_id: Option<&odf::AccountID>,
         ids: &[ResourceID],
     ) -> Result<Vec<ResourceHandleRow>, InternalError>;
 
@@ -157,8 +158,7 @@ pub trait ResourceRepository: Send + Sync {
     /// Label filtering rides on `scope`: each row carries the pairs it must
     /// satisfy, so one call may filter differently per type.
     ///
-    /// An `owner_id` narrows every row to the resources it owns, whether or not
-    /// the owner still exists.
+    /// The `filter` applies to every row of the scope.
     ///
     /// Orders as [`Self::list_resource_snapshots`] does.
     async fn search_resource_handles(
@@ -166,7 +166,7 @@ pub trait ResourceRepository: Send + Sync {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceHandleRow>, InternalError>;
 
@@ -175,7 +175,7 @@ pub trait ResourceRepository: Send + Sync {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
     ) -> Result<usize, InternalError>;
 
     /// Returns the resource in any state.
@@ -208,7 +208,7 @@ pub trait ResourceRepository: Send + Sync {
     ) -> Result<Vec<ResourceSnapshot>, InternalError>;
 
     /// Spans the schemas named by `scope`, each with its own query and label
-    /// pairs. Takes `owner_id` as [`Self::search_resource_handles`] does.
+    /// pairs. Takes `filter` as [`Self::search_resource_handles`] does.
     ///
     /// Orders by last update, newest first. When deleted resources are visible,
     /// the live ones keep that order and come first; the others follow, newest
@@ -219,7 +219,7 @@ pub trait ResourceRepository: Send + Sync {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> ResourceSnapshotStream<'_>;
 
@@ -272,6 +272,20 @@ pub trait ResourceRepository: Send + Sync {
         &self,
         now: DateTime<Utc>,
     ) -> Result<Option<DateTime<Utc>>, InternalError>;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Filters a search beyond its scope: every row of the scope is filtered the
+/// same way
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResourceSearchFilter {
+    /// Only the resources this one owns, whether or not it still exists
+    pub owner_id: Option<ResourceID>,
+    /// Only the resources that work on one of these datasets
+    /// ([`crate::DeclarativeResource::target_dataset_id`]), whether or not it
+    /// still exists
+    pub target_dataset_ids: Option<Vec<odf::DatasetID>>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

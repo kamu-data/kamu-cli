@@ -41,6 +41,12 @@ simple_string_scalar!(
     odf::DatasetRef
 );
 simple_string_scalar!(
+    /// Reference to a local dataset by ID or alias, or a pattern of aliases with
+    /// `%` as the wildcard in the dataset name (`account/prefix%`)
+    DatasetRefPattern,
+    odf::DatasetRefPattern
+);
+simple_string_scalar!(
     /// Reference to a remote dataset by ID, alias or URL
     DatasetRefRemote,
     odf::DatasetRefRemote

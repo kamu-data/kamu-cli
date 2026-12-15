@@ -82,8 +82,11 @@ impl CompleteCommand {
         if let Some(registry) = self.dataset_registry.as_ref() {
             let mut datasets = registry.all_dataset_handles();
             while let Some(dataset_handle) = datasets.try_next().await.int_err()? {
-                if dataset_handle.alias.dataset_name.starts_with(prefix) {
-                    writeln!(output, "{}", dataset_handle.alias).int_err()?;
+                let alias = dataset_handle.alias.to_string();
+                if dataset_handle.alias.dataset_name.starts_with(prefix)
+                    || alias.starts_with(prefix)
+                {
+                    writeln!(output, "{alias}").int_err()?;
                 }
             }
         }
@@ -269,6 +272,7 @@ impl CompleteCommand {
                     "VAR" => self.complete_env_var(output, to_complete)?,
                     "FILE" => self.complete_path(output, to_complete)?,
                     "CONTEXT_NAME" => self.complete_context_name(output, to_complete)?,
+                    "DATASET" => self.complete_dataset(output, to_complete).await?,
                     _ => (),
                 },
 

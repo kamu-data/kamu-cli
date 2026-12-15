@@ -11,13 +11,20 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use kamu::domain::*;
-use kamu_datasets::DatasetRegistry;
+use kamu::utils::datasets_filtering::find_readable_datasets;
+use kamu_accounts::Principal;
+use kamu_datasets::{DatasetPermissionChecker, DatasetRegistry};
 use kamu_resources::{ResourceQuery, ResourceVisibility};
+use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
 use super::{CLIError, Command, ListDatasetsCommand, ListResourcesCommand, ListResourcesScope};
 use crate::accounts;
 use crate::output::OutputConfig;
-use crate::resource_context::{ResourceContextReporter, ResourceContextResolver};
+use crate::resource_context::{
+    ResolvedResourceContext,
+    ResourceContextReporter,
+    ResourceContextResolver,
+};
 use crate::resources::{
     ANY_SELECTOR,
     DATASETS_TARGET,
@@ -39,6 +46,8 @@ use crate::resources::{
 pub struct ListCommand {
     tenancy_config: TenancyConfig,
     dataset_registry: Arc<dyn DatasetRegistry>,
+    dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+    principal: Arc<Principal>,
     dataset_statistics_service: Arc<dyn kamu_datasets::DatasetStatisticsService>,
     remote_alias_reg: Arc<dyn RemoteAliasesRegistry>,
     rebac_service: Arc<dyn kamu_auth_rebac::RebacService>,
@@ -77,6 +86,9 @@ pub struct ListCommand {
 
     #[dill::component(explicit)]
     owner: Option<String>,
+
+    #[dill::component(explicit)]
+    target_datasets: Vec<odf::DatasetRefPattern>,
 
     #[dill::component(explicit)]
     visibility: ResourceVisibility,
@@ -251,6 +263,8 @@ impl ListCommand {
             ListMode::Datasets => unreachable!(),
         };
 
+        let search_targets = self.find_search_targets(&resolved_context).await?;
+
         Ok(ListResourcesCommand::new(
             resource_facade,
             self.resource_context_reporter.clone(),
@@ -266,8 +280,41 @@ impl ListCommand {
             },
             ResourceLabelSelectorParser::parse(&self.label_selectors)?,
             owner,
+            search_targets,
             self.visibility,
         ))
+    }
+
+    /// The datasets given with `--target`. A remote node looks up its own
+    async fn find_search_targets(
+        &self,
+        resolved_context: &ResolvedResourceContext,
+    ) -> Result<Option<ResourceSearchTargets>, CLIError> {
+        if self.target_datasets.is_empty() {
+            return Ok(None);
+        }
+
+        let patterns = self.target_datasets.clone();
+        Ok(Some(match resolved_context {
+            ResolvedResourceContext::RemoteWorkspace { .. } => {
+                ResourceSearchTargets::Remote(patterns)
+            }
+            ResolvedResourceContext::LocalWorkspace => {
+                let datasets = find_readable_datasets(
+                    self.dataset_registry.as_ref(),
+                    self.dataset_permission_checker.as_ref(),
+                    &self.principal,
+                    self.tenancy_config,
+                    patterns,
+                )
+                .await
+                .map_err(ListResourcesError::from)?;
+                ResourceSearchTargets::Resolved {
+                    readable: datasets.handles,
+                    unreadable_ids: datasets.unreadable_ids,
+                }
+            }
+        }))
     }
 
     async fn resolve_type_descriptor(
@@ -307,6 +354,12 @@ impl Command for ListCommand {
                 if self.owner.is_some() {
                     return Err(CLIError::usage_error(
                         "--owner is supported only when listing resources",
+                    ));
+                }
+
+                if !self.target_datasets.is_empty() {
+                    return Err(CLIError::usage_error(
+                        "--target is supported only when listing resources",
                     ));
                 }
 

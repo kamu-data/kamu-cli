@@ -17,7 +17,6 @@ use kamu_resources::{
     ResourceLabelFilterInput,
     ResourceOwnerRef,
     ResourceSelector,
-    ResourceVisibility,
     UnsupportedResourceSelectorError,
     resource_type_name,
 };
@@ -1438,18 +1437,16 @@ pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl Faca
     let facade = h.facade_for(TestAccount::Alice);
 
     let items = facade
-        .search(SearchResourcesRequest {
-            visibility: ResourceVisibility::Active,
-            owner: None,
-            selectors: vec![ResourceSelector {
+        .search(SearchResourcesRequest::new(
+            vec![ResourceSelector {
                 labels: Some(label_filter(&[(
                     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
                     BASE58_DATASET_DID,
                 )])),
                 ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
             }],
-            pagination: PaginationOpts::from_max_results(1000),
-        })
+            PaginationOpts::from_max_results(1000),
+        ))
         .await
         .unwrap()
         .items;
@@ -1464,18 +1461,16 @@ pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl Faca
     assert_ne!(base16_dataset_did, BASE58_DATASET_DID);
 
     let items = facade
-        .search(SearchResourcesRequest {
-            visibility: ResourceVisibility::Active,
-            owner: None,
-            selectors: vec![ResourceSelector {
+        .search(SearchResourcesRequest::new(
+            vec![ResourceSelector {
                 labels: Some(label_filter(&[(
                     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
                     &base16_dataset_did,
                 )])),
                 ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
             }],
-            pagination: PaginationOpts::from_max_results(1000),
-        })
+            PaginationOpts::from_max_results(1000),
+        ))
         .await
         .unwrap()
         .items;

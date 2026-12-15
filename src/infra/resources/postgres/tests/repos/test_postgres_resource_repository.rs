@@ -15,6 +15,7 @@ use kamu_resources_postgres::{
     PostgresResourceLabelProjectionRepository,
     PostgresResourceOwnerProjectionRepository,
     PostgresResourceRepository,
+    PostgresResourceTargetProjectionRepository,
 };
 use kamu_resources_repo_tests::resource_repository_test_suite as resource_repo_suite;
 use sqlx::PgPool;
@@ -437,6 +438,7 @@ impl PostgresResourceRepositoryHarness {
         catalog_builder.add::<PostgresResourceRepository>();
         catalog_builder.add::<PostgresResourceLabelProjectionRepository>();
         catalog_builder.add::<PostgresResourceOwnerProjectionRepository>();
+        catalog_builder.add::<PostgresResourceTargetProjectionRepository>();
         catalog_builder.add::<PostgresAccountRepository>();
         Self {
             catalog: catalog_builder.build(),
@@ -525,6 +527,14 @@ database_transactional_test!(
 database_transactional_test!(
     storage = postgres,
     fixture = resource_repo_suite::test_search_by_owner,
+    harness = PostgresResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = postgres,
+    fixture = resource_repo_suite::test_search_by_target,
     harness = PostgresResourceRepositoryHarness
 );
 

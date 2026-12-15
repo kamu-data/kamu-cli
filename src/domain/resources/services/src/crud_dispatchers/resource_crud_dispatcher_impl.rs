@@ -81,6 +81,10 @@ where
         R::type_uri()
     }
 
+    fn has_target_datasets(&self) -> bool {
+        R::TARGET_DATASET_ID.is_some()
+    }
+
     async fn plan_apply(
         &self,
         request: ResourceCrudDispatcherApplyRequest,

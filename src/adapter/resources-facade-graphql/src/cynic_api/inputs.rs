@@ -7,11 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use internal_error::InternalError;
 use kamu_resources as domain;
-use kamu_resources_facade::{SearchResourcesRequest, SpecViewOpts};
+use kamu_resources_facade::{ResourceSearchTargets, SearchResourcesRequest, SpecViewOpts};
 
 use crate::cynic_api::fragments::ResourceManifestFormat;
-use crate::cynic_api::scalars::AccountName;
+use crate::cynic_api::scalars::{AccountName, DatasetRefPattern};
 use crate::cynic_api::schema;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -207,11 +208,12 @@ impl From<domain::ResourceVisibility> for ResourceVisibilityInput {
 pub(crate) struct SearchResourcesInput {
     pub selectors: Option<Vec<ResourceSelectorInput>>,
     pub owner: Option<ResourceRefInput>,
+    pub targets: Option<Vec<DatasetRefPattern>>,
     pub visibility: ResourceVisibilityInput,
 }
 
 impl TryFrom<&SearchResourcesRequest> for SearchResourcesInput {
-    type Error = internal_error::InternalError;
+    type Error = InternalError;
 
     fn try_from(value: &SearchResourcesRequest) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -220,8 +222,24 @@ impl TryFrom<&SearchResourcesRequest> for SearchResourcesInput {
             // concrete selector list by this point.
             selectors: Some(resource_selector_inputs(&value.selectors)),
             owner: value.owner.as_ref().map(Into::into),
+            targets: value
+                .targets
+                .as_ref()
+                .map(dataset_ref_patterns)
+                .transpose()?,
             visibility: value.visibility.into(),
         })
+    }
+}
+
+fn dataset_ref_patterns(
+    targets: &ResourceSearchTargets,
+) -> Result<Vec<DatasetRefPattern>, InternalError> {
+    match targets {
+        ResourceSearchTargets::Remote(patterns) => Ok(patterns.iter().map(Into::into).collect()),
+        ResourceSearchTargets::Resolved { .. } => Err(InternalError::new(
+            "Datasets resolved locally given to a remote resource facade",
+        )),
     }
 }
 

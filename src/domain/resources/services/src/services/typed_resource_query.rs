@@ -26,6 +26,7 @@ use crate::domain::{
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceTypeMismatchError,
     ResourceTypeQuery,
@@ -129,7 +130,7 @@ where
             &account_id,
             &scope,
             ResourceVisibility::Active,
-            None,
+            &ResourceSearchFilter::default(),
             pagination,
         );
 

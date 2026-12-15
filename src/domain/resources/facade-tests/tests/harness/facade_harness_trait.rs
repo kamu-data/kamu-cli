@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use kamu_resources::CreationOrigin;
-use kamu_resources_facade::ResourceFacade;
+use kamu_resources_facade::{ListResourcesError, ResourceFacade, ResourceSearchTargets};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -67,6 +67,14 @@ pub trait FacadeContractHarness: Send + Sync {
     /// Writes only record desired state, so a test that reads reconciled
     /// state, or a completed deletion, calls this first.
     async fn settle(&self);
+
+    /// The targets to give the facade of [`Self::facade_for`] to search by the
+    /// datasets `patterns` match
+    async fn search_targets(
+        &self,
+        account: TestAccount,
+        patterns: Vec<odf::DatasetRefPattern>,
+    ) -> Result<ResourceSearchTargets, ListResourcesError>;
 
     /// The origin the facades of [`Self::facade_for`] record in the
     /// provenance of the resources they create

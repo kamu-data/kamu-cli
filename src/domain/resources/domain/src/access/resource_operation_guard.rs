@@ -139,6 +139,8 @@ pub struct ResourceListScope {
     pub label_pairs: Vec<ResourceLabelPair>,
     /// The resource that listed resources must name as an owner
     pub owner: Option<ResourceListOwner>,
+    /// The datasets one of which listed resources must work on
+    pub targets: Option<ResourceListTargets>,
     /// The states of deletion listed resources may be in
     pub visibility: ResourceVisibility,
 }
@@ -161,6 +163,18 @@ impl ResourceListOwner {
             Self::Found(id) | Self::NotFound(id) => id,
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The target datasets a search filters by
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceListTargets {
+    pub dataset_ids: Vec<odf::DatasetID>,
+    /// Whether the principal may read all of them. Otherwise some ID names no
+    /// dataset the principal may read: it may be gone, hidden from the
+    /// principal, or never have existed
+    pub all_readable: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

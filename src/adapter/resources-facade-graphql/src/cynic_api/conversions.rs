@@ -125,21 +125,26 @@ impl TryFrom<fragments::ResourceSummary> for domain::ResourceSummaryView {
             .into_iter()
             .map(|v| {
                 let key = v.key;
-                let col_value = match (v.string_value, v.uint64_value, v.bool_value) {
-                    (Some(s), None, None) => domain::ResourceListColumnValue::String(s),
-                    (None, Some(n), None) => domain::ResourceListColumnValue::UInt64(n.into()),
-                    (None, None, Some(b)) => domain::ResourceListColumnValue::Bool(b),
-                    (None, None, None) => {
-                        return Err(InternalError::new(format!(
-                            "Missing list value payload for key '{key}'",
-                        )));
-                    }
-                    _ => {
-                        return Err(InternalError::new(format!(
-                            "Ambiguous list value payload for key '{key}'",
-                        )));
-                    }
+                let mut present = [
+                    v.string_value.map(domain::ResourceListColumnValue::String),
+                    v.uint64_value
+                        .map(|value| domain::ResourceListColumnValue::UInt64(value.into())),
+                    v.bool_value.map(domain::ResourceListColumnValue::Bool),
+                    v.date_time_value
+                        .map(domain::ResourceListColumnValue::DateTime),
+                ]
+                .into_iter()
+                .flatten();
+                let Some(col_value) = present.next() else {
+                    return Err(InternalError::new(format!(
+                        "Missing list value payload for key '{key}'",
+                    )));
                 };
+                if present.next().is_some() {
+                    return Err(InternalError::new(format!(
+                        "Ambiguous list value payload for key '{key}'",
+                    )));
+                }
                 Ok(domain::ResourceListColumnValueView {
                     key,
                     value: col_value,

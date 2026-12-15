@@ -89,9 +89,9 @@ impl ResourcePlacement<TestResource> for TestResourcePlacement {
 /// | --- | --- |
 /// | Create | Anyone, in the account the spec places the resource in. Not found, for a `hide:` token naming the account |
 /// | Update | Anyone, in the account both the current and the new spec place the resource in |
-/// | Read | A principal named by a `read:` or `delete:` token; anyone, for a `public-` name |
+/// | Read | A principal named by a `read:` or `delete:` token; anyone, for a `public-` name. Access to a `target:` dataset is not checked here |
 /// | Delete | A principal named by a `delete:` token |
-/// | List | Anyone, with a name pattern starting with `public-`: it finds what anyone may read |
+/// | List | Anyone, with a name pattern starting with `public-`: it finds what anyone may read. Anyone, with target datasets they may all read |
 #[dill::component]
 #[dill::interface(dyn ResourceOperationGuard<TestResource>)]
 struct TestResourceOperationGuard {
@@ -207,11 +207,15 @@ impl ResourceOperationGuard<TestResource> for TestResourceOperationGuard {
             }
             ResourceOperation::List { scope } => {
                 // The prefix has no `LIKE` wildcard, so every match starts with it
-                if scope
+                let public_only = scope
                     .name_pattern
                     .as_deref()
-                    .is_some_and(|pattern| pattern.starts_with(Self::PUBLIC_NAME_PREFIX))
-                {
+                    .is_some_and(|pattern| pattern.starts_with(Self::PUBLIC_NAME_PREFIX));
+                let readable_targets = scope
+                    .targets
+                    .as_ref()
+                    .is_some_and(|targets| targets.all_readable);
+                if public_only || readable_targets {
                     Ok(())
                 } else {
                     Err(denial)
@@ -224,7 +228,10 @@ impl ResourceOperationGuard<TestResource> for TestResourceOperationGuard {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The values of the `<token>:<value>` words of the spec value
-fn token_values<'a>(spec: &'a TestResourceSpec, token: &'a str) -> impl Iterator<Item = &'a str> {
+pub(crate) fn token_values<'a>(
+    spec: &'a TestResourceSpec,
+    token: &'a str,
+) -> impl Iterator<Item = &'a str> {
     spec.value
         .split_whitespace()
         .filter_map(move |word| word.strip_prefix(token)?.strip_prefix(':'))

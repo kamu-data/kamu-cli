@@ -10,7 +10,9 @@
 mod facade_harness_trait;
 mod local_facade_harness;
 mod remote_graphql_facade_harness;
+mod test_target_datasets;
 
 pub use facade_harness_trait::*;
 pub use local_facade_harness::*;
 pub use remote_graphql_facade_harness::*;
+pub use test_target_datasets::*;

@@ -39,6 +39,7 @@ use kamu_resources::{
     ResourceRemovalListener,
     ResourceRepository,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceSnapshotRow,
     ResourceSnapshotStream,
@@ -278,7 +279,7 @@ impl ResourceRepository for SqliteResourceRepository {
 
     async fn find_resource_handles_by_ids(
         &self,
-        account_id: &odf::AccountID,
+        account_id: Option<&odf::AccountID>,
         ids: &[ResourceID],
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         if ids.is_empty() {
@@ -288,8 +289,7 @@ impl ResourceRepository for SqliteResourceRepository {
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
-        let account_id_stack = account_id.as_stack_string();
-        let account_id_str = account_id_stack.as_str();
+        let account_id_str = account_id.map(ToString::to_string);
 
         let uids_placeholders =
             sqlite_generate_placeholders_list(ids.len(), NonZeroUsize::new(3).unwrap());
@@ -307,7 +307,7 @@ impl ResourceRepository for SqliteResourceRepository {
                 r.deleted_at as deleted_at
             FROM resources r
             LEFT JOIN accounts a ON a.id = r.account_id
-            WHERE r.account_id = $1
+            WHERE ($1 IS NULL OR r.account_id = $1)
               AND r.resource_id IN ({uids_placeholders})
             "#,
         );
@@ -440,7 +440,7 @@ impl ResourceRepository for SqliteResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         if scope.is_vacuous() {
@@ -473,7 +473,7 @@ impl ResourceRepository for SqliteResourceRepository {
             WHERE "#,
         );
 
-        push_scoped_filter(&mut query_builder, scope, account_id, visibility, owner_id);
+        push_scoped_filter(&mut query_builder, scope, account_id, visibility, filter);
         push_listing_page(&mut query_builder, visibility, limit, offset);
 
         query_builder
@@ -488,7 +488,7 @@ impl ResourceRepository for SqliteResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
     ) -> Result<usize, InternalError> {
         if scope.is_vacuous() {
             return Ok(0);
@@ -504,7 +504,7 @@ impl ResourceRepository for SqliteResourceRepository {
             WHERE "#,
         );
 
-        push_scoped_filter(&mut query_builder, scope, account_id, visibility, owner_id);
+        push_scoped_filter(&mut query_builder, scope, account_id, visibility, filter);
 
         let row = query_builder
             .build_query_scalar::<i64>()
@@ -865,11 +865,12 @@ impl ResourceRepository for SqliteResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> ResourceSnapshotStream<'_> {
         let account_id = account_id.clone();
         let scope = scope.clone();
+        let filter = filter.clone();
 
         Box::pin(async_stream::stream! {
             let mut tr = self.transaction.lock().await;
@@ -908,7 +909,7 @@ impl ResourceRepository for SqliteResourceRepository {
                 WHERE "#,
             );
 
-            push_scoped_filter(&mut query_builder, &scope, &account_id, visibility, owner_id);
+            push_scoped_filter(&mut query_builder, &scope, &account_id, visibility, &filter);
             push_listing_page(&mut query_builder, visibility, limit, offset);
 
             let mut query_stream = query_builder
@@ -1220,17 +1221,18 @@ fn listing_order(visibility: ResourceVisibility) -> &'static str {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Appends the `WHERE` body shared by searches, counts and listings: the
-/// visibility, the scope and the owner.
+/// visibility, the scope and the filter.
 fn push_scoped_filter(
     query_builder: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     scope: &ResourceScope,
     account_id: &odf::AccountID,
     visibility: ResourceVisibility,
-    owner_id: Option<ResourceID>,
+    filter: &ResourceSearchFilter,
 ) {
     query_builder.push(visibility_predicate(visibility));
     push_scope_predicate(query_builder, scope, account_id);
-    push_owner_predicate(query_builder, owner_id);
+    push_owner_predicate(query_builder, filter.owner_id);
+    push_target_predicate(query_builder, filter.target_dataset_ids.as_deref());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1387,6 +1389,27 @@ fn push_owner_predicate(
     );
     query_builder.push_bind(*owner_id.as_ref());
     query_builder.push(")");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn push_target_predicate(
+    query_builder: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    target_dataset_ids: Option<&[odf::DatasetID]>,
+) {
+    let Some(target_dataset_ids) = target_dataset_ids else {
+        return;
+    };
+
+    query_builder.push(
+        " AND EXISTS (SELECT 1 FROM resource_target_datasets_projection td WHERE td.resource_id = \
+         r.resource_id AND td.dataset_id IN (",
+    );
+    let mut ids = query_builder.separated(", ");
+    for id in target_dataset_ids {
+        ids.push_bind(id.to_string());
+    }
+    query_builder.push("))");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

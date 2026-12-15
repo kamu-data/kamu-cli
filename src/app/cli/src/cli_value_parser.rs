@@ -11,8 +11,11 @@ use std::fmt::Debug;
 use std::str::FromStr;
 
 use kamu::domain::ExportFormat;
+use setty::types::DurationString;
 use strum::IntoEnumIterator;
 use url::Url;
+
+use crate::PollingWatch;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -38,6 +41,19 @@ pub(crate) fn dataset_ref_pattern_any(s: &str) -> Result<odf::DatasetRefAnyPatte
                        `repository/account/remote.dataset.%`"
             .to_string()),
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub(crate) fn watch_timeout(s: &str) -> Result<DurationString, String> {
+    let timeout = DurationString::from_str(s).map_err(|err| err.to_string())?;
+    if *timeout > PollingWatch::MAX_TIMEOUT {
+        return Err(format!(
+            "must be at most {}",
+            DurationString::new(PollingWatch::MAX_TIMEOUT)
+        ));
+    }
+    Ok(timeout)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -16,6 +16,7 @@ use kamu_resources_sqlite::{
     SqliteResourceLabelProjectionRepository,
     SqliteResourceOwnerProjectionRepository,
     SqliteResourceRepository,
+    SqliteResourceTargetProjectionRepository,
 };
 use sqlx::SqlitePool;
 
@@ -380,6 +381,7 @@ impl SqliteResourceRepositoryHarness {
         catalog_builder.add::<SqliteResourceRepository>();
         catalog_builder.add::<SqliteResourceLabelProjectionRepository>();
         catalog_builder.add::<SqliteResourceOwnerProjectionRepository>();
+        catalog_builder.add::<SqliteResourceTargetProjectionRepository>();
         catalog_builder.add::<SqliteAccountRepository>();
         Self {
             catalog: catalog_builder.build(),
@@ -468,6 +470,14 @@ database_transactional_test!(
 database_transactional_test!(
     storage = sqlite,
     fixture = resource_repo_suite::test_search_by_owner,
+    harness = SqliteResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = sqlite,
+    fixture = resource_repo_suite::test_search_by_target,
     harness = SqliteResourceRepositoryHarness
 );
 

@@ -248,6 +248,9 @@ pub struct SearchResourcesRequest {
     /// Only the resources this one owns, among those the selectors match. By ID
     /// it may be in any state, even purged; by name it must be live.
     pub owner: Option<ResourceRef>,
+    /// Only the resources that work on one of these datasets, among those the
+    /// selectors match
+    pub targets: Option<ResourceSearchTargets>,
     pub visibility: ResourceVisibility,
     pub pagination: PaginationOpts,
 }
@@ -258,10 +261,29 @@ impl SearchResourcesRequest {
         Self {
             selectors,
             owner: None,
+            targets: None,
             visibility: ResourceVisibility::Active,
             pagination,
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The datasets a search filters by
+#[derive(Debug, Clone)]
+pub enum ResourceSearchTargets {
+    /// Datasets whoever calls the facade has looked up for the principal.
+    /// Selectors naming no account search the accounts of the owners of the
+    /// `readable` ones, and the principal's own for the `unreadable_ids`, which
+    /// may name datasets that are gone. Only a local facade takes them
+    Resolved {
+        readable: Vec<odf::DatasetHandle>,
+        unreadable_ids: Vec<odf::DatasetID>,
+    },
+    /// Datasets of a remote node, which looks them up itself. Only a remote
+    /// facade takes them
+    Remote(Vec<odf::DatasetRefPattern>),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

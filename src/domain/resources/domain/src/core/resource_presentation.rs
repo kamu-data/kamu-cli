@@ -66,6 +66,7 @@ pub enum ResourceListColumnDataType {
     String,
     UInt64,
     Bool,
+    DateTime,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -90,6 +91,11 @@ mod tests {
             (ResourceListColumnDataType::String, "\"string\"", "string"),
             (ResourceListColumnDataType::UInt64, "\"uint64\"", "uint64"),
             (ResourceListColumnDataType::Bool, "\"bool\"", "bool"),
+            (
+                ResourceListColumnDataType::DateTime,
+                "\"datetime\"",
+                "datetime",
+            ),
         ];
 
         for (value, serde_value, strum_value) in cases {

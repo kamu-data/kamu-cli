@@ -36,6 +36,7 @@ webhooks.
 | Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
 | Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
 | Know how a `Task` resource runs, or add a worker | [§18 Running a task](#18-running-a-task) |
+| List, follow and cancel `Task` resources | [§16 Task resource](#16-task-resource), "Commands and API" |
 | Find the file for X | [§19 Reference map](#19-filecrate-reference-map) |
 
 ---
@@ -992,10 +993,27 @@ every check.
 | Create, update | Administrators only, until execution identity is enforced |
 | Read | The account itself, and anyone who reads the target |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
-| List another account | Administrators |
+| List another account | Administrators; with `--target`, anyone who reads all the given datasets |
 
 A principal who cannot read the target does not see the task at all. A task without a target is
 visible to its own account only.
+
+**Commands and API.** Tasks have no commands or GraphQL operations of their own; the generic
+[resource commands](resources-framework.md#12-cli) and queries cover them:
+
+| To | Use |
+| --- | --- |
+| Create one | `kamu apply` with a manifest without a name, which gets a [generated one](resources-framework.md#generated-names) each time |
+| List those of some datasets | `kamu list tasks --target <alias, DID or pattern>`, repeatable, finished ones with `--include-deleted` |
+| See how one went | `kamu list tasks -w` in one row, `kamu get tasks/<name or ID>` in full |
+| Cancel one | `kamu delete tasks/<name or ID>`, with `--wait` until it has stopped |
+
+- `TaskListColumns` defines the columns of a listing: kind, target, status, outcome, creation and
+  finish times, and with `-w` the start time and the error on one line. A task whose conditions do
+  not decode leaves those cells empty and logs a warning.
+- The task's target is its [target dataset](resources-framework.md#target-dataset) in the framework,
+  which makes `--target` work and puts the search in the accounts of the datasets' owners.
+- A task in another account is found by its ID, not by its name.
 
 **Schemas.** The documents are in `src/domain/task-system/schemas/tasks/v1alpha1/`. Each Kamu kind
 has a stored and an input schema. Both inherit the common fields from ODF's kind definitions and
