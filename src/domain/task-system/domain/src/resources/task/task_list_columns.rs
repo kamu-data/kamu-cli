@@ -90,14 +90,8 @@ impl TaskListColumns {
                 let outcome = conditions.outcome.as_ref();
                 let time = |time: Option<_>| time.map(ResourceListColumnValue::DateTime);
                 values.extend([
-                    (
-                        "taskStatus",
-                        Some(string(Self::status_name(conditions.status))),
-                    ),
-                    (
-                        "outcome",
-                        outcome.map(|outcome| string(Self::outcome_name(outcome))),
-                    ),
+                    ("taskStatus", Some(string(conditions.status.into()))),
+                    ("outcome", outcome.map(|outcome| string(outcome.into()))),
                     ("startedAt", time(conditions.timing.started_at)),
                     ("finishedAt", time(conditions.timing.finished_at)),
                     (
@@ -127,28 +121,6 @@ impl TaskListColumns {
                 })
             })
             .collect()
-    }
-
-    fn status_name(status: odf::metadata::tasks::TaskStatus) -> &'static str {
-        use odf::metadata::tasks::TaskStatus as S;
-
-        match status {
-            S::Pending => "Pending",
-            S::Queued => "Queued",
-            S::Running => "Running",
-            S::Finished => "Finished",
-        }
-    }
-
-    fn outcome_name(outcome: &odf::metadata::tasks::TaskOutcome) -> &'static str {
-        use odf::metadata::tasks::TaskOutcome as O;
-
-        match outcome {
-            O::Success(_) => "Success",
-            O::Failed(_) => "Failed",
-            O::NoOp(_) => "NoOp",
-            O::Cancelled(_) => "Cancelled",
-        }
     }
 
     /// See [`crate::TaskErrorPayload::KIND`]

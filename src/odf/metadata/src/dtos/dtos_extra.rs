@@ -43,15 +43,7 @@ where
 
 impl Display for resources::ResourcePhase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Pending => "Pending",
-            Self::Reconciling => "Reconciling",
-            Self::Ready => "Ready",
-            Self::Degraded => "Degraded",
-            Self::Failed => "Failed",
-            Self::Deleting => "Deleting",
-            Self::Deleted => "Deleted",
-        })
+        f.write_str(self.into())
     }
 }
 

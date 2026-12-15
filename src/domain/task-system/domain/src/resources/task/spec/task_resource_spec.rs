@@ -41,27 +41,11 @@ impl TaskResourceSpec {
     /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Odf(spec) => Self::odf_kind(spec),
+            Self::Odf(spec) => spec.into(),
             Self::PollingIngest(_) => KamuTaskKind::PollingIngest.uri(),
             Self::ResetToMetadata(_) => KamuTaskKind::ResetToMetadata.uri(),
             Self::WebhookDelivery(_) => KamuTaskKind::WebhookDelivery.uri(),
             Self::Probe(_) => KamuTaskKind::Probe.uri(),
-        }
-    }
-
-    fn odf_kind(spec: &odf::metadata::tasks::TaskSpec) -> &'static str {
-        use odf::metadata::tasks::TaskSpec as Odf;
-
-        match spec {
-            Odf::Ingest(_) => "Ingest",
-            Odf::Transform(_) => "Transform",
-            Odf::SyncFrom(_) => "SyncFrom",
-            Odf::SyncTo(_) => "SyncTo",
-            Odf::Compaction(_) => "Compaction",
-            Odf::Reset(_) => "Reset",
-            Odf::GarbageCollection(_) => "GarbageCollection",
-            Odf::Verify(_) => "Verify",
-            Odf::WebhookCall(_) => "WebhookCall",
         }
     }
 
@@ -178,7 +162,7 @@ impl TaskResourceSpec {
                 spec @ (Odf::Ingest(_) | Odf::SyncFrom(_) | Odf::SyncTo(_) | Odf::WebhookCall(_)),
             ) => {
                 return Err(E::KindNotSupported {
-                    kind: Self::odf_kind(&spec),
+                    kind: (&spec).into(),
                 });
             }
             Self::PollingIngest(KamuTaskSpec { common, mut params }) => {
