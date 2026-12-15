@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::assert_matches;
 use std::time::Duration;
 
 use database_common::testing::in_committed_transaction;
@@ -21,8 +22,15 @@ use crate::{Entry, QueueHarness};
 
 const KINDS: [&str; 3] = ["Compaction", "Probe", "Transform"];
 
-/// Long enough for the SQLite polling of the test harnesses to notice a change
-const WAIT_TIMEOUT: Duration = Duration::from_millis(500);
+/// For a signal that is expected: ends as soon as it comes
+const SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// For signals that are not expected. Longer than the SQLite polling interval of
+/// the test harnesses
+const QUIET_PERIOD: Duration = Duration::from_millis(150);
+
+/// For the signals of a subscription, which include those of a reconnect
+const SUBSCRIPTION_PERIOD: Duration = Duration::from_millis(500);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -34,13 +42,13 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
 
     // An enqueue wakes its own kind, even behind an older entry of its key
     QueueHarness::enqueue_committed(catalog, Entry::of("Transform").key("dataset-1")).await;
-    assert_eq!(listeners.woken().await, vec!["Transform"]);
+    listeners.assert_woken(&["Transform"]).await;
     QueueHarness::enqueue_committed(catalog, Entry::of("Compaction").key("dataset-1")).await;
-    assert_eq!(listeners.woken().await, vec!["Compaction"]);
+    listeners.assert_woken(&["Compaction"]).await;
 
     // A claim makes nothing claimable
     let claimed = QueueHarness::claim_committed(catalog, "Transform").await;
-    assert_eq!(listeners.woken().await, Vec::<&str>::new());
+    listeners.assert_woken(&[]).await;
 
     // A requeue wakes its own kind and every kind left on its key
     in_committed_transaction(catalog, |catalog| async move {
@@ -51,11 +59,11 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
             .unwrap();
     })
     .await;
-    assert_eq!(listeners.woken().await, vec!["Compaction", "Transform"]);
+    listeners.assert_woken(&["Compaction", "Transform"]).await;
 
     // Completing an entry wakes every kind left on its key
     let claimed = QueueHarness::claim_committed(catalog, "Transform").await;
-    assert_eq!(listeners.woken().await, Vec::<&str>::new());
+    listeners.assert_woken(&[]).await;
     in_committed_transaction(catalog, |catalog| async move {
         QueueHarness::new(&catalog)
             .repo
@@ -64,7 +72,7 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
             .unwrap();
     })
     .await;
-    assert_eq!(listeners.woken().await, vec!["Compaction"]);
+    listeners.assert_woken(&["Compaction"]).await;
 
     // Removing an entry does the same, including kinds behind the next head:
     // a concurrent deletion of that head would leave them unsignalled
@@ -81,10 +89,9 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
         head
     })
     .await;
-    assert_eq!(
-        listeners.woken().await,
-        vec!["Compaction", "Probe", "Transform"]
-    );
+    listeners
+        .assert_woken(&["Compaction", "Probe", "Transform"])
+        .await;
     in_committed_transaction(catalog, |catalog| async move {
         QueueHarness::new(&catalog)
             .repo
@@ -93,11 +100,11 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
             .unwrap();
     })
     .await;
-    assert_eq!(listeners.woken().await, vec!["Compaction", "Transform"]);
+    listeners.assert_woken(&["Compaction", "Transform"]).await;
 
     // Deleting an entry without a key makes nothing claimable
     let keyless = QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
-    assert_eq!(listeners.woken().await, vec!["Probe"]);
+    listeners.assert_woken(&["Probe"]).await;
     in_committed_transaction(catalog, |catalog| async move {
         QueueHarness::new(&catalog)
             .repo
@@ -106,7 +113,7 @@ pub async fn test_wakeups_per_kind(catalog: &Catalog) {
             .unwrap();
     })
     .await;
-    assert_eq!(listeners.woken().await, Vec::<&str>::new());
+    listeners.assert_woken(&[]).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -132,16 +139,28 @@ impl KindListeners {
 
         // A subscription signals its listener, and in Postgres one more makes
         // the hub reconnect, which signals every listener
-        while !this.woken().await.is_empty() {}
+        while !this.woken_within(SUBSCRIPTION_PERIOD).await.is_empty() {}
         this
     }
 
-    /// The kinds signalled since the last call, in the order of [`KINDS`]
-    async fn woken(&self) -> Vec<&'static str> {
+    /// Checks that each of the kinds was signalled once since the last call, and
+    /// no other kind was
+    async fn assert_woken(&self, expected: &[&str]) {
+        for (task_kind, listener) in &self.listeners {
+            if expected.contains(task_kind) {
+                let hint = Self::wait(listener.as_ref(), SIGNAL_TIMEOUT).await;
+                assert_matches!(hint, WakeHint::Signaled, "{task_kind} was not woken");
+            }
+        }
+        assert_eq!(self.woken_within(QUIET_PERIOD).await, Vec::<&str>::new());
+    }
+
+    /// The kinds signalled before `timeout`, in the order of [`KINDS`]
+    async fn woken_within(&self, timeout: Duration) -> Vec<&'static str> {
         let hints = futures::future::join_all(
             self.listeners
                 .iter()
-                .map(|(_, listener)| Self::wait(listener.as_ref())),
+                .map(|(_, listener)| Self::wait(listener.as_ref(), timeout)),
         )
         .await;
 
@@ -156,11 +175,8 @@ impl KindListeners {
             .collect()
     }
 
-    async fn wait(listener: &dyn WakeupListener) -> WakeHint {
-        listener
-            .wait_wake(WAIT_TIMEOUT, Duration::ZERO)
-            .await
-            .unwrap()
+    async fn wait(listener: &dyn WakeupListener, timeout: Duration) -> WakeHint {
+        listener.wait_wake(timeout, Duration::ZERO).await.unwrap()
     }
 }
 

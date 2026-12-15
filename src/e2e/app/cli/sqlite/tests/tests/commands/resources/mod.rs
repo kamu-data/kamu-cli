@@ -33,7 +33,6 @@ mod test_resources_owner_references;
 mod test_resources_retention;
 mod test_resources_secretset;
 mod test_resources_task_access;
-mod test_resources_task_admission;
 mod test_resources_task_execution;
 mod test_resources_variableset;
 mod test_resources_watch;

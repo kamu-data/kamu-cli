@@ -15,7 +15,7 @@ kamu_cli_execute_command_e2e_test!(
     storage = sqlite,
     fixture = kamu_cli_e2e_repo_tests::commands::test_resources_watch_in_local_workspace,
     sqlite_only =
-        "checks the output of watches in a local workspace; the server scenario covers the queries"
+        "checks the output of watches in a local workspace; the access scenario covers the queries"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

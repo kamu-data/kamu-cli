@@ -336,134 +336,55 @@ enum ClassifiedSlashDeleteRequest {
 
 #[cfg(test)]
 mod tests {
-    use std::assert_matches;
-
     use kamu_resources::{ResourceSelectorName, ResourceTypeDescriptor, TypeUri};
+    use pretty_assertions::assert_eq;
 
     use super::{ANY_SELECTOR, ClassifiedSlashDeleteRequest, DeleteRequestResolver};
 
     #[test]
-    fn test_classify_slash_request_routes_resource_prefixes_to_resources() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["vs/foo".to_owned(), "ss/bar".to_owned()],
-            |prefix| matches!(prefix, "vs" | "ss"),
-        );
+    fn test_classify_slash_request() {
+        for (args, expected_datasets, expected_resources) in [
+            (vec!["vs/foo", "ss/bar"], vec![], vec!["vs/foo", "ss/bar"]),
+            (vec!["%/db-creds"], vec![], vec!["%/db-creds"]),
+            // Not a resource type, so an account
+            (vec!["account/foo"], vec!["account/foo"], vec![]),
+            (
+                vec!["datasets/foo", "dataset/bar"],
+                vec!["foo", "bar"],
+                vec![],
+            ),
+            // The prefix wins over a resource type of the same name
+            (vec!["DATASETs/foo"], vec!["foo"], vec![]),
+            // An alias with an account carries a second `/`, which a resource
+            // selector may not
+            (
+                vec!["dataset/alice/foo", "datasets/bob/bar"],
+                vec!["alice/foo", "bob/bar"],
+                vec![],
+            ),
+            (vec!["dataset/foo", "vs/bar"], vec!["foo"], vec!["vs/bar"]),
+            (
+                vec!["dataset/alice/foo", "vs/bar"],
+                vec!["alice/foo"],
+                vec!["vs/bar"],
+            ),
+        ] {
+            let request = DeleteRequestResolver::classify_slash_request_with(
+                args.iter().map(ToString::to_string).collect(),
+                |prefix| matches!(prefix, "vs" | "ss" | "%" | "DATASETs"),
+            );
 
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Resources(args)
-                if args == vec!["vs/foo".to_owned(), "ss/bar".to_owned()]
-        );
-    }
-
-    #[test]
-    fn test_classify_slash_request_preserves_unknown_prefixes_as_datasets() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["account/foo".to_owned()],
-            |_| false,
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Datasets(args)
-                if args == vec!["account/foo".to_owned()]
-        );
-    }
-
-    #[test]
-    fn test_classify_slash_request_strips_dataset_pseudo_type_prefix() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["datasets/foo".to_owned(), "dataset/bar".to_owned()],
-            |_| false,
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Datasets(args)
-                if args == vec!["foo".to_owned(), "bar".to_owned()]
-        );
-    }
-
-    // A dataset alias may itself be account-qualified (`AccountName "/"
-    // DatasetName`), so the escape hatch has to survive a second `/`. The
-    // selector grammar allows only one, which is why the prefix is stripped
-    // before the argument is scanned.
-    #[test]
-    fn test_classify_slash_request_strips_prefix_from_account_qualified_datasets() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec![
-                "dataset/alice/foo".to_owned(),
-                "datasets/bob/bar".to_owned(),
-            ],
-            |_| false,
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Datasets(args)
-                if args == vec!["alice/foo".to_owned(), "bob/bar".to_owned()]
-        );
-    }
-
-    #[test]
-    fn test_classify_slash_request_marks_mixed_requests() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["dataset/foo".to_owned(), "vs/bar".to_owned()],
-            |prefix| prefix == "vs",
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Mixed { dataset_args, resource_args }
-                if dataset_args == vec!["foo".to_owned()]
-                    && resource_args == vec!["vs/bar".to_owned()]
-        );
-    }
-
-    // The account-qualified alias carries a second `/`, which the resource
-    // selector grammar rejects; it must still be routed as a dataset rather than
-    // dragging the whole mixed request onto the resource path.
-    #[test]
-    fn test_classify_slash_request_marks_mixed_requests_with_account_qualified_datasets() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["dataset/alice/foo".to_owned(), "vs/bar".to_owned()],
-            |prefix| prefix == "vs",
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Mixed { dataset_args, resource_args }
-                if dataset_args == vec!["alice/foo".to_owned()]
-                    && resource_args == vec!["vs/bar".to_owned()]
-        );
-    }
-
-    #[test]
-    fn test_classify_slash_request_routes_any_type_wildcard_to_resources() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["%/db-creds".to_owned()],
-            |prefix| prefix == "%",
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Resources(args)
-                if args == vec!["%/db-creds".to_owned()]
-        );
-    }
-
-    #[test]
-    fn test_classify_slash_request_accepts_uppercase_dataset_escape_hatch() {
-        let request = DeleteRequestResolver::classify_slash_request_with(
-            vec!["DATASETs/foo".to_owned()],
-            |_| true,
-        );
-
-        assert_matches!(
-            request,
-            ClassifiedSlashDeleteRequest::Datasets(args)
-                if args == vec!["foo".to_owned()]
-        );
+            let (datasets, resources) = match request {
+                ClassifiedSlashDeleteRequest::Datasets(datasets) => (datasets, vec![]),
+                ClassifiedSlashDeleteRequest::Resources(resources) => (vec![], resources),
+                ClassifiedSlashDeleteRequest::Mixed {
+                    dataset_args,
+                    resource_args,
+                } => (dataset_args, resource_args),
+            };
+            assert_eq!(datasets, expected_datasets, "{args:?}");
+            assert_eq!(resources, expected_resources, "{args:?}");
+        }
     }
 
     fn test_resource_types() -> Vec<ResourceTypeDescriptor> {

@@ -14,27 +14,7 @@ use kamu_cli_e2e_common::prelude::*;
 // The worker's queue wakeups and claims run on the server's database
 kamu_cli_run_api_server_e2e_test!(
     storage = postgres,
-    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_task_runs_on_api_server,
-    options = Options::default()
-        .with_multi_tenant()
-        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER)
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-kamu_cli_run_api_server_e2e_test!(
-    storage = postgres,
     fixture = kamu_cli_e2e_repo_tests::commands::test_resources_task_followed_through_cli,
-    options = Options::default()
-        .with_multi_tenant()
-        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER)
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-kamu_cli_run_api_server_e2e_test!(
-    storage = postgres,
-    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_task_watched_on_api_server,
     options = Options::default()
         .with_multi_tenant()
         .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER)
