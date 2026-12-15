@@ -12,9 +12,10 @@ pub mod resource_owner_projection_repository_test_suite;
 mod resource_projection_harness;
 mod resource_purge_contract;
 pub mod resource_raw_event_store_test_suite;
+mod resource_repository_harness;
 pub mod resource_repository_test_suite;
 pub mod resource_target_projection_repository_test_suite;
 
 pub(crate) use resource_projection_harness::*;
 pub use resource_purge_contract::*;
-pub use resource_repository_test_suite::make_test_snapshot;
+pub(crate) use resource_repository_harness::*;
