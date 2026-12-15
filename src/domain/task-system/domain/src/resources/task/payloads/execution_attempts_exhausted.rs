@@ -14,8 +14,7 @@ use crate::TaskErrorPayload;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Workers crashed or abandoned the task more often than the node allows.
-/// Recoverable. Recorded by the [`crate::TaskClaimLifecycle`] when it gives up
-/// rescheduling the task.
+/// Recoverable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ExecutionAttemptsExhausted {

@@ -20,7 +20,6 @@ use kamu_resources::{
     DeclarativeResourceState,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
-    ResourceConditionUpdateError,
     ResourceController,
     ResourceDeletionCompletion,
     ResourceID,
@@ -28,7 +27,6 @@ use kamu_resources::{
     ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageStatusUpdated,
     ResourceLifecycleService,
-    ResourceLifecycleTransitionError,
     ResourceSchemaProvider,
     ResourceTransitionSkipReason,
     ResourceVersion,
@@ -171,7 +169,7 @@ impl TaskController {
             }
         )?;
         let Some(task) = task else {
-            return Ok(ResourceControllerStep::Done);
+            return Ok(ResourceControllerStep::Done(()));
         };
 
         let outcome = if task.needs_cleanup() {
@@ -182,15 +180,21 @@ impl TaskController {
             Ok(())
         };
         match outcome {
-            Ok(()) => Ok(ResourceControllerStep::Done),
-            Err(TaskStepError::Interrupted) => Ok(ResourceControllerStep::Interrupted),
-            Err(TaskStepError::Internal(err)) => Err(err),
+            Ok(()) => Ok(ResourceControllerStep::Done(())),
+            // The controller changes only unclaimed entries
+            Err(TaskQueueTransitionError::Interrupted | TaskQueueTransitionError::ClaimLost) => {
+                Ok(ResourceControllerStep::Interrupted)
+            }
+            Err(TaskQueueTransitionError::Internal(err)) => Err(err),
         }
     }
 
     /// Cancels a task that has not finished, unless a worker runs it: the
     /// worker records its outcome, and that update brings the task back here
-    async fn process_deletion(&self, task: &TaskResourceState) -> Result<(), TaskStepError> {
+    async fn process_deletion(
+        &self,
+        task: &TaskResourceState,
+    ) -> Result<(), TaskQueueTransitionError> {
         use odf::metadata::tasks::TaskStatus as S;
 
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
@@ -205,7 +209,7 @@ impl TaskController {
                 transaction!(|lifecycle_service: Arc<
                     dyn ResourceLifecycleService<TaskResource>,
                 >|
-                 -> Result<_, TaskStepError> {
+                 -> Result<_, TaskQueueTransitionError> {
                     let cancelled = lifecycle_service
                         .update_conditions(&id, expected, &patch)
                         .await?;
@@ -217,7 +221,7 @@ impl TaskController {
                     dyn ResourceLifecycleService<TaskResource>,
                 >,
                               transitions: Arc<TaskQueueTransitions>|
-                 -> Result<_, TaskStepError> {
+                 -> Result<_, TaskQueueTransitionError> {
                     let cancelled = transitions.cancel_queued(task, now).await?;
                     Self::complete_deletion(lifecycle_service.as_ref(), &cancelled).await
                 })
@@ -226,7 +230,7 @@ impl TaskController {
                 transaction!(|lifecycle_service: Arc<
                     dyn ResourceLifecycleService<TaskResource>,
                 >|
-                 -> Result<_, TaskStepError> {
+                 -> Result<_, TaskQueueTransitionError> {
                     Self::complete_deletion(lifecycle_service.as_ref(), task).await
                 })
             }
@@ -236,7 +240,7 @@ impl TaskController {
     async fn complete_deletion(
         lifecycle_service: &dyn ResourceLifecycleService<TaskResource>,
         task: &TaskResourceState,
-    ) -> Result<(), TaskStepError> {
+    ) -> Result<(), TaskQueueTransitionError> {
         let transition = lifecycle_service
             .complete_deletion(&[ResourceDeletionCompletion {
                 id: *task.id(),
@@ -248,7 +252,7 @@ impl TaskController {
                 // Completed meanwhile
                 ResourceTransitionSkipReason::NotAwaitingCleanup => {}
                 ResourceTransitionSkipReason::StatusConflict(_) => {
-                    return Err(TaskStepError::Interrupted);
+                    return Err(TaskQueueTransitionError::Interrupted);
                 }
             }
         }
@@ -257,14 +261,14 @@ impl TaskController {
 
     /// Admits or rejects a task still `Pending`. For a task past it, such as
     /// after a label edit, only records the generation as reconciled
-    async fn process_reconciliation(&self, id: ResourceID) -> Result<(), TaskStepError> {
+    async fn process_reconciliation(&self, id: ResourceID) -> Result<(), TaskQueueTransitionError> {
         use odf::metadata::tasks::TaskStatus as S;
 
         // 1: Start, committed before admission, the point a restart resumes from
         let started = transaction!(|lifecycle_service: Arc<
             dyn ResourceLifecycleService<TaskResource>,
         >|
-         -> Result<_, TaskStepError> {
+         -> Result<_, TaskQueueTransitionError> {
             Ok(lifecycle_service.begin_reconciliation(&id, None).await?)
         })?;
         let Some(started) = started else {
@@ -282,7 +286,7 @@ impl TaskController {
         transaction!(
             |lifecycle_service: Arc<dyn ResourceLifecycleService<TaskResource>>,
              transitions: Arc<TaskQueueTransitions>|
-             -> Result<_, TaskStepError> {
+             -> Result<_, TaskQueueTransitionError> {
                 match decision {
                     AdmissionDecision::AlreadyAdmitted => {
                         lifecycle_service
@@ -358,57 +362,6 @@ enum AdmissionDecision {
     Reject(TaskResourceReconcileError),
     /// Past `Pending`: only the generation is recorded as reconciled
     AlreadyAdmitted,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// How a step of the controller ended short of its work
-#[derive(Debug, thiserror::Error)]
-enum TaskStepError {
-    /// Another writer changed the task during the step
-    #[error("Task changed concurrently")]
-    Interrupted,
-
-    #[error(transparent)]
-    Internal(#[from] InternalError),
-}
-
-impl From<TaskQueueTransitionError> for TaskStepError {
-    fn from(err: TaskQueueTransitionError) -> Self {
-        match err {
-            // The controller changes only unclaimed entries
-            TaskQueueTransitionError::Interrupted | TaskQueueTransitionError::ClaimLost => {
-                Self::Interrupted
-            }
-            TaskQueueTransitionError::Internal(err) => Self::Internal(err),
-        }
-    }
-}
-
-impl From<ResourceLifecycleTransitionError<TaskResource>> for TaskStepError {
-    fn from(err: ResourceLifecycleTransitionError<TaskResource>) -> Self {
-        use ResourceLifecycleTransitionError as E;
-        match err {
-            E::ConcurrentModification(_) => Self::Interrupted,
-            err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_)) => {
-                Self::Internal(err.int_err())
-            }
-        }
-    }
-}
-
-impl From<ResourceConditionUpdateError<TaskResource>> for TaskStepError {
-    fn from(err: ResourceConditionUpdateError<TaskResource>) -> Self {
-        use ResourceConditionUpdateError as E;
-        match err {
-            E::ConcurrentModification(_) => Self::Interrupted,
-            err @ (E::InvalidPatch(_)
-            | E::Rejected(_)
-            | E::LoadFailed(_)
-            | E::Lifecycle(_)
-            | E::Internal(_)) => Self::Internal(err.int_err()),
-        }
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

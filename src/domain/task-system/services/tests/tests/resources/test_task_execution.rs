@@ -15,8 +15,7 @@ use std::time::Duration;
 
 use background_agent_host::{BackgroundAgent, CancellationToken};
 use chrono::{DateTime, TimeDelta, Utc};
-use database_common::testing::in_committed_transaction;
-use dill::{CatalogBuilder, CatalogWeakRef};
+use dill::CatalogBuilder;
 use internal_error::InternalError;
 use kamu_resources::{
     DeclarativeResourceState,
@@ -25,15 +24,9 @@ use kamu_resources::{
     ResourcePhase,
 };
 use kamu_task_system::{
-    ClaimedTaskQueueEntry,
     ExecutionAttemptsExhausted,
-    TaskClaimLifecycle,
     TaskErrorPayload,
-    TaskExecutionEnd,
     TaskInternalError,
-    TaskKind,
-    TaskQueueRepository,
-    TaskWorker,
     TaskWorkersConfig,
 };
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
@@ -43,12 +36,14 @@ use kamu_task_system_services::{
     OnCancellation,
     ProbeTaskWorker,
     TaskContinuation,
+    TaskExecutionEnd,
+    TaskWorker,
     TaskWorkerAgent,
     register_worker_dependencies,
 };
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
-use time_source::{FakeSystemTimeSource, SystemTimeSource};
+use time_source::FakeSystemTimeSource;
 
 use crate::tests::utils::RunningAgent;
 
@@ -389,7 +384,7 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let id = harness.apply(json!({})).await;
     let mut stale = harness.claim_task(&id).await;
-    harness.abandon_claim().await;
+    BaseTaskServiceHarness::abandon_claim(&stale).await;
     let requeued = harness.task(&id).await;
 
     let commits = AtomicUsize::new(0);
@@ -708,27 +703,6 @@ impl TaskExecutionHarness {
         .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
     }
 
-    /// Hands the one claim held to the hook of an agent's start
-    async fn abandon_claim(&self) {
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            let claimed = catalog
-                .get_one::<dyn TaskQueueRepository>()
-                .unwrap()
-                .list_claimed(&TaskKind::try_new(ScriptedClaimedTaskWorker::KIND).unwrap())
-                .await
-                .unwrap();
-            let [entry] = claimed.try_into().unwrap();
-            let entry = ClaimedTaskQueueEntry::try_from(entry).unwrap();
-            catalog
-                .get_one::<dyn TaskClaimLifecycle>()
-                .unwrap()
-                .on_abandoned(&entry)
-                .await
-                .unwrap();
-        })
-        .await;
-    }
-
     fn no_op() -> odf::metadata::tasks::TaskOutcome {
         odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {})
     }
@@ -754,8 +728,6 @@ enum ClaimEnding {
 /// task, and ends as [`ExecutionScript`] says
 #[dill::component(pub)]
 struct ScriptedClaimedTaskWorker {
-    catalog: CatalogWeakRef,
-    time_source: Arc<dyn SystemTimeSource>,
     script: Arc<ExecutionScript>,
 }
 
@@ -766,20 +738,18 @@ impl TaskWorker for ScriptedClaimedTaskWorker {
 
     async fn execute(
         &self,
-        entry: ClaimedTaskQueueEntry,
-        cancel: CancellationToken,
-    ) -> Result<TaskExecutionEnd, InternalError> {
-        let task =
-            ClaimedTask::load(self.catalog.upgrade(), self.time_source.clone(), entry).await?;
+        task: &mut ClaimedTask,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, ClaimedTaskError> {
         let staged = task.attempt_id().to_string();
-        let _running = self.script.start(*task.state().id(), &staged);
+        let _running = self.script.start(*task.id(), &staged);
 
         match self.script.next_behavior() {
             Behavior::Hang => {
-                cancel.cancelled().await;
-                return Ok(TaskExecutionEnd::Cancelled);
+                shutdown.cancelled().await;
+                return Ok(TaskExecutionEnd::ShutDown);
             }
-            Behavior::Fail => return Err(InternalError::new("scripted failure")),
+            Behavior::Fail => return Err(InternalError::new("scripted failure").into()),
             Behavior::Panic => panic!("scripted panic"),
             behavior
             @ (Behavior::Finish | Behavior::FinishThenFail | Behavior::FinishThenPanic) => {
@@ -794,7 +764,7 @@ impl TaskWorker for ScriptedClaimedTaskWorker {
                 .await
                 .unwrap();
                 match behavior {
-                    Behavior::FinishThenFail => Err(InternalError::new("scripted failure")),
+                    Behavior::FinishThenFail => Err(InternalError::new("scripted failure").into()),
                     Behavior::FinishThenPanic => panic!("scripted panic"),
                     Behavior::Finish | Behavior::Hang | Behavior::Fail | Behavior::Panic => {
                         Ok(TaskExecutionEnd::Finished)

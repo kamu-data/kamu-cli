@@ -241,7 +241,7 @@ CREATE INDEX idx_resources_summary_projection
 CREATE INDEX idx_task_events_task_id ON task_events (task_id);
 
 CREATE INDEX idx_task_queue_claim_candidates
-    ON task_queue (task_kind, priority DESC, sequence)
+    ON task_queue (task_kind, sequence)
     WHERE claim_token IS NULL;
 
 CREATE UNIQUE INDEX idx_task_queue_claimed_concurrency_key
@@ -663,7 +663,6 @@ CREATE TABLE task_queue (
     task_id             CHAR(36) NOT NULL UNIQUE,
     task_kind           TEXT NOT NULL,
     concurrency_key     TEXT NULL,
-    priority            INTEGER NOT NULL,
     enqueued_at         TIMESTAMPTZ NOT NULL,
     reschedule_attempts INTEGER NOT NULL DEFAULT 0,
 

@@ -8,12 +8,11 @@
 
 ## Agent / newcomer quick-start
 
-This page covers two task systems that run side by side. The **flow system's tasks**
-(§3–§13) carry all flow work. **`Task` resources** (§14–§18) are declarative resources with a queue
-and workers of their own; so far only the test kind `Probe` has a worker. Where the page says "the
-task agent" or "a planner", it means the first.
+This page covers the tasks the flow system creates, which carry all flow work. The declarative `Task`
+resources, with a queue and workers of their own, are a separate system that will replace them:
+[task-resources.md](task-resources.md).
 
-**Mental model of the flow system's tasks.** A **task** is one unit of work — update a dataset, compact it,
+**Mental model.** A **task** is one unit of work — update a dataset, compact it,
 reset it, deliver a webhook — kept as an event-sourced aggregate in the `tasks` / `task_events`
 tables. A producer (the flow system is the only one) asks the `TaskScheduler` to **create** a task from
 a serializable **logical plan**; the task enters the queue. A single **task agent** per process
@@ -24,14 +23,7 @@ for the definition type. The runner calls core domain services to do the work an
 **task outcome** — success with a typed result, failure with a typed error marked recoverable or
 not, or cancelled. The agent records the outcome and posts a `TaskProgressMessage::Finished`; the
 flow agent consumes it to advance, retry or complete the flow. Planners and runners are plain dill
-components discovered by metadata, so this part of the task-system crates knows nothing about
-datasets or webhooks.
-
-**Mental model of `Task` resources.** A user applies a manifest; apply resolves the target dataset and
-stores an immutable spec. The **task controller** admits the task into the **task queue**, or rejects
-it when no worker serves its kind. The **worker agent** of the kind claims the entry, and the worker
-does the work and records the outcome in the task's status conditions. Then the task is deleted, and
-stays readable until its retention ends. Deleting it earlier cancels it.
+components discovered by metadata, so the task-system crates know nothing about datasets or webhooks.
 
 **Where to start reading, by intent:**
 
@@ -44,12 +36,7 @@ stays readable until its retention ends. Deleting it earlier cancels it.
 | Know how failures turn into retries | [§8 Failure handling](#8-failure-handling) |
 | See how tasks show up in the GraphQL API | [§11 GraphQL API](#11-graphql-api) |
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
-| Know how a `Task` is admitted, rejected or cancelled | [§17 Task controller](#17-task-controller) |
-| Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
-| Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
-| Know how a `Task` resource runs, or add a worker | [§18 Running a task](#18-running-a-task) |
-| List, follow and cancel `Task` resources | [§16 Task resource](#16-task-resource), "Commands and API" |
-| Find the file for X | [§19 Reference map](#19-filecrate-reference-map) |
+| Find the file for X | [§14 Reference map](#14-filecrate-reference-map) |
 
 ---
 
@@ -62,9 +49,8 @@ batching and retry policy out of the code that touches datasets, and keeps the e
 replaceable (the `executor` metric label is reserved for running tasks on several nodes; see
 [metrics.md](metrics.md#task-agent)).
 
-This page covers the task domain, the agent loop, the storage backends, the dataset and webhook
-adapters with the core services they call, and the `Task` resource with its queue and workers. Out of
-scope, each with its own owner:
+This page covers the task domain, the agent loop, the storage backends, and the dataset and webhook
+adapters with the core services they call. Out of scope, each with its own owner:
 
 | Topic | Owner |
 | --- | --- |
@@ -72,14 +58,11 @@ scope, each with its own owner:
 | How `TaskProgressMessage` is stored and delivered | [outbox.md](outbox.md) |
 | Task agent metrics and alerts | [metrics.md](metrics.md#task-agent) |
 | Flow scheduling, retry policies, flow outcomes | [flow-system.md](flow-system.md) |
-| What `Task` shares with every resource type: apply, conditions, controllers, retention, the CLI | [resources-framework.md](resources-framework.md) |
+| `Task` resources: their controller, queue and workers, in the same crates | [task-resources.md](task-resources.md) |
 
 ---
 
 ## 2. Layers and crates
-
-The diagram shows the flow system's tasks; the parts of `Task` resources are in the table and in
-[§19](#19-filecrate-reference-map).
 
 ```mermaid
 flowchart TD
@@ -109,10 +92,10 @@ flowchart TD
 
 | Crate | Path | Holds |
 | --- | --- | --- |
-| `kamu-task-system` | `src/domain/task-system/domain` | aggregate, events, state projection, plan/definition/outcome types and their macros, service and repository traits, `TaskProgressMessage`; the queue and worker types, the `Task` resource |
-| `kamu-task-system-services` | `src/domain/task-system/services` | `TaskSchedulerImpl`, `TaskAgentImpl`, `TaskAgentMetrics`, `ProbeTaskPlanner`, `ProbeTaskRunner`; the worker runtime and the services of the `Task` resource |
-| `kamu-task-system-inmem` / `-postgres` / `-sqlite` | `src/infra/task-system/*` | `TaskEventStore`, `TaskQueueWakeupSource`, `TaskQueueRepository` and `TaskWorkerWakeupSource` per backend |
-| `kamu-task-system-repo-tests` | `src/infra/task-system/repo-tests` | the shared `TaskEventStore` and `TaskQueueRepository` suites run against every backend |
+| `kamu-task-system` | `src/domain/task-system/domain` | aggregate, events, state projection, plan/definition/outcome types and their macros, service and repository traits, `TaskProgressMessage` |
+| `kamu-task-system-services` | `src/domain/task-system/services` | `TaskSchedulerImpl`, `TaskAgentImpl`, `TaskAgentMetrics`, `ProbeTaskPlanner`, `ProbeTaskRunner` |
+| `kamu-task-system-inmem` / `-postgres` / `-sqlite` | `src/infra/task-system/*` | `TaskEventStore` and `TaskQueueWakeupSource` per backend |
+| `kamu-task-system-repo-tests` | `src/infra/task-system/repo-tests` | the shared `TaskEventStore` suite run against every backend |
 | `kamu-adapter-task-dataset` | `src/adapter/task-dataset` | dataset plans, definitions, results, errors, planners, runners |
 | `kamu-adapter-task-webhook` | `src/adapter/task-webhook` | webhook delivery plan, definition, error, planner, runner |
 
@@ -762,414 +745,7 @@ changes and failure reasons in flow histories, with the harness in
 
 ---
 
-## 14. Task queue
-
-A second queue, `task_queue`, holds tasks for workers that run one task kind each. It is separate
-from the aggregate above: it knows a task only by its ID, its kind and an optional concurrency
-key, never its plan, status or history. Its rows are plain state, not events: an entry lives from
-enqueue until its task completes or is removed, and its **claim** (`claim_token`, `worker_id`,
-`claimed_at`) says which worker runs it now. The trait is `TaskQueueRepository`; every method
-changes at most one entry, in the caller's transaction.
-
-| Operation | Rule |
-| --- | --- |
-| `enqueue` | Adds an entry with the next `sequence`; a task is queued at most once (`AlreadyQueued`, which leaves the transaction usable) |
-| `claim(kind, worker, now, skipped_sequences)` | Sets a fresh claim on the best candidate of the kind, below, other than the skipped entries; `None` when there is none. A skipped entry still holds back the later entries of its key |
-| `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim |
-| `requeue(token, count_attempt)` | Clears the claim; the entry is claimable again at once, keeping its `sequence`. `count_attempt` adds to `reschedule_attempts` |
-| `list_claimed(kind)` | Claimed entries of a kind, oldest first |
-| `complete(token)` | Deletes a claimed entry |
-| `remove(task_id)` | Deletes an unclaimed entry; `Claimed` if a worker holds it, `NotQueued` if it is gone |
-| `stats` | Per kind: queued and claimed entries, the oldest queued `enqueued_at` |
-
-A stale token fails `requeue` and `complete` with `ClaimNotHeld`, and `verify_claim` returns
-`false`.
-
-### Order
-
-- **Across keys:** highest `priority` first, then lowest `sequence`.
-- **One claim per concurrency key:** a partial unique index on `concurrency_key` over claimed
-  entries.
-- **Head of line:** an entry is a candidate only if no entry of its key is claimed and none older
-  is waiting, whatever their kinds. Within a key, enqueue order beats priority.
-- **No key:** the entry is independent of every other entry.
-
-A unique index alone would not give order: workers of two kinds could pick successive entries of
-one key. Head of line offers only the oldest; the index stays as the backstop for entries whose
-sequence order differs from their commit order.
-
-### Claims without locks
-
-`claim` reads the best candidate without a lock, then sets the claim with
-`UPDATE … WHERE task_id = $1 AND claim_token IS NULL`. Zero updated rows, or a unique violation
-on the key, is `ClaimTaskError::LostRace`. So is, on SQLite, a write that another process committed
-since the transaction began reading (`SQLITE_BUSY_SNAPSHOT`), or is still making past the busy timeout
-(`SQLITE_BUSY`). In Postgres a unique violation aborts the transaction, so the caller ends it and
-tries again in a fresh one.
-
-`verify_claim` is an `UPDATE` assigning the token its own value: Postgres re-checks the `WHERE` of a
-waiting writer, so a requeue racing a verification either waits for it or makes it fail.
-
-### Wakeups
-
-Each kind has its own channel, `task_queue_<kind>` (`TaskKind::queue_wakeup_channel`), which
-`TaskWorkerWakeupSource` listens on. A change signals every kind that may now have a candidate:
-
-| Change | Signals |
-| --- | --- |
-| Insert | the entry's kind |
-| Claim cleared (`requeue`) | the entry's kind, and every kind with an entry left on its key |
-| Delete (`complete`, `remove`) | every kind with an entry left on the deleted entry's key; nothing for an entry without a key |
-| Claim set | nothing |
-
-Signalling only the next head's kind would miss a kind: two transactions deleting entries of one
-key each see the other's entry as the next head, and an older entry committed after a younger one
-was claimed becomes claimable when the younger one's claim clears. An extra signal costs one
-claim query that finds nothing.
-
-**Known limit.** A signal can still be missed when an enqueue overlaps the completion of an entry
-of the same key: the completion's trigger runs before the new entry commits, so it does not see
-its kind, and if the enqueue commits first, its kind's worker wakes, still sees the old claim and
-sleeps again. That worker claims the entry at its fallback timeout. Closing the gap would take a
-signal to every kind on each completion, or row locks.
-
-Postgres notifies from row triggers; SQLite triggers bump a per-kind counter in
-`task_queue_wakeups`, which the polling hub reads; the in-memory repository signals as it writes.
-Details in [wakeup-listeners.md](wakeup-listeners.md#3-inventory).
-
-### Storage
-
-| Backend | Specifics |
-| --- | --- |
-| Postgres | `sequence` is an identity column; `task_id` the primary key |
-| SQLite | `sequence` is the `AUTOINCREMENT` primary key, so it never repeats; `task_id` is unique |
-| In-memory | `InMemoryTaskQueueState` over `InMemoryTransactionalMap`, with the claimed keys as a map of their own standing in for the unique index; claims, `verify_claim` and removals conflict at commit, as row locks order them in Postgres |
-
-The shared suite in `task_queue_repository_test_suite.rs` runs on every backend; its races run
-on Postgres and in memory, since SQLite serialises writers. `test_wakeups_per_kind` checks the
-signals on every backend.
-
-### Rejected approaches
-
-| Approach | Why |
-| --- | --- |
-| Row locks (`FOR UPDATE SKIP LOCKED`) to pick the next entry | Not used in this system: a compare-and-set and the unique index decide ([kamu-sqlx-database-work](../../.claude/skills/kamu-sqlx-database-work/SKILL.md#rejected-approaches)) |
-| A not-before time and backoff on entries | An entry is there to run as soon as possible; a head waiting for its delay would hold back its whole key. Delayed retries belong to whoever enqueues |
-| One wakeup channel for every kind | Every change would wake every kind's workers for a claim query that finds nothing |
-
----
-
-## 15. Worker runtime
-
-A **task worker** runs the queue entries of one kind (`TaskWorker`, with the kind and its agent's
-name as associated constants). Each worker gets an agent of its own, the generic
-`TaskWorkerAgent<W>`, registered once per worker as a `BackgroundAgent`
-([background-agents.md](background-agents.md)), so the agent host restarts a failing kind alone.
-The runtime knows nothing of what a task is: it only claims, and every other change to a claimed
-entry belongs to the integration, a `TaskClaimLifecycle` resolved from a transaction the runtime
-opens for each call. The hooks over the `Task` resource are in [§18](#18-running-a-task).
-
-| Moment | Runtime | Lifecycle hook |
-| --- | --- | --- |
-| A claim | `claim` in a fresh transaction, then the hook in the same one | `on_claim`: `Accept` commits; `Refuse` rolls back |
-| `execute` returns `Finished` | nothing: the worker ended the claim itself | — |
-| `execute` returns `Cancelled` | after a shutdown, with the claim still held | `on_shutdown` |
-| `execute` returns an error | an answer, not a crash | `on_error` |
-| `execute` panics | caught in the execution's task | `on_panic` |
-| The agent starts | every claim of the kind, once the previous run's executions have ended | `on_abandoned` |
-
-**The loop.** While a slot is free (`backgroundAgents.taskWorkers.concurrency`, overridden per kind
-by `concurrencyByKind`), the agent claims, and starts each accepted entry in a task of its own. An
-entry that is refused, lost to another claimer or failed by `on_claim` goes on a skip list, which
-the next wakeup clears, so that the agent moves on to other candidates without retrying it in a
-loop. A shutdown stops the claiming before the next claim. Then the agent waits for whichever comes
-first:
-
-- an execution ending, whose hook it calls;
-- a queue wakeup of its kind ([§14](#wakeups)), or the fallback timeout;
-- a shutdown.
-
-One wakeup wait lasts across the executions ending meanwhile, so that frequent completions neither
-push its timeout back nor drop a signal. It is served before them, so that completions always ready
-cannot starve it. It runs with every slot busy too, keeping the heartbeat and the queue metrics going.
-
-**Executions end with their run.** The executions' tasks outlive one run of the agent. When a run
-ends early, by an error, a panic or the host's abort after the shutdown bound, they are cancelled
-and aborted with it, and the next run waits until they have ended before it hands the claims of
-its kind to `on_abandoned`. One process runs every worker, so no claim belongs to an execution
-elsewhere, and no lease or reaper is needed. A graceful shutdown cancels the executions instead and
-waits for them, calling their hooks. The runtime waits only for an execution's own future, so a
-worker must not use `spawn_blocking` or detach any other work: such work outlives an abort of the
-future awaiting it and would run next to the attempt that replaces it.
-
-**Interrupted hooks.** A hook whose task another writer changed meanwhile returns `Interrupted`. Its
-transaction is rolled back, and the runtime claims again or calls the hook again at once, the latter
-up to 10 times.
-
-**Failures of the runtime.** A failed claim transaction, or a failed read of the queue's statistics,
-leaves no claim behind: the agent logs it, counts it (`task_worker_loop_errors_total`) and tries
-again at its next wakeup, keeping its executions. After an error of `on_claim` it goes on with the
-other entries, so one that can never be claimed does not stop its kind. An
-internal error of any other hook leaves its entry claimed, so it ends the run: the host restarts the
-agent, and the restart's abandoned pass recovers the claims the run left, its healthy executions'
-included, at the cost of a reschedule attempt each.
-
-| Detail | Rule |
-| --- | --- |
-| Served kinds | `TaskWorkerRegistry`: one kind per registered worker, read by admission. Every process registers the workers, a CLI command included, though only the API server hosts their agents, so both admit the same kinds. Two workers of one kind are a misconfiguration |
-| `worker_id` | `{process}/{kind}/{slot}`, `process` generated once per process; a label, never compared |
-| Metrics | [metrics.md](metrics.md#task-workers) |
-
-### Rejected approaches
-
-| Approach | Why |
-| --- | --- |
-| Pausing the kind after a refused claim until the next wakeup | Every other entry of the kind would wait for the fallback timeout, as a refused entry's removal does not always signal its kind |
-| Logging a hook's failure and running on | The entry stays claimed and holds back its key until the process restarts |
-| Ending the run on any failure of the loop | A database blip would abort every healthy execution and charge each a reschedule attempt, though a failed claim or read leaves nothing to recover |
-| A supervisor of the workers' own | The agent host already restarts agents with backoff and isolates panics |
-
----
-
-## 16. Task resource
-
-A task is also an ordinary resource of type `Task` (`TaskResource`, schema
-`https://opendatafabric.org/schemas/tasks/v1alpha1/Task`), following RFC-019 and ODF's Tasks and Flows
-spec: an immutable spec holds the intent, and status conditions hold everything learned while
-executing it. Its lifecycle controller ([§17](#17-task-controller)) admits, rejects, cancels and finalizes tasks. The type
-and its controller are registered in every process (`register_dependencies`), because a
-CLI command applies tasks too.
-
-**Spec.** `kind` is one of ODF's kinds, or a Kamu kind named by its schema URI
-(`https://kamu.dev/schemas/tasks/v1alpha1/<Kind>`: `PollingIngest`, `ResetToMetadata`,
-`WebhookDelivery`, `Probe`). Both sit beside the other fields, with no nesting level. Every kind takes
-ODF's common fields (`name`, `serviceAccount`, `onNoOp`, `onFailure`).
-
-Three Kamu kinds sit next to ODF kinds of similar names. Each covers what this node cannot yet express
-with ODF's, and the differences go away as more of the system becomes resources:
-
-| Kamu kind | ODF kind | Difference | Until |
-| --- | --- | --- | --- |
-| `PollingIngest` | `Ingest` | The same operation; reads the polling source from the dataset's metadata, where `Ingest` names a `Source` resource | Datasets and sources become resources, then `Ingest` replaces it |
-| `ResetToMetadata` | `Reset` | A different operation: drops the data blocks and keeps all metadata; `Reset` moves a reference back and drops everything after it | Stays a Kamu kind |
-| `WebhookDelivery` | `WebhookCall` | Delivers a dataset event to a subscription, in order; `WebhookCall` sends a payload to a `WebhookEndpoint` as a flow step | Flows and webhooks move to resources |
-
-| Form | Type | Target | Where |
-| --- | --- | --- | --- |
-| Manifest | `TaskManifestSpec` | `DatasetRef`: struct or the `Dataset:account/name` short form | What `apply` reads |
-| Stored | `TaskResourceSpec` | `DatasetHandle` | Events, `get`, workers |
-
-`TaskResourceSpecInput` holds either form: a manifest before apply, the stored form after. Reading
-JSON tries the stored form first. The projection (`ResourceSpecFromInput::try_from_input`) accepts
-only a spec that apply would store: in the stored form, canonical (the target set where the kind has
-one, and nothing left for canonicalization to change) and valid.
-
-**Apply** (`TaskSpecPreApply`) canonicalizes the spec once, before anything is stored:
-
-- It resolves the target through `DatasetEntryService::resolve_dataset_handle`, in the account the
-  task is applied in. A reference with an ID or DID picks the dataset by that alone, since its name
-  and account go stale on a rename; while it picks the stored target, the stored target is kept, so
-  a re-apply stays identical.
-- It runs before the operation guard, so it answers a dataset the applying principal cannot read
-  with the same `ReferencedObjectMissing` as a missing one (`TaskTargetAccess`, shared with the
-  guard).
-- It requires `target` for every kind that has one, since no flow run supplies it.
-- It refuses `serviceAccount` until service accounts exist.
-- It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`),
-  `SyncFrom` and `SyncTo` (secret references), and `WebhookCall` (`WebhookEndpoint`).
-- It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
-  of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
-  256 characters, since the queue indexes the key and an index entry has a size limit.
-
-The spec is immutable: a changed spec is rejected in plan and apply, and an identical one is a no-op.
-
-**Conditions.** All are scoped to the `Task` type, with these size limits:
-
-| Condition | Owner | Writers | Carried | Limit |
-| --- | --- | --- | --- | --- |
-| `TaskStatus` | ODF | Apply (`Pending`), the controller, workers | yes | 1 KiB |
-| `TaskOutcome` | ODF | Workers; the controller for rejection and cancellation | yes | 16 KiB |
-| `TaskPlan` | ODF | Workers | no | 64 KiB |
-| `TaskTiming` | Kamu | Whoever writes a `TaskStatus` transition, in the same patch | yes | 1 KiB |
-| `TaskExecutionIdentity` | Kamu | The controller at admission | yes | 4 KiB |
-
-`TaskStatusRules` checks every condition patch:
-
-- `TaskStatus` is present and moves only `Pending → Queued | Finished`, `Queued → Running | Finished`
-  and `Running → Queued | Finished`.
-- `TaskOutcome` exists exactly when the status is `Finished`.
-- `TaskOutcome`, `TaskExecutionIdentity` and each `TaskTiming` field never change once set.
-- `queuedAt`, `startedAt` and `finishedAt` are written by the first transition into `Queued`,
-  `Running` and `Finished`, which must write them, and by no other patch.
-- `cancellationRequestedAt` is written only by the transition into `Finished`, whose writer sees
-  whether deletion was requested before the task finished.
-
-Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`,
-`InternalError`) implement `TaskErrorPayload`, which writes them as an ODF `TaskError` with a short
-`kind`.
-
-**Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
-owns its target, and an explicit account that differs is rejected. Administrators and the node pass
-every check.
-
-| Operation | Allowed to |
-| --- | --- |
-| Create, update | Administrators only, until execution identity is enforced |
-| Read | The account itself, and anyone who reads the target |
-| Delete (cancel) | The account itself, and anyone who maintains the target |
-| List another account | Administrators; with `--target`, anyone who reads all the given datasets |
-
-A principal who cannot read the target does not see the task at all. A task without a target is
-visible to its own account only.
-
-**Commands and API.** Tasks have no commands or GraphQL operations of their own; the generic
-[resource commands](resources-framework.md#12-cli) and queries cover them:
-
-| To | Use |
-| --- | --- |
-| Create one | `kamu apply` with a manifest without a name, which gets a [generated one](resources-framework.md#generated-names) each time |
-| List those of some datasets | `kamu list tasks --target <alias, DID or pattern>`, repeatable, finished ones with `--include-deleted` |
-| See how one went | `kamu list tasks -w` in one row, `kamu get tasks/<name or ID>` in full |
-| Follow them as they run | `kamu list tasks --watch`, or `kamu get tasks/<name or ID> --watch` until it has finished |
-| Cancel one | `kamu delete tasks/<name or ID>`, with `--wait` until it has stopped |
-
-- `TaskListColumns` defines the columns of a listing: kind, target, status, outcome, creation and
-  finish times, and with `-w` the start time and the error on one line. A task whose conditions do
-  not decode leaves those cells empty and logs a warning.
-- The task's target is its [target dataset](resources-framework.md#target-dataset) in the framework,
-  which makes `--target` work and puts the search in the accounts of the datasets' owners.
-- A task in another account is found by its ID, not by its name.
-
-**Schemas.** The documents are in `src/domain/task-system/schemas/tasks/v1alpha1/`. Each Kamu kind
-has a stored and an input schema. Both inherit the common fields from ODF's kind definitions and
-add only their own fields. Kamu's `TaskSpec`, `TaskSpecInput` and `Task` add the Kamu kinds to
-ODF's, and every spec valid against ODF's schema stays valid against Kamu's. RFC-019 names a custom
-kind by its schema URI, but ODF's `TaskSpecInput` lists only ODF's kinds, so a manifest of a Kamu
-kind validates against Kamu's `Task.json`, not the ODF schema its `$schema` names. Tests keep each
-document in step with its Rust type.
-
----
-
-## 17. Task controller
-
-`TaskController` is the main lifecycle controller of `Task`: an outbox consumer of resource lifecycle
-messages (`TransactionalSelfManaged`, starting at the newest message) and a startup job that runs
-`UnsettledResourcesScan` over the type. Workers write task status too, so it is not a
-`SimpleResourceController`.
-
-**Messages.** It processes the tasks named by `Applied`, `DeletionRequested` and a `StatusUpdated`
-that sets `TaskStatus` to `Finished`, read from the carried condition. It ignores every other status
-update: a recorded rejection changes the status, so reacting to its own echo would repeat it. Its own
-`Finished` writes do come back. After a cancellation, which completes the deletion in the same
-transaction, they find the task deleted. A rejection writes `Finished` before its deletion request,
-so that echo is the message that completes the deletion, and the later `DeletionRequested` finds the
-task deleted. Each step reads the task
-anew; a step another writer interrupts is redone (`ResourceControllerStep`, shared with the simple
-controller).
-
-**Admission** of a `Pending` task, in two transactions:
-
-1. Begin the reconciliation, committed first: a restart resumes from it, since the startup scan finds
-   the task not reconciled.
-2. Decide and record, in one transaction:
-   - **Admit**, when a worker serves the kind (`TaskWorkerRegistry`): the queue entry (kind and
-     concurrency key from the spec), `TaskStatus: Queued` with `queuedAt` and `TaskExecutionIdentity`,
-     then `Ready`. The identity is the creator's principal from `CreationProvenance`, or the node for
-     an internal producer. The queue's own wakeup reaches the workers.
-   - **Reject** otherwise: a `ReconciliationError`, then `Finished` with an unrecoverable `Failed`
-     outcome whose `error` is `UnsupportedTaskKind`, then a deletion request. The outcome is the
-     lasting record: completing the deletion removes the `ReconciliationError`.
-
-A task past `Pending` that needs reconciliation again, such as after a label edit, only gets its
-generation recorded as reconciled.
-
-Admission checks no permissions and does not look the target up again. Apply checks the caller. A
-worker of a dataset kind runs its [operation job](dataset-operations.md#5-who-runs-it) as the
-execution identity, and the job checks the permission the operation needs, so a change in between is
-seen there. Admission runs right after apply, so a check there would catch nothing these two miss.
-
-**Cancellation and finalization** of a task whose deletion was requested:
-
-| `TaskStatus` | Step |
-| --- | --- |
-| `Pending` | One transaction: `Finished` with `Cancelled` and `cancellationRequestedAt`, then complete the deletion |
-| `Queued` | One transaction: remove the queue entry, record the same, then complete the deletion |
-| `Running` | Wait: the worker records its outcome, whose status update brings the task back |
-| `Finished` | Complete the deletion |
-
-A queue change and the status change that records it are made together by `TaskQueueTransitions`, in
-the caller's transaction: enqueue with `Queued`, and removal with `Cancelled`, next to the changes
-of a claimed entry ([§18](#18-running-a-task)). An entry already queued, or claimed meanwhile,
-interrupts the step, which is redone on the current state.
-
----
-
-## 18. Running a task
-
-`TaskClaimLifecycleImpl` implements the runtime's hooks ([§15](#15-worker-runtime)) over the `Task`
-resource, and a worker sees its task through `ClaimedTask`. Both change the queue entry and the task
-through `TaskQueueTransitions`, in one transaction.
-
-**Hooks:**
-
-| Hook | Effect | When deletion was requested |
-| --- | --- | --- |
-| `on_claim` | `Running`, with `startedAt` at the first start | Refused; the controller cancels the task |
-| `on_error` | `Finished` with a recoverable `Failed`, whose `error` is `InternalError`. The details are only logged | The same: the task did fail |
-| `on_panic`, `on_abandoned` | Back to `Queued`, counting a reschedule attempt. Once `backgroundAgents.taskWorkers.maxRescheduleAttempts` were counted, `Finished` with a recoverable `Failed`, whose `error` is `ExecutionAttemptsExhausted`. A panic's message is only logged | `Finished` with `Cancelled` |
-| `on_shutdown` | Back to `Queued`, not counted | `Finished` with `Cancelled` |
-
-A task requeued keeps its place. Nothing here waits before a retry: that is left to whoever
-scheduled the task. A hook finding the claim gone changes nothing, since a worker may finish its
-task and then panic: what it recorded stands.
-
-**`ClaimedTask`**, each write in a transaction of its own:
-
-| Method | Use |
-| --- | --- |
-| `save_conditions` | Records a plan or progress. Its result says whether cancellation was requested |
-| `finish` | The worker's own changes, the outcome, the end of the claim and the deletion request, all in one transaction. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled without the worker's changes, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
-| `cancel` | `finish` with `Cancelled` |
-| `cancellation_requested` | A future to race against long work; it reads the task every 5 seconds |
-| `attempt_id` | The identity an attempt stages its output under, so that a retry never uses what an abandoned attempt left |
-
-**Two guards protect every write:**
-
-- The **claim token** stops an execution that lost its claim: the write fails with `ClaimLost`, and the
-  worker stops at once. The check locks the entry until the transaction ends.
-- The **status generation** detects a writer racing this transaction, such as a deletion request. The
-  transaction is rolled back and redone, up to 10 times, so the changes a worker passes to `finish`
-  may run more than once, and must be confined to the transaction.
-
-**Lock order.** A transaction changes a queue entry that others can see before its task. A claim can
-only lock them in that order, and the opposite one deadlocks with it on Postgres.
-
-**Cancelling a running task** is its deletion. The worker notices it at a write or through
-`cancellation_requested`, and calls `cancel`, or finishes normally when its changes can no longer be
-taken back. Either way the controller then completes the deletion ([§17](#17-task-controller)).
-
-**Adding a worker:**
-
-1. Implement `TaskWorker` with the kind's queue name (`TaskResourceSpec::task_kind`). Load the
-   `ClaimedTask` first, race long work against the shutdown token and `cancellation_requested`, and end
-   with `finish` or `cancel`. `ProbeTaskWorker` is the smallest example.
-2. Return `Finished` after ending the claim or on `ClaimLost`, and `Cancelled` on a shutdown.
-3. Add the worker and its `TaskWorkerAgent` to `register_worker_dependencies`. Admission then accepts
-   the kind, in CLI commands too.
-
-`Probe` is the only kind with a worker.
-
-### Rejected approaches
-
-| Approach | Why |
-| --- | --- |
-| Noticing cancellation only at the worker's next write | A long engine run or fetch writes nothing for a long time, and would run to its end |
-| Failing a hook, or a worker's write, on a concurrent change of the task | An edited label would end the agent's run and charge every healthy execution a reschedule attempt |
-| Delaying a requeue after a crash | The queue holds only work that may run at once; a delayed retry belongs to the flow |
-
----
-
-## 19. File/crate reference map
+## 14. File/crate reference map
 
 | Concern | Path |
 | --- | --- |
@@ -1179,24 +755,15 @@ taken back. Either way the controller then completes the deletion ([§17](#17-ta
 | Task definition envelope and macro | `src/domain/task-system/domain/src/entities/task_definition/` |
 | Outcome, result, error and their macros | `src/domain/task-system/domain/src/entities/task_outcome/` |
 | `TaskProgressMessage`, producer name | `src/domain/task-system/domain/src/messages/` |
-| `TaskEventStore`, `TaskQueueWakeupSource`, `TaskQueueRepository`, `TaskWorkerWakeupSource` | `src/domain/task-system/domain/src/repos/` |
-| Task queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
-| Task queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
+| `TaskEventStore`, `TaskQueueWakeupSource` | `src/domain/task-system/domain/src/repos/` |
 | `TaskScheduler`, `TaskAgent`, `TaskDefinitionPlanner`, `TaskRunner` | `src/domain/task-system/domain/src/services/` |
-| `TaskWorker`, `TaskWorkerDescriptor`, `TaskClaimLifecycle`, `TaskExecutionEnd`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
 | Scheduler, agent, metrics, probe planner and runner | `src/domain/task-system/services/src/` |
-| `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Worker runtime tests, scripted worker and lifecycle | `src/domain/task-system/services/tests/tests/test_task_worker_agent.rs`, `tests/tests/utils/` |
 | Store and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
-| Store and queue test suites | `src/infra/task-system/repo-tests/src/` |
-| Schema | `migrations/{postgres,sqlite}/*_persistent_tasks.sql`, `*_last_stored_event_id.sql`, `*_task_queue.sql`, `migrations/postgres/*_tasks_listen_notify.sql` |
+| Store test suite | `src/infra/task-system/repo-tests/src/` |
+| Schema | `migrations/{postgres,sqlite}/*_persistent_tasks.sql`, `*_last_stored_event_id.sql`, `migrations/postgres/*_tasks_listen_notify.sql` |
 | Dataset task types | `src/adapter/task-dataset/src/` |
 | Webhook task type | `src/adapter/task-webhook/src/` |
 | Flow side: scheduling, progress consumer, abort | `src/domain/flow-system/services/src/flow/flow_agent_impl.rs`, `flow_abort_helper.rs` |
 | Flow controllers building plans | `src/adapter/flow-dataset/src/flow_controllers/`, `src/adapter/flow-webhook/src/flow_controllers/` |
 | GraphQL task types, failure reasons | `src/adapter/graphql/src/queries/tasks/`, `src/adapter/graphql/src/scalars/task_{id,status}.rs` |
-| `Task` resource: spec forms, conditions, payloads, status rules | `src/domain/task-system/domain/src/resources/task/` |
-| `Task` pre-apply, placement, guard, condition schemas, controller, queue transitions, claim hooks, `ClaimedTask` | `src/domain/task-system/services/src/resources/task/` |
-| `Task` schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
-| `Task` test harness and tests | `src/domain/task-system/services/src/testing/`, `services/tests/tests/resources/` |
 | App wiring | `src/app/cli/src/app.rs`, `src/app/cli/src/database.rs` |

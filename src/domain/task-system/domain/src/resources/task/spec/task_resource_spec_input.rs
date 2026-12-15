@@ -91,16 +91,11 @@ impl<'de> Deserialize<'de> for TaskResourceSpecInput {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl ResourceSpecFromInput<TaskResourceSpecInput> for TaskResourceSpec {
-    /// Accepts only a spec that apply would store: canonical, and valid
+    /// Checks only that apply canonicalized the spec: a stored one converts on
+    /// every load, whatever rules were added since
     fn try_from_input(input: TaskResourceSpecInput) -> Result<Self, InternalError> {
-        input.validate().int_err()?;
         match input {
-            TaskResourceSpecInput::Canonical(spec) if spec.is_canonical() => Ok(spec),
-            TaskResourceSpecInput::Canonical(spec) => Err(format!(
-                "Task spec of kind '{}' is not in its canonical form",
-                spec.kind()
-            ))
-            .int_err(),
+            TaskResourceSpecInput::Canonical(spec) => Ok(spec),
             TaskResourceSpecInput::Manifest(spec) => Err(format!(
                 "Task spec of kind '{}' was not canonicalized before it was stored",
                 spec.kind()
@@ -118,6 +113,9 @@ impl ResourceSpecFromInput<TaskResourceSpecInput> for TaskResourceSpec {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TaskSpecValidationError {
+    #[error("Task spec of kind '{kind}' is not in its canonical form")]
+    NotCanonical { kind: &'static str },
+
     #[error("targetRecordsPerSlice must be at least 1")]
     ZeroRecordsPerSlice,
 }
@@ -125,31 +123,26 @@ pub enum TaskSpecValidationError {
 impl ResourceValidateSpec for TaskResourceSpecInput {
     type ValidationError = TaskSpecValidationError;
 
+    /// Accepts only a spec as the pre-apply step prepares it
     fn validate(&self) -> Result<(), Self::ValidationError> {
-        let records_per_slice = match self {
-            Self::Manifest(TaskManifestSpec::PollingIngest(spec)) => {
-                spec.params.target_records_per_slice
+        let spec = match self {
+            Self::Canonical(spec) if spec.is_canonical() => spec,
+            Self::Canonical(_) | Self::Manifest(_) => {
+                return Err(TaskSpecValidationError::NotCanonical { kind: self.kind() });
             }
-            Self::Canonical(TaskResourceSpec::PollingIngest(spec)) => {
-                spec.params.target_records_per_slice
-            }
-            Self::Manifest(
-                TaskManifestSpec::Odf(_)
-                | TaskManifestSpec::ResetToMetadata(_)
-                | TaskManifestSpec::WebhookDelivery(_)
-                | TaskManifestSpec::Probe(_),
-            )
-            | Self::Canonical(
-                TaskResourceSpec::Odf(_)
-                | TaskResourceSpec::ResetToMetadata(_)
-                | TaskResourceSpec::WebhookDelivery(_)
-                | TaskResourceSpec::Probe(_),
-            ) => None,
         };
-        if records_per_slice == Some(0) {
-            return Err(TaskSpecValidationError::ZeroRecordsPerSlice);
+        match spec {
+            TaskResourceSpec::PollingIngest(spec)
+                if spec.params.target_records_per_slice == Some(0) =>
+            {
+                Err(TaskSpecValidationError::ZeroRecordsPerSlice)
+            }
+            TaskResourceSpec::PollingIngest(_)
+            | TaskResourceSpec::Odf(_)
+            | TaskResourceSpec::ResetToMetadata(_)
+            | TaskResourceSpec::WebhookDelivery(_)
+            | TaskResourceSpec::Probe(_) => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -393,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_stored_spec_breaking_the_canonical_rules_does_not_convert() {
+    fn test_a_spec_breaking_the_canonical_rules_is_not_valid() {
         let kamu = "https://kamu.dev/schemas/tasks/v1alpha1/";
         let cases = [
             // No target
@@ -431,13 +424,17 @@ mod tests {
         ];
 
         for stored in cases {
-            let converted = parse(stored.clone()).map(TaskResourceSpec::try_from_input);
-            assert_matches!(converted, Err(_) | Ok(Err(_)), "{stored}");
+            let validated = parse(stored.clone()).map(|spec| spec.validate());
+            assert_matches!(
+                validated,
+                Err(_) | Ok(Err(TaskSpecValidationError::NotCanonical { .. })),
+                "{stored}"
+            );
         }
     }
 
     #[test]
-    fn test_a_stored_spec_failing_validation_does_not_convert() {
+    fn test_a_stored_spec_failing_validation_still_converts() {
         let stored = parse(json!({
             "kind": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest",
             "target": stored_target(),
@@ -447,7 +444,11 @@ mod tests {
             "onFailure": "Fail",
         }))
         .unwrap();
-        assert!(TaskResourceSpec::try_from_input(stored).is_err());
+        assert_matches!(
+            stored.validate(),
+            Err(TaskSpecValidationError::ZeroRecordsPerSlice)
+        );
+        assert!(TaskResourceSpec::try_from_input(stored).is_ok());
     }
 
     #[test]

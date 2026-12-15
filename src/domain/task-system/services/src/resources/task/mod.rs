@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 mod claimed_task;
-mod task_claim_lifecycle_impl;
 mod task_condition_schemas;
 mod task_controller;
 mod task_queue_transitions;
@@ -18,7 +17,6 @@ mod task_spec_pre_apply;
 mod task_target_access;
 
 pub use claimed_task::*;
-pub use task_claim_lifecycle_impl::*;
 pub(crate) use task_condition_schemas::*;
 pub use task_controller::*;
 pub use task_queue_transitions::*;

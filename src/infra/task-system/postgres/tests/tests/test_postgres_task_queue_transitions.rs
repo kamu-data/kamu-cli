@@ -133,7 +133,7 @@ impl QueueTransitionsHarness {
         let mut cancellation = None;
         let started = &mut cancellation;
         in_committed_transaction(&self.catalog, |claiming| async move {
-            claiming
+            let entry = claiming
                 .get_one::<dyn TaskQueueRepository>()
                 .unwrap()
                 .claim(
@@ -145,10 +145,10 @@ impl QueueTransitionsHarness {
                 .await
                 .unwrap()
                 .unwrap();
+            let entry = ClaimedTaskQueueEntry::try_from(entry).unwrap();
 
             *started = Some(tokio::spawn({
                 let catalog = self.catalog.clone();
-                let task = task.clone();
                 async move {
                     in_committed_transaction(&catalog, |cancelling| async move {
                         Self::transitions(&cancelling)
@@ -163,8 +163,9 @@ impl QueueTransitionsHarness {
             tokio::time::sleep(Duration::from_millis(200)).await;
 
             Self::transitions(&claiming)
-                .start(&task, Utc::now())
+                .start(&entry, Utc::now())
                 .await
+                .unwrap()
                 .unwrap();
         })
         .await;

@@ -11,15 +11,7 @@ use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use uuid::Uuid;
 
-use crate::{
-    ClaimToken,
-    ConcurrencyKey,
-    TaskClaim,
-    TaskKind,
-    TaskPriority,
-    TaskQueueEntry,
-    WorkerId,
-};
+use crate::{ClaimToken, ConcurrencyKey, TaskClaim, TaskKind, TaskQueueEntry, WorkerId};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,7 +21,6 @@ pub struct TaskQueueEntryRow {
     pub task_id: Uuid,
     pub task_kind: String,
     pub concurrency_key: Option<String>,
-    pub priority: i32,
     pub sequence: i64,
     pub enqueued_at: DateTime<Utc>,
     pub reschedule_attempts: i32,
@@ -62,7 +53,6 @@ impl TryFrom<TaskQueueEntryRow> for TaskQueueEntry {
             task_id: odf::ResourceID::new(row.task_id),
             task_kind: TaskKind::try_new(row.task_kind).int_err()?,
             concurrency_key: row.concurrency_key.map(ConcurrencyKey::new),
-            priority: TaskPriority::new(row.priority),
             sequence: row.sequence,
             enqueued_at: row.enqueued_at,
             reschedule_attempts: u32::try_from(row.reschedule_attempts).int_err()?,

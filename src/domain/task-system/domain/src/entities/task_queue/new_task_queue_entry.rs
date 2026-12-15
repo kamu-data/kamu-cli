@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::{ConcurrencyKey, TaskKind, TaskPriority};
+use crate::{ConcurrencyKey, TaskKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -17,7 +17,6 @@ pub struct NewTaskQueueEntry {
     pub task_kind: TaskKind,
     /// `None`: claimable independently of every other entry
     pub concurrency_key: Option<ConcurrencyKey>,
-    pub priority: TaskPriority,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -30,7 +30,6 @@ use kamu_task_system::{
     TaskExecutionIdentity,
     TaskKind,
     TaskListColumns,
-    TaskPriority,
     TaskQueueEntry,
     TaskQueueRepository,
     TaskResource,
@@ -67,7 +66,6 @@ async fn test_admission_queues_the_task_to_run_as_its_creator() {
     let entry = harness.claim("Probe").await.unwrap();
     assert_eq!(entry.task_id, id);
     assert_eq!(entry.concurrency_key.unwrap().as_ref(), "key-1");
-    assert_eq!(entry.priority, TaskPriority::default());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -461,7 +459,6 @@ impl TaskControllerHarness {
                 task_id: id,
                 task_kind: TaskKind::try_new("Probe").unwrap(),
                 concurrency_key: None,
-                priority: TaskPriority::default(),
             };
             Self::queue(&catalog)
                 .enqueue(entry, Utc::now())

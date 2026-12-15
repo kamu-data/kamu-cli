@@ -162,7 +162,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             }
         })?;
         let Some(resource) = resource else {
-            return Ok(ResourceControllerStep::Done);
+            return Ok(ResourceControllerStep::Done(()));
         };
 
         if resource.needs_cleanup() {
@@ -170,7 +170,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         } else if resource.needs_reconciliation() {
             self.process_reconciliation(id).await
         } else {
-            Ok(ResourceControllerStep::Done)
+            Ok(ResourceControllerStep::Done(()))
         }
     }
 
@@ -197,7 +197,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         );
         let started = match started {
             Ok(Some(started)) => started,
-            Ok(None) => return Ok(ResourceControllerStep::Done),
+            Ok(None) => return Ok(ResourceControllerStep::Done(())),
             Err(E::ConcurrentModification(_)) => return Ok(ResourceControllerStep::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_))) => {
                 return Err(err.int_err());
@@ -239,7 +239,9 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         match finished {
             // Retried at the next start
             Ok(Outcome::Failed { error }) if error.is_transient() => Err(error.int_err()),
-            Ok(Outcome::Reconciled | Outcome::Failed { .. }) => Ok(ResourceControllerStep::Done),
+            Ok(Outcome::Reconciled | Outcome::Failed { .. }) => {
+                Ok(ResourceControllerStep::Done(()))
+            }
             Err(Failure::ConcurrentModification(_)) => Ok(ResourceControllerStep::Interrupted),
             Err(err @ (Failure::LoadFailed(_) | Failure::Internal(_) | Failure::Lifecycle(_))) => {
                 Err(err.int_err())
@@ -268,7 +270,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         match cleaned_up {
             Ok(CleanupOutcome::CleanedUp) => {}
             // The deletion completed meanwhile
-            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(ResourceControllerStep::Done),
+            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(ResourceControllerStep::Done(())),
             Err(Cleanup::CleanupFailed(failure)) => {
                 let error = failure.error.clone();
 
@@ -309,7 +311,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         );
         match completed {
             // Completed now or meanwhile
-            Ok(()) => Ok(ResourceControllerStep::Done),
+            Ok(()) => Ok(ResourceControllerStep::Done(())),
             Err(E::ConcurrentModification(_)) => Ok(ResourceControllerStep::Interrupted),
             Err(err @ (E::LoadFailed(_) | E::Internal(_) | E::Lifecycle(_))) => Err(err.int_err()),
         }

@@ -13,12 +13,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use background_agent_host::CancellationToken;
-use dill::CatalogWeakRef;
 use internal_error::InternalError;
-use kamu_task_system::*;
+use kamu_task_system_services::{
+    ClaimedTask,
+    ClaimedTaskError,
+    OnCancellation,
+    TaskExecutionEnd,
+    TaskWorker,
+};
 use tokio::sync::oneshot;
-
-use super::TaskWorkerAgentHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -49,12 +52,20 @@ impl ScriptedTaskKind for TransformKind {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Runs each execution until the test sends it a [`WorkerCommand`], or until
-/// it is cancelled, unless the script makes it ignore cancellation
-#[dill::component(pub)]
+/// a shutdown, unless the script makes it ignore one
 pub struct ScriptedTaskWorker<K: ScriptedTaskKind> {
-    catalog: CatalogWeakRef,
     script: Arc<WorkerScript>,
     _kind: PhantomData<fn() -> K>,
+}
+
+#[dill::component(pub)]
+impl<K: ScriptedTaskKind> ScriptedTaskWorker<K> {
+    pub fn new(script: Arc<WorkerScript>) -> Self {
+        Self {
+            script,
+            _kind: PhantomData,
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -64,34 +75,33 @@ impl<K: ScriptedTaskKind> TaskWorker for ScriptedTaskWorker<K> {
 
     async fn execute(
         &self,
-        entry: ClaimedTaskQueueEntry,
-        cancel: CancellationToken,
-    ) -> Result<TaskExecutionEnd, InternalError> {
-        let task_id = entry.entry().task_id;
+        task: &mut ClaimedTask,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, ClaimedTaskError> {
+        let task_id = *task.id();
         let (command_tx, command_rx) = oneshot::channel();
         let _running = self.script.start(task_id, command_tx);
         self.script.wait_while_held(task_id);
 
-        let command = if self.script.ignores_cancel(task_id) {
+        let command = if self.script.ignores_shutdown(task_id) {
             command_rx.await.unwrap()
         } else {
             tokio::select! {
                 command = command_rx => command.unwrap(),
-                () = cancel.cancelled() => return Ok(TaskExecutionEnd::Cancelled),
+                () = shutdown.cancelled() => return Ok(TaskExecutionEnd::ShutDown),
             }
         };
 
         match command {
             WorkerCommand::Finish => {
-                let claim_token = entry.claim().claim_token;
-                TaskWorkerAgentHarness::in_queue_transaction(
-                    &self.catalog.upgrade(),
-                    |queue| async move { queue.complete(&claim_token).await.unwrap() },
-                )
-                .await;
+                let outcome = odf::metadata::tasks::TaskOutcome::NoOp(
+                    odf::metadata::tasks::TaskOutcomeNoOp {},
+                );
+                task.finish(outcome, OnCancellation::Finish, |_| async { Ok(()) })
+                    .await?;
                 Ok(TaskExecutionEnd::Finished)
             }
-            WorkerCommand::Fail => Err(InternalError::new("scripted failure")),
+            WorkerCommand::Fail => Err(InternalError::new("scripted failure").into()),
             WorkerCommand::Panic => panic!("scripted panic"),
         }
     }
@@ -112,7 +122,7 @@ pub enum WorkerCommand {
 #[derive(Default)]
 pub struct WorkerScript {
     commands: Mutex<HashMap<odf::ResourceID, oneshot::Sender<WorkerCommand>>>,
-    ignoring_cancel: Mutex<HashSet<odf::ResourceID>>,
+    ignoring_shutdown: Mutex<HashSet<odf::ResourceID>>,
     held: Mutex<HashMap<odf::ResourceID, mpsc::Receiver<()>>>,
     releases: Mutex<HashMap<odf::ResourceID, mpsc::Sender<()>>>,
     started: Mutex<Vec<odf::ResourceID>>,
@@ -121,8 +131,8 @@ pub struct WorkerScript {
 }
 
 impl WorkerScript {
-    pub fn ignore_cancel(&self, task_id: odf::ResourceID) {
-        self.ignoring_cancel.lock().unwrap().insert(task_id);
+    pub fn ignore_shutdown(&self, task_id: odf::ResourceID) {
+        self.ignoring_shutdown.lock().unwrap().insert(task_id);
     }
 
     /// The task's next execution blocks its thread as it starts, so that an
@@ -170,8 +180,8 @@ impl WorkerScript {
         }
     }
 
-    fn ignores_cancel(&self, task_id: odf::ResourceID) -> bool {
-        self.ignoring_cancel.lock().unwrap().contains(&task_id)
+    fn ignores_shutdown(&self, task_id: odf::ResourceID) -> bool {
+        self.ignoring_shutdown.lock().unwrap().contains(&task_id)
     }
 
     fn start(

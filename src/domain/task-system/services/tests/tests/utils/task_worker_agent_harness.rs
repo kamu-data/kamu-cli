@@ -19,30 +19,24 @@ use background_agent_host::{
     HousekeepingMetrics,
 };
 use chrono::Utc;
-use database_common::InMemoryTransactionManager;
 use database_common::testing::in_committed_transaction;
-use dill::{Catalog, CatalogBuilder};
+use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::*;
-use kamu_task_system_inmem::{InMemoryTaskQueueState, InMemoryTaskWorkerWakeupSource};
-use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics, TaskWorkerRegistry};
-use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
+use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics};
 use retry_backoff::{RetryBackoff, RetryBackoffType};
-use time_source::SystemTimeSourceDefault;
+use serde_json::json;
 use uuid::Uuid;
-use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
+use wakeup_listener::WakeupListenerConfig;
 
 use super::{
-    ClaimFailure,
-    ClaimRaces,
-    HookFailure,
-    LifecycleCall,
-    LifecycleRecorder,
+    ClaimChange,
     ProbeKind,
-    RacingTaskQueueRepository,
-    RecordingTaskClaimLifecycle,
     RunningAgent,
     ScriptedTaskKind,
+    ScriptedTaskQueueRepository,
     ScriptedTaskWorker,
+    TaskQueueScript,
     TransformKind,
     WorkerCommand,
     WorkerScript,
@@ -51,68 +45,56 @@ use super::{
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Worker agents of the `Probe` and `Transform` kinds over the in-memory
-/// queue, with scripted workers and a recording lifecycle
+/// queue, with scripted workers and a scripted queue
+#[oop::extend(BaseTaskServiceHarness, base)]
 pub struct TaskWorkerAgentHarness {
-    catalog: Catalog,
+    base: BaseTaskServiceHarness,
+    wakeup_config: Arc<WakeupListenerConfig>,
     script: Arc<WorkerScript>,
-    recorder: Arc<LifecycleRecorder>,
-    races: Arc<ClaimRaces>,
+    queue_script: Arc<TaskQueueScript>,
 }
 
 impl TaskWorkerAgentHarness {
     /// The fallback timeout is long, so that only a wakeup signal leads to
     /// an early claim
-    pub fn new(concurrency: usize) -> Self {
-        Self::with_listening_timeout(concurrency, Duration::from_hours(1))
+    pub async fn new(concurrency: usize) -> Self {
+        Self::with_listening_timeout(concurrency, Duration::from_hours(1)).await
     }
 
-    pub fn with_listening_timeout(concurrency: usize, max_listening_timeout: Duration) -> Self {
-        let mut b = CatalogBuilder::new();
-        b.add::<InMemoryTransactionManager>();
-        b.add::<InMemoryWakeupHub>();
-        b.add::<WakeupListenerMetrics>();
-        b.add::<InMemoryTaskQueueState>();
-        b.add::<InMemoryTaskWorkerWakeupSource>();
-        b.add::<RacingTaskQueueRepository>();
-        b.add_value(ClaimRaces::default());
-        b.add::<SystemTimeSourceDefault>();
-        b.add_value(WakeupListenerConfig {
-            min_debounce_interval: Duration::from_millis(1),
-            max_listening_timeout,
-        });
-        b.add_value(TaskWorkersConfig {
-            default_concurrency: concurrency.try_into().unwrap(),
-            ..TaskWorkersConfig::default()
-        });
-        b.add::<TaskWorkerMetrics>();
-        b.add::<TaskWorkerRegistry>();
-        b.add_value(WorkerScript::default());
-        b.add_value(LifecycleRecorder::default());
-        b.add::<RecordingTaskClaimLifecycle>();
-        b.add::<ScriptedTaskWorker<ProbeKind>>();
-        b.add::<ScriptedTaskWorker<TransformKind>>();
-        b.add::<TaskWorkerAgent<ScriptedTaskWorker<ProbeKind>>>();
-        b.add::<TaskWorkerAgent<ScriptedTaskWorker<TransformKind>>>();
-
-        b.add::<BackgroundAgentHost>();
-        b.add::<BackgroundAgentHostMetrics>();
-        b.add::<HousekeepingMetrics>();
-        b.add_value(HousekeepingConfig::default());
-        b.add_value(BackgroundAgentHostConfig {
-            restart_backoff: RetryBackoff {
-                backoff_type: RetryBackoffType::Fixed,
-                min_delay: Duration::from_millis(10),
-                max_delay: Some(Duration::from_millis(10)),
+    pub async fn with_listening_timeout(
+        concurrency: usize,
+        max_listening_timeout: Duration,
+    ) -> Self {
+        let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
+            register_task_queue: |b| {
+                b.add_value(TaskQueueScript::default());
+                b.add::<ScriptedTaskQueueRepository>();
             },
-            shutdown_timeout: Duration::from_secs(5),
-        });
-
-        let catalog = b.build();
+            // Only to have their kinds admitted: the agents that run are built
+            // by the harness, with a wakeup configuration of their own
+            register_workers: Some(|b| {
+                b.add_value(WorkerScript::default());
+                b.add::<ScriptedTaskWorker<ProbeKind>>();
+                b.add::<ScriptedTaskWorker<TransformKind>>();
+                b.add::<TaskWorkerAgent<ScriptedTaskWorker<ProbeKind>>>();
+                b.add::<TaskWorkerAgent<ScriptedTaskWorker<TransformKind>>>();
+            }),
+            workers_config: TaskWorkersConfig {
+                default_concurrency: concurrency.try_into().unwrap(),
+                ..TaskWorkersConfig::default()
+            },
+            transactional: true,
+            ..BaseTaskServiceHarnessOpts::default()
+        })
+        .await;
         Self {
-            script: catalog.get_one().unwrap(),
-            recorder: catalog.get_one().unwrap(),
-            races: catalog.get_one().unwrap(),
-            catalog,
+            wakeup_config: Arc::new(WakeupListenerConfig {
+                min_debounce_interval: Duration::from_millis(1),
+                max_listening_timeout,
+            }),
+            script: base.catalog().get_one().unwrap(),
+            queue_script: base.catalog().get_one().unwrap(),
+            base,
         }
     }
 
@@ -120,56 +102,98 @@ impl TaskWorkerAgentHarness {
         &self.script
     }
 
-    pub fn recorder(&self) -> &LifecycleRecorder {
-        &self.recorder
+    pub fn queue_script(&self) -> &TaskQueueScript {
+        &self.queue_script
     }
 
-    pub fn registry(&self) -> Arc<TaskWorkerRegistry> {
-        self.catalog.get_one().unwrap()
+    pub fn claim_changes(&self) -> Vec<ClaimChange> {
+        self.queue_script.changes()
     }
 
-    pub fn races(&self) -> &ClaimRaces {
-        &self.races
+    fn agent<K: ScriptedTaskKind>(&self) -> TaskWorkerAgent<ScriptedTaskWorker<K>> {
+        let catalog = self.catalog();
+        TaskWorkerAgent::new(
+            catalog.get_one().unwrap(),
+            catalog.weak_ref(),
+            catalog.get_one().unwrap(),
+            catalog.get_one().unwrap(),
+            self.wakeup_config.clone(),
+            catalog.get_one().unwrap(),
+            catalog.get_one().unwrap(),
+        )
     }
 
-    pub fn calls(&self) -> Vec<LifecycleCall> {
-        self.recorder.calls()
-    }
-
-    /// Runs the agent of the kind until stopped
-    pub fn start_agent<K: ScriptedTaskKind>(&self) -> RunningAgent {
-        let agent = self
-            .catalog
-            .get_one::<TaskWorkerAgent<ScriptedTaskWorker<K>>>()
-            .unwrap();
+    /// Runs `agent` until stopped. The same agent may be run again
+    pub fn start_agent(
+        &self,
+        agent: &Arc<TaskWorkerAgent<ScriptedTaskWorker<ProbeKind>>>,
+    ) -> RunningAgent {
+        let agent = agent.clone();
         RunningAgent::spawn(move |shutdown| async move { agent.run(shutdown).await })
     }
 
-    /// Runs every agent under the agent host until stopped
+    pub fn probe_agent(&self) -> Arc<TaskWorkerAgent<ScriptedTaskWorker<ProbeKind>>> {
+        Arc::new(self.agent::<ProbeKind>())
+    }
+
+    /// Runs the agents of both kinds under the agent host until stopped
     pub fn start_host(&self) -> RunningAgent {
-        let host = self.catalog.get_one::<BackgroundAgentHost>().unwrap();
+        let host = BackgroundAgentHost::new(
+            vec![self.probe_agent(), Arc::new(self.agent::<TransformKind>())],
+            Vec::new(),
+            Arc::new(HousekeepingConfig::default()),
+            Arc::new(HousekeepingMetrics::new()),
+            Arc::new(BackgroundAgentHostConfig {
+                restart_backoff: RetryBackoff {
+                    backoff_type: RetryBackoffType::Fixed,
+                    min_delay: Duration::from_millis(10),
+                    max_delay: Some(Duration::from_millis(10)),
+                },
+                shutdown_timeout: Duration::from_secs(5),
+            }),
+            Arc::new(BackgroundAgentHostMetrics::new()),
+            self.catalog().get_one().unwrap(),
+        );
         RunningAgent::spawn(move |shutdown| async move { host.run(shutdown).await })
     }
 
-    pub async fn enqueue(&self, task_kind: &str, key: Option<&str>) -> odf::ResourceID {
+    /// Applies a probe and has it admitted into the queue
+    pub async fn enqueue_probe(&self) -> odf::ResourceID {
+        let probe = self.apply_probe_as_admin().await;
+        self.settle().await;
+        *probe.id()
+    }
+
+    /// Applies a transform of a dataset of its own and has it admitted into the
+    /// queue
+    pub async fn enqueue_transform(&self) -> odf::ResourceID {
+        self.add_dataset("alice", "foo").await;
+        let transform = self
+            .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+            .await;
+        self.settle().await;
+        *transform.id()
+    }
+
+    /// A `Probe` entry whose task cannot be loaded, so it never starts
+    pub async fn enqueue_probe_without_task(&self) -> odf::ResourceID {
         let entry = NewTaskQueueEntry {
             task_id: odf::ResourceID::new(Uuid::new_v4()),
-            task_kind: TaskKind::try_new(task_kind).unwrap(),
-            concurrency_key: key.map(ConcurrencyKey::new),
-            priority: TaskPriority::default(),
+            task_kind: TaskKind::try_new(ProbeKind::KIND).unwrap(),
+            concurrency_key: None,
         };
         let task_id = entry.task_id;
-        Self::in_queue_transaction(&self.catalog, |queue| async move {
+        self.in_queue_transaction(|queue| async move {
             queue.enqueue(entry, Utc::now()).await.unwrap();
         })
         .await;
         task_id
     }
 
-    /// The tasks of the kind whose entries are claimed
-    pub async fn claimed(&self, task_kind: &str) -> Vec<TaskQueueEntry> {
-        let task_kind = TaskKind::try_new(task_kind).unwrap();
-        Self::in_queue_transaction(&self.catalog, |queue| async move {
+    /// The entries of claimed probes
+    pub async fn claimed_probes(&self) -> Vec<TaskQueueEntry> {
+        self.in_queue_transaction(|queue| async move {
+            let task_kind = TaskKind::try_new(ProbeKind::KIND).unwrap();
             queue.list_claimed(&task_kind).await.unwrap()
         })
         .await
@@ -177,7 +201,7 @@ impl TaskWorkerAgentHarness {
 
     /// Entries still in the queue, of every kind
     pub async fn queued_entries(&self) -> u64 {
-        Self::in_queue_transaction(&self.catalog, |queue| async move {
+        self.in_queue_transaction(|queue| async move {
             let stats = queue.stats().await.unwrap();
             stats.iter().map(|stats| stats.queued + stats.claimed).sum()
         })
@@ -185,12 +209,12 @@ impl TaskWorkerAgentHarness {
     }
 
     /// Runs `f` on the queue in a transaction of its own, which commits
-    pub async fn in_queue_transaction<F, Fut, R>(catalog: &Catalog, f: F) -> R
+    async fn in_queue_transaction<F, Fut, R>(&self, f: F) -> R
     where
         F: FnOnce(Arc<dyn TaskQueueRepository>) -> Fut,
         Fut: Future<Output = R>,
     {
-        in_committed_transaction(catalog, |catalog| async move {
+        in_committed_transaction(self.catalog(), |catalog| async move {
             f(catalog.get_one::<dyn TaskQueueRepository>().unwrap()).await
         })
         .await
@@ -203,10 +227,6 @@ impl TaskWorkerAgentHarness {
 
     pub fn command(&self, task_id: odf::ResourceID, command: WorkerCommand) {
         self.script.command(task_id, command);
-    }
-
-    pub fn fail_next_claim(&self, failure: ClaimFailure) {
-        self.recorder.fail_next_claim(failure);
     }
 
     /// Executions of the task started so far
@@ -226,13 +246,15 @@ impl TaskWorkerAgentHarness {
         .await;
     }
 
-    pub async fn wait_call(&self, call: &LifecycleCall) {
-        self.wait_until(&format!("{call:?}"), || self.calls().contains(call))
-            .await;
+    pub async fn wait_claim_change(&self, change: ClaimChange) {
+        self.wait_until(&format!("{change:?}"), || {
+            self.claim_changes().contains(&change)
+        })
+        .await;
     }
 
     pub fn ended_total(&self, task_kind: &str, outcome: &str) -> u64 {
-        self.catalog
+        self.catalog()
             .get_one::<TaskWorkerMetrics>()
             .unwrap()
             .executions_ended_total
@@ -247,41 +269,42 @@ impl TaskWorkerAgentHarness {
 
     /// A probe agent fails while one of its executions runs, next to a
     /// running transform: the host restarts only the probe agent, whose
-    /// restart hands the aborted execution's claim back and claims again
+    /// restart gives the aborted execution's claim back and claims again
     pub async fn check_host_restarts_failed_agent(&self, failure: AgentFailure) {
-        let transform = self.enqueue("Transform", None).await;
-        let running_probe = self.enqueue("Probe", None).await;
+        let transform = self.enqueue_transform().await;
+        let running_probe = self.enqueue_probe().await;
         let host = self.start_host();
         self.wait_started(transform, 1).await;
         self.wait_started(running_probe, 1).await;
 
         match failure {
-            AgentFailure::HookError => {
-                let failing_probe = self.enqueue("Probe", None).await;
+            AgentFailure::EndingError => {
+                let failing_probe = self.enqueue_probe().await;
                 self.wait_started(failing_probe, 1).await;
-                self.recorder.fail_next_hook(HookFailure::Error);
+                self.queue_script.fail_next_completion();
                 self.command(failing_probe, WorkerCommand::Fail);
             }
             AgentFailure::ClaimPanic => {
-                self.recorder.fail_next_claim(ClaimFailure::Panic);
-                self.enqueue("Probe", None).await;
+                self.queue_script.panic_next_claim();
+                self.enqueue_probe().await;
             }
         }
 
-        self.wait_call(&LifecycleCall::Abandoned(running_probe))
+        self.wait_claim_change(ClaimChange::RequeuedAfterCrash(running_probe))
             .await;
         self.wait_started(running_probe, 2).await;
         assert_eq!(self.starts_of(transform), 1);
-        assert!(!self.calls().contains(&LifecycleCall::Abandoned(transform)));
 
         // The transform's execution outlived the probe agent's restart
         self.command(transform, WorkerCommand::Finish);
+        self.wait_claim_change(ClaimChange::Completed(transform))
+            .await;
         host.stop().await.unwrap();
     }
 
     /// The kind's queued entries, as its agent last read them
     pub fn queued_gauge(&self, task_kind: &str) -> i64 {
-        self.catalog
+        self.catalog()
             .get_one::<TaskWorkerMetrics>()
             .unwrap()
             .queue_entries
@@ -290,7 +313,7 @@ impl TaskWorkerAgentHarness {
     }
 
     pub fn loop_errors_total(&self, task_kind: &str) -> u64 {
-        self.catalog
+        self.catalog()
             .get_one::<TaskWorkerMetrics>()
             .unwrap()
             .loop_errors_total
@@ -314,8 +337,8 @@ impl TaskWorkerAgentHarness {
 /// How the agent under the host fails
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFailure {
-    /// A hook returns an error, which ends the run
-    HookError,
+    /// The claim of a failed execution cannot be ended, which ends the run
+    EndingError,
     /// A claim panics, which ends the run
     ClaimPanic,
 }

@@ -58,8 +58,6 @@ use kamu_resources_services::testing::{
 use kamu_task_system::{
     ClaimedTaskQueueEntry,
     KamuTaskKind,
-    TaskClaimDecision,
-    TaskClaimLifecycle,
     TaskKind,
     TaskLifecycleConditions,
     TaskQueueRepository,
@@ -80,14 +78,16 @@ use uuid::Uuid;
 use crate::testing::FakeTaskWorkerDescriptor;
 use crate::{
     ClaimedTask,
+    TaskQueueTransitions,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, Default)]
 pub struct BaseTaskServiceHarnessOpts {
+    /// Registers the `TaskQueueRepository`, over `InMemoryTaskQueueState`
+    pub register_task_queue: fn(&mut CatalogBuilder),
     /// Kinds admitted without a worker to run them
     pub served_task_kinds: Vec<&'static str>,
     /// Registers the workers of other kinds with their agents, which the test
@@ -98,6 +98,21 @@ pub struct BaseTaskServiceHarnessOpts {
     pub fake_time: bool,
     /// See `BaseResourceServiceHarnessOpts::transactional`
     pub transactional: bool,
+}
+
+impl Default for BaseTaskServiceHarnessOpts {
+    fn default() -> Self {
+        Self {
+            register_task_queue: |b| {
+                b.add::<InMemoryTaskQueueRepository>();
+            },
+            served_task_kinds: Vec::new(),
+            register_workers: None,
+            workers_config: TaskWorkersConfig::default(),
+            fake_time: false,
+            transactional: false,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -144,7 +159,7 @@ impl BaseTaskServiceHarness {
                     .add_value(DefaultDatasetProperties::default());
 
                 b.add::<InMemoryTaskQueueState>();
-                b.add::<InMemoryTaskQueueRepository>();
+                (opts.register_task_queue)(b);
                 b.add::<InMemoryTaskWorkerWakeupSource>();
                 b.add_value(opts.workers_config);
                 register_worker_runtime_dependencies(b);
@@ -486,7 +501,7 @@ impl BaseTaskServiceHarness {
     /// Claims the task, next in the queue of its kind, and records it
     /// `Running`, as the worker runtime does
     pub async fn claim_task(&self, id: &ResourceID) -> ClaimedTask {
-        let entry = in_committed_transaction(&self.catalog, |catalog| async move {
+        let (entry, state) = in_committed_transaction(&self.catalog, |catalog| async move {
             let entry = catalog
                 .get_one::<dyn TaskQueueRepository>()
                 .unwrap()
@@ -500,20 +515,31 @@ impl BaseTaskServiceHarness {
                 .unwrap()
                 .unwrap();
             let entry = ClaimedTaskQueueEntry::try_from(entry).unwrap();
-            let decision = catalog
-                .get_one::<dyn TaskClaimLifecycle>()
+            let state = catalog
+                .get_one::<TaskQueueTransitions>()
                 .unwrap()
-                .on_claim(&entry)
+                .start(&entry, Utc::now())
                 .await
+                .unwrap()
                 .unwrap();
-            assert_eq!(decision, TaskClaimDecision::Accept);
-            entry
+            (entry, state)
         })
         .await;
         assert_eq!(entry.entry().task_id, *id);
-        ClaimedTask::load(self.catalog.clone(), self.catalog.get_one().unwrap(), entry)
+        ClaimedTask::new(
+            self.catalog.clone(),
+            self.catalog.get_one().unwrap(),
+            entry,
+            state,
+        )
+    }
+
+    /// Takes the claim from its execution, as if it had crashed: the task is
+    /// queued again
+    pub async fn abandon_claim(task: &ClaimedTask) {
+        task.reschedule_after_crash("abandoned by the test", 1)
             .await
-            .unwrap()
+            .unwrap();
     }
 
     /// Applies a `Probe` task, which has no target, as an administrator

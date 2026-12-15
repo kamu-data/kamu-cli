@@ -51,16 +51,15 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         let row = sqlx::query_as!(
             TaskQueueEntryRow,
             r#"
-            INSERT INTO task_queue (task_id, task_kind, concurrency_key, priority, enqueued_at)
-                VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO task_queue (task_id, task_kind, concurrency_key, enqueued_at)
+                VALUES ($1, $2, $3, $4)
                 ON CONFLICT (task_id) DO NOTHING
-                RETURNING task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,
+                RETURNING task_id, task_kind, concurrency_key, sequence, enqueued_at,
                           reschedule_attempts, claim_token, worker_id, claimed_at
             "#,
             entry.task_id.as_ref(),
             entry.task_kind.as_ref(),
             entry.concurrency_key.as_ref().map(AsRef::<str>::as_ref),
-            entry.priority.into_inner(),
             enqueued_at,
         )
         .fetch_optional(connection_mut)
@@ -99,7 +98,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
                             WHERE o.concurrency_key = q.concurrency_key
                                 AND (o.claim_token IS NOT NULL OR o.sequence < q.sequence)
                     )
-                ORDER BY q.priority DESC, q.sequence
+                ORDER BY q.sequence
                 LIMIT 1
             "#,
             task_kind.as_ref(),
@@ -126,7 +125,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
             UPDATE task_queue
                 SET claim_token = $2, worker_id = $3, claimed_at = $4
                 WHERE task_id = $1 AND claim_token IS NULL
-                RETURNING task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,
+                RETURNING task_id, task_kind, concurrency_key, sequence, enqueued_at,
                           reschedule_attempts, claim_token, worker_id, claimed_at
             "#,
             candidate.task_id,
@@ -184,7 +183,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
                 SET claim_token = NULL, worker_id = NULL, claimed_at = NULL,
                     reschedule_attempts = reschedule_attempts + CASE WHEN $2 THEN 1 ELSE 0 END
                 WHERE claim_token = $1
-                RETURNING task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,
+                RETURNING task_id, task_kind, concurrency_key, sequence, enqueued_at,
                           reschedule_attempts, claim_token, worker_id, claimed_at
             "#,
             claim_token.as_ref(),
@@ -213,7 +212,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         let rows = sqlx::query_as!(
             TaskQueueEntryRow,
             r#"
-            SELECT task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,
+            SELECT task_id, task_kind, concurrency_key, sequence, enqueued_at,
                    reschedule_attempts, claim_token, worker_id, claimed_at
                 FROM task_queue
                 WHERE task_kind = $1 AND claim_token IS NOT NULL
@@ -264,26 +263,10 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         .await
         .int_err()?;
 
-        if result.rows_affected() > 0 {
-            return Ok(());
+        if result.rows_affected() == 0 {
+            return Err(TaskNotWaitingError { task_id: *task_id }.into());
         }
-
-        let queued = sqlx::query_scalar!(
-            r#"
-            SELECT EXISTS (SELECT 1 FROM task_queue WHERE task_id = $1) AS "queued!"
-            "#,
-            task_id.as_ref(),
-        )
-        .fetch_one(tr.connection_mut().await?)
-        .await
-        .int_err()?;
-
-        let task_id = *task_id;
-        if queued {
-            Err(TaskClaimedError { task_id }.into())
-        } else {
-            Err(TaskNotQueuedError { task_id }.into())
-        }
+        Ok(())
     }
 
     async fn stats(&self) -> Result<Vec<TaskKindQueueStats>, InternalError> {

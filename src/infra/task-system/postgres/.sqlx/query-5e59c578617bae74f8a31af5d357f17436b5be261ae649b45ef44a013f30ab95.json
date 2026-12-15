@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO task_queue (task_id, task_kind, concurrency_key, priority, enqueued_at)\n                VALUES ($1, $2, $3, $4, $5)\n                ON CONFLICT (task_id) DO NOTHING\n                RETURNING task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,\n                          reschedule_attempts, claim_token, worker_id, claimed_at\n            ",
+  "query": "\n            UPDATE task_queue\n                SET claim_token = $2, worker_id = $3, claimed_at = $4\n                WHERE task_id = $1 AND claim_token IS NULL\n                RETURNING task_id, task_kind, concurrency_key, sequence, enqueued_at,\n                          reschedule_attempts, claim_token, worker_id, claimed_at\n            ",
   "describe": {
     "columns": [
       {
@@ -38,17 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "priority",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "task_queue",
-            "name": "priority"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "sequence",
         "type_info": "Int8",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "enqueued_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "reschedule_attempts",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +70,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "claim_token",
         "type_info": "Uuid",
         "origin": {
@@ -92,7 +81,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "worker_id",
         "type_info": "Text",
         "origin": {
@@ -103,7 +92,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "claimed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -117,9 +106,8 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "Text",
-        "Text",
-        "Int4",
         "Timestamptz"
       ]
     },
@@ -130,11 +118,10 @@
       false,
       false,
       false,
-      false,
       true,
       true,
       true
     ]
   },
-  "hash": "95573c0196dcb3e66d6dbc17b27546e1bbbb78cd156d865f76befafb1ac1f7d2"
+  "hash": "5e59c578617bae74f8a31af5d357f17436b5be261ae649b45ef44a013f30ab95"
 }

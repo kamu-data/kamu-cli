@@ -12,20 +12,12 @@ use std::sync::Arc;
 
 use background_agent_host::CancellationToken;
 use chrono::TimeDelta;
-use dill::CatalogWeakRef;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{
-    ClaimedTaskQueueEntry,
-    ProbeOutcome,
-    ProbeParams,
-    TaskExecutionEnd,
-    TaskResourceSpec,
-    TaskWorker,
-};
+use kamu_task_system::{ProbeOutcome, ProbeParams, TaskResourceSpec};
 use time_source::SystemTimeSource;
 
-use crate::{ClaimedTask, ClaimedTaskError, OnCancellation};
+use crate::{ClaimedTask, ClaimedTaskError, OnCancellation, TaskExecutionEnd, TaskWorker};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -33,8 +25,6 @@ use crate::{ClaimedTask, ClaimedTaskError, OnCancellation};
 /// for. Changes no data: it exercises the path every task takes
 #[dill::component(pub)]
 pub struct ProbeTaskWorker {
-    // Weak, as the agent holding the worker is a singleton
-    catalog: CatalogWeakRef,
     time_source: Arc<dyn SystemTimeSource>,
 }
 
@@ -45,32 +35,28 @@ impl TaskWorker for ProbeTaskWorker {
 
     async fn execute(
         &self,
-        entry: ClaimedTaskQueueEntry,
-        cancel: CancellationToken,
-    ) -> Result<TaskExecutionEnd, InternalError> {
-        let task =
-            ClaimedTask::load(self.catalog.upgrade(), self.time_source.clone(), entry).await?;
+        task: &mut ClaimedTask,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, ClaimedTaskError> {
         let TaskResourceSpec::Probe(spec) = task.state().spec() else {
-            return Err(InternalError::new("The task claimed as a probe is not one"));
+            return Err(InternalError::new("The task claimed as a probe is not one").into());
         };
         let duration = match spec.params.duration {
             Some(duration) => TimeDelta::from_std(*duration).int_err()?,
             None => TimeDelta::zero(),
         };
 
-        let ended = tokio::select! {
+        tokio::select! {
             biased;
 
-            () = cancel.cancelled() => return Ok(TaskExecutionEnd::Cancelled),
-            () = task.cancellation_requested() => task.cancel().await,
+            () = shutdown.cancelled() => return Ok(TaskExecutionEnd::ShutDown),
+            () = task.cancellation_requested() => task.cancel().await?,
             () = self.time_source.sleep(duration) => {
-                task.finish(Self::outcome(&spec.params), OnCancellation::Cancel, |_| async { Ok(()) }).await
+                let outcome = Self::outcome(&spec.params);
+                task.finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) }).await?;
             }
-        };
-        match ended {
-            Ok(()) | Err(ClaimedTaskError::ClaimLost) => Ok(TaskExecutionEnd::Finished),
-            Err(ClaimedTaskError::Internal(err)) => Err(err),
         }
+        Ok(TaskExecutionEnd::Finished)
     }
 }
 

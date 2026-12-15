@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT task_id, task_kind, concurrency_key, priority, sequence, enqueued_at,\n                   reschedule_attempts, claim_token, worker_id, claimed_at\n                FROM task_queue\n                WHERE task_kind = $1 AND claim_token IS NOT NULL\n                ORDER BY sequence\n            ",
+  "query": "\n            SELECT task_id, task_kind, concurrency_key, sequence, enqueued_at,\n                   reschedule_attempts, claim_token, worker_id, claimed_at\n                FROM task_queue\n                WHERE task_kind = $1 AND claim_token IS NOT NULL\n                ORDER BY sequence\n            ",
   "describe": {
     "columns": [
       {
@@ -38,17 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "priority",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "task_queue",
-            "name": "priority"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "sequence",
         "type_info": "Int8",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "enqueued_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "reschedule_attempts",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +70,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "claim_token",
         "type_info": "Uuid",
         "origin": {
@@ -92,7 +81,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "worker_id",
         "type_info": "Text",
         "origin": {
@@ -103,7 +92,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "claimed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -126,11 +115,10 @@
       false,
       false,
       false,
-      false,
       true,
       true,
       true
     ]
   },
-  "hash": "6b01e3cba7176b0320cffea7dd55afb9850e6fa3d114c09ab6156ef94dfd81cd"
+  "hash": "b6668ba6410bacaad20d5afb92303d3fa65a0d6e449ae22f4baa72cbcaa0ed06"
 }

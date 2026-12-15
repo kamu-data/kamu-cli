@@ -20,8 +20,8 @@ use kamu_adapter_oauth::GithubAuthenticationConfig;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
-use kamu_task_system::{TaskClaimLifecycle, TaskKind, TaskWorker};
-use kamu_task_system_services::{ProbeTaskWorker, TaskWorkerRegistry};
+use kamu_task_system::TaskKind;
+use kamu_task_system_services::{ProbeTaskWorker, TaskWorker, TaskWorkerRegistry};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -189,9 +189,6 @@ fn test_di_server_background_catalog_acts_as_node(
             .iter()
             .any(|agent| agent.agent_name() == ProbeTaskWorker::AGENT_NAME)
     );
-    background_catalog
-        .get_one::<dyn TaskClaimLifecycle>()
-        .unwrap();
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();

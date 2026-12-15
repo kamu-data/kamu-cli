@@ -15,36 +15,38 @@ use crate::domain::ResourceID;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// What a step of a controller left for the resource
-pub enum ResourceControllerStep {
+/// How one attempt at a step on a resource ended
+pub enum ResourceControllerStep<T = ()> {
     /// Nothing more is due until the resource changes
-    Done,
+    Done(T),
     /// Another writer changed the resource during the step, which is to be
     /// done again on the current state
     Interrupted,
 }
 
-impl ResourceControllerStep {
+impl<T> ResourceControllerStep<T> {
     /// Steps another writer may interrupt in a row before `run` gives up
     const MAX_ATTEMPTS: usize = 10;
 
     /// Runs `step` until it is done. Each attempt reads the resource anew, so
     /// another writer's change is never overwritten
-    pub async fn run<F, Fut>(id: &ResourceID, mut step: F) -> Result<(), InternalError>
+    pub async fn run<E, F, Fut>(id: &ResourceID, mut step: F) -> Result<T, E>
     where
+        E: From<InternalError>,
         F: FnMut() -> Fut,
-        Fut: Future<Output = Result<Self, InternalError>>,
+        Fut: Future<Output = Result<Self, E>>,
     {
         for _ in 0..Self::MAX_ATTEMPTS {
             match step().await? {
-                Self::Done => return Ok(()),
+                Self::Done(result) => return Ok(result),
                 Self::Interrupted => {}
             }
         }
-        InternalError::bail(format!(
+        Err(InternalError::new(format!(
             "Resource {id} changed during each of {} attempts to process it",
             Self::MAX_ATTEMPTS
         ))
+        .into())
     }
 }
 

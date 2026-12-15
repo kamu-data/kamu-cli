@@ -6,7 +6,6 @@ CREATE TABLE task_queue (
     task_id             UUID PRIMARY KEY,
     task_kind           TEXT NOT NULL,
     concurrency_key     TEXT NULL,
-    priority            INTEGER NOT NULL,
     sequence            BIGINT GENERATED ALWAYS AS IDENTITY,
     enqueued_at         TIMESTAMPTZ NOT NULL,
     reschedule_attempts INTEGER NOT NULL DEFAULT 0,
@@ -27,7 +26,7 @@ CREATE UNIQUE INDEX idx_task_queue_claimed_concurrency_key
     WHERE claim_token IS NOT NULL;
 
 CREATE INDEX idx_task_queue_claim_candidates
-    ON task_queue (task_kind, priority DESC, sequence)
+    ON task_queue (task_kind, sequence)
     WHERE claim_token IS NULL;
 
 -- Head of line: the oldest entry of a key

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT q.task_id AS \"task_id!: uuid::Uuid\", q.sequence AS \"sequence!\"\n                FROM task_queue q\n                WHERE q.task_kind = $1\n                    AND q.claim_token IS NULL\n                    AND q.sequence NOT IN (SELECT value FROM json_each($2))\n                    AND NOT EXISTS (\n                        SELECT 1 FROM task_queue o\n                            WHERE o.concurrency_key = q.concurrency_key\n                                AND (o.claim_token IS NOT NULL OR o.sequence < q.sequence)\n                    )\n                ORDER BY q.sequence\n                LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id!: uuid::Uuid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "sequence!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "sequence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "11d6c6512e5e51eac4fb50b0373381af8b821890d755979d1b428be811e696d4"
+}
