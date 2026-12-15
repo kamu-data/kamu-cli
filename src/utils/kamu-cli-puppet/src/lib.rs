@@ -10,8 +10,10 @@
 mod kamu_cli_puppet;
 #[cfg(feature = "extensions")]
 mod kamu_cli_puppet_ext;
+mod running_command;
 
 pub use kamu_cli_puppet::*;
+pub use running_command::*;
 #[cfg(feature = "extensions")]
 pub mod extensions {
     pub use crate::kamu_cli_puppet_ext::*;

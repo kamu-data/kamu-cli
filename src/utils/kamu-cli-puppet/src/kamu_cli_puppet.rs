@@ -13,6 +13,8 @@ use std::{env, ffi, fs};
 
 use chrono::{DateTime, Utc};
 
+use crate::RunningCommand;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub type ExecuteCommandResult = assert_cmd::assert::Assert;
@@ -195,6 +197,22 @@ impl KamuCliPuppet {
             .kill_on_drop(true);
 
         command.spawn().unwrap()
+    }
+
+    /// Starts a command that does not end by itself, such as a watch
+    pub fn spawn<CmdIt, CmdItem>(&self, cmd: CmdIt) -> RunningCommand
+    where
+        CmdIt: IntoIterator<Item = CmdItem>,
+        CmdItem: AsRef<ffi::OsStr>,
+    {
+        let mut command = tokio::process::Command::new(kamu_cli_bin_path());
+        command
+            .env("RUST_LOG", "info")
+            .current_dir(&self.workspace_path)
+            .arg("--no-color")
+            .args(self.common_args())
+            .args(cmd);
+        RunningCommand::spawn(command)
     }
 
     /// Arguments every command gets from the puppet's settings

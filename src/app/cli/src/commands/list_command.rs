@@ -17,9 +17,8 @@ use kamu_datasets::{DatasetPermissionChecker, DatasetRegistry};
 use kamu_resources::{ResourceQuery, ResourceVisibility};
 use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
-use super::{CLIError, Command, ListDatasetsCommand, ListResourcesCommand, ListResourcesScope};
-use crate::accounts;
-use crate::output::OutputConfig;
+use super::{CLIError, Command, ListDatasetsCommand, ListResourcesCommand};
+use crate::output::{OutputConfig, RecordsFormat};
 use crate::resource_context::{
     ResolvedResourceContext,
     ResourceContextReporter,
@@ -28,6 +27,7 @@ use crate::resource_context::{
 use crate::resources::{
     ANY_SELECTOR,
     DATASETS_TARGET,
+    ListResourcesScope,
     ResourceFacadeFactory,
     ResourceLabelSelectorParser,
     ResourceSelectionScanner,
@@ -38,6 +38,7 @@ use crate::resources::{
     is_resource_id,
     usage_error_at,
 };
+use crate::{PostCommandActions, accounts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -56,6 +57,7 @@ pub struct ListCommand {
     resource_type_lookup_service: Arc<dyn ResourceTypeLookupService>,
     resource_context_resolver: Arc<ResourceContextResolver>,
     resource_context_reporter: Arc<ResourceContextReporter>,
+    post_command_actions: Arc<PostCommandActions>,
 
     #[dill::component(explicit)]
     current_account: accounts::CurrentAccountIndication,
@@ -92,6 +94,9 @@ pub struct ListCommand {
 
     #[dill::component(explicit)]
     visibility: ResourceVisibility,
+
+    #[dill::component(explicit)]
+    watch: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -282,6 +287,8 @@ impl ListCommand {
             owner,
             search_targets,
             self.visibility,
+            self.watch,
+            self.post_command_actions.clone(),
         ))
     }
 
@@ -369,6 +376,12 @@ impl Command for ListCommand {
                     ));
                 }
 
+                if self.watch {
+                    return Err(CLIError::usage_error(
+                        "--watch is supported only when listing resources",
+                    ));
+                }
+
                 self.make_list_datasets_command().validate_args().await
             }
             ListMode::ResourcesAll(_) | ListMode::ResourcesByTypes(_) => {
@@ -376,6 +389,11 @@ impl Command for ListCommand {
                     return Err(CLIError::usage_error(
                         "Listing resources does not support --target-account or --all-accounts",
                     ));
+                }
+
+                if self.watch {
+                    self.output_config
+                        .get_streaming_records_writer(RecordsFormat::new())?;
                 }
 
                 Ok(())

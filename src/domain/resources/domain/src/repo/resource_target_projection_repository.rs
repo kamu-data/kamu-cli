@@ -15,7 +15,7 @@ use crate::ResourceID;
 
 /// Maintains the rebuildable `resource_target_datasets_projection` index of the
 /// datasets resources work on
-/// ([`crate::DeclarativeResource::target_dataset_id`]). Entries are updated in
+/// ([`crate::DeclarativeResource::TARGET_DATASET_ID`]). Entries are updated in
 /// the same transactional scope as resource snapshots.
 #[async_trait::async_trait]
 pub trait ResourceTargetProjectionRepository: Send + Sync {

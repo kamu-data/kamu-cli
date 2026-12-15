@@ -36,6 +36,23 @@ pub struct ResourceSummaryView {
     pub list_values: Vec<ResourceListColumnValueView>,
 }
 
+impl ResourceSummaryView {
+    /// Whether the resource is being deleted, or deleted
+    pub fn is_deletion_requested(&self) -> bool {
+        match self.status.as_ref().and_then(|status| status.phase) {
+            Some(ResourcePhase::Deleting | ResourcePhase::Deleted) => true,
+            Some(
+                ResourcePhase::Pending
+                | ResourcePhase::Reconciling
+                | ResourcePhase::Ready
+                | ResourcePhase::Degraded
+                | ResourcePhase::Failed,
+            )
+            | None => false,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[serde_with::serde_as]

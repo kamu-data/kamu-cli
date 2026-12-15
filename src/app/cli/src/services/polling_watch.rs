@@ -22,10 +22,23 @@ use crate::CLIError;
 pub trait Watched: Send {
     type Reading: Send;
 
-    async fn read(&self) -> Result<Self::Reading, CLIError>;
+    async fn read(&mut self) -> Result<Self::Reading, CLIError>;
 
     /// Reports what is new in the reading. Breaks to end the watch.
     fn observe(&mut self, reading: Self::Reading) -> Result<ControlFlow<()>, CLIError>;
+
+    /// The first failed reading after a successful one. The watch goes on.
+    fn report_failing(&mut self, error: &CLIError) {
+        eprintln!(
+            "{}: {error}. Still trying",
+            console::style("Warning").yellow().bold()
+        );
+    }
+
+    /// The first successful reading after a failed one
+    fn report_recovered(&mut self) {
+        eprintln!("{}", console::style("Reading again").green().bold());
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -34,8 +47,8 @@ pub trait Watched: Send {
 ///
 /// The command makes the first reading itself, so that it fails on a wrong
 /// request; a watch skips the readings that fail, as a server may be back by the
-/// next one. A watch holds no transaction between the readings, and must not be
-/// run inside one.
+/// next one, and reports when they start and stop failing. A watch holds no transaction between the
+/// readings, and must not be run inside one.
 #[derive(Debug, Clone, Copy)]
 pub struct PollingWatch {
     interval: Duration,
@@ -69,10 +82,8 @@ impl PollingWatch {
     /// Returns once `watched` is done or the time is up; `watched` knows which.
     /// Fails only if it can't report a reading.
     pub async fn run(self, watched: &mut impl Watched) -> Result<(), CLIError> {
-        while self
-            .deadline
-            .is_none_or(|deadline| Instant::now() < deadline)
-        {
+        let mut is_failing = false;
+        while self.has_time_left() {
             let next_reading_at = Instant::now() + self.interval;
             sleep_until(
                 self.deadline
@@ -80,9 +91,21 @@ impl PollingWatch {
             )
             .await;
 
-            let Some(reading) = self.read(watched).await else {
-                continue;
+            let reading = match self.read(watched).await {
+                Ok(reading) => reading,
+                Err(err) => {
+                    tracing::warn!(error = ?err, error_msg = %err, "Skipped a failed reading of a watch");
+                    if !is_failing && self.has_time_left() {
+                        watched.report_failing(&err);
+                    }
+                    is_failing = true;
+                    continue;
+                }
             };
+            if is_failing {
+                watched.report_recovered();
+                is_failing = false;
+            }
             if watched.observe(reading)?.is_break() {
                 break;
             }
@@ -90,43 +113,44 @@ impl PollingWatch {
         Ok(())
     }
 
+    fn has_time_left(&self) -> bool {
+        self.deadline
+            .is_none_or(|deadline| Instant::now() < deadline)
+    }
+
     /// The last reading starts at the deadline, so a reading may end up to an
     /// interval after it
-    async fn read<W: Watched>(&self, watched: &W) -> Option<W::Reading> {
-        let reading = match self.deadline {
-            Some(deadline) => timeout_at(deadline + self.interval, watched.read()).await,
-            None => Ok(watched.read().await),
-        };
-        match reading {
-            Ok(Ok(reading)) => Some(reading),
-            Ok(Err(err)) => {
-                tracing::warn!(error = ?err, error_msg = %err, "Skipped a failed reading of a watch");
-                None
-            }
-            Err(_) => {
-                tracing::warn!("The last reading of a watch took too long");
-                None
-            }
+    async fn read<W: Watched>(&self, watched: &mut W) -> Result<W::Reading, CLIError> {
+        match self.deadline {
+            Some(deadline) => timeout_at(deadline + self.interval, watched.read())
+                .await
+                .map_err(|_| CLIError::failure(ReadingTimedOutError))?,
+            None => watched.read().await,
         }
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[derive(Debug, thiserror::Error)]
+#[error("The last reading took too long")]
+struct ReadingTimedOutError;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use internal_error::InternalError;
     use pretty_assertions::assert_eq;
 
     use super::*;
 
-    /// Counts its readings, and fails the second one
+    /// Counts its readings, and fails the second and third one
     #[derive(Default)]
     struct Countdown {
-        readings: AtomicU64,
+        readings: u64,
         observed: Vec<u64>,
+        reports: Vec<&'static str>,
         done_at: Option<u64>,
         reading_takes: Duration,
     }
@@ -135,10 +159,11 @@ mod tests {
     impl Watched for Countdown {
         type Reading = u64;
 
-        async fn read(&self) -> Result<u64, CLIError> {
+        async fn read(&mut self) -> Result<u64, CLIError> {
             tokio::time::sleep(self.reading_takes).await;
-            match self.readings.fetch_add(1, Ordering::Relaxed) + 1 {
-                2 => Err(InternalError::new("Server is restarting").into()),
+            self.readings += 1;
+            match self.readings {
+                2 | 3 => Err(InternalError::new("Server is restarting").into()),
                 reading => Ok(reading),
             }
         }
@@ -150,6 +175,14 @@ mod tests {
             } else {
                 ControlFlow::Continue(())
             })
+        }
+
+        fn report_failing(&mut self, _error: &CLIError) {
+            self.reports.push("failing");
+        }
+
+        fn report_recovered(&mut self) {
+            self.reports.push("recovered");
         }
     }
 
@@ -165,7 +198,7 @@ mod tests {
             done_at: Some(4),
             ..Countdown::default()
         };
-        let expected = (vec![1, 3, 4], Duration::from_secs(4));
+        let expected = (vec![1, 4], Duration::from_secs(4));
 
         assert_eq!(watch(PollingWatch::unbounded(), until_4()).await, expected);
         let minute = PollingWatch::with_timeout(Duration::from_mins(1));
@@ -173,8 +206,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn test_reports_a_streak_of_failed_readings_once() {
+        let mut watched = Countdown {
+            done_at: Some(5),
+            ..Countdown::default()
+        };
+        PollingWatch::unbounded().run(&mut watched).await.unwrap();
+        assert_eq!(watched.reports, ["failing", "recovered"]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn test_reads_a_last_time_at_the_deadline() {
-        for (timeout_ms, expected) in [(0, vec![]), (500, vec![1]), (3500, vec![1, 3, 4])] {
+        for (timeout_ms, expected) in [(0, vec![]), (500, vec![1]), (3500, vec![1, 4])] {
             let timeout = Duration::from_millis(timeout_ms);
             assert_eq!(
                 watch(PollingWatch::with_timeout(timeout), Countdown::default()).await,

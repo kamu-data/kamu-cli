@@ -1672,7 +1672,7 @@ implementation files carry `_resource(s)_` names:
 | Subcommand | Implementation file | Purpose |
 | --- | --- | --- |
 | `kamu apply` | `apply_command.rs` | Discover manifests (files/dir/stdin) and apply/plan them as a single all-or-nothing batch by default; `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error`. |
-| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. `--target` lists the resources working on the given datasets. |
+| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. `--target` lists the resources working on the given datasets. `--watch` then prints what changes. |
 | `kamu get` | `get_resource_command.rs` | Get resource(s) by selector(s); names or full manifest; `--spec`, `--revealed`, `--include-deleted`. |
 | `kamu delete` | `delete_resources_command.rs` | Request deletion by selector(s), printing `Deleting` or `Deleted` per resource; `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`. |
 
@@ -1721,7 +1721,7 @@ themselves are agnostic. Selector grammar is specified below, after the semantic
 | May return / act on multiple | yes (per manifest) | **yes, but bounded** — selector-driven, capped by `max_results`, `--unbounded` to lift | yes (bounded by `--max-results`/`--unbounded`) | yes |
 | Output modes | summary + canonical diff (dry-run *and* live apply)/warnings; verbose | `-o name` \| `-o json` \| `-o yaml`; `--spec` for apply-compatible spec | Table/CSV/JSON/Parquet (via `OutputConfig`), `-w` for wider detail | summary / dry-run preview |
 | Default secret visibility | n/a | **`Encrypted`** (ciphertext); `--revealed` to decrypt | secrets not expanded in list columns | n/a |
-| Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner`, `--target` | `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`, `--label`/`-l` |
+| Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner`, `--watch` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner`, `--target`, `--watch` | `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`, `--label`/`-l` |
 | Label filtering | n/a | `-l` narrows the selector expansion | `-l` narrows the listing (incl. `list %`) | `-l` narrows what `--all`/patterns resolve to |
 | Filtering by owner | n/a | `--owner` narrows the selector expansion, exact names and ids included | `--owner` narrows the listing; refused for `datasets` | n/a |
 | Filtering by target dataset | n/a | n/a | `--target <alias, DID or pattern>`, repeatable, filters the listing; refused for `datasets` | n/a |
@@ -2065,8 +2065,23 @@ Deletion runs in two steps, as the ODF resource framework defines them
   there it fails at once when a resource is still `Deleting`.
 - **`PollingWatch`** ([`services/polling_watch.rs`](/src/app/cli/src/services/polling_watch.rs)) is
   the polling loop under `--wait`, for any command that follows something: it owns the interval, the
-  deadline and skipping failed readings. A `Watched` says what to read, what to report of each
-  reading and when to stop.
+  deadline and skipping failed readings, and reports when readings start and stop failing. A
+  `Watched` says what to read, what to report of each reading and when to stop.
+- **`--watch`** follows resources after the first output, also as a `PostCommandActions` step. The
+  step asks for no transaction (`PostCommandAction::needs_transaction`), and each reading opens one
+  of its own, so a local workspace sees what other processes commit.
+  - `kamu list --watch` prints what `ResourceChanges`
+    ([`services/resources/resource_changes.rs`](/src/app/cli/src/services/resources/resource_changes.rs))
+    finds, until interrupted. A search returns live resources by their last update and deleted ones
+    by their deletion, newest first, so a reading takes the first page of both, and more only until
+    it reaches what it has seen. Deletions are shown whatever the visibility, since a finished task
+    is deleted at once.
+  - `kamu get --watch` reads the resources found at the start by ID, and ends once all are deleted.
+    It fails if one is no longer found, as `--wait` does.
+  - **Limits:** a state that lasts less than the interval may be missed. A resource that stops
+    matching, such as by losing a label, is not reported. A change of a resource that is `Deleting`
+    while more than a page of others were deleted after it shows once its deletion completes. In a
+    local workspace the datasets a `--target` pattern matches are looked up once.
 
 ### Outbox connections
 

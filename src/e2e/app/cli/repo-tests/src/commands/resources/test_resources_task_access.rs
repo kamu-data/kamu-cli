@@ -147,17 +147,7 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         ctx.assert_success_with_stdin(["add", "--stdin"], &snapshot, None)
             .await;
 
-        let manifest = indoc::formatdoc!(
-            r#"
-            $schema: https://opendatafabric.org/schemas/tasks/v1alpha1/Task
-            headers: {{}}
-            spec:
-              kind: Compaction
-              target: Dataset:{dataset}
-            "#
-        );
-        ctx.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
-            .await;
+        apply_compaction(&ctx, dataset).await;
     }
 
     for (target, expected) in [
@@ -177,6 +167,24 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         targets.sort_unstable();
         assert_eq!(targets, expected, "{target}");
     }
+
+    let mut watch = ctx.kamu().spawn([
+        "list",
+        "tasks",
+        "--target",
+        "scores.a",
+        "--include-deleted",
+        "--watch",
+    ]);
+    let mut next_target = async || {
+        let line = watch.next_line().await.expect("the watch has ended");
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["Target"].clone()
+    };
+    assert_eq!(next_target().await, "kamu/scores.a");
+    for dataset in ["scores.b", "scores.a"] {
+        apply_compaction(&ctx, dataset).await;
+    }
+    assert_eq!(next_target().await, "kamu/scores.a");
     ctx.assert_failure(
         ["list", "tasks", "--target", "missing"],
         Some(&["Dataset not found: missing"]),
@@ -227,6 +235,22 @@ async fn find_tasks_of_alice(
                 .unwrap()
         })
         .map_err(|errors| errors[0].message.clone())
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn apply_compaction(ctx: &ResourceCtx, dataset: &str) {
+    let manifest = indoc::formatdoc!(
+        r#"
+        $schema: https://opendatafabric.org/schemas/tasks/v1alpha1/Task
+        headers: {{}}
+        spec:
+          kind: Compaction
+          target: Dataset:{dataset}
+        "#
+    );
+    ctx.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+        .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

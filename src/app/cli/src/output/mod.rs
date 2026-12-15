@@ -9,12 +9,14 @@
 
 mod apply_progress;
 mod compact_progress;
+mod humanize;
 mod interact;
 mod output_config;
 mod verify_progress;
 
 pub use apply_progress::*;
 pub use compact_progress::*;
+pub(crate) use humanize::*;
 pub use interact::*;
 pub use output_config::*;
 pub use verify_progress::*;

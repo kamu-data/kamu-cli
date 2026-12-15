@@ -301,6 +301,11 @@ impl ResourceVisibilityArgs {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Cli {
+    /// Whether the command prints a table that keeps growing
+    pub fn is_watch(&self) -> bool {
+        matches!(&self.command, Command::List(List { watch: true, .. }))
+    }
+
     pub fn tabular_output_format(&self) -> Option<OutputFormat> {
         match &self.command {
             Command::List(c) => c.output_format,
@@ -1149,6 +1154,10 @@ Ignore missing resources:
 Narrow matched resources to those carrying a label:
 
     kamu get 'variablesets/%' -l environment=production
+
+Follow a task until it has finished:
+
+    kamu get tasks/my-task --watch
 "#)]
 pub struct Get {
     /// Resource selector(s): `type name...` or `type/name...`
@@ -1202,6 +1211,11 @@ pub struct Get {
 
     #[command(flatten)]
     pub visibility: ResourceVisibilityArgs,
+
+    /// After printing the resources, print each one again when it changes, until
+    /// all of them are deleted. Resources that match later are not added
+    #[arg(long, conflicts_with_all = ["spec", "revealed"])]
+    pub watch: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1454,6 +1468,10 @@ To list the tasks of all datasets of another account that you can read:
 
     kamu list tasks --target 'alice/%'
 
+To follow the tasks of a dataset as they run:
+
+    kamu list tasks --target my.dataset --watch
+
 To get a machine-readable list of all resources:
 
     kamu list '%' -o csv
@@ -1523,6 +1541,12 @@ pub struct List {
 
     #[command(flatten)]
     pub visibility: ResourceVisibilityArgs,
+
+    /// After listing the resources, print those that appear, change or get
+    /// deleted, until interrupted. Deletions are shown whatever the visibility.
+    /// Prints a table, `ndjson` or `csv`
+    #[arg(long)]
+    pub watch: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
