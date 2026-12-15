@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use kamu_task_system::{TaskKind, TaskWorkerWakeupSource, task_queue_wakeup_channel};
+use kamu_task_system::{TaskKind, TaskWorkerWakeupSource};
 use kamu_wakeup_listener_postgres::PostgresNotificationHub;
 use wakeup_listener::{HubWakeupListener, WakeupListener};
 
@@ -39,7 +39,7 @@ impl TaskWorkerWakeupSource for PostgresTaskWorkerWakeupSource {
     ) -> Box<dyn WakeupListener> {
         Box::new(HubWakeupListener::new(
             self.hub.clone(),
-            task_queue_wakeup_channel(task_kind),
+            task_kind.queue_wakeup_channel(),
             agent_name,
         ))
     }

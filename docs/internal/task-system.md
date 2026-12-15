@@ -794,7 +794,7 @@ verification either waits for it or makes it fail.
 
 ### Wakeups
 
-Each kind has its own channel, `task_queue_<kind>` (`task_queue_wakeup_channel`), which
+Each kind has its own channel, `task_queue_<kind>` (`TaskKind::queue_wakeup_channel`), which
 `TaskWorkerWakeupSource` listens on. A change signals every kind that may now have a candidate:
 
 | Change | Signals |

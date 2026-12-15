@@ -30,7 +30,6 @@ use crate::{
     TaskExecutionOutcome,
     TaskWorkerExecutions,
     TaskWorkerMetrics,
-    task_worker_id,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -117,7 +116,7 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         while !shutdown.is_cancelled()
             && let Some(slot) = executions.next_free_slot()
         {
-            let worker_id = task_worker_id(&self.task_kind, slot);
+            let worker_id = WorkerId::of_slot(&self.task_kind, slot);
             let entry = match self.claim_next(&worker_id, skipped).await {
                 Ok(Some(entry)) => entry,
                 Ok(None) => return,

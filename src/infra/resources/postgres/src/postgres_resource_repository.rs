@@ -698,7 +698,7 @@ impl ResourceRepository for PostgresResourceRepository {
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         let flat = FlatScope::new(scope, account_id);
         let owner_id = filter.owner_id.map(|id| *id.as_ref());
-        let target_dataset_ids = target_dataset_id_strings(filter);
+        let target_dataset_ids = filter.target_dataset_id_strings();
         if flat.vacuous {
             return Ok(Vec::new());
         }
@@ -742,7 +742,7 @@ impl ResourceRepository for PostgresResourceRepository {
     ) -> Result<usize, InternalError> {
         let flat = FlatScope::new(scope, account_id);
         let owner_id = filter.owner_id.map(|id| *id.as_ref());
-        let target_dataset_ids = target_dataset_id_strings(filter);
+        let target_dataset_ids = filter.target_dataset_id_strings();
         if flat.vacuous {
             return Ok(0);
         }
@@ -1197,7 +1197,7 @@ impl ResourceRepository for PostgresResourceRepository {
     ) -> ResourceSnapshotStream<'_> {
         let flat = FlatScope::new(scope, account_id);
         let owner_id = filter.owner_id.map(|id| *id.as_ref());
-        let target_dataset_ids = target_dataset_id_strings(filter);
+        let target_dataset_ids = filter.target_dataset_id_strings();
 
         Box::pin(async_stream::stream! {
             if flat.vacuous {
@@ -1674,14 +1674,6 @@ impl FlatScope {
     fn label_values(&self) -> &[String] {
         &self.label_values
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// As stored in `resource_target_datasets_projection`
-fn target_dataset_id_strings(filter: &ResourceSearchFilter) -> Option<Vec<String>> {
-    let ids = filter.target_dataset_ids.as_ref()?;
-    Some(ids.iter().map(ToString::to_string).collect())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

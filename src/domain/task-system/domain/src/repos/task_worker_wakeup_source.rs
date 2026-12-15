@@ -7,9 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-
 use wakeup_listener::WakeupListener;
 
 use crate::TaskKind;
@@ -27,22 +24,6 @@ pub trait TaskWorkerWakeupSource: Send + Sync {
         task_kind: &TaskKind,
         agent_name: &'static str,
     ) -> Box<dyn WakeupListener>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The channel of a kind's wakeups, `task_queue_<kind>`, as the Postgres
-/// migration's triggers name it. Hubs take static channel names, so each is
-/// allocated once and kept: there are only a few kinds
-pub fn task_queue_wakeup_channel(task_kind: &TaskKind) -> &'static str {
-    static CHANNELS: LazyLock<Mutex<HashMap<TaskKind, &'static str>>> =
-        LazyLock::new(Default::default);
-
-    CHANNELS
-        .lock()
-        .unwrap()
-        .entry(task_kind.clone())
-        .or_insert_with(|| String::leak(format!("task_queue_{task_kind}")))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

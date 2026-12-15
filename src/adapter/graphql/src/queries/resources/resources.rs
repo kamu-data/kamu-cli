@@ -9,10 +9,7 @@
 
 use async_graphql::{SelectionField, Value};
 use database_common::PaginationOpts;
-use kamu::utils::datasets_filtering::find_readable_datasets;
-use kamu_accounts::Principal;
-use kamu_core::TenancyConfig;
-use kamu_datasets::{DatasetPermissionChecker, DatasetRegistry};
+use kamu::ReadableDatasetsLookup;
 use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
 use crate::LoggedInGuard;
@@ -440,21 +437,10 @@ async fn find_search_targets(
         return Ok(None);
     };
 
-    let (dataset_registry, dataset_permission_checker, principal, tenancy_config) = from_catalog_n!(
-        ctx,
-        dyn DatasetRegistry,
-        dyn DatasetPermissionChecker,
-        Principal,
-        TenancyConfig
-    );
-    let datasets = find_readable_datasets(
-        dataset_registry.as_ref(),
-        dataset_permission_checker.as_ref(),
-        &principal,
-        *tenancy_config,
-        &patterns.into_iter().map(Into::into).collect::<Vec<_>>(),
-    )
-    .await?;
+    let readable_datasets_lookup = from_catalog_n!(ctx, ReadableDatasetsLookup);
+    let datasets = readable_datasets_lookup
+        .find(&patterns.into_iter().map(Into::into).collect::<Vec<_>>())
+        .await?;
     datasets.unreadable.ensure_found()?;
 
     Ok(Some(ResourceSearchTargets::Resolved {

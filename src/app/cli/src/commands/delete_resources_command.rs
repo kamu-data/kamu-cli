@@ -466,7 +466,7 @@ impl PostCommandAction for ReportDeletionPhases {
         let resource_facade = catalog.get_one::<dyn ResourceFacade>().int_err()?;
 
         let mut deletions = self.deletions;
-        match read_phases(resource_facade.as_ref(), &deletions).await {
+        match DeletionsInProgress::read_phases(resource_facade.as_ref(), &deletions).await {
             Ok(phases) => {
                 for ((_, phase), read_phase) in deletions.iter_mut().zip(phases) {
                     // The command has just read the resource, so one not found
@@ -497,7 +497,7 @@ impl PostCommandAction for ReportDeletionPhases {
                 .iter()
                 .filter(|(_, phase)| *phase == ResourcePhase::Deleting)
                 .map(|(target, _)| target);
-            if let Some(resources) = join_display_names(in_progress) {
+            if let Some(resources) = DeleteResourceTarget::join_display_names(in_progress) {
                 return Err(CLIError::failure(
                     DeletionNotCompletedError::InLocalWorkspace { resources },
                 ));
@@ -558,13 +558,15 @@ impl PostCommandAction for WaitForRemoteDeletions {
         DeleteResourcesPrinter::print_summary(&summary, false);
 
         // Each unconfirmed one was reported when it was no longer found
-        if let Some(resources) = join_display_names(in_progress.iter().map(|(target, _)| target)) {
+        if let Some(resources) =
+            DeleteResourceTarget::join_display_names(in_progress.iter().map(|(target, _)| target))
+        {
             return Err(CLIError::failure(DeletionNotCompletedError::TimedOut {
                 resources,
                 timeout: self.timeout,
             }));
         }
-        if let Some(resources) = join_display_names(&unconfirmed) {
+        if let Some(resources) = DeleteResourceTarget::join_display_names(&unconfirmed) {
             return Err(CLIError::failure(DeletionNotCompletedError::Unconfirmed {
                 resources,
             }));
@@ -586,6 +588,40 @@ struct DeletionsInProgress {
 }
 
 impl DeletionsInProgress {
+    /// Reads the phases the resources are in now, `None` for one its ID no longer
+    /// finds: it was purged, or the caller may not read it any more. One that cannot
+    /// be read for another reason keeps its phase.
+    async fn read_phases(
+        resource_facade: &dyn ResourceFacade,
+        deletions: &[(DeleteResourceTarget, ResourcePhase)],
+    ) -> Result<Vec<Option<ResourcePhase>>, BatchResourceError> {
+        let resource_refs = deletions
+            .iter()
+            .map(|(target, _)| target.resource_ref())
+            .collect();
+        let response = resource_facade
+            .get(
+                resource_refs,
+                SpecViewOpts::ENCRYPTED,
+                ResourceVisibility::Active,
+            )
+            .await?;
+
+        let mut phases = deletions
+            .iter()
+            .map(|(_, phase)| Some(*phase))
+            .collect::<Vec<_>>();
+        for success in response.successes {
+            phases[success.request_index] = Some(success.item.status.phase);
+        }
+        for problem in response.problems {
+            if matches!(problem.error, ResourceLookupProblem::IDNotFound(_)) {
+                phases[problem.request_index] = None;
+            }
+        }
+        Ok(phases)
+    }
+
     /// Prints the completed deletions and drops them
     fn report_completed(&mut self) {
         self.deletions.retain(|(target, phase)| {
@@ -603,7 +639,7 @@ impl Watched for DeletionsInProgress {
     type Reading = Vec<Option<ResourcePhase>>;
 
     async fn read(&mut self) -> Result<Self::Reading, CLIError> {
-        Ok(read_phases(self.resource_facade.as_ref(), &self.deletions).await?)
+        Ok(Self::read_phases(self.resource_facade.as_ref(), &self.deletions).await?)
     }
 
     fn observe(&mut self, phases: Self::Reading) -> Result<ControlFlow<()>, CLIError> {
@@ -651,53 +687,6 @@ enum DeletionNotCompletedError {
     Unconfirmed { resources: String },
 }
 
-/// `None` if there are no targets
-fn join_display_names<'a>(
-    targets: impl IntoIterator<Item = &'a DeleteResourceTarget>,
-) -> Option<String> {
-    let names = targets
-        .into_iter()
-        .map(DeleteResourceTarget::display_name)
-        .collect::<Vec<_>>();
-    (!names.is_empty()).then(|| names.join(", "))
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Reads the phases the resources are in now, `None` for one its ID no longer
-/// finds: it was purged, or the caller may not read it any more. One that cannot
-/// be read for another reason keeps its phase.
-async fn read_phases(
-    resource_facade: &dyn ResourceFacade,
-    deletions: &[(DeleteResourceTarget, ResourcePhase)],
-) -> Result<Vec<Option<ResourcePhase>>, BatchResourceError> {
-    let resource_refs = deletions
-        .iter()
-        .map(|(target, _)| target.resource_ref())
-        .collect();
-    let response = resource_facade
-        .get(
-            resource_refs,
-            SpecViewOpts::ENCRYPTED,
-            ResourceVisibility::Active,
-        )
-        .await?;
-
-    let mut phases = deletions
-        .iter()
-        .map(|(_, phase)| Some(*phase))
-        .collect::<Vec<_>>();
-    for success in response.successes {
-        phases[success.request_index] = Some(success.item.status.phase);
-    }
-    for problem in response.problems {
-        if matches!(problem.error, ResourceLookupProblem::IDNotFound(_)) {
-            phases[problem.request_index] = None;
-        }
-    }
-    Ok(phases)
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
@@ -736,6 +725,15 @@ impl DeleteResourceTarget {
 
     fn display_name(&self) -> String {
         format!("{}/{}", self.canonical_selector, self.name)
+    }
+
+    /// `None` if there are no targets
+    fn join_display_names<'a>(targets: impl IntoIterator<Item = &'a Self>) -> Option<String> {
+        let names = targets
+            .into_iter()
+            .map(Self::display_name)
+            .collect::<Vec<_>>();
+        (!names.is_empty()).then(|| names.join(", "))
     }
 
     /// `false` for a resource named by ID, which may be in any account

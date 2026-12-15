@@ -8,14 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use chrono::Utc;
-use kamu::utils::datasets_filtering::find_readable_datasets;
+use kamu::ReadableDatasetsLookup;
 use kamu_accounts::Principal;
 use kamu_core::TenancyConfig;
 use kamu_datasets::{
     DatasetEntry,
     DatasetEntryRepository,
     DatasetPermissionChecker,
-    DatasetRegistry,
     MockDatasetPermissionChecker,
 };
 use kamu_datasets_services::DatasetEntryServiceImpl;
@@ -50,6 +49,7 @@ impl TestTargetDatasets {
 
         kamu_datasets_inmem::register_dependencies(b);
         b.add::<DatasetEntryServiceImpl>()
+            .add::<ReadableDatasetsLookup>()
             .add_value(TenancyConfig::MultiTenant)
             .add_value(odf::dataset::MockDatasetStorageUnit::new())
             .bind::<dyn odf::DatasetStorageUnit, odf::dataset::MockDatasetStorageUnit>()
@@ -81,17 +81,11 @@ impl TestTargetDatasets {
         catalog: &dill::Catalog,
         patterns: Vec<odf::DatasetRefPattern>,
     ) -> Result<ResourceSearchTargets, ListResourcesError> {
-        let datasets = find_readable_datasets(
-            catalog.get_one::<dyn DatasetRegistry>().unwrap().as_ref(),
-            catalog
-                .get_one::<dyn DatasetPermissionChecker>()
-                .unwrap()
-                .as_ref(),
-            &catalog.get_one::<Principal>().unwrap(),
-            TenancyConfig::MultiTenant,
-            &patterns,
-        )
-        .await?;
+        let datasets = catalog
+            .get_one::<ReadableDatasetsLookup>()
+            .unwrap()
+            .find(&patterns)
+            .await?;
         datasets.unreadable.ensure_found()?;
         Ok(ResourceSearchTargets::Resolved {
             readable: datasets.handles,

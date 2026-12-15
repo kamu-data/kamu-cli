@@ -1530,8 +1530,8 @@ whatever accounts the selectors name. A failed one is `ListResourcesError::Owner
 local facade takes the ones its caller has resolved (`ResourceSearchTargets::Resolved`), the readable
 ones apart from the IDs the principal may not read.
 
-- The GraphQL resolver and `kamu list` resolve them with `find_readable_datasets`
-  ([`utils/datasets_filtering.rs`](/src/infra/core/src/utils/datasets_filtering.rs)), from aliases,
+- The GraphQL resolver and `kamu list` resolve them with `ReadableDatasetsLookup`
+  ([`readable_datasets_lookup.rs`](/src/infra/core/src/services/readable_datasets_lookup.rs)), from aliases,
   DIDs and patterns such as `alice/%`. For a remote context the CLI sends those as they are
   (`ResourceSearchTargets::Remote`), and the node resolves them.
 - A pattern covers one account, the caller's own unless it names another, as a bare name does. One

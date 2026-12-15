@@ -9,11 +9,10 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::num::NonZeroUsize;
-use std::sync::LazyLock;
 
 use background_agent_host::CancellationToken;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_task_system::{ClaimedTaskQueueEntry, TaskKind, WorkerId};
+use kamu_task_system::ClaimedTaskQueueEntry;
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::task::JoinSet;
 
@@ -125,19 +124,6 @@ impl TaskExecutionOutcome {
             Self::Panicked(_) => TaskExecutionEnding::Panicked,
         }
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The worker of a slot: `{process}/{kind}/{slot}`, where `process` is
-/// generated once per process. A label for logs and metrics, never compared
-pub(crate) fn task_worker_id(task_kind: &TaskKind, slot: usize) -> WorkerId {
-    static PROCESS: LazyLock<String> = LazyLock::new(|| {
-        let mut process = uuid::Uuid::new_v4().simple().to_string();
-        process.truncate(8);
-        process
-    });
-    WorkerId::new(format!("{}/{task_kind}/{slot}", *PROCESS))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

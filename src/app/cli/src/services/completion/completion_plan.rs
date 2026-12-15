@@ -7,11 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::mem::take;
-
 use clap::CommandFactory as _;
 
 use crate::cli::Cli;
+use crate::completion::ActiveCommand;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -56,220 +55,74 @@ pub struct CompletionPlan {
 }
 
 impl CompletionPlan {
+    /// Decides what to complete for `args` with the cursor on token `current`
+    /// (bash's `COMP_WORDS` and `COMP_CWORD`). `current == args.len()` means a
+    /// fresh word after a trailing space.
+    pub fn new(args: &[String], current: usize) -> Self {
+        // Past the end there is no token to anchor to.
+        if current > args.len() {
+            return Self::nothing();
+        }
+
+        let cli = Cli::command();
+        let args = &args[..(current + 1).min(args.len())];
+
+        let empty = String::new();
+        // `current` can be 0, so this must not underflow.
+        let prev = current
+            .checked_sub(1)
+            .and_then(|i| args.get(i))
+            .unwrap_or(&empty);
+        let to_complete = args.get(current).unwrap_or(&empty);
+
+        let active = ActiveCommand::find(&cli, args, current);
+
+        let mut completions = Vec::new();
+
+        // An option's value replaces every other candidate.
+        if prev.starts_with('-')
+            && let Some(opt) = active.find_option(prev)
+            && opt.get_action().takes_values()
+        {
+            if let Some(value_names) = opt.get_value_names() {
+                for name in value_names {
+                    completions.push(Completion::OptionValue(name.as_str().to_owned()));
+                }
+            }
+            completions.push(Completion::OptionPossibleValues(
+                opt.get_id().as_str().to_owned(),
+            ));
+
+            return Self {
+                completions,
+                to_complete: to_complete.clone(),
+            };
+        }
+
+        completions.push(Completion::Subcommands);
+
+        for pos in active.command.get_positionals() {
+            if let Some(kind) = active.classify_positional(pos.get_id().as_str()) {
+                completions.push(Completion::Positional(kind));
+            }
+        }
+
+        if to_complete.starts_with('-') {
+            completions.push(Completion::OptionNames);
+        }
+
+        Self {
+            completions,
+            to_complete: to_complete.clone(),
+        }
+    }
+
     fn nothing() -> Self {
         Self {
             completions: Vec::new(),
             to_complete: String::new(),
         }
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Decides what to complete for `args` with the cursor on token `current`
-/// (bash's `COMP_WORDS` and `COMP_CWORD`). `current == args.len()` means a
-/// fresh word after a trailing space.
-pub fn plan_completion(args: &[String], current: usize) -> CompletionPlan {
-    // Past the end there is no token to anchor to.
-    if current > args.len() {
-        return CompletionPlan::nothing();
-    }
-
-    let cli = Cli::command();
-    let args = &args[..(current + 1).min(args.len())];
-
-    let empty = String::new();
-    // `current` can be 0, so this must not underflow.
-    let prev = current
-        .checked_sub(1)
-        .and_then(|i| args.get(i))
-        .unwrap_or(&empty);
-    let to_complete = args.get(current).unwrap_or(&empty);
-
-    let walk = walk_to_active_command(&cli, args, current);
-    let last_cmd = walk.last_cmd;
-
-    let mut completions = Vec::new();
-
-    // An option's value replaces every other candidate.
-    if prev.starts_with('-')
-        && let Some(opt) = find_option(last_cmd, prev)
-        && opt.get_action().takes_values()
-    {
-        if let Some(value_names) = opt.get_value_names() {
-            for name in value_names {
-                completions.push(Completion::OptionValue(name.as_str().to_owned()));
-            }
-        }
-        completions.push(Completion::OptionPossibleValues(
-            opt.get_id().as_str().to_owned(),
-        ));
-
-        return CompletionPlan {
-            completions,
-            to_complete: to_complete.clone(),
-        };
-    }
-
-    completions.push(Completion::Subcommands);
-
-    for pos in last_cmd.get_positionals() {
-        if let Some(kind) = classify_positional(
-            &walk.path,
-            pos.get_id().as_str(),
-            walk.free_positionals_before_cursor,
-        ) {
-            completions.push(Completion::Positional(kind));
-        }
-    }
-
-    if to_complete.starts_with('-') {
-        completions.push(Completion::OptionNames);
-    }
-
-    CompletionPlan {
-        completions,
-        to_complete: to_complete.clone(),
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The subcommand the cursor sits in, for callers needing the `clap::Command`
-/// itself rather than the completion decision.
-pub fn resolve_active_command<'a>(
-    cli: &'a clap::Command,
-    args: &[String],
-    current: usize,
-) -> &'a clap::Command {
-    let args = &args[..current.saturating_add(1).min(args.len())];
-    walk_to_active_command(cli, args, current).last_cmd
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-struct CommandWalk<'a> {
-    last_cmd: &'a clap::Command,
-    /// Matched subcommand names, outermost first, distinguishing
-    /// `context delete` from the top-level `delete`.
-    path: Vec<String>,
-    /// Free tokens already consumed: `kamu get <type> <name>...` accepts a
-    /// type selector only in the first slot.
-    free_positionals_before_cursor: usize,
-}
-
-/// Walks the tokens before the cursor to the active subcommand, skipping
-/// options and their values so neither halts discovery nor counts as a
-/// positional.
-fn walk_to_active_command<'a>(
-    cli: &'a clap::Command,
-    args: &[String],
-    current: usize,
-) -> CommandWalk<'a> {
-    let mut last_cmd = cli;
-    let mut path = Vec::new();
-    let mut free_positionals_before_cursor = 0;
-    let mut expecting_option_value = false;
-
-    for arg in args.iter().take(current).skip(1) {
-        if take(&mut expecting_option_value) {
-            continue;
-        }
-
-        if let Some(opt) = find_option(last_cmd, arg) {
-            expecting_option_value = opt.get_action().takes_values();
-            continue;
-        }
-
-        // An unrecognised flag, or one with its value attached
-        // (`--context=prod`, `-cprod`): not a positional, nothing pending.
-        if arg.starts_with('-') {
-            continue;
-        }
-
-        match last_cmd
-            .get_subcommands()
-            .find(|s| s.get_name() == arg.as_str() || s.get_visible_aliases().any(|a| a == arg))
-        {
-            Some(sub) => {
-                last_cmd = sub;
-                path.push(sub.get_name().to_owned());
-            }
-            None => free_positionals_before_cursor += 1,
-        }
-    }
-
-    CommandWalk {
-        last_cmd,
-        path,
-        free_positionals_before_cursor,
-    }
-}
-
-/// The option a whole token names: `--long` or `-s`, exactly. Attached
-/// spellings carry their own value, so they must not match.
-fn find_option<'a>(cmd: &'a clap::Command, token: &str) -> Option<&'a clap::Arg> {
-    if let Some(long) = token.strip_prefix("--") {
-        if long.is_empty() || long.contains('=') {
-            return None;
-        }
-        return cmd.get_opts().find(|o| o.get_long() == Some(long));
-    }
-
-    let short = token.strip_prefix('-')?;
-    let mut chars = short.chars();
-    let c = chars.next()?;
-    if chars.next().is_some() {
-        return None;
-    }
-    cmd.get_opts().find(|o| o.get_short() == Some(c))
-}
-
-/// Maps a (command path, positional id) pair to the domain behind it.
-/// Matching the path, not the bare id, keeps context-name completion off the
-/// other commands spelling a positional `name`.
-fn classify_positional(
-    path: &[String],
-    positional_id: &str,
-    free_positionals_before_cursor: usize,
-) -> Option<PositionalKind> {
-    let path: Vec<&str> = path.iter().map(String::as_str).collect();
-    let first_slot = free_positionals_before_cursor == 0;
-
-    let kind = match (path.as_slice(), positional_id) {
-        // `get`/`delete` take a selector only in the first slot; every `list`
-        // slot is one.
-        (["delete"], "target") if first_slot => PositionalKind::ResourceType {
-            with_any_selector: true,
-            with_dataset_targets: true,
-        },
-        (["list"], "targets") => PositionalKind::ResourceType {
-            with_any_selector: true,
-            with_dataset_targets: true,
-        },
-        // `get` takes `%` but never the dataset pseudo-targets.
-        (["get"], "args") if first_slot => PositionalKind::ResourceType {
-            with_any_selector: true,
-            with_dataset_targets: false,
-        },
-
-        // Commands taking an existing context name; `context add` takes a new
-        // one and is absent by construction. Each accepts a single name, so a
-        // filled slot means any further token is already invalid.
-        (["context"] | ["context", "use" | "check" | "delete"], "name") if first_slot => {
-            PositionalKind::ContextName
-        }
-
-        (_, "alias") => PositionalKind::Alias,
-        (_, "cfgkey") => PositionalKind::ConfigKey,
-        (_, "dataset") => PositionalKind::Dataset,
-        (_, "file" | "manifest") => PositionalKind::Path,
-        (_, "repository") => PositionalKind::Repository,
-
-        _ => return None,
-    };
-
-    Some(kind)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -282,7 +135,7 @@ mod tests {
 
     fn plan(line: &str, current: usize) -> CompletionPlan {
         let args: Vec<String> = line.split_whitespace().map(ToOwned::to_owned).collect();
-        plan_completion(&args, current)
+        CompletionPlan::new(&args, current)
     }
 
     fn positionals(line: &str, current: usize) -> Vec<PositionalKind> {

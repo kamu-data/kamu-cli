@@ -21,7 +21,7 @@ use kamu_datasets::DatasetRegistry;
 
 use super::{CLIError, Command};
 use crate::WorkspaceService;
-use crate::completion::{Completion, PositionalKind, plan_completion, resolve_active_command};
+use crate::completion::{ActiveCommand, Completion, CompletionPlan, PositionalKind};
 use crate::config::ConfigService;
 use crate::resource_context::{LOCAL_CONTEXT_NAME, ResourceContextRegistryService};
 use crate::resources::{ANY_SELECTOR, DATASET_TARGET, DATASETS_TARGET, ResourceTypeLookupService};
@@ -244,12 +244,12 @@ impl CompleteCommand {
             return Ok(());
         };
 
-        // `plan_completion` decides what to offer; this only fetches it.
-        let plan = plan_completion(&args, self.current);
+        // `CompletionPlan` decides what to offer; this only fetches it.
+        let plan = CompletionPlan::new(&args, self.current);
         let to_complete = plan.to_complete.as_str();
 
         let cli = crate::cli::Cli::command();
-        let last_cmd = resolve_active_command(&cli, &args, self.current);
+        let last_cmd = ActiveCommand::find(&cli, &args, self.current).command;
 
         for completion in &plan.completions {
             match completion {

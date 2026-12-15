@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use kamu_task_system::{TaskKind, TaskWorkerWakeupSource, task_queue_wakeup_channel};
+use kamu_task_system::{TaskKind, TaskWorkerWakeupSource};
 use kamu_wakeup_listener_sqlite::{SqlitePollingChannel, SqlitePollingHub};
 use wakeup_listener::{HubWakeupListener, WakeupListener};
 
@@ -44,7 +44,7 @@ impl SqliteTaskWorkerWakeupSource {
             .unwrap()
             .entry(task_kind.clone())
             .or_insert_with(|| SqlitePollingChannel {
-                name: task_queue_wakeup_channel(task_kind),
+                name: task_kind.queue_wakeup_channel(),
                 max_id_query: String::leak(format!(
                     "SELECT (SELECT change_id FROM task_queue_wakeups WHERE task_kind = \
                      '{task_kind}')"

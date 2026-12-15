@@ -17,9 +17,12 @@
 mod context;
 pub mod fixtures;
 mod get_view;
+mod task_context;
+mod watch_reader;
 
 pub use context::*;
 pub use get_view::*;
+pub use watch_reader::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Assert helpers for raw command output

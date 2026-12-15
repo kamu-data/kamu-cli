@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use dill::*;
-use kamu_task_system::{TaskKind, TaskWorkerWakeupSource, task_queue_wakeup_channel};
+use kamu_task_system::{TaskKind, TaskWorkerWakeupSource};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use wakeup_listener::{HubWakeupListener, WakeupListener};
 
@@ -40,7 +40,7 @@ impl TaskWorkerWakeupSource for InMemoryTaskWorkerWakeupSource {
     ) -> Box<dyn WakeupListener> {
         Box::new(HubWakeupListener::new(
             self.hub.clone(),
-            task_queue_wakeup_channel(task_kind),
+            task_kind.queue_wakeup_channel(),
             agent_name,
         ))
     }

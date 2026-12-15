@@ -14,24 +14,29 @@ use num_format::{Locale, ToFormattedString};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub(crate) fn humanize_relative_date(timestamp: DateTime<Utc>) -> String {
-    format!("{}", HumanTime::from(timestamp - Utc::now()))
-}
+/// Formats values of table columns for people
+pub(crate) struct Humanize;
 
-pub(crate) fn humanize_data_size(size: u64) -> String {
-    if size == 0 {
-        return "-".to_owned();
+impl Humanize {
+    pub fn relative_date(timestamp: DateTime<Utc>) -> String {
+        format!("{}", HumanTime::from(timestamp - Utc::now()))
     }
 
-    format_size(size, BINARY)
-}
+    pub fn data_size(size: u64) -> String {
+        if size == 0 {
+            return "-".to_owned();
+        }
 
-pub(crate) fn humanize_quantity(num: u64) -> String {
-    if num == 0 {
-        return "-".to_owned();
+        format_size(size, BINARY)
     }
 
-    num.to_formatted_string(&Locale::en)
+    pub fn quantity(num: u64) -> String {
+        if num == 0 {
+            return "-".to_owned();
+        }
+
+        num.to_formatted_string(&Locale::en)
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
