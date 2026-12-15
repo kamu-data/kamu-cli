@@ -76,6 +76,9 @@ impl AsciiRenderer {
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
         )?;
 
+        let kind: &str = (&block.event).into();
+        self.render_property(output, 0, "Kind", kind)?;
+
         match &block.event {
             odf::MetadataEvent::SetDataSchema(
                 e @ odf::metadata::SetDataSchema {
@@ -88,7 +91,6 @@ impl AsciiRenderer {
                     .unwrap();
                 let schema_str = odf::utils::schema::format::format_schema_arrow(&schema);
 
-                self.render_property(output, 0, "Kind", "SetDataSchema")?;
                 self.render_property_multiline(output, 0, "RawArrowSchema", &schema_str)?;
             }
             odf::MetadataEvent::SetDataSchema(odf::metadata::SetDataSchema {
@@ -97,7 +99,6 @@ impl AsciiRenderer {
             }) => {
                 let schema_str = odf::utils::schema::format::format_schema_odf_yaml(schema);
 
-                self.render_property(output, 0, "Kind", "SetDataSchema")?;
                 self.render_property_multiline(output, 0, "Schema", &schema_str)?;
             }
             odf::MetadataEvent::SetDataSchema(e) => {
@@ -112,8 +113,6 @@ impl AsciiRenderer {
                 new_source_state,
                 extra,
             }) => {
-                self.render_property(output, 0, "Kind", "AddData")?;
-
                 if let Some(v) = prev_checkpoint {
                     self.render_property(output, 0, "PrevCheckpoint", v)?;
                 }
@@ -160,7 +159,6 @@ impl AsciiRenderer {
                 new_checkpoint,
                 new_watermark,
             }) => {
-                self.render_property(output, 0, "Kind", "ExecuteTransform")?;
                 self.render_section(output, 0, "Inputs")?;
                 for (i, s) in query_inputs.iter().enumerate() {
                     self.render_section(output, 1, &format!("QueryInput[{i}]"))?;
@@ -213,25 +211,21 @@ impl AsciiRenderer {
                 }
             }
             odf::MetadataEvent::Seed(e) => {
-                self.render_property(output, 0, "Kind", "Seed")?;
-                self.render_property(output, 0, "DatasetKind", format!("{:?}", e.dataset_kind))?;
+                let dataset_kind: &str = e.dataset_kind.into();
+                self.render_property(output, 0, "DatasetKind", dataset_kind)?;
                 self.render_property(output, 0, "DatasetID", &e.dataset_id)?;
             }
-            odf::MetadataEvent::SetAttachments(e) => {
-                self.render_property(output, 0, "Kind", "SetAttachments")?;
-                match &e.attachments {
-                    odf::metadata::Attachments::Embedded(e) => {
-                        self.render_section(output, 0, "Embedded")?;
-                        for (i, item) in e.items.iter().enumerate() {
-                            self.render_section(output, 1, &format!("Item[{i}]"))?;
-                            self.render_property(output, 2, "Path", &item.path)?;
-                            self.render_property(output, 2, "Content", "...")?;
-                        }
+            odf::MetadataEvent::SetAttachments(e) => match &e.attachments {
+                odf::metadata::Attachments::Embedded(e) => {
+                    self.render_section(output, 0, "Embedded")?;
+                    for (i, item) in e.items.iter().enumerate() {
+                        self.render_section(output, 1, &format!("Item[{i}]"))?;
+                        self.render_property(output, 2, "Path", &item.path)?;
+                        self.render_property(output, 2, "Content", "...")?;
                     }
                 }
-            }
+            },
             odf::MetadataEvent::SetInfo(e) => {
-                self.render_property(output, 0, "Kind", "SetInfo")?;
                 if let Some(description) = &e.description {
                     self.render_property(output, 0, "Description", description)?;
                 }
@@ -240,7 +234,6 @@ impl AsciiRenderer {
                 }
             }
             odf::MetadataEvent::SetLicense(e) => {
-                self.render_property(output, 0, "Kind", "SetLicense")?;
                 self.render_property(output, 0, "ShortName", &e.short_name)?;
                 self.render_property(output, 0, "Name", &e.name)?;
                 if let Some(spdx_id) = &e.spdx_id {
@@ -249,27 +242,21 @@ impl AsciiRenderer {
                 self.render_property(output, 0, "WebsiteURL", &e.website_url)?;
             }
             odf::MetadataEvent::SetPollingSource(odf::metadata::SetPollingSource { .. }) => {
-                self.render_property(output, 0, "Kind", "SetPollingSource")?;
                 self.render_property(output, 0, "Source", "...")?;
             }
-            odf::MetadataEvent::DisablePollingSource(_) => {
-                self.render_property(output, 0, "Kind", "DisablePollingSource")?;
-            }
+            odf::MetadataEvent::DisablePollingSource(_) => {}
             odf::MetadataEvent::AddPushSource(odf::metadata::AddPushSource {
                 source_name, ..
             }) => {
-                self.render_property(output, 0, "Kind", "AddPushSource")?;
                 self.render_property(output, 0, "SourceName", source_name)?;
                 self.render_property(output, 0, "Source", "...")?;
             }
             odf::MetadataEvent::DisablePushSource(odf::metadata::DisablePushSource {
                 source_name,
             }) => {
-                self.render_property(output, 0, "Kind", "DisablePushSource")?;
                 self.render_property(output, 0, "SourceName", source_name)?;
             }
             odf::MetadataEvent::SetTransform(_) => {
-                self.render_property(output, 0, "Kind", "SetTransform")?;
                 self.render_property(output, 0, "Transform", "...")?;
             }
             odf::MetadataEvent::SetVocab(odf::metadata::SetVocab {
@@ -278,7 +265,6 @@ impl AsciiRenderer {
                 system_time_column,
                 event_time_column,
             }) => {
-                self.render_property(output, 0, "Kind", "SetVocab")?;
                 if let Some(offset_column) = offset_column {
                     self.render_property(output, 0, "OffsetColumn", offset_column)?;
                 }

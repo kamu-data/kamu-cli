@@ -143,10 +143,7 @@ impl From<DatasetEntryRowModel> for DatasetEntry {
             owner_name: odf::AccountName::new_unchecked(&owner_name),
             name: odf::DatasetName::new_unchecked(&name),
             created_at,
-            kind: match kind {
-                DatasetEntryKindRowModel::Root => odf::DatasetKind::Root,
-                DatasetEntryKindRowModel::Derivative => odf::DatasetKind::Derivative,
-            },
+            kind: kind.into(),
         }
     }
 }

@@ -73,10 +73,11 @@ impl ListDatasetsCommand {
             .get_by_kind(RemoteAliasKind::Pull)
             .next()
             .is_some();
+        let kind: &str = target.get_kind().into();
         Ok(if is_remote {
-            format!("Remote({:?})", target.get_kind())
+            format!("Remote({kind})")
         } else {
-            format!("{:?}", target.get_kind())
+            kind.to_string()
         })
     }
 
