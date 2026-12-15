@@ -20,6 +20,8 @@ use kamu::domain::{
     TenancyConfig,
 };
 
+use crate::output::Spinner;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Clone)]
@@ -82,19 +84,8 @@ impl CompactionProgress {
         Self {
             dataset_handle: dataset_handle.clone(),
             tenancy_config,
-            curr_progress: multi_progress.add(Self::new_spinner("Initializing")),
+            curr_progress: multi_progress.add(Spinner::start("Initializing")),
         }
-    }
-
-    fn new_spinner(msg: &str) -> indicatif::ProgressBar {
-        let pb = indicatif::ProgressBar::hidden();
-        let style = indicatif::ProgressStyle::default_spinner()
-            .template("{spinner:.cyan} {msg}")
-            .unwrap();
-        pb.set_style(style);
-        pb.set_message(msg.to_owned());
-        pb.enable_steady_tick(Duration::from_millis(100));
-        pb
     }
 
     fn spinner_message<T: std::fmt::Display>(&self, msg: T) -> String {

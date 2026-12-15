@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 
+use kamu::utils::datasets_filtering::UnreadableDatasets;
 use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets, SearchResourcesRequest};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -17,10 +18,8 @@ use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets, SearchRes
 #[derive(Debug)]
 pub struct CurrentTargets {
     readable: ReadableTargets,
-    /// Given by ID, which may name a deleted dataset of the principal's own
-    unreadable_ids: Vec<odf::DatasetID>,
-    /// Given by name, and either gone or hidden from the principal
-    missing: Vec<odf::DatasetRef>,
+    /// An ID among them may name a deleted dataset of the principal's own
+    unreadable: UnreadableDatasets,
 }
 
 #[derive(Debug)]
@@ -31,38 +30,20 @@ pub(crate) enum ReadableTargets {
 }
 
 impl CurrentTargets {
-    pub(crate) fn new(
-        readable: ReadableTargets,
-        unresolved: impl IntoIterator<Item = odf::DatasetRef>,
-    ) -> Self {
-        let mut unreadable_ids = Vec::new();
-        let mut missing = Vec::new();
-        for dataset_ref in unresolved {
-            match dataset_ref.id() {
-                Some(id) => unreadable_ids.push(id.clone()),
-                None => missing.push(dataset_ref),
-            }
-        }
+    pub(crate) fn new(readable: ReadableTargets, unreadable: UnreadableDatasets) -> Self {
         Self {
             readable,
-            unreadable_ids,
-            missing,
+            unreadable,
         }
     }
 
     pub fn missing(&self) -> &[odf::DatasetRef] {
-        &self.missing
+        &self.unreadable.missing
     }
 
     /// Fails if a target given by name was not found
     pub fn ensure_found(&self) -> Result<(), ListResourcesError> {
-        match self.missing.first() {
-            Some(dataset_ref) => Err(odf::DatasetNotFoundError {
-                dataset_ref: dataset_ref.clone(),
-            }
-            .into()),
-            None => Ok(()),
-        }
+        Ok(self.unreadable.ensure_found()?)
     }
 
     pub fn readable_ids(&self) -> HashSet<odf::DatasetID> {
@@ -109,7 +90,8 @@ impl CurrentTargets {
         is_selected: impl Fn(&odf::DatasetID) -> bool,
     ) -> Vec<SearchResourcesRequest> {
         let unreadable_ids = self
-            .unreadable_ids
+            .unreadable
+            .ids
             .iter()
             .filter(|id| is_selected(id))
             .cloned()

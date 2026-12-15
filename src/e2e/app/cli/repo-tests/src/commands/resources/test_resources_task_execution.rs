@@ -153,7 +153,7 @@ pub async fn test_resources_task_watched_on_api_server(mut client: KamuApiServer
     let mut get = ctx
         .kamu()
         .spawn(["get", "tasks/long", "--watch", "-o", "json"]);
-    let first = next_row(&mut get).await;
+    let first = get.next_json().await;
     assert_eq!(first["status"]["phase"], "Ready", "{first:#}");
 
     // Waits for the key of the first one, then ends at once
@@ -182,18 +182,13 @@ pub async fn test_resources_task_watched_on_api_server(mut client: KamuApiServer
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-async fn next_row(command: &mut RunningCommand) -> serde_json::Value {
-    let line = command.next_line().await.expect("the command has ended");
-    serde_json::from_str(&line).unwrap()
-}
-
 /// Skips rows until the expected one
 async fn wait_row(
     command: &mut RunningCommand,
     is_expected: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
     loop {
-        let row = next_row(command).await;
+        let row = command.next_json().await;
         if is_expected(&row) {
             return row;
         }

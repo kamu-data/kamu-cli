@@ -10,7 +10,6 @@
 use std::env;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::Arc;
 
 use container_runtime::{ContainerRuntime, RunArgs};
@@ -18,6 +17,7 @@ use file_utils::OwnedFile;
 use internal_error::ResultIntoInternal;
 use kamu::utils::docker_images::BUSYBOX;
 use random_strings::get_random_name;
+use tokio::process::Command;
 
 use super::{CommandExecError, DiagnosticCheck, DiagnosticCheckError};
 
@@ -39,14 +39,10 @@ impl DiagnosticCheck for CheckContainerRuntimeIsInstalled {
     }
 
     async fn run(&self) -> Result<(), DiagnosticCheckError> {
-        let mut command = self.container_runtime.info();
-        let mut err_output = vec![];
-        if let Some(run_info_dir) = self.run_info_dir.as_ref() {
-            command.stderr(File::create(self.stderr_file_path(run_info_dir))?);
-            err_output.push(self.stderr_file_path(run_info_dir));
-        }
-        let command_res = command.output().await.int_err()?;
-        handle_output_result(command_res, err_output)
+        let command = self.container_runtime.info();
+        CheckCommand::new(command, self, self.run_info_dir.as_deref())
+            .run()
+            .await
     }
 }
 
@@ -103,14 +99,10 @@ impl DiagnosticCheck for CheckContainerRuntimeRootlessRun {
             ..RunArgs::default()
         };
 
-        let mut command = self.container_runtime.run_cmd(run_args);
-        let mut err_output = vec![];
-        if let Some(run_info_dir) = self.run_info_dir.as_ref() {
-            command.stderr(File::create(self.stderr_file_path(run_info_dir))?);
-            err_output.push(self.stderr_file_path(run_info_dir));
-        }
-        let command_res = command.output().await.int_err()?;
-        handle_output_result(command_res, err_output)
+        let command = self.container_runtime.run_cmd(run_args);
+        CheckCommand::new(command, self, self.run_info_dir.as_deref())
+            .run()
+            .await
     }
 }
 
@@ -145,36 +137,50 @@ impl DiagnosticCheck for CheckContainerRuntimeVolumeMount {
             ..RunArgs::default()
         };
 
-        let mut command = self.container_runtime.run_cmd(run_args);
-        let mut err_output = vec![];
-        if let Some(run_info_dir) = self.run_info_dir.as_ref() {
-            command.stderr(File::create(self.stderr_file_path(run_info_dir))?);
-            err_output.push(self.stderr_file_path(run_info_dir));
-        }
-        let command_res = command.output().await.int_err()?;
-        handle_output_result(command_res, err_output)
+        let command = self.container_runtime.run_cmd(run_args);
+        CheckCommand::new(command, self, self.run_info_dir.as_deref())
+            .run()
+            .await
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn handle_output_result(
-    result: Output,
-    stderr_file_path: Vec<PathBuf>,
-) -> Result<(), DiagnosticCheckError> {
-    if result.status.success() {
-        Ok(())
-    } else {
-        let err_msg = String::from_utf8(result.stderr).map_err(|e| {
+/// A command whose success is the outcome of a check
+struct CheckCommand {
+    command: Command,
+    /// Keeps the command's stderr, if given
+    stderr_file_path: Option<PathBuf>,
+}
+
+impl CheckCommand {
+    fn new(command: Command, check: &impl DiagnosticCheck, run_info_dir: Option<&Path>) -> Self {
+        Self {
+            command,
+            stderr_file_path: run_info_dir.map(|dir| check.stderr_file_path(dir)),
+        }
+    }
+
+    async fn run(mut self) -> Result<(), DiagnosticCheckError> {
+        if let Some(stderr_file_path) = &self.stderr_file_path {
+            self.command.stderr(File::create(stderr_file_path)?);
+        }
+        let output = self.command.output().await.int_err()?;
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let log_files = self.stderr_file_path.into_iter().collect::<Vec<_>>();
+        let err_msg = String::from_utf8(output.stderr).map_err(|e| {
             DiagnosticCheckError::Failed(CommandExecError::new(
-                stderr_file_path.clone(),
+                log_files.clone(),
                 "Cannot parse command execution error".to_string(),
                 e.to_string(),
             ))
         })?;
 
         Err(DiagnosticCheckError::Failed(CommandExecError::new(
-            stderr_file_path,
+            log_files,
             "Container runtime command unavailable".to_string(),
             err_msg,
         )))

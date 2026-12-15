@@ -10,6 +10,7 @@
 use std::str::FromStr;
 
 use futures::TryStreamExt;
+use internal_error::InternalError;
 use kamu::testing::BaseRepoHarness;
 use kamu::utils::datasets_filtering::{
     ReadableDatasets,
@@ -335,14 +336,16 @@ async fn test_find_readable_datasets_hides_unreadable_ones() {
             .await
             .unwrap();
         assert_eq!(found.handles, []);
-        assert_eq!(found.unreadable_ids, [id]);
+        assert_eq!(found.unreadable.ids, [id]);
+        assert_matches!(found.unreadable.ensure_found(), Ok(()));
     }
 
     for alias in ["bob/private.foo", "bob/missing"] {
+        let found = harness.find_datasets(&alice, &[alias]).await.unwrap();
+        assert_eq!(found.handles, []);
         assert_matches!(
-            harness.find_datasets(&alice, &[alias]).await,
-            Err(odf::DatasetRefUnresolvedError::NotFound(err))
-                if err.dataset_ref == alias.parse().unwrap()
+            found.unreadable.ensure_found(),
+            Err(err) if err.dataset_ref == alias.parse().unwrap()
         );
     }
 }
@@ -372,7 +375,7 @@ impl DatasetFilteringHarness {
         &self,
         principal: &Principal,
         patterns: &[&str],
-    ) -> Result<ReadableDatasets, odf::DatasetRefUnresolvedError> {
+    ) -> Result<ReadableDatasets, InternalError> {
         let mut permission_checker = MockDatasetPermissionChecker::new();
         permission_checker
             .expect_filter_datasets_allowing()
@@ -390,10 +393,10 @@ impl DatasetFilteringHarness {
             &permission_checker,
             principal,
             *self.catalog().get_one::<TenancyConfig>().unwrap(),
-            patterns
+            &patterns
                 .iter()
                 .map(|pattern| pattern.parse().unwrap())
-                .collect(),
+                .collect::<Vec<_>>(),
         )
         .await
     }
@@ -403,7 +406,7 @@ impl DatasetFilteringHarness {
         &self,
         principal: &Principal,
         patterns: &[&str],
-    ) -> Result<Vec<String>, odf::DatasetRefUnresolvedError> {
+    ) -> Result<Vec<String>, InternalError> {
         let mut aliases = self
             .find_datasets(principal, patterns)
             .await?

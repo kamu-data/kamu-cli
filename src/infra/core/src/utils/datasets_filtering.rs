@@ -147,22 +147,56 @@ where
 #[derive(Debug, Default)]
 pub struct ReadableDatasets {
     pub handles: Vec<odf::DatasetHandle>,
-    /// IDs that name no dataset the principal may read: it may be gone, hidden
-    /// from the principal, or never have existed
-    pub unreadable_ids: Vec<odf::DatasetID>,
+    pub unreadable: UnreadableDatasets,
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// References to single datasets that the principal may not read: each may be
+/// gone, hidden from the principal, or never have existed
+#[derive(Debug, Default)]
+pub struct UnreadableDatasets {
+    /// Given by ID
+    pub ids: Vec<odf::DatasetID>,
+    /// Given by alias
+    pub missing: Vec<odf::DatasetRef>,
+}
+
+impl UnreadableDatasets {
+    /// Notes a reference or pattern that gave no dataset. A pattern may match
+    /// nothing, so it is not noted
+    pub fn note(&mut self, dataset_ref_pattern: &odf::DatasetRefPattern) {
+        if let odf::DatasetRefPattern::Ref(dataset_ref) = dataset_ref_pattern {
+            match dataset_ref.id() {
+                Some(id) => self.ids.push(id.clone()),
+                None => self.missing.push(dataset_ref.clone()),
+            }
+        }
+    }
+
+    /// Fails if a dataset given by alias was not found
+    pub fn ensure_found(&self) -> Result<(), odf::DatasetNotFoundError> {
+        match self.missing.first() {
+            Some(dataset_ref) => Err(odf::DatasetNotFoundError {
+                dataset_ref: dataset_ref.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Finds the datasets the principal may read by references and patterns. A bare
-/// name or pattern covers the principal's own account only. An alias of a
-/// dataset the principal may not read is not found, as that of a missing one; a
-/// pattern may match nothing.
+/// name or pattern covers the principal's own account only. A dataset the
+/// principal may not read is reported as a missing one is.
 pub async fn find_readable_datasets(
     dataset_registry: &dyn DatasetRegistry,
     dataset_permission_checker: &dyn DatasetPermissionChecker,
     principal: &Principal,
     tenancy_config: TenancyConfig,
-    dataset_ref_patterns: Vec<odf::DatasetRefPattern>,
-) -> Result<ReadableDatasets, odf::DatasetRefUnresolvedError> {
+    dataset_ref_patterns: &[odf::DatasetRefPattern],
+) -> Result<ReadableDatasets, InternalError> {
     let mut found = ReadableDatasets::default();
 
     for dataset_ref_pattern in dataset_ref_patterns {
@@ -171,17 +205,12 @@ pub async fn find_readable_datasets(
             dataset_permission_checker,
             principal,
             tenancy_config,
-            &dataset_ref_pattern,
+            dataset_ref_pattern,
         )
         .await?;
 
-        if readable.is_empty()
-            && let odf::DatasetRefPattern::Ref(dataset_ref) = dataset_ref_pattern
-        {
-            let Some(dataset_id) = dataset_ref.id() else {
-                return Err(odf::DatasetNotFoundError { dataset_ref }.into());
-            };
-            found.unreadable_ids.push(dataset_id.clone());
+        if readable.is_empty() {
+            found.unreadable.note(dataset_ref_pattern);
         }
         found.handles.extend(readable);
     }

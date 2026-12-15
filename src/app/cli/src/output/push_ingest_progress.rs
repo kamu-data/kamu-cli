@@ -9,10 +9,11 @@
 
 use std::fmt::Display;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use kamu::domain::*;
 use strum::EnumCount as _;
+
+use crate::output::Spinner;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -37,7 +38,7 @@ impl PushIngestProgress {
         Self {
             state: Mutex::new(PushIngestProgressState {
                 stage: PushIngestStage::Read,
-                curr_progress: multi_progress.add(Self::new_spinner(&Self::spinner_message(
+                curr_progress: multi_progress.add(Spinner::start(&Self::spinner_message(
                     dataset_handle,
                     tenancy_config,
                     0,
@@ -50,30 +51,17 @@ impl PushIngestProgress {
         }
     }
 
-    fn new_spinner(msg: &str) -> indicatif::ProgressBar {
-        let pb = indicatif::ProgressBar::hidden();
-        let style = indicatif::ProgressStyle::default_spinner()
-            .template("{spinner:.cyan} {msg}")
-            .unwrap();
-        pb.set_style(style);
-        pb.set_message(msg.to_owned());
-        pb.enable_steady_tick(Duration::from_millis(100));
-        pb
-    }
-
     fn spinner_message<T: Display>(
         dataset_handle: &odf::DatasetHandle,
         tenancy_config: TenancyConfig,
         step: u32,
         msg: T,
     ) -> String {
-        let step_str = format!("[{}/{}]", step + 1, PushIngestStage::COUNT);
-        let dataset = format!("({})", tenancy_config.display_alias(dataset_handle));
-        format!(
-            "{} {} {}",
-            console::style(step_str).bold().dim(),
+        Spinner::step_message(
+            step + 1,
+            PushIngestStage::COUNT,
             msg,
-            console::style(dataset).dim(),
+            tenancy_config.display_alias(dataset_handle),
         )
     }
 
@@ -96,7 +84,7 @@ impl PushIngestListener for PushIngestProgress {
             state.curr_progress.finish();
             state.curr_progress = self
                 .multi_progress
-                .add(Self::new_spinner(&self.message_for_stage(stage)));
+                .add(Spinner::start(&self.message_for_stage(stage)));
         } else {
             state
                 .curr_progress

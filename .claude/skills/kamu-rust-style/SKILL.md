@@ -49,7 +49,7 @@ Clippy sees unused private items only. Everything else is on whoever changes the
 |---|---|
 | In-memory repository state: transactional reads and writes, `delete_where`, `overwrite`, `upsert` | `database_common` `in_memory/` (`InMemoryTransactionalMap`, `InMemoryMapWrite`) |
 | SQL helpers: placeholder lists, `LIKE` escaping, SQLite timestamps | `database_common` `helpers.rs` |
-| A resource type's boilerplate: lifecycle errors, event sourcing, spec newtypes | the `macro_rules!` in `kamu-resources` (`impl_resource_lifecycle_error!`, `impl_event_sourced_resource!`, `declare_rfc_spec_newtype!`) |
+| A resource type's boilerplate: lifecycle errors, event sourcing, spec newtypes | the `macro_rules!` in `kamu-resources` (`declare_resource_lifecycle_error!`, `impl_event_sourced_resource!`, `declare_rfc_spec_newtype!`) |
 | A GraphQL enum mirroring a domain enum | `#[graphql(remote = ...)]` ([`kamu-graphql-api`](../kamu-graphql-api/SKILL.md#enums)) |
 | A constant for a value the crate already names | `git grep` the literal in the same crate before adding one |
 | Test helpers | [`kamu-test-harness`](../kamu-test-harness/SKILL.md), Rule 3 |
@@ -239,7 +239,8 @@ into types.
 | A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::log_skipped_outcomes` |
 | A section a function repeats | A named helper when the section is a coherent concept; a transaction block never is one ([rule](#leave-no-dead-or-duplicate-code)) | |
 | One call to a known API that adds no rule of its own | No wrapper, however many callers: a method on the type the call produces, with callers injecting what it needs | `EventSourcedResource::load(id, event_store)`, as `Flow::load` |
-| Logic that stands on its own, about no type of ours | A free function | |
+| Several helpers that belong together, though no type of ours owns them | A type named for what they share, with associated functions; a unit struct when they share no data | `Spinner::{start, step_message}` |
+| One helper that stands on its own, about no type of ours | A free function | `json_to_yaml_value` |
 
 ### Dividing lines
 

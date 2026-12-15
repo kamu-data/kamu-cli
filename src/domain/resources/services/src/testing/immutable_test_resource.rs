@@ -96,29 +96,9 @@ pub type ImmutableTestResourceState = EventSourcedResourceState<ImmutableTestRes
 // ImmutableTestResourceLifecycleError
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, thiserror::Error)]
-pub enum ImmutableTestResourceLifecycleError {
-    #[error(transparent)]
-    HeadersValidation(#[from] ResourceHeadersValidationError),
-
-    #[error(transparent)]
-    SpecValidation(#[from] ImmutableTestResourceSpecValidationError),
-
-    #[error("resource invariant violation: {0}")]
-    InvariantViolation(Box<ProjectionError<ImmutableTestResourceState>>),
-
-    #[error(transparent)]
-    StatusConflict(#[from] ResourceStatusConflictError),
-
-    #[error(transparent)]
-    DeletionInProgress(#[from] ResourceDeletionInProgressError),
-
-    #[error(transparent)]
-    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
-}
-
-kamu_resources::impl_resource_lifecycle_error!(
+kamu_resources::declare_resource_lifecycle_error!(
     ImmutableTestResourceLifecycleError,
+    ImmutableTestResourceSpecValidationError,
     ImmutableTestResourceState
 );
 

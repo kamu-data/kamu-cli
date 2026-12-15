@@ -362,17 +362,6 @@ pub enum ListResourcesError {
     Internal(#[from] InternalError),
 }
 
-impl From<odf::DatasetRefUnresolvedError> for ListResourcesError {
-    fn from(err: odf::DatasetRefUnresolvedError) -> Self {
-        match err {
-            odf::DatasetRefUnresolvedError::NotFound(err) => Self::TargetLookup(err),
-            odf::DatasetRefUnresolvedError::Internal(err) => Self::Internal(err),
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 #[derive(Debug, Error)]
 pub enum ResourcesSummaryError {
     #[error(transparent)]

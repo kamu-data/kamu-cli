@@ -196,7 +196,6 @@ mod tests {
         ResourceHeaders,
         ResourceHeadersExt,
         ResourceIDNotFoundError,
-        ResourceStatusSummaryView,
         new_pending_resource_status,
     };
     use kamu_resources_facade::{
@@ -209,6 +208,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::resources::task_summary_view;
 
     #[tokio::test]
     async fn test_merged_searches_are_cut_off_as_a_single_one() {
@@ -225,16 +225,22 @@ mod tests {
         ] {
             let searches = match visibility {
                 IncludeDeleted => [
-                    vec![view("live", 10, ResourcePhase::Ready), deleting()],
-                    vec![view("deleted", 50, ResourcePhase::Deleted)],
+                    vec![
+                        task_summary_view("live", 10, ResourcePhase::Ready),
+                        deleting(),
+                    ],
+                    vec![task_summary_view("deleted", 50, ResourcePhase::Deleted)],
                 ],
                 DeletedOnly => [
                     vec![deleting()],
-                    vec![view("deleted", 50, ResourcePhase::Deleted)],
+                    vec![task_summary_view("deleted", 50, ResourcePhase::Deleted)],
                 ],
                 IncludeDeleting | ResourceVisibility::Active => [
-                    vec![deleting(), view("live", 10, ResourcePhase::Ready)],
-                    vec![view("fresh", 50, ResourcePhase::Ready)],
+                    vec![
+                        deleting(),
+                        task_summary_view("live", 10, ResourcePhase::Ready),
+                    ],
+                    vec![task_summary_view("fresh", 50, ResourcePhase::Ready)],
                 ],
             };
             let names = load(visibility, searches, deletion_requested_at).await;
@@ -297,9 +303,9 @@ mod tests {
             ..view
         };
         let mut resources = [
-            with_id(1, view("b", 0, ResourcePhase::Deleting)),
-            with_id(2, view("b", 0, ResourcePhase::Ready)),
-            with_id(3, view("a", 0, ResourcePhase::Deleting)),
+            with_id(1, task_summary_view("b", 0, ResourcePhase::Deleting)),
+            with_id(2, task_summary_view("b", 0, ResourcePhase::Ready)),
+            with_id(3, task_summary_view("a", 0, ResourcePhase::Deleting)),
         ];
 
         resources.sort_by(ResourceListing::compare_by_name);
@@ -321,28 +327,7 @@ mod tests {
     }
 
     fn deleting() -> ResourceSummaryView {
-        view("deleting", 90, ResourcePhase::Deleting)
-    }
-
-    fn view(name: &str, updated_at: i64, phase: ResourcePhase) -> ResourceSummaryView {
-        let updated_at = DateTime::from_timestamp(updated_at, 0).unwrap();
-        ResourceSummaryView {
-            schema: odf::metadata::tasks::Task::type_uri().clone(),
-            id: ResourceID::new(uuid::Uuid::new_v4()),
-            name: name.parse().unwrap(),
-            description: None,
-            generation: 1,
-            created_at: updated_at,
-            updated_at,
-            status: Some(ResourceStatusSummaryView {
-                phase: Some(phase),
-                observed_generation: None,
-                observed_at: None,
-                reconciled_generation: None,
-                reconciled_at: None,
-            }),
-            list_values: Vec::new(),
-        }
+        task_summary_view("deleting", 90, ResourcePhase::Deleting)
     }
 
     fn resource(id: ResourceID, deletion_requested_at: i64) -> Resource {

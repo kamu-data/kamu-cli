@@ -378,7 +378,8 @@ mod tests {
     use std::mem::take;
     use std::sync::{Arc, Mutex};
 
-    use kamu_resources::{ResourcePhase, ResourceStatusSummaryView};
+    use kamu::utils::datasets_filtering::UnreadableDatasets;
+    use kamu_resources::ResourcePhase;
     use kamu_resources_facade::{
         MockResourceFacade,
         ResourceSearchTargets,
@@ -387,7 +388,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::resources::ReadableTargets;
+    use crate::resources::{ReadableTargets, task_summary_view};
 
     #[tokio::test]
     async fn test_reports_what_appears_changes_and_gets_deleted() {
@@ -588,31 +589,16 @@ mod tests {
 
         /// `name` may be preceded by a target
         fn put(&mut self, name: &str, updated_at: i64, phase: ResourcePhase) {
-            let updated_at = DateTime::from_timestamp(updated_at, 0).unwrap();
-            let id = self.resources.get(name).map_or_else(
-                || ResourceID::new(uuid::Uuid::new_v4()),
-                |resource| resource.id,
-            );
-            self.resources.insert(
-                name.to_owned(),
-                ResourceSummaryView {
-                    schema: odf::metadata::tasks::Task::type_uri().clone(),
-                    id,
-                    name: name.rsplit('/').next().unwrap().parse().unwrap(),
-                    description: name.split_once('/').map(|(target, _)| target.to_owned()),
-                    generation: 1,
-                    created_at: updated_at,
-                    updated_at,
-                    status: Some(ResourceStatusSummaryView {
-                        phase: Some(phase),
-                        observed_generation: None,
-                        observed_at: None,
-                        reconciled_generation: None,
-                        reconciled_at: None,
-                    }),
-                    list_values: Vec::new(),
-                },
-            );
+            let (target, resource_name) = match name.split_once('/') {
+                Some((target, resource_name)) => (Some(target.to_owned()), resource_name),
+                None => (None, name),
+            };
+            let mut resource = task_summary_view(resource_name, updated_at, phase);
+            resource.description = target;
+            if let Some(previous) = self.resources.get(name) {
+                resource.id = previous.id;
+            }
+            self.resources.insert(name.to_owned(), resource);
         }
 
         fn facade(&self) -> MockResourceFacade {
@@ -688,9 +674,13 @@ mod tests {
                 .collect();
             CurrentTargets::new(
                 ReadableTargets::Local(handles),
-                unreadable
-                    .iter()
-                    .map(|name| Self::dataset_id(name).as_local_ref()),
+                UnreadableDatasets {
+                    ids: unreadable
+                        .iter()
+                        .map(|name| Self::dataset_id(name))
+                        .collect(),
+                    missing: Vec::new(),
+                },
             )
         }
 

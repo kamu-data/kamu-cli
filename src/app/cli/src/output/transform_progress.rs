@@ -9,9 +9,10 @@
 
 use std::fmt::Display;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use kamu::domain::*;
+
+use crate::output::Spinner;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -31,27 +32,14 @@ impl PrettyTransformProgress {
         Self {
             dataset_handle: dataset_handle.clone(),
             tenancy_config,
-            curr_progress: Mutex::new(multi_progress.add(Self::new_spinner(
-                &Self::spinner_message(
-                    dataset_handle,
-                    tenancy_config,
-                    0,
-                    "Applying derivative transformations",
-                ),
-            ))),
+            curr_progress: Mutex::new(multi_progress.add(Spinner::start(&Self::spinner_message(
+                dataset_handle,
+                tenancy_config,
+                0,
+                "Applying derivative transformations",
+            )))),
             multi_progress,
         }
-    }
-
-    fn new_spinner(msg: &str) -> indicatif::ProgressBar {
-        let pb = indicatif::ProgressBar::hidden();
-        let style = indicatif::ProgressStyle::default_spinner()
-            .template("{spinner:.cyan} {msg}")
-            .unwrap();
-        pb.set_style(style);
-        pb.set_message(msg.to_owned());
-        pb.enable_steady_tick(Duration::from_millis(100));
-        pb
     }
 
     fn spinner_message<T: Display>(
@@ -60,14 +48,7 @@ impl PrettyTransformProgress {
         step: u32,
         msg: T,
     ) -> String {
-        let step_str = format!("[{}/1]", step + 1);
-        let dataset = format!("({})", tenancy_config.display_alias(dataset_handle));
-        format!(
-            "{} {} {}",
-            console::style(step_str).bold().dim(),
-            msg,
-            console::style(dataset).dim(),
-        )
+        Spinner::step_message(step + 1, 1, msg, tenancy_config.display_alias(dataset_handle))
     }
 }
 
@@ -159,7 +140,7 @@ impl PullImageListener for PrettyTransformProgress {
         curr_progress.finish();
         *curr_progress = self
             .multi_progress
-            .add(Self::new_spinner(&Self::spinner_message(
+            .add(Spinner::start(&Self::spinner_message(
                 &self.dataset_handle,
                 self.tenancy_config,
                 0,
