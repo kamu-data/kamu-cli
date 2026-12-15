@@ -357,7 +357,8 @@ struct JoiningTargets {
 
 /// What one reading found, changed or not
 pub(crate) struct ResourceChangesReading {
-    /// Of a search without targets, or of all targets but those below
+    /// Of a search without targets, or of the targets neither `joining` nor
+    /// `added`
     latest: Vec<ResourceSummaryView>,
     /// Of the targets added by the reading before
     joining: Vec<ResourceSummaryView>,

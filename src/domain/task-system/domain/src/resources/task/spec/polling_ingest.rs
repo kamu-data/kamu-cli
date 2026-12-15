@@ -14,12 +14,12 @@ use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Fetches data from the polling source defined in the dataset's metadata and
-/// appends it; one task is one iteration.
+/// Fetches data from the dataset's polling source and appends it; one task is
+/// one iteration.
 ///
 /// The same operation as ODF's `Ingest`, which names the source as a `Source`
-/// resource instead. It stands in for `Ingest` until datasets and their
-/// sources become resources.
+/// resource instead. Kamu has no such resource: a source is defined in the
+/// dataset's metadata.
 pub type TaskSpecPollingIngest = KamuTaskSpec<TaskSpecCommon, PollingIngestParams>;
 
 pub type TaskSpecInputPollingIngest = KamuTaskSpec<TaskSpecCommonInput, PollingIngestInputParams>;

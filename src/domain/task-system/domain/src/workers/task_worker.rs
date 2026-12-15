@@ -27,13 +27,13 @@ pub trait TaskWorker: Send + Sync + 'static {
     /// Runs one claimed entry. Long work runs outside any transaction. On
     /// `cancel` the worker stops, giving the claim back with
     /// [`TaskExecutionEnd::Cancelled`]. An error or a panic is reported to the
-    /// integration, which decides what happens to the claim.
+    /// [`crate::TaskClaimLifecycle`], which decides what happens to the claim.
     ///
     /// The runtime ends an execution by aborting its future, and the next run
     /// of the agent waits only for that future. A worker therefore must not
-    /// use `spawn_blocking` or detach any other work until the runtime offers a
-    /// tracked helper for it: such work outlives an abort of the future
-    /// awaiting it, and would run next to the attempt that replaces it
+    /// use `spawn_blocking` or detach any other work: the runtime does not
+    /// track such work, so it outlives an abort of the future awaiting it, and
+    /// would run next to the attempt that replaces it
     async fn execute(
         &self,
         entry: ClaimedTaskQueueEntry,

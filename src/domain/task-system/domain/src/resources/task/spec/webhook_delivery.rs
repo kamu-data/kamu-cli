@@ -19,7 +19,6 @@ use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
 ///
 /// Kamu's webhook subscriptions, which ODF does not model: ODF's
 /// `WebhookCall` sends a payload to a `WebhookEndpoint` as a step of a flow.
-/// It stays until flows and webhooks move to resources.
 pub type TaskSpecWebhookDelivery = KamuTaskSpec<TaskSpecCommon, WebhookDeliveryParams>;
 
 pub type TaskSpecInputWebhookDelivery = KamuTaskSpec<TaskSpecCommonInput, WebhookDeliveryParams>;

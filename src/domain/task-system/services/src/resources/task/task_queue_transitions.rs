@@ -103,9 +103,9 @@ impl TaskQueueTransitions {
         self.update_conditions(task, &patch).await
     }
 
-    /// Reads the task of a claim for the changes below. The claim stays held
-    /// until the transaction ends, so an execution that lost it changes
-    /// nothing
+    /// Reads the task of a claim, for a change made by its holder. The claim
+    /// stays held until the transaction ends, so an execution that lost it
+    /// changes nothing
     pub async fn load_claimed(
         &self,
         entry: &ClaimedTaskQueueEntry,
