@@ -84,6 +84,9 @@ component resolved from a transaction catalog does.
 - Parse once, where untrusted input arrives, and keep the typed result. Never deserialize a value
   only to check it and then pass the JSON on.
 - A value that is already typed is valid by construction; do not validate it again downstream.
+- Loading stored data applies no rule that may tighten later. Such rules belong where the data is
+  written (`ResourceValidateSpec::validate`); checked on load, a new rule makes data already stored
+  unreadable.
 - Example: a condition is set as a typed value (`ResourceConditionsPatch::set(condition)`) and
   becomes JSON once, when the status event is stored.
 
@@ -98,6 +101,9 @@ component resolved from a transaction catalog does.
 
 ## Error Handling
 
+- A variant exists only if some caller acts on it. Outcomes every caller handles the same way are one
+  variant, with the difference in the message if a reader needs it. The same goes for error types:
+  reuse the one whose variants fit rather than mapping it into a copy.
 - Prefer operation-specific error types and keep impossible variants out of operation-specific APIs when practical.
 - Reuse shared domain errors for repeated concepts such as resource not found, type mismatch, and load failures.
 - When translation is structural only, implement `From` near the error type definition and keep service/use-case code at a higher level.

@@ -38,8 +38,14 @@ Clippy sees unused private items only. Everything else is on whoever changes the
   goes, or an interface other crates used becomes internal, fold back what existed only to
   serve it: adapters, forwarding methods, helper types split out to keep a macro thin. They are
   still called, so neither a lint nor a grep finds them.
-- **Code a later stage needs is not dead:** check the plan before removing it, and say in its doc
-  comment what it is for.
+- **Build only what something needs now.** Code ahead of its use stays only when known planned work
+  will use it, and its doc comment says what for. "It may be useful later" is no such work, even when
+  a design mentions it: a field, column or option nothing sets to another value goes, and comes back
+  with the work that needs it.
+- **An interface needs a second implementation outside the tests,** or a boundary it keeps: a
+  storage backend, another crate's layer, a mock of a costly dependency. Otherwise call the concrete
+  type. Look again when the code behind an interface lands: one that let two parts be built apart may
+  have no reason once both exist.
 - Deduplication stops at a visible transaction block
   ([database-transactions.md §3.2](../../../docs/internal/database-transactions.md#32-inside-a-level)).
 
