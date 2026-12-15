@@ -12,6 +12,36 @@ Recommendation: for ease of reading, use the following format:
 ### Changed
 ### Fixed
 -->
+## [Unreleased] - Task IaC Stage 3
+### Added
+- Tasks as resources, a preview: an administrator can apply a `Task` manifest, and
+  `kamu system api-server` queues and runs it. Deleting a task cancels it, and a finished task stays
+  readable as a deleted resource. Only the test kind `Probe` runs so far; tasks of other kinds are
+  rejected
+- `kamu list tasks` shows the kind, target dataset, status and outcome of each task. `--target`
+  lists the tasks of the given datasets, by ID, name or pattern, also in other accounts for anyone
+  who can read the datasets. In GraphQL, `SearchResourcesInput` takes `targets`
+- `kamu list --watch` and `kamu get --watch` follow resources of any type as they change. `list`
+  prints one row per change until interrupted, `get` prints each changed resource again until all
+  of them are deleted
+- `kamu delete --wait` waits until the resources are deleted, and fails if that takes longer than
+  `--timeout` (`5m` by default)
+- GraphQL: `datasets.byRefPattern` returns the readable datasets that a reference or a pattern like
+  `account/prefix%` matches
+- Config: `backgroundAgents.taskWorkers` sets how many queued tasks of a kind run at once
+  (`concurrency`, 1 by default, and `concurrencyByKind`) and how often a task that crashed is run
+  again (`maxRescheduleAttempts`, 3 by default)
+- Prometheus metrics of the task queue and its workers, by task kind: `task_queue_entries`,
+  `task_queue_oldest_wait_seconds`, `task_worker_executions_running`, `task_worker_claims_total`,
+  `task_worker_executions_ended_total` and `task_worker_loop_errors_total`
+### Changed
+- `kamu get` and `kamu delete` by ID also find resources of other accounts that the user may access.
+  The confirmation of `kamu delete` then names the account
+- GraphQL errors of operations that need a login carry the code `UNAUTHENTICATED`
+- Shell completion of dataset names also accepts the account, as in `alice/my<TAB>`
+### Fixed
+- Tables no longer crash when they shorten a long value with non-ASCII characters
+- The progress bars of `kamu push` show the direction as `local > remote`. Before, it was reversed
 
 ## [Unreleased]
 ### Added

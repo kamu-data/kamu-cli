@@ -8,7 +8,12 @@
 
 ## Agent / newcomer quick-start
 
-**One-paragraph mental model.** A **task** is one unit of work — update a dataset, compact it,
+This page covers two task systems that run side by side. The **flow system's tasks**
+(§3–§13) carry all flow work. **`Task` resources** (§14–§18) are declarative resources with a queue
+and workers of their own; so far only the test kind `Probe` has a worker. Where the page says "the
+task agent" or "a planner", it means the first.
+
+**Mental model of the flow system's tasks.** A **task** is one unit of work — update a dataset, compact it,
 reset it, deliver a webhook — kept as an event-sourced aggregate in the `tasks` / `task_events`
 tables. A producer (the flow system is the only one) asks the `TaskScheduler` to **create** a task from
 a serializable **logical plan**; the task enters the queue. A single **task agent** per process
@@ -19,8 +24,14 @@ for the definition type. The runner calls core domain services to do the work an
 **task outcome** — success with a typed result, failure with a typed error marked recoverable or
 not, or cancelled. The agent records the outcome and posts a `TaskProgressMessage::Finished`; the
 flow agent consumes it to advance, retry or complete the flow. Planners and runners are plain dill
-components discovered by metadata, so the task-system crates know nothing about datasets or
-webhooks.
+components discovered by metadata, so this part of the task-system crates knows nothing about
+datasets or webhooks.
+
+**Mental model of `Task` resources.** A user applies a manifest; apply resolves the target dataset and
+stores an immutable spec. The **task controller** admits the task into the **task queue**, or rejects
+it when no worker serves its kind. The **worker agent** of the kind claims the entry, and the worker
+does the work and records the outcome in the task's status conditions. Then the task is deleted, and
+stays readable until its retention ends. Deleting it earlier cancels it.
 
 **Where to start reading, by intent:**
 
@@ -33,6 +44,7 @@ webhooks.
 | Know how failures turn into retries | [§8 Failure handling](#8-failure-handling) |
 | See how tasks show up in the GraphQL API | [§11 GraphQL API](#11-graphql-api) |
 | Add a new task type | [§12 Recipe](#12-recipe-a-new-task-type) |
+| Know how a `Task` is admitted, rejected or cancelled | [§17 Task controller](#17-task-controller) |
 | Know how the per-kind task queue claims and orders entries | [§14 Task queue](#14-task-queue) |
 | Know how a worker agent runs the entries of its kind | [§15 Worker runtime](#15-worker-runtime) |
 | Know how a `Task` resource runs, or add a worker | [§18 Running a task](#18-running-a-task) |
@@ -50,8 +62,9 @@ batching and retry policy out of the code that touches datasets, and keeps the e
 replaceable (the `executor` metric label is reserved for running tasks on several nodes; see
 [metrics.md](metrics.md#task-agent)).
 
-This page covers the task domain, the agent loop, the storage backends, and the dataset and webhook
-adapters with the core services they call. Out of scope, each with its own owner:
+This page covers the task domain, the agent loop, the storage backends, the dataset and webhook
+adapters with the core services they call, and the `Task` resource with its queue and workers. Out of
+scope, each with its own owner:
 
 | Topic | Owner |
 | --- | --- |
@@ -59,10 +72,14 @@ adapters with the core services they call. Out of scope, each with its own owner
 | How `TaskProgressMessage` is stored and delivered | [outbox.md](outbox.md) |
 | Task agent metrics and alerts | [metrics.md](metrics.md#task-agent) |
 | Flow scheduling, retry policies, flow outcomes | [flow-system.md](flow-system.md) |
+| What `Task` shares with every resource type: apply, conditions, controllers, retention, the CLI | [resources-framework.md](resources-framework.md) |
 
 ---
 
 ## 2. Layers and crates
+
+The diagram shows the flow system's tasks; the parts of `Task` resources are in the table and in
+[§19](#19-filecrate-reference-map).
 
 ```mermaid
 flowchart TD
@@ -313,7 +330,7 @@ heavy work runs between them. This keeps long ingests from holding a database tr
 | Take a task + post `Running` | one per attempt | a `transaction!` block in `take_task`, around `take_next_task` |
 | Plan the task | the planner's choice — dataset planners open their own | a `transactional_method*` macro in each dataset planner |
 | Run the task | the runner's choice — dataset runners run a job, which opens its own ([§7](#7-task-types)) | runner |
-| Record outcome + post `Finished` | one | a `transaction!` block in `run_task_iteration`, around `finish_task` |
+| Record outcome + post `Finished` | one | a `transaction!` block in `run_taken_task`, around `finish_task` |
 
 Since the progress messages are posted in the same transaction as the event that causes them, a
 task is `Running` if and only if its `Running` message exists, and likewise for `Finished`
@@ -785,12 +802,13 @@ sequence order differs from their commit order.
 
 `claim` reads the best candidate without a lock, then sets the claim with
 `UPDATE … WHERE task_id = $1 AND claim_token IS NULL`. Zero updated rows, or a unique violation
-on the key, is `ClaimLostRace`, and so is a write another process committed on SQLite since the
-transaction began reading (`SQLITE_BUSY_SNAPSHOT`) or is still writing past the busy timeout
-(`SQLITE_BUSY`). In Postgres a unique violation aborts the
-transaction, so the caller ends it and tries again in a fresh one. `verify_claim` is an `UPDATE` assigning the token
-its own value: Postgres re-checks the `WHERE` of a waiting writer, so a requeue racing a
-verification either waits for it or makes it fail.
+on the key, is `ClaimTaskError::LostRace`. So is, on SQLite, a write that another process committed
+since the transaction began reading (`SQLITE_BUSY_SNAPSHOT`), or is still making past the busy timeout
+(`SQLITE_BUSY`). In Postgres a unique violation aborts the transaction, so the caller ends it and
+tries again in a fresh one.
+
+`verify_claim` is an `UPDATE` assigning the token its own value: Postgres re-checks the `WHERE` of a
+waiting writer, so a requeue racing a verification either waits for it or makes it fail.
 
 ### Wakeups
 
@@ -863,13 +881,17 @@ opens for each call. The hooks over the `Task` resource are in [§18](#18-runnin
 **The loop.** While a slot is free (`backgroundAgents.taskWorkers.concurrency`, overridden per kind
 by `concurrencyByKind`), the agent claims, and starts each accepted entry in a task of its own. An
 entry that is refused, lost to another claimer or failed by `on_claim` goes on a skip list, which
-the next wakeup clears, so that the agent moves on to other candidates without retrying it in a loop; a
-shutdown stops the claiming before the next claim. Then it waits for whichever comes first: an
-execution ending, whose hook it calls, a queue wakeup of its kind ([§14](#wakeups)) or the
-fallback timeout, or a shutdown. One wakeup wait lasts across the executions ending meanwhile, so
-that frequent completions neither push its timeout back nor drop a signal; it is served before
-them, so that completions always ready cannot starve it, and it runs with every slot busy too,
-keeping the heartbeat and the queue metrics going.
+the next wakeup clears, so that the agent moves on to other candidates without retrying it in a
+loop. A shutdown stops the claiming before the next claim. Then the agent waits for whichever comes
+first:
+
+- an execution ending, whose hook it calls;
+- a queue wakeup of its kind ([§14](#wakeups)), or the fallback timeout;
+- a shutdown.
+
+One wakeup wait lasts across the executions ending meanwhile, so that frequent completions neither
+push its timeout back nor drop a signal. It is served before them, so that completions always ready
+cannot starve it. It runs with every slot busy too, keeping the heartbeat and the queue metrics going.
 
 **Executions end with their run.** The executions' tasks outlive one run of the agent. When a run
 ends early, by an error, a panic or the host's abort after the shutdown bound, they are cancelled
@@ -878,8 +900,7 @@ its kind to `on_abandoned`. One process runs every worker, so no claim belongs t
 elsewhere, and no lease or reaper is needed. A graceful shutdown cancels the executions instead and
 waits for them, calling their hooks. The runtime waits only for an execution's own future, so a
 worker must not use `spawn_blocking` or detach any other work: such work outlives an abort of the
-future awaiting it and would run next to the attempt that replaces it. A tracked helper for
-blocking work comes with the first worker that needs one; until then, the ban holds.
+future awaiting it and would run next to the attempt that replaces it.
 
 **Interrupted hooks.** A hook whose task another writer changed meanwhile returns `Interrupted`. Its
 transaction is rolled back, and the runtime claims again or calls the hook again at once, the latter
@@ -908,12 +929,14 @@ included, at the cost of a reschedule attempt each.
 | Ending the run on any failure of the loop | A database blip would abort every healthy execution and charge each a reschedule attempt, though a failed claim or read leaves nothing to recover |
 | A supervisor of the workers' own | The agent host already restarts agents with backoff and isolates panics |
 
+---
+
 ## 16. Task resource
 
 A task is also an ordinary resource of type `Task` (`TaskResource`, schema
 `https://opendatafabric.org/schemas/tasks/v1alpha1/Task`), following RFC-019 and ODF's Tasks and Flows
 spec: an immutable spec holds the intent, and status conditions hold everything learned while
-executing it. Its lifecycle controller (§17) admits, rejects, cancels and finalizes tasks. The type
+executing it. Its lifecycle controller ([§17](#17-task-controller)) admits, rejects, cancels and finalizes tasks. The type
 and its controller are registered in every process (`register_dependencies`), because a
 CLI command applies tasks too.
 
@@ -1060,10 +1083,10 @@ controller).
 A task past `Pending` that needs reconciliation again, such as after a label edit, only gets its
 generation recorded as reconciled.
 
-Admission checks no permissions and does not look the target up again. Apply checks the caller, and
-the operation job checks the execution identity when the task runs, with the permission the operation
-needs; a change in between is seen there. Admission runs right after apply, so a check there would
-catch nothing these two miss.
+Admission checks no permissions and does not look the target up again. Apply checks the caller. A
+worker of a dataset kind runs its [operation job](dataset-operations.md#5-who-runs-it) as the
+execution identity, and the job checks the permission the operation needs, so a change in between is
+seen there. Admission runs right after apply, so a check there would catch nothing these two miss.
 
 **Cancellation and finalization** of a task whose deletion was requested:
 
