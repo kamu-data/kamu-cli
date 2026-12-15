@@ -21,7 +21,6 @@ use kamu::domain::{
 use kamu::utils::datasets_filtering::filter_datasets_by_local_pattern;
 use kamu_datasets::DatasetRegistry;
 
-use super::common::verify_dataset;
 use crate::{
     BatchError,
     CLIError,
@@ -68,13 +67,14 @@ impl CompactCommand {
             progress.draw();
         });
 
-        let result = verify_dataset(
-            self.verify_job.as_ref(),
-            dataset_handle.clone(),
-            &VerificationOptions::default(),
-            Some(listener.as_ref()),
-        )
-        .await;
+        let result = self
+            .verify_job
+            .run_whole_chain(
+                dataset_handle.clone(),
+                &VerificationOptions::default(),
+                Some(listener.as_ref()),
+            )
+            .await;
 
         listener.finish();
         draw_thread.join().unwrap();

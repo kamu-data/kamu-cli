@@ -8,9 +8,17 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use kamu_resources::{Resource, ResourceAnnotations, ResourceHandle, ResourceID, ResourceLabels};
+use kamu_resources::{
+    Resource,
+    ResourceAnnotations,
+    ResourceHandle,
+    ResourceID,
+    ResourceLabels,
+    resource_status_to_json,
+};
 
-use super::{CLIError, common};
+use crate::CLIError;
+use crate::output::json_to_yaml_value;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -20,10 +28,8 @@ pub(crate) fn render_resource_yaml(resource: &Resource) -> Result<String, CLIErr
     serde_yaml::to_string(&RenderedResource {
         schema: resource.schema.as_str(),
         headers: RenderedResourceHeaders::new(resource),
-        spec: common::json_to_yaml_value(&resource.spec),
-        status: common::json_to_yaml_value(&kamu_resources::resource_status_to_json(
-            &resource.status,
-        )),
+        spec: json_to_yaml_value(&resource.spec),
+        status: json_to_yaml_value(&resource_status_to_json(&resource.status)),
     })
     .map_err(CLIError::critical)
 }
@@ -46,7 +52,7 @@ fn json_rendered(
         schema: resource.schema.as_str(),
         headers: RenderedResourceHeaders::new(resource),
         spec: &resource.spec,
-        status: kamu_resources::resource_status_to_json(&resource.status),
+        status: resource_status_to_json(&resource.status),
     }
 }
 
