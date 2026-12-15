@@ -1348,7 +1348,10 @@ impl ResourceSelectionResolutionHarness {
                     .collect();
                 let total_count = matching.len();
                 requests.lock().unwrap().push(request);
-                Ok(SearchResourceHandlesResponse { total_count, items })
+                Ok(SearchResourceHandlesResponse {
+                    total_count: Some(total_count),
+                    items,
+                })
             });
     }
 
@@ -1360,7 +1363,7 @@ impl ResourceSelectionResolutionHarness {
             .returning(move |request| {
                 requests.lock().unwrap().push(request);
                 Ok(SearchResourceHandlesResponse {
-                    total_count: search_results.len(),
+                    total_count: Some(search_results.len()),
                     items: search_results.clone(),
                 })
             });

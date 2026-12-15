@@ -51,6 +51,31 @@ impl RemoteGraphqlResourceFacadeImpl {
             graphql_client: GraphqlHttpClient::from_backend_url(backend_url, maybe_access_token),
         }
     }
+
+    /// The node's datasets that a target of a search matches at the moment. A
+    /// local facade has no such method, as it gets the datasets from its caller
+    pub async fn find_target_datasets(
+        &self,
+        pattern: &odf::DatasetRefPattern,
+    ) -> Result<Vec<odf::DatasetID>, ListResourcesError> {
+        use cynic_api::operations::datasets_by_ref_pattern as Operation;
+
+        let variables = Operation::DatasetsByRefPatternVariables {
+            pattern: pattern.into(),
+        };
+
+        let response: Operation::DatasetsByRefPatternQuery = self
+            .graphql_client
+            .execute_operation(Operation::build_operation(variables))
+            .await?;
+
+        Ok(response
+            .datasets
+            .by_ref_pattern
+            .into_iter()
+            .map(|dataset| dataset.id)
+            .collect())
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

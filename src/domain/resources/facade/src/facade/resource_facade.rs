@@ -253,10 +253,12 @@ pub struct SearchResourcesRequest {
     pub targets: Option<ResourceSearchTargets>,
     pub visibility: ResourceVisibility,
     pub pagination: PaginationOpts,
+    /// Counting reads every match, however small the page is
+    pub with_total_count: bool,
 }
 
 impl SearchResourcesRequest {
-    /// A search of active resources, of any owner
+    /// A search of active resources, of any owner, with their total count
     pub fn new(selectors: Vec<ResourceSelector>, pagination: PaginationOpts) -> Self {
         Self {
             selectors,
@@ -264,6 +266,7 @@ impl SearchResourcesRequest {
             targets: None,
             visibility: ResourceVisibility::Active,
             pagination,
+            with_total_count: true,
         }
     }
 }
@@ -291,8 +294,9 @@ pub enum ResourceSearchTargets {
 #[derive(Debug, Clone)]
 pub struct SearchResourcesResponse {
     pub items: Vec<ResourceSummaryView>,
-    /// Total matching the selectors, ignoring pagination.
-    pub total_count: usize,
+    /// Total matching the request, ignoring pagination. `None` if it was not
+    /// asked for
+    pub total_count: Option<usize>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -300,7 +304,8 @@ pub struct SearchResourcesResponse {
 #[derive(Debug, Clone)]
 pub struct SearchResourceHandlesResponse {
     pub items: Vec<ResourceHandle>,
-    pub total_count: usize,
+    /// As in [`SearchResourcesResponse::total_count`]
+    pub total_count: Option<usize>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

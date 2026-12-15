@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::any::Any;
+use std::mem::take;
 
 use chrono::{DateTime, Utc};
 use console::{Alignment, measure_text_width, pad_str};
@@ -154,16 +155,20 @@ impl RecordsFormat {
 
     fn format_str(v: &str, fmt: &ColumnFormatRef) -> String {
         let max_len = fmt.max_len.unwrap_or(usize::MAX);
-
-        if v.len() <= max_len {
-            v.to_string()
-        } else {
-            // TODO: Account for UTF
-            let half_len = max_len / 2;
-            let head = &v[..half_len];
-            let tail = &v[usize::max(half_len, v.len() - half_len)..];
-            format!("{head}…{tail}")
+        // Counting bytes first is enough for most values
+        if v.len() <= max_len || v.chars().count() <= max_len {
+            return v.to_string();
         }
+
+        let half_len = max_len / 2;
+        let byte_index = |char_index| {
+            v.char_indices()
+                .nth(char_index)
+                .map_or(v.len(), |(byte_index, _)| byte_index)
+        };
+        let head = &v[..byte_index(half_len)];
+        let tail = &v[byte_index(v.chars().count() - half_len)..];
+        format!("{head}…{tail}")
     }
 
     fn format_binary(v: &[u8], fmt: &ColumnFormatRef) -> String {
@@ -433,8 +438,9 @@ where
 
 /// Prints a table whose rows keep coming: each batch at once, under one header.
 ///
-/// The first batch sets the width of each column. A longer value that comes
-/// later widens its column from its own batch on.
+/// The first batch sets the width of each column for good. A longer value that
+/// comes later continues on the next lines of its cell, as does a value with
+/// line breaks.
 pub struct StreamingTableWriter<W> {
     out: W,
     format: RecordsFormat,
@@ -453,12 +459,45 @@ where
         }
     }
 
-    fn widen_columns(&mut self, rows: &[Vec<String>]) {
-        for row in rows {
-            for (width, cell) in self.widths.iter_mut().zip(row) {
-                *width = (*width).max(measure_text_width(cell));
+    /// Leaves text columns room for later values, such as the next status
+    const MIN_TEXT_WIDTH: usize = 10;
+
+    fn set_widths(&mut self, schema: &Schema, rows: &[Vec<String>]) {
+        self.widths = schema
+            .fields()
+            .iter()
+            .enumerate()
+            .map(|(col, field)| {
+                let min_width = if field.data_type() == &DataType::Utf8 {
+                    Self::MIN_TEXT_WIDTH
+                } else {
+                    1
+                };
+                rows.iter()
+                    .flat_map(|row| row[col].lines())
+                    .chain([field.name().as_str()])
+                    .map(measure_text_width)
+                    .fold(min_width, usize::max)
+            })
+            .collect();
+    }
+
+    /// The lines a cell takes in a column
+    fn wrap(cell: &str, width: usize) -> Vec<String> {
+        let mut lines = Vec::new();
+        for text in cell.lines() {
+            let mut line = String::new();
+            for c in text.chars() {
+                line.push(c);
+                if measure_text_width(&line) > width {
+                    line.pop();
+                    lines.push(take(&mut line));
+                    line.push(c);
+                }
             }
+            lines.push(line);
         }
+        lines
     }
 
     fn write_header(&mut self, header: &[String]) -> Result<(), WriterError> {
@@ -488,16 +527,26 @@ where
         cells: &[String],
         alignment_of: impl Fn(usize) -> Alignment,
     ) -> Result<(), WriterError> {
-        let line = cells
+        let wrapped = cells
             .iter()
             .zip(&self.widths)
-            .enumerate()
-            .map(|(col, (cell, width))| {
-                format!(" {} ", pad_str(cell, *width, alignment_of(col), None))
-            })
-            .collect::<Vec<_>>()
-            .join("│");
-        writeln!(self.out, "│{line}│")?;
+            .map(|(cell, width)| Self::wrap(cell, *width))
+            .collect::<Vec<_>>();
+        let height = wrapped.iter().map(Vec::len).max().unwrap_or_default();
+
+        for i in 0..height {
+            let line = wrapped
+                .iter()
+                .zip(&self.widths)
+                .enumerate()
+                .map(|(col, (lines, width))| {
+                    let text = lines.get(i).map_or("", String::as_str);
+                    format!(" {} ", pad_str(text, *width, alignment_of(col), None))
+                })
+                .collect::<Vec<_>>()
+                .join("│");
+            writeln!(self.out, "│{line}│")?;
+        }
         Ok(())
     }
 }
@@ -513,23 +562,25 @@ where
         let rows = (0..records.num_rows())
             .map(|row| {
                 (0..records.num_columns())
-                    .map(|col| self.format.format(row, col, records.column(col)))
+                    .map(|col| {
+                        // Tabs have no width of their own
+                        self.format
+                            .format(row, col, records.column(col))
+                            .replace('\t', " ")
+                    })
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
 
         if self.widths.is_empty() {
-            let header = records
-                .schema()
+            let schema = records.schema();
+            self.set_widths(&schema, &rows);
+            let header = schema
                 .fields()
                 .iter()
                 .map(|field| field.name().clone())
                 .collect::<Vec<_>>();
-            self.widths = header.iter().map(|name| measure_text_width(name)).collect();
-            self.widen_columns(&rows);
             self.write_header(&header)?;
-        } else {
-            self.widen_columns(&rows);
         }
 
         for row in &rows {
@@ -622,7 +673,31 @@ mod tests {
     }
 
     #[test]
-    fn test_streaming_table_has_one_header_and_widens_for_longer_values() {
+    fn test_long_values_are_cut_between_characters() {
+        let format = RecordsFormat::new().with_column_formats(vec![
+            ColumnFormat::new().with_max_len(5),
+            ColumnFormat::new(),
+        ]);
+        for (value, expected) in [
+            ("ééééé", "ééééé"),
+            ("abcdefg", "ab…fg"),
+            ("éàüöîçñ", "éà…çñ"),
+            ("a日本語🙂éz", "a日…éz"),
+        ] {
+            let records = batch(&[(value, None)]);
+            assert_eq!(format.format(0, 0, records.column(0)), expected);
+        }
+
+        // Over the default limit in bytes only, then also in characters
+        for (length, is_cut) in [(46, false), (91, true)] {
+            let records = batch(&[("a", Some(&"é".repeat(length)))]);
+            let value = format.format(0, 1, records.column(1));
+            assert_eq!(value.contains('…'), is_cut, "{value}");
+        }
+    }
+
+    #[test]
+    fn test_streaming_table_keeps_its_header_and_widths() {
         let mut out = Vec::new();
         let format = RecordsFormat::new().with_column_formats(vec![
             ColumnFormat::new().with_style_spec("l"),
@@ -631,20 +706,27 @@ mod tests {
         let mut writer = StreamingTableWriter::new(format, &mut out);
         writer.write_batch(&batch(&[("task-é", None)])).unwrap();
         writer
-            .write_batch(&batch(&[("task-longer", Some("Success"))]))
+            .write_batch(&batch(&[
+                ("a-longer-task-é", Some("Success")),
+                ("two\nlines", None),
+                ("", Some("日本語日本語")),
+            ]))
             .unwrap();
-        writer.write_batch(&batch(&[("b", None)])).unwrap();
 
         assert_eq!(
             String::from_utf8(out).unwrap(),
             indoc::indoc!(
                 r#"
-                ┌────────┬─────────┐
-                │  Name  │ Outcome │
-                ├────────┼─────────┤
-                │ task-é │       - │
-                │ task-longer │ Success │
-                │ b           │       - │
+                ┌────────────┬────────────┐
+                │    Name    │  Outcome   │
+                ├────────────┼────────────┤
+                │ task-é     │          - │
+                │ a-longer-t │    Success │
+                │ ask-é      │            │
+                │ two        │          - │
+                │ lines      │            │
+                │            │ 日本語日本 │
+                │            │         語 │
                 "#
             )
         );

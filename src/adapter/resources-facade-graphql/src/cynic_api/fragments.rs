@@ -9,6 +9,8 @@
 
 use chrono::{DateTime, Utc};
 
+use crate::cynic_api::operations::search::SearchHandlesVariablesFields;
+use crate::cynic_api::operations::search_summaries::SearchVariablesFields;
 use crate::cynic_api::scalars::{
     AccountName,
     ResourceAnnotations,
@@ -104,17 +106,21 @@ pub(crate) struct ResourceListColumnValueView {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::QueryFragment, Debug, Clone)]
+#[cynic(variables = "SearchVariables")]
 pub(crate) struct ResourceConnection {
     pub nodes: Vec<ResourceSummary>,
-    pub total_count: i32,
+    #[directives(include(if: $with_total_count))]
+    pub total_count: Option<i32>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::QueryFragment, Debug, Clone)]
+#[cynic(variables = "SearchHandlesVariables")]
 pub(crate) struct ResourceHandleConnection {
     pub nodes: Vec<ResourceHandle>,
-    pub total_count: i32,
+    #[directives(include(if: $with_total_count))]
+    pub total_count: Option<i32>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -11,19 +11,12 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use kamu::domain::*;
-use kamu::utils::datasets_filtering::find_readable_datasets;
-use kamu_accounts::Principal;
-use kamu_datasets::{DatasetPermissionChecker, DatasetRegistry};
+use kamu_datasets::DatasetRegistry;
 use kamu_resources::{ResourceQuery, ResourceVisibility};
-use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
 use super::{CLIError, Command, ListDatasetsCommand, ListResourcesCommand};
 use crate::output::{OutputConfig, RecordsFormat};
-use crate::resource_context::{
-    ResolvedResourceContext,
-    ResourceContextReporter,
-    ResourceContextResolver,
-};
+use crate::resource_context::{ResourceContextReporter, ResourceContextResolver};
 use crate::resources::{
     ANY_SELECTOR,
     DATASETS_TARGET,
@@ -32,6 +25,7 @@ use crate::resources::{
     ResourceLabelSelectorParser,
     ResourceSelectionScanner,
     ResourceSelectionSyntaxService,
+    ResourceTargetLookupService,
     ResourceTypeLookupErrorOptions,
     ResourceTypeLookupService,
     is_dataset_target,
@@ -47,13 +41,12 @@ use crate::{PostCommandActions, accounts};
 pub struct ListCommand {
     tenancy_config: TenancyConfig,
     dataset_registry: Arc<dyn DatasetRegistry>,
-    dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
-    principal: Arc<Principal>,
     dataset_statistics_service: Arc<dyn kamu_datasets::DatasetStatisticsService>,
     remote_alias_reg: Arc<dyn RemoteAliasesRegistry>,
     rebac_service: Arc<dyn kamu_auth_rebac::RebacService>,
     resource_facade_factory: Arc<dyn ResourceFacadeFactory>,
     resource_selection_syntax_service: Arc<dyn ResourceSelectionSyntaxService>,
+    resource_target_lookup_service: Arc<ResourceTargetLookupService>,
     resource_type_lookup_service: Arc<dyn ResourceTypeLookupService>,
     resource_context_resolver: Arc<ResourceContextResolver>,
     resource_context_reporter: Arc<ResourceContextReporter>,
@@ -268,10 +261,9 @@ impl ListCommand {
             ListMode::Datasets => unreachable!(),
         };
 
-        let search_targets = self.find_search_targets(&resolved_context).await?;
-
         Ok(ListResourcesCommand::new(
             resource_facade,
+            self.resource_target_lookup_service.clone(),
             self.resource_context_reporter.clone(),
             resolved_context,
             self.related_account.clone(),
@@ -285,43 +277,11 @@ impl ListCommand {
             },
             ResourceLabelSelectorParser::parse(&self.label_selectors)?,
             owner,
-            search_targets,
+            self.target_datasets.clone(),
             self.visibility,
             self.watch,
             self.post_command_actions.clone(),
         ))
-    }
-
-    /// The datasets given with `--target`. A remote node looks up its own
-    async fn find_search_targets(
-        &self,
-        resolved_context: &ResolvedResourceContext,
-    ) -> Result<Option<ResourceSearchTargets>, CLIError> {
-        if self.target_datasets.is_empty() {
-            return Ok(None);
-        }
-
-        let patterns = self.target_datasets.clone();
-        Ok(Some(match resolved_context {
-            ResolvedResourceContext::RemoteWorkspace { .. } => {
-                ResourceSearchTargets::Remote(patterns)
-            }
-            ResolvedResourceContext::LocalWorkspace => {
-                let datasets = find_readable_datasets(
-                    self.dataset_registry.as_ref(),
-                    self.dataset_permission_checker.as_ref(),
-                    &self.principal,
-                    self.tenancy_config,
-                    patterns,
-                )
-                .await
-                .map_err(ListResourcesError::from)?;
-                ResourceSearchTargets::Resolved {
-                    readable: datasets.handles,
-                    unreadable_ids: datasets.unreadable_ids,
-                }
-            }
-        }))
     }
 
     async fn resolve_type_descriptor(

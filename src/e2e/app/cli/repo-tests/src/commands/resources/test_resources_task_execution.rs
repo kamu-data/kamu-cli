@@ -158,8 +158,10 @@ pub async fn test_resources_task_watched_on_api_server(mut client: KamuApiServer
 
     // Waits for the key of the first one, then ends at once
     apply_probe(&ctx, "short", "0s").await;
-    let row = wait_row(&mut list, |row| row["Name"] == "short").await;
-    assert_eq!(row["Status"], "Queued", "{row:#}");
+    wait_row(&mut list, |row| {
+        row["Name"] == "short" && row["Status"] == "Queued"
+    })
+    .await;
     ctx.stdout(["--yes", "delete", "tasks/long"]).await;
 
     let is_finished = |name: &'static str| {

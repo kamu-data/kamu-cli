@@ -394,6 +394,28 @@ async fn test_private_dataset_listings_check_request_principal() {
 
     assert_eq!(harness.datasets_by_account_id(Caller::Owner).await, ["foo"]);
     assert_eq!(harness.account_owned_datasets(Caller::Owner).await, ["foo"]);
+    for (caller, expected) in [
+        (Caller::Anonymous, &[][..]),
+        (Caller::Stranger, &[]),
+        (Caller::Owner, &["foo"]),
+    ] {
+        for pattern in ["kamu/foo", "kamu/f%", &foo_id.to_string()] {
+            assert_eq!(
+                harness.datasets_by_ref_pattern(caller, pattern).await,
+                expected,
+                "{pattern}"
+            );
+        }
+    }
+    for (pattern, expected) in [("%oo", &["foo"][..]), ("x%", &[]), ("kamu/missing", &[])] {
+        assert_eq!(
+            harness
+                .datasets_by_ref_pattern(Caller::Owner, pattern)
+                .await,
+            expected,
+            "{pattern}"
+        );
+    }
     assert_eq!(
         harness.datasets_by_ids(Caller::Owner, foo_id).await,
         ["foo"]
@@ -1306,6 +1328,13 @@ impl GraphQLDatasetsHarness {
             &["accounts", "byName", "ownedDatasets", "nodes"],
         )
         .await
+    }
+
+    pub async fn datasets_by_ref_pattern(&self, caller: Caller, pattern: &str) -> Vec<String> {
+        let query = r#"{ datasets { byRefPattern(datasetRefPattern: "<pattern>") { name } } }"#
+            .replace("<pattern>", pattern);
+        self.dataset_names(caller, query, &["datasets", "byRefPattern"])
+            .await
     }
 
     pub async fn datasets_by_ids(&self, caller: Caller, id: &odf::DatasetID) -> Vec<String> {

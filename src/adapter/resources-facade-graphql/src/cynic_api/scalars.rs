@@ -16,6 +16,7 @@ use crate::cynic_api::schema;
 
 cynic::impl_scalar!(DateTime<Utc>, schema::DateTime);
 cynic::impl_scalar!(odf::metadata::auth::AccountDid, schema::AccountID);
+cynic::impl_scalar!(odf::DatasetID, schema::DatasetID);
 cynic::impl_scalar!(odf::DatasetRef, schema::DatasetRef);
 cynic::impl_scalar!(domain::ResourceID, schema::ResourceID);
 cynic::impl_scalar!(domain::ResourceName, schema::ResourceName);

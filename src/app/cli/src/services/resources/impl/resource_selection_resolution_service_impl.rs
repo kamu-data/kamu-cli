@@ -1041,8 +1041,10 @@ impl ResourceSelectionResolutionServiceImpl {
         };
 
         let mut response = search(expected_count).await?;
-        if response.total_count > response.items.len() {
-            response = search(response.total_count).await?;
+        if let Some(total_count) = response.total_count
+            && total_count > response.items.len()
+        {
+            response = search(total_count).await?;
         }
         let mut handles = response.items;
 

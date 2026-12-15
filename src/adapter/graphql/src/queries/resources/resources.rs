@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use async_graphql::{SelectionField, Value};
 use database_common::PaginationOpts;
 use kamu::utils::datasets_filtering::find_readable_datasets;
 use kamu_accounts::Principal;
@@ -198,18 +199,20 @@ impl Resources {
         let resource_facade = from_catalog_n!(ctx, dyn kamu_resources_facade::ResourceFacade);
 
         let pagination = PaginationOpts::from_page(page, per_page);
+        let with_total_count = reads_total_count(ctx);
 
         let result = match find_search_targets(ctx, query.targets.take()).await {
             Ok(targets) => {
                 resource_facade
-                    .search(query.into_facade_request(targets, pagination)?)
+                    .search(query.into_facade_request(targets, pagination, with_total_count)?)
                     .await
             }
             Err(error) => Err(error),
         };
         match result {
             Ok(response) => {
-                let total_count = response.total_count;
+                // Without a count nothing that depends on it was queried
+                let total_count = response.total_count.unwrap_or_default();
                 let items = response
                     .items
                     .into_iter()
@@ -256,18 +259,24 @@ impl Resources {
         let resource_facade = from_catalog_n!(ctx, dyn kamu_resources_facade::ResourceFacade);
 
         let pagination = PaginationOpts::from_page(page, per_page);
+        let with_total_count = reads_total_count(ctx);
 
         let result = match find_search_targets(ctx, query.targets.take()).await {
             Ok(targets) => {
                 resource_facade
-                    .search_handles(query.into_facade_request(targets, pagination)?)
+                    .search_handles(query.into_facade_request(
+                        targets,
+                        pagination,
+                        with_total_count,
+                    )?)
                     .await
             }
             Err(error) => Err(error),
         };
         match result {
             Ok(response) => {
-                let total_count = response.total_count;
+                // Without a count nothing that depends on it was queried
+                let total_count = response.total_count.unwrap_or_default();
                 let items = response
                     .items
                     .into_iter()
@@ -393,6 +402,35 @@ fn map_batch_resource_error(error: kamu_resources_facade::BatchResourceError) ->
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Whether the query reads what takes counting every match of a search
+fn reads_total_count(ctx: &Context<'_>) -> bool {
+    ["totalCount", "pageInfo"].into_iter().any(|name| {
+        ctx.look_ahead()
+            .field(name)
+            .selection_fields()
+            .iter()
+            .any(|field| !is_left_out(field))
+    })
+}
+
+/// Looking ahead finds also the fields that `@include` or `@skip` leave out
+fn is_left_out(field: &SelectionField<'_>) -> bool {
+    field.directives().is_ok_and(|directives| {
+        directives.iter().any(|directive| {
+            let condition = directive
+                .get_argument("if")
+                .map(|value| value.node == Value::Boolean(true));
+            match directive.name.node.as_str() {
+                "include" => condition == Some(false),
+                "skip" => condition == Some(true),
+                _ => false,
+            }
+        })
+    })
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Looks up the datasets a search filters by, for the principal of the request
 async fn find_search_targets(
     ctx: &Context<'_>,
@@ -458,6 +496,68 @@ pub(crate) fn map_account_access_error(
             "Anonymous subject cannot resolve a target account".into(),
         )),
         E::Access(error) => error.into(),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Variables, value};
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::*;
+
+    struct Query;
+
+    #[Object]
+    impl Query {
+        async fn search(&self, ctx: &Context<'_>) -> Page {
+            Page {
+                is_counted: reads_total_count(ctx),
+                total_count: 0,
+                page_info: 0,
+            }
+        }
+    }
+
+    #[derive(SimpleObject)]
+    struct Page {
+        is_counted: bool,
+        total_count: usize,
+        page_info: usize,
+    }
+
+    #[tokio::test]
+    async fn test_counts_only_for_queries_that_read_the_count() {
+        let schema = Schema::new(Query, EmptyMutation, EmptySubscription);
+        for (fields, is_counted) in [
+            ("", false),
+            ("totalCount", true),
+            ("... on Page { pageInfo }", true),
+            ("totalCount @include(if: true)", true),
+            ("totalCount @include(if: $count)", false),
+            ("totalCount @skip(if: true)", false),
+            ("totalCount @skip(if: false) pageInfo @skip(if: true)", true),
+        ] {
+            let variables = if fields.contains("$count") {
+                "($count: Boolean!)"
+            } else {
+                ""
+            };
+            let query = format!("query {variables} {{ search {{ isCounted {fields} }} }}");
+            let request =
+                Request::new(query).variables(Variables::from_json(json!({"count": false})));
+            let data = schema.execute(request).await.into_result().unwrap().data;
+            let Value::Object(mut data) = data else {
+                panic!("{data}")
+            };
+            let Some(Value::Object(search)) = data.swap_remove("search") else {
+                panic!("{data:?}")
+            };
+            assert_eq!(search["isCounted"], value!(is_counted), "{fields}");
+        }
     }
 }
 

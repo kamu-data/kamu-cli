@@ -198,10 +198,11 @@ impl ResourceFacade for LocalResourceFacadeImpl {
         &self,
         request: SearchResourcesRequest,
     ) -> Result<SearchResourcesResponse, ListResourcesError> {
+        let with_total_count = request.with_total_count;
         let Some(prepared) = self.prepare_search(request).await? else {
             return Ok(SearchResourcesResponse {
                 items: Vec::new(),
-                total_count: 0,
+                total_count: with_total_count.then_some(0),
             });
         };
 
@@ -231,10 +232,11 @@ impl ResourceFacade for LocalResourceFacadeImpl {
         &self,
         request: SearchResourcesRequest,
     ) -> Result<SearchResourceHandlesResponse, ListResourcesError> {
+        let with_total_count = request.with_total_count;
         let Some(prepared) = self.prepare_search(request).await? else {
             return Ok(SearchResourceHandlesResponse {
                 items: Vec::new(),
-                total_count: 0,
+                total_count: with_total_count.then_some(0),
             });
         };
 
@@ -1074,7 +1076,8 @@ impl LocalResourceFacadeImpl {
             .collect()
     }
 
-    /// Resolves a search's account, owner, target and scope, and counts its matches.
+    /// Resolves a search's account, owner, target and scope, and counts its matches
+    /// if asked to.
     /// `None` when the scope is vacuous, so nothing can match.
     async fn prepare_search(
         &self,
@@ -1123,10 +1126,20 @@ impl LocalResourceFacadeImpl {
             return Ok(None);
         }
 
-        let total_count = self
-            .generic_resource_query_service
-            .count_search_resource_handles(&target_account.did, &scope, request.visibility, &filter)
-            .await?;
+        let total_count = if request.with_total_count {
+            let count = self
+                .generic_resource_query_service
+                .count_search_resource_handles(
+                    &target_account.did,
+                    &scope,
+                    request.visibility,
+                    &filter,
+                )
+                .await?;
+            Some(count)
+        } else {
+            None
+        };
 
         Ok(Some(PreparedSearch {
             account_id: target_account.did,
@@ -1796,7 +1809,7 @@ struct PreparedSearch {
     filter: ResourceSearchFilter,
     visibility: ResourceVisibility,
     pagination: PaginationOpts,
-    total_count: usize,
+    total_count: Option<usize>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

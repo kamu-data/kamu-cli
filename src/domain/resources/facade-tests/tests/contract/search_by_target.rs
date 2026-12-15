@@ -235,7 +235,7 @@ async fn search(
 
     let handles = facade.search_handles(request.clone()).await?;
     let summaries = facade.search(request).await?;
-    assert_eq!(handles.total_count, handles.items.len());
+    assert_eq!(handles.total_count, Some(handles.items.len()));
     assert_eq!(summaries.total_count, handles.total_count);
 
     let names = sorted_handle_names(handles.items);

@@ -166,36 +166,14 @@ pub async fn find_readable_datasets(
     let mut found = ReadableDatasets::default();
 
     for dataset_ref_pattern in dataset_ref_patterns {
-        let candidates: odf::dataset::DatasetHandleStream<'_> = match &dataset_ref_pattern {
-            odf::DatasetRefPattern::Ref(dataset_ref) => {
-                let maybe_handle = dataset_registry
-                    .try_resolve_dataset_handle_by_ref(dataset_ref)
-                    .await?;
-                Box::pin(stream::iter(maybe_handle.map(Ok)))
-            }
-            odf::DatasetRefPattern::Pattern(pattern) => {
-                let Some(account_name) = pattern
-                    .account_name
-                    .as_ref()
-                    .or_else(|| tenancy_config.bare_alias_account_name(principal))
-                else {
-                    continue;
-                };
-                filter_dataset_handle_stream(
-                    dataset_registry.all_dataset_handles_by_owner_name(account_name),
-                    |handle| {
-                        pattern
-                            .dataset_name_pattern
-                            .matches(&handle.alias.dataset_name)
-                    },
-                )
-            }
-        };
-
-        let readable = dataset_permission_checker
-            .filtered_datasets_stream(principal, candidates, DatasetPermission::Read)
-            .try_collect::<Vec<_>>()
-            .await?;
+        let readable = find_readable_datasets_by_pattern(
+            dataset_registry,
+            dataset_permission_checker,
+            principal,
+            tenancy_config,
+            &dataset_ref_pattern,
+        )
+        .await?;
 
         if readable.is_empty()
             && let odf::DatasetRefPattern::Ref(dataset_ref) = dataset_ref_pattern
@@ -209,6 +187,47 @@ pub async fn find_readable_datasets(
     }
 
     Ok(found)
+}
+
+/// Finds the datasets as [`find_readable_datasets`] does, by one reference or
+/// pattern. Returns nothing for a dataset that is missing or not readable
+pub async fn find_readable_datasets_by_pattern(
+    dataset_registry: &dyn DatasetRegistry,
+    dataset_permission_checker: &dyn DatasetPermissionChecker,
+    principal: &Principal,
+    tenancy_config: TenancyConfig,
+    dataset_ref_pattern: &odf::DatasetRefPattern,
+) -> Result<Vec<odf::DatasetHandle>, InternalError> {
+    let candidates: odf::dataset::DatasetHandleStream<'_> = match dataset_ref_pattern {
+        odf::DatasetRefPattern::Ref(dataset_ref) => {
+            let maybe_handle = dataset_registry
+                .try_resolve_dataset_handle_by_ref(dataset_ref)
+                .await?;
+            Box::pin(stream::iter(maybe_handle.map(Ok)))
+        }
+        odf::DatasetRefPattern::Pattern(pattern) => {
+            let Some(account_name) = pattern
+                .account_name
+                .as_ref()
+                .or_else(|| tenancy_config.bare_alias_account_name(principal))
+            else {
+                return Ok(Vec::new());
+            };
+            filter_dataset_handle_stream(
+                dataset_registry.all_dataset_handles_by_owner_name(account_name),
+                |handle| {
+                    pattern
+                        .dataset_name_pattern
+                        .matches(&handle.alias.dataset_name)
+                },
+            )
+        }
+    };
+
+    dataset_permission_checker
+        .filtered_datasets_stream(principal, candidates, DatasetPermission::Read)
+        .try_collect()
+        .await
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -265,6 +265,7 @@ impl SearchResourcesInput {
         self,
         targets: Option<ResourceSearchTargets>,
         pagination: PaginationOpts,
+        with_total_count: bool,
     ) -> Result<kamu_resources_facade::SearchResourcesRequest, GqlError> {
         Ok(kamu_resources_facade::SearchResourcesRequest {
             selectors: match self.selectors {
@@ -275,6 +276,7 @@ impl SearchResourcesInput {
             targets,
             visibility: self.visibility.into(),
             pagination,
+            with_total_count,
         })
     }
 }

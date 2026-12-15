@@ -7,12 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::cmp::Ordering;
 use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use database_common::{PaginationOpts, collect_all_pages, sql_like_escape_literal, transaction};
+use database_common::{PaginationOpts, sql_like_escape_literal, transaction};
 use kamu_resources::{
     ResourceLabelFilterInput,
     ResourceRef,
@@ -20,28 +19,29 @@ use kamu_resources::{
     ResourceSummaryView,
     ResourceVisibility,
 };
-use kamu_resources_facade::{ResourceFacade, ResourceSearchTargets, SearchResourcesRequest};
+use kamu_resources_facade::{ResourceFacade, SearchResourcesRequest};
 use odf::utils::data::format::RecordsWriter;
 
 use super::{CLIError, Command};
 use crate::output::*;
 use crate::resource_context::{ResolvedResourceContext, ResourceContextReporter};
 use crate::resources::{
+    CurrentTargets,
     ListResourcesScope,
     ResourceChanges,
+    ResourceChangesReading,
     ResourceFacadeFactory,
     ResourceListRenderer,
+    ResourceListing,
+    ResourceTargetLookupService,
 };
 use crate::{PollingWatch, PostCommandAction, PostCommandActions, Watched, accounts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-const RESOURCE_PAGE_SIZE: usize = 100;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 pub struct ListResourcesCommand {
     resource_facade: Arc<dyn ResourceFacade>,
+    resource_target_lookup_service: Arc<ResourceTargetLookupService>,
     resource_context_reporter: Arc<ResourceContextReporter>,
     resolved_context: ResolvedResourceContext,
     related_account: accounts::RelatedAccountIndication,
@@ -51,7 +51,7 @@ pub struct ListResourcesCommand {
     max_results: Option<NonZeroUsize>,
     label_filter: Option<ResourceLabelFilterInput>,
     owner: Option<ResourceRef>,
-    targets: Option<ResourceSearchTargets>,
+    target_datasets: Vec<odf::DatasetRefPattern>,
     visibility: ResourceVisibility,
     watch: bool,
     post_command_actions: Arc<PostCommandActions>,
@@ -62,6 +62,7 @@ pub struct ListResourcesCommand {
 impl ListResourcesCommand {
     pub fn new(
         resource_facade: Arc<dyn ResourceFacade>,
+        resource_target_lookup_service: Arc<ResourceTargetLookupService>,
         resource_context_reporter: Arc<ResourceContextReporter>,
         resolved_context: ResolvedResourceContext,
         related_account: accounts::RelatedAccountIndication,
@@ -71,7 +72,7 @@ impl ListResourcesCommand {
         max_results: Option<NonZeroUsize>,
         label_filter: Option<ResourceLabelFilterInput>,
         owner: Option<ResourceRef>,
-        targets: Option<ResourceSearchTargets>,
+        target_datasets: Vec<odf::DatasetRefPattern>,
         visibility: ResourceVisibility,
         watch: bool,
         post_command_actions: Arc<PostCommandActions>,
@@ -79,6 +80,7 @@ impl ListResourcesCommand {
         let visibility = scope.effective_visibility(visibility);
         Self {
             resource_facade,
+            resource_target_lookup_service,
             resource_context_reporter,
             resolved_context,
             related_account,
@@ -88,7 +90,7 @@ impl ListResourcesCommand {
             max_results,
             label_filter,
             owner,
-            targets,
+            target_datasets,
             visibility,
             watch,
             post_command_actions,
@@ -116,61 +118,14 @@ impl ListResourcesCommand {
     /// scope is just a one-selector case rather than a separate operation.
     fn search_request(&self) -> SearchResourcesRequest {
         SearchResourcesRequest {
-            selectors: self.selectors(),
             owner: self.owner.clone(),
-            targets: self.targets.clone(),
             visibility: self.visibility,
-            pagination: PaginationOpts::from_page(0, RESOURCE_PAGE_SIZE),
+            with_total_count: false,
+            ..SearchResourcesRequest::new(
+                self.selectors(),
+                PaginationOpts::from_page(0, ResourceListing::PAGE_SIZE),
+            )
         }
-    }
-
-    async fn load_resources(
-        &self,
-        request: &SearchResourcesRequest,
-    ) -> Result<Vec<ResourceSummaryView>, CLIError> {
-        let search = async |pagination| {
-            let response = self
-                .resource_facade
-                .search(SearchResourcesRequest {
-                    pagination,
-                    ..request.clone()
-                })
-                .await?;
-            Ok::<_, CLIError>(response.items)
-        };
-
-        let mut resources = if let Some(max_results) = self.max_results {
-            search(PaginationOpts::from_max_results(max_results.get())).await?
-        } else {
-            collect_all_pages(RESOURCE_PAGE_SIZE, search).await?
-        };
-
-        // A listing of deleted resources runs newest deletion first, so only
-        // the live ones, which precede them, are sorted by name.
-        let sorted_count = if self.visibility.includes_deleted() {
-            resources
-                .iter()
-                .take_while(|resource| !resource.is_deletion_requested())
-                .count()
-        } else {
-            resources.len()
-        };
-
-        resources[..sorted_count].sort_by(Self::compare_by_name);
-        Ok(resources)
-    }
-
-    /// By name, then type; under one name the live resource comes before those
-    /// being deleted.
-    fn compare_by_name(lhs: &ResourceSummaryView, rhs: &ResourceSummaryView) -> Ordering {
-        lhs.name
-            .cmp(&rhs.name)
-            .then_with(|| lhs.schema.cmp(&rhs.schema))
-            .then_with(|| {
-                lhs.is_deletion_requested()
-                    .cmp(&rhs.is_deletion_requested())
-            })
-            .then_with(|| lhs.id.to_string().cmp(&rhs.id.to_string()))
     }
 }
 
@@ -189,15 +144,37 @@ impl Command for ListResourcesCommand {
     }
 
     async fn run(&self) -> Result<(), CLIError> {
+        // Before the listing, which then has the resources of all of them
+        let current_targets = self
+            .resource_target_lookup_service
+            .find_current_targets(&self.resolved_context, &self.target_datasets)
+            .await?;
+        if let Some(targets) = &current_targets {
+            targets.ensure_found()?;
+        }
         let request = self.search_request();
+        let searches = CurrentTargets::searches(current_targets.as_ref(), &request);
         let renderer = ResourceListRenderer::new(self.scope.clone(), self.detail_level);
 
         let maybe_changes = if self.watch {
-            Some(ResourceChanges::prepare(self.resource_facade.as_ref(), request.clone()).await?)
+            Some(
+                ResourceChanges::prepare(
+                    self.resource_facade.as_ref(),
+                    request,
+                    current_targets.as_ref(),
+                )
+                .await?,
+            )
         } else {
             None
         };
-        let resources = self.load_resources(&request).await?;
+        let resources = ResourceListing::new(
+            self.resource_facade.clone(),
+            self.visibility,
+            self.max_results,
+        )
+        .load(&searches)
+        .await?;
 
         if self.output_config.format == OutputFormat::Table {
             self.resource_context_reporter
@@ -207,7 +184,8 @@ impl Command for ListResourcesCommand {
         if let Some(mut changes) = maybe_changes {
             changes.start(&resources);
             self.post_command_actions.add(WatchResourceList {
-                context_name: self.resolved_context.name().to_owned(),
+                resolved_context: self.resolved_context.clone(),
+                target_datasets: self.target_datasets.clone(),
                 changes,
                 renderer,
                 output_config: self.output_config.clone(),
@@ -230,7 +208,8 @@ impl Command for ListResourcesCommand {
 
 /// Prints the listing and then what changes in it, until interrupted
 struct WatchResourceList {
-    context_name: String,
+    resolved_context: ResolvedResourceContext,
+    target_datasets: Vec<odf::DatasetRefPattern>,
     changes: ResourceChanges,
     renderer: ResourceListRenderer,
     output_config: Arc<OutputConfig>,
@@ -246,12 +225,14 @@ impl PostCommandAction for WatchResourceList {
     async fn run(self: Box<Self>, catalog: dill::Catalog) -> Result<(), CLIError> {
         let mut watched = WatchedResourceList {
             catalog,
-            context_name: self.context_name,
+            resolved_context: self.resolved_context,
+            target_datasets: self.target_datasets,
             changes: self.changes,
             writer: self
                 .output_config
                 .get_streaming_records_writer(self.renderer.records_format())?,
             renderer: self.renderer,
+            missing_targets: Vec::new(),
         };
         if self.listed.is_empty() && !self.output_config.quiet {
             eprintln!(
@@ -268,10 +249,12 @@ impl PostCommandAction for WatchResourceList {
 
 struct WatchedResourceList {
     catalog: dill::Catalog,
-    context_name: String,
+    resolved_context: ResolvedResourceContext,
+    target_datasets: Vec<odf::DatasetRefPattern>,
     changes: ResourceChanges,
     renderer: ResourceListRenderer,
     writer: Box<dyn RecordsWriter + Send>,
+    missing_targets: Vec<odf::DatasetRef>,
 }
 
 impl WatchedResourceList {
@@ -282,31 +265,61 @@ impl WatchedResourceList {
         }
         Ok(())
     }
+
+    /// Reports the targets no longer found, and those found again
+    fn report_missing_targets(&mut self, missing: &[odf::DatasetRef]) {
+        for dataset_ref in missing {
+            if !self.missing_targets.contains(dataset_ref) {
+                eprintln!(
+                    "{}: Dataset not found: {dataset_ref}. Watching the other targets, and for \
+                     its return",
+                    console::style("Warning").yellow().bold()
+                );
+            }
+        }
+        for dataset_ref in &self.missing_targets {
+            if !missing.contains(dataset_ref) {
+                eprintln!(
+                    "{}: {dataset_ref}",
+                    console::style("Dataset found again").green().bold()
+                );
+            }
+        }
+        self.missing_targets = missing.to_vec();
+    }
 }
 
 #[async_trait::async_trait]
 impl Watched for WatchedResourceList {
-    type Reading = Vec<ResourceSummaryView>;
+    type Reading = ResourceChangesReading;
 
     async fn read(&mut self) -> Result<Self::Reading, CLIError> {
         let Self {
             catalog,
-            context_name,
+            resolved_context,
+            target_datasets,
             changes,
             ..
         } = self;
         transaction!(
             #[catalog(*catalog)]
-            |resource_facade_factory: Arc<dyn ResourceFacadeFactory>| -> Result<_, CLIError> {
+            |resource_facade_factory: Arc<dyn ResourceFacadeFactory>,
+             resource_target_lookup_service: Arc<ResourceTargetLookupService>|
+             -> Result<_, CLIError> {
                 let resource_facade =
-                    resource_facade_factory.get_resource_facade(Some(context_name))?;
-                Ok(changes.read(resource_facade.as_ref()).await?)
+                    resource_facade_factory.get_resource_facade(Some(resolved_context.name()))?;
+                // Who may read which dataset may have changed since the last reading
+                let targets = resource_target_lookup_service
+                    .find_current_targets(resolved_context, target_datasets)
+                    .await?;
+                Ok(changes.read(resource_facade.as_ref(), targets).await?)
             }
         )
     }
 
-    fn observe(&mut self, resources: Self::Reading) -> Result<ControlFlow<()>, CLIError> {
-        let changed = self.changes.accept(resources);
+    fn observe(&mut self, reading: Self::Reading) -> Result<ControlFlow<()>, CLIError> {
+        self.report_missing_targets(reading.missing_targets());
+        let changed = self.changes.accept(reading);
         self.print(&changed)?;
         Ok(ControlFlow::Continue(()))
     }
@@ -384,64 +397,6 @@ fn selectors_for_query(
                 ..base()
             })
             .collect(),
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[cfg(test)]
-mod tests {
-    use chrono::{DateTime, Utc};
-    use kamu_resources::{ResourceID, ResourcePhase, ResourceStatusSummaryView};
-    use pretty_assertions::assert_eq;
-
-    use super::*;
-
-    #[test]
-    fn test_live_resource_is_listed_before_those_being_deleted_under_its_name() {
-        // The ids would order them the other way round
-        let mut resources = [
-            summary(1, "b", ResourcePhase::Deleting),
-            summary(2, "b", ResourcePhase::Ready),
-            summary(3, "a", ResourcePhase::Deleting),
-        ];
-
-        resources.sort_by(ListResourcesCommand::compare_by_name);
-
-        assert_eq!(
-            resources
-                .iter()
-                .map(|resource| (
-                    resource.name.as_str(),
-                    resource.status.as_ref().unwrap().phase.unwrap()
-                ))
-                .collect::<Vec<_>>(),
-            [
-                ("a", ResourcePhase::Deleting),
-                ("b", ResourcePhase::Ready),
-                ("b", ResourcePhase::Deleting)
-            ]
-        );
-    }
-
-    fn summary(id: u128, name: &str, phase: ResourcePhase) -> ResourceSummaryView {
-        ResourceSummaryView {
-            schema: "https://example.com/schemas/v1/Test".parse().unwrap(),
-            id: ResourceID::new(uuid::Uuid::from_u128(id)),
-            name: name.parse().unwrap(),
-            description: None,
-            generation: 1,
-            created_at: DateTime::<Utc>::UNIX_EPOCH,
-            updated_at: DateTime::<Utc>::UNIX_EPOCH,
-            status: Some(ResourceStatusSummaryView {
-                phase: Some(phase),
-                observed_generation: None,
-                observed_at: None,
-                reconciled_generation: None,
-                reconciled_at: None,
-            }),
-            list_values: Vec::new(),
-        }
     }
 }
 

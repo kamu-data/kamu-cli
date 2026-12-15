@@ -40,6 +40,7 @@ pub(crate) struct SearchResources {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::InlineFragments, Debug, Clone)]
+#[cynic(variables = "SearchVariables")]
 pub(crate) enum ResourceListOutcome {
     ResourceConnection(ResourceConnection),
     ResourceUnsupportedSelectorProblem(ResourceUnsupportedSelectorProblem),
@@ -58,6 +59,7 @@ pub(crate) struct SearchVariables {
     pub query: SearchResourcesInput,
     pub page: i32,
     pub per_page: i32,
+    pub with_total_count: bool,
 }
 
 impl SearchVariables {
@@ -67,6 +69,7 @@ impl SearchVariables {
             query: request.try_into()?,
             page,
             per_page,
+            with_total_count: request.with_total_count,
         })
     }
 
