@@ -2686,12 +2686,8 @@ pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Pins the JOIN-on-read design's key correctness property: because the
-/// owning account's name is never denormalized into the `resources`
-/// row/snapshot, an account rename is reflected **immediately** on the next
-/// read — no stale name, no backfill required. This is the reason a JOIN
-/// (or, for the inmem backend, a live account-repository lookup) was chosen
-/// over copying the name at write time.
+/// The owning account's name is joined on read, never stored with the
+/// resource, so the next read after an account rename shows the new name.
 pub async fn test_account_rename_reflected_immediately_in_headers(catalog: &Catalog) {
     let harness = ResourceRepositoryHarness::of_account(catalog, "rename-me");
     let original_account = harness.save_account().await;

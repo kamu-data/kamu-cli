@@ -73,6 +73,7 @@ impl<'a> DeleteRequestResolver<'a> {
     // - `kamu delete storages warehouse` => resource same-type mode
     // - `kamu delete foo.bar` => datasets mode when `foo.bar` is not a known resource type
     // - `kamu delete vs/foo` => resource slash mode when `vs` is a known resource prefix
+    // - `kamu delete <id>` => resource of any type with that ID
     pub async fn resolve(&self) -> Result<ResolvedDeleteRequest, CLIError> {
         if self.params.target.is_none_or(is_dataset_target) {
             return Ok(ResolvedDeleteRequest::Datasets {

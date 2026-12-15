@@ -467,7 +467,7 @@ when the owners change. The owned resource must exist; the owner may be gone.
 A type whose resources work on a dataset takes it from the spec in
 `DeclarativeResource::TARGET_DATASET_ID`, by default none. `resource_target_datasets_projection`
 indexes it for [searches by target](#10-facade-kamu-resources-facade), and
-`ResourcePersistenceServiceHelper` writes it when the target changes. The dataset belongs to another
+`ResourcePersistenceService` writes it when the target changes. The dataset belongs to another
 context and may be gone. Only `Task` has a target.
 
 ### Events

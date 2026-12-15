@@ -153,7 +153,7 @@ impl ListResourcesCommand {
         Self::selectors_for_query(Some(schema), query, label_filter)
     }
 
-    /// The same, spanning every type.
+    /// Selectors spanning every type, carrying whatever narrows them.
     fn any_type_selectors(
         query: Option<&ResourceQuery>,
         label_filter: Option<&ResourceLabelFilterInput>,

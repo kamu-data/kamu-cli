@@ -13,11 +13,12 @@ use crate::ClaimedTaskQueueEntry;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The integration's side of a worker's claims. The worker runtime only
-/// claims; every other change to a claimed entry is made here. Each call runs
-/// in a transaction the runtime opens for it, and the implementation is
-/// resolved from that transaction, so its own writes commit with the call. An
-/// interrupted call is rolled back and made again in a fresh transaction
+/// The integration of the worker runtime with the tasks behind the queue. The
+/// runtime knows nothing of what a task is and only claims; every other change
+/// to a claimed entry is made here. Each call runs in a transaction the runtime
+/// opens for it, and the implementation is resolved from that transaction, so
+/// its own writes commit with the call. An interrupted call is rolled back and
+/// made again in a fresh transaction
 #[async_trait::async_trait]
 pub trait TaskClaimLifecycle: Send + Sync {
     /// In the transaction of the claim: a refused claim is rolled back, and
