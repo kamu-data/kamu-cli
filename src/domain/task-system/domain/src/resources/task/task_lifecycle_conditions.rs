@@ -6,11 +6,10 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{ResourceConditions, ResourceConditionsPatch};
-use odf::metadata::resources::ResourceConditionType;
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled, TaskStatus};
 
 use crate::{TaskExecutionIdentity, TaskTiming};
 
@@ -21,9 +20,9 @@ use crate::{TaskExecutionIdentity, TaskTiming};
 /// task's status rules
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskLifecycleConditions {
-    pub status: TaskStatus,
+    pub status: odf::metadata::tasks::TaskStatus,
     pub timing: TaskTiming,
-    pub outcome: Option<TaskOutcome>,
+    pub outcome: Option<odf::metadata::tasks::TaskOutcome>,
 }
 
 impl TaskLifecycleConditions {
@@ -31,10 +30,10 @@ impl TaskLifecycleConditions {
     /// an error: the status rules never let one be written
     pub fn read(conditions: &ResourceConditions) -> Result<Self, InternalError> {
         Ok(Self {
-            status: Self::decode::<TaskStatus>(conditions)?
+            status: Self::decode::<odf::metadata::tasks::TaskStatus>(conditions)?
                 .ok_or_else(|| InternalError::new("Task has no TaskStatus"))?,
             timing: Self::decode::<TaskTiming>(conditions)?.unwrap_or_default(),
-            outcome: Self::decode::<TaskOutcome>(conditions)?,
+            outcome: Self::decode::<odf::metadata::tasks::TaskOutcome>(conditions)?,
         })
     }
 
@@ -49,7 +48,7 @@ impl TaskLifecycleConditions {
             ..self.timing.clone()
         };
         ResourceConditionsPatch::new()
-            .set(TaskStatus::Queued)
+            .set(odf::metadata::tasks::TaskStatus::Queued)
             .set(timing)
             .set(identity)
     }
@@ -61,20 +60,20 @@ impl TaskLifecycleConditions {
             ..self.timing.clone()
         };
         ResourceConditionsPatch::new()
-            .set(TaskStatus::Running)
+            .set(odf::metadata::tasks::TaskStatus::Running)
             .set(timing)
     }
 
     /// Back in the queue after an execution ended without an outcome
     pub fn requeued() -> ResourceConditionsPatch {
-        ResourceConditionsPatch::new().set(TaskStatus::Queued)
+        ResourceConditionsPatch::new().set(odf::metadata::tasks::TaskStatus::Queued)
     }
 
     /// Finished with the outcome. `cancellation_requested_at` is the deletion
     /// request made before the task finished, whatever its outcome
     pub fn finished(
         &self,
-        outcome: TaskOutcome,
+        outcome: odf::metadata::tasks::TaskOutcome,
         now: DateTime<Utc>,
         cancellation_requested_at: Option<DateTime<Utc>>,
     ) -> ResourceConditionsPatch {
@@ -84,7 +83,7 @@ impl TaskLifecycleConditions {
             ..self.timing.clone()
         };
         ResourceConditionsPatch::new()
-            .set(TaskStatus::Finished)
+            .set(odf::metadata::tasks::TaskStatus::Finished)
             .set(outcome)
             .set(timing)
     }
@@ -97,20 +96,21 @@ impl TaskLifecycleConditions {
         deletion_requested_at: Option<DateTime<Utc>>,
     ) -> ResourceConditionsPatch {
         self.finished(
-            TaskOutcome::Cancelled(TaskOutcomeCancelled {}),
+            odf::metadata::tasks::TaskOutcome::Cancelled(
+                odf::metadata::tasks::TaskOutcomeCancelled {},
+            ),
             now,
             deletion_requested_at,
         )
     }
 
-    fn decode<C: ResourceConditionType>(
+    fn decode<C: odf::metadata::resources::ResourceConditionType>(
         conditions: &ResourceConditions,
     ) -> Result<Option<C>, InternalError> {
         conditions
             .get::<C>()
             .transpose()
-            .int_err()
-            .map_err(|err| err.with_context(format!("{} does not decode", C::type_uri_str())))
+            .context_int_err(format!("{} does not decode", C::type_uri_str()))
     }
 }
 

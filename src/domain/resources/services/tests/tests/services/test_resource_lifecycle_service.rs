@@ -9,6 +9,7 @@
 
 use std::assert_matches;
 use std::collections::BTreeMap;
+use std::error::Error as _;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -76,7 +77,6 @@ use kamu_resources_services::testing::{
     UnknownConditionUri,
 };
 use messaging_outbox::OutboxProvider;
-use odf::metadata::resources::ResourceConditionType;
 
 use crate::tests::utils::{ResourceServiceLayerTestHarness, ResourceServiceLayerTestHarnessOpts};
 
@@ -534,7 +534,7 @@ async fn test_status_write_over_the_event_size_limit_changes_nothing() {
     assert_matches!(
         &result,
         Err(ResourceConditionUpdateError::Internal(err))
-            if std::error::Error::source(err)
+            if err.source()
                 .is_some_and(|source| source.to_string().contains("more than the limit"))
     );
     pretty_assertions::assert_eq!(harness.version(&id).await, version);
@@ -658,7 +658,7 @@ async fn test_initial_condition_over_its_size_limit_fails_the_apply() {
     assert_matches!(
         &result,
         Err(ApplyResourceUseCaseError::Internal(err))
-            if std::error::Error::source(err)
+            if err.source()
                 .is_some_and(|source| source.to_string().contains("more than its limit"))
     );
     pretty_assertions::assert_eq!(harness.event_count().await, events);
@@ -1184,7 +1184,7 @@ impl LifecycleServiceHarness {
     async fn write_condition_unchecked(
         &self,
         id: &ResourceID,
-        condition: impl ResourceConditionType,
+        condition: impl odf::metadata::resources::ResourceConditionType,
     ) {
         let mut resource = self.load(id).await;
         let mut new_status = resource.status().clone();

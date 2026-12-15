@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use odf::metadata::tasks::{TaskSpec as Odf, TaskSpecInput as OdfInput};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
@@ -16,6 +15,7 @@ use crate::{
     ResetToMetadataParams,
     TaskResourceSpec,
     TaskSpecCanonicalizationError,
+    TaskSpecCommon,
     TaskSpecFields,
     TaskSpecInputPollingIngest,
     TaskSpecInputProbe,
@@ -28,7 +28,7 @@ use crate::{
 /// A task spec as a manifest gives it: references not resolved yet
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskManifestSpec {
-    Odf(OdfInput),
+    Odf(odf::metadata::tasks::TaskSpecInput),
     PollingIngest(TaskSpecInputPollingIngest),
     ResetToMetadata(TaskSpecInputResetToMetadata),
     WebhookDelivery(TaskSpecInputWebhookDelivery),
@@ -47,7 +47,9 @@ impl TaskManifestSpec {
         }
     }
 
-    fn odf_kind(spec: &OdfInput) -> &'static str {
+    fn odf_kind(spec: &odf::metadata::tasks::TaskSpecInput) -> &'static str {
+        use odf::metadata::tasks::TaskSpecInput as OdfInput;
+
         match spec {
             OdfInput::Ingest(_) => "Ingest",
             OdfInput::Transform(_) => "Transform",
@@ -63,6 +65,8 @@ impl TaskManifestSpec {
 
     /// The dataset reference, for kinds that have one
     pub fn target(&self) -> Option<&odf::metadata::datasets::DatasetRef> {
+        use odf::metadata::tasks::TaskSpecInput as OdfInput;
+
         match self {
             Self::Odf(OdfInput::Ingest(s)) => s.target.as_ref(),
             Self::Odf(OdfInput::Transform(s)) => s.target.as_ref(),
@@ -82,13 +86,16 @@ impl TaskManifestSpec {
     /// resolve yet are refused
     pub(crate) fn into_unresolved(self) -> Result<TaskResourceSpec, TaskSpecCanonicalizationError> {
         use TaskSpecCanonicalizationError as E;
+        use odf::metadata::tasks::{TaskSpec as Odf, TaskSpecInput as OdfInput};
 
         Ok(match self {
             Self::Odf(OdfInput::Transform(s)) => {
                 TaskResourceSpec::Odf(Odf::Transform(odf::metadata::tasks::TaskSpecTransform {
                     name: s.name,
                     target: None,
-                    service_account: E::check_no_service_account(s.service_account.is_some())?,
+                    service_account: TaskSpecCommon::check_no_service_account(
+                        s.service_account.is_some(),
+                    )?,
                     on_no_op: s.on_no_op,
                     on_failure: s.on_failure,
                 }))
@@ -97,7 +104,9 @@ impl TaskManifestSpec {
                 TaskResourceSpec::Odf(Odf::Compaction(odf::metadata::tasks::TaskSpecCompaction {
                     name: s.name,
                     target: None,
-                    service_account: E::check_no_service_account(s.service_account.is_some())?,
+                    service_account: TaskSpecCommon::check_no_service_account(
+                        s.service_account.is_some(),
+                    )?,
                     on_no_op: s.on_no_op,
                     on_failure: s.on_failure,
                     max_slice_size: s.max_slice_size,
@@ -108,7 +117,9 @@ impl TaskManifestSpec {
                 TaskResourceSpec::Odf(Odf::Reset(odf::metadata::tasks::TaskSpecReset {
                     name: s.name,
                     target: None,
-                    service_account: E::check_no_service_account(s.service_account.is_some())?,
+                    service_account: TaskSpecCommon::check_no_service_account(
+                        s.service_account.is_some(),
+                    )?,
                     on_no_op: s.on_no_op,
                     on_failure: s.on_failure,
                     r#ref: s.r#ref,
@@ -120,7 +131,9 @@ impl TaskManifestSpec {
                 Odf::GarbageCollection(odf::metadata::tasks::TaskSpecGarbageCollection {
                     name: s.name,
                     target: None,
-                    service_account: E::check_no_service_account(s.service_account.is_some())?,
+                    service_account: TaskSpecCommon::check_no_service_account(
+                        s.service_account.is_some(),
+                    )?,
                     on_no_op: s.on_no_op,
                     on_failure: s.on_failure,
                 }),
@@ -129,7 +142,9 @@ impl TaskManifestSpec {
                 TaskResourceSpec::Odf(Odf::Verify(odf::metadata::tasks::TaskSpecVerify {
                     name: s.name,
                     target: None,
-                    service_account: E::check_no_service_account(s.service_account.is_some())?,
+                    service_account: TaskSpecCommon::check_no_service_account(
+                        s.service_account.is_some(),
+                    )?,
                     on_no_op: s.on_no_op,
                     on_failure: s.on_failure,
                     replay_transform: s.replay_transform,

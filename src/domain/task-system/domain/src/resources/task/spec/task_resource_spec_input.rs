@@ -163,16 +163,17 @@ impl ResourceLinterSpec for TaskResourceSpecInput {
 
 #[cfg(test)]
 mod tests {
-    use odf::metadata::auth::{AccountDid, AccountName, ResourceOwnerHandle, User};
-    use odf::metadata::datasets::{DatasetDid, DatasetHandle, DatasetKind};
-    use odf::metadata::resources::{ResourceID, ResourceName};
     use pretty_assertions::{assert_eq, assert_matches};
     use serde_json::json;
 
     use super::*;
     use crate::ProbeParams;
 
-    fn target() -> DatasetHandle {
+    fn target() -> odf::metadata::datasets::DatasetHandle {
+        use odf::metadata::auth::{AccountDid, AccountName, ResourceOwnerHandle, User};
+        use odf::metadata::datasets::{DatasetDid, DatasetHandle, DatasetKind};
+        use odf::metadata::resources::{ResourceID, ResourceName};
+
         DatasetHandle {
             account: ResourceOwnerHandle {
                 r#type: User::type_uri().clone(),
@@ -573,3 +574,5 @@ mod tests {
         assert!(TaskResourceSpec::try_from_input(manifest).is_err());
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

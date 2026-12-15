@@ -51,6 +51,26 @@ impl RunningCommand {
         serde_json::from_str(&line).unwrap()
     }
 
+    /// The last line of the output as JSON, once the command has ended by itself
+    /// and succeeded
+    #[cfg(feature = "extensions")]
+    pub async fn finish_json(self) -> serde_json::Value {
+        let lines = self.finish().await;
+        let last = lines.last().expect("the command prints nothing more");
+        serde_json::from_str(last).unwrap()
+    }
+
+    /// The lines left to read, once the command has ended by itself and
+    /// succeeded
+    pub async fn finish(mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Some(line) = self.next_line().await {
+            lines.push(line);
+        }
+        assert!(self.wait().await.success());
+        lines
+    }
+
     /// Waits for the command to end, which it must do by itself
     pub async fn wait(mut self) -> ExitStatus {
         timeout(Self::TIMEOUT, self.child.wait())

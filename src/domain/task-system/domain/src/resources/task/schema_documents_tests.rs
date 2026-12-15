@@ -131,6 +131,8 @@ fn kind_name(kind: KamuTaskKind) -> &'static str {
     kind.uri().strip_prefix(KAMU).unwrap()
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// A manifest of the kind that gives every field it accepts
 fn full_manifest(kind: KamuTaskKind) -> Value {
     let mut manifest = json!({
@@ -168,6 +170,8 @@ fn full_manifest(kind: KamuTaskKind) -> Value {
     manifest
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 fn keys(object: &Value) -> BTreeSet<String> {
     object.as_object().unwrap().keys().cloned().collect()
 }
@@ -197,6 +201,8 @@ fn test_kind_documents_allow_what_the_specs_read() {
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[test]
 fn test_kind_documents_require_what_the_specs_require() {
     for kind in KamuTaskKind::iter() {
@@ -217,6 +223,8 @@ fn test_kind_documents_require_what_the_specs_require() {
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[test]
 fn test_spec_documents_add_every_kamu_kind_to_odfs() {
     for (name, suffix) in [("TaskSpec", ""), ("TaskSpecInput", "Input")] {
@@ -234,6 +242,8 @@ fn test_spec_documents_add_every_kamu_kind_to_odfs() {
     );
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[test]
 fn test_probe_outcomes_match() {
     let outcomes: Vec<Value> = ProbeOutcome::iter()
@@ -246,6 +256,8 @@ fn test_probe_outcomes_match() {
         );
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
 fn test_condition_documents_match() {
@@ -268,6 +280,8 @@ fn test_condition_documents_match() {
         BTreeSet::from(["principal".to_string()])
     );
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
 fn test_error_payload_documents_match() {

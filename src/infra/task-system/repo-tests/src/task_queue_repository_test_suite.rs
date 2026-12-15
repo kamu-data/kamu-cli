@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
-use std::fmt::Debug;
 
 use database_common::testing::{
     OpenTransaction,
@@ -444,12 +443,7 @@ pub async fn test_stats(catalog: &Catalog) {
 
 /// Two workers claim the only entry: one claim
 pub async fn test_claim_one_entry_in_concurrent_transactions(catalog: &Catalog) {
-    in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Probe"))
-            .await;
-    })
-    .await;
+    QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
 
     let outcome = race_transactions(
         catalog,
@@ -460,7 +454,7 @@ pub async fn test_claim_one_entry_in_concurrent_transactions(catalog: &Catalog) 
     )
     .await;
 
-    assert_not_committed(&outcome);
+    QueueHarness::assert_not_committed(&outcome);
     assert_eq!(QueueHarness::committed_claims(catalog, "Probe").await, 1);
 }
 
@@ -475,12 +469,7 @@ pub async fn test_claim_one_key_in_concurrent_transactions(catalog: &Catalog) {
     QueueHarness::new(older.catalog())
         .enqueue(Entry::of("Transform").key("dataset-1"))
         .await;
-    in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Compaction").key("dataset-1"))
-            .await;
-    })
-    .await;
+    QueueHarness::enqueue_committed(catalog, Entry::of("Compaction").key("dataset-1")).await;
 
     let outcome = race_transactions(
         catalog,
@@ -498,7 +487,7 @@ pub async fn test_claim_one_key_in_concurrent_transactions(catalog: &Catalog) {
     )
     .await;
 
-    assert_not_committed(&outcome);
+    QueueHarness::assert_not_committed(&outcome);
     assert_eq!(
         QueueHarness::committed_claims(catalog, "Compaction").await,
         1
@@ -551,12 +540,7 @@ pub async fn test_claim_two_keys_in_concurrent_transactions(catalog: &Catalog) {
 /// A cancellation removes a queued entry while a worker claims it: the claim
 /// that commits first wins, and the entry stays claimed
 pub async fn test_remove_while_claimed_in_concurrent_transactions(catalog: &Catalog) {
-    let entry = in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Probe"))
-            .await
-    })
-    .await;
+    let entry = QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
 
     let task_id = entry.task_id;
     let outcome = race_transactions(
@@ -568,7 +552,7 @@ pub async fn test_remove_while_claimed_in_concurrent_transactions(catalog: &Cata
     )
     .await;
 
-    assert_not_committed(&outcome);
+    QueueHarness::assert_not_committed(&outcome);
     assert_eq!(QueueHarness::committed_claims(catalog, "Probe").await, 1);
 }
 
@@ -577,13 +561,8 @@ pub async fn test_remove_while_claimed_in_concurrent_transactions(catalog: &Cata
 /// A worker verifies its claim while the claim is requeued: the verification
 /// never succeeds in a transaction that commits after the requeue
 pub async fn test_verify_claim_while_requeued_in_concurrent_transactions(catalog: &Catalog) {
-    let claimed = in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Probe"))
-            .await;
-        QueueHarness::new(&catalog).claim("Probe").await.unwrap()
-    })
-    .await;
+    QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
+    let claimed = QueueHarness::claim_committed(catalog, "Probe").await;
 
     let claim_token = QueueHarness::token(&claimed);
     let outcome = race_transactions(
@@ -610,7 +589,7 @@ pub async fn test_verify_claim_while_requeued_in_concurrent_transactions(catalog
     )
     .await;
 
-    assert_not_committed(&outcome);
+    QueueHarness::assert_not_committed(&outcome);
     assert_eq!(QueueHarness::committed_claims(catalog, "Probe").await, 0);
 }
 
@@ -618,13 +597,8 @@ pub async fn test_verify_claim_while_requeued_in_concurrent_transactions(catalog
 
 /// A requeue waits for a transaction that verified the claim, then applies
 pub async fn test_requeue_after_verified_claim_in_concurrent_transactions(catalog: &Catalog) {
-    let claimed = in_committed_transaction(catalog, |catalog| async move {
-        QueueHarness::new(&catalog)
-            .enqueue(Entry::of("Probe"))
-            .await;
-        QueueHarness::new(&catalog).claim("Probe").await.unwrap()
-    })
-    .await;
+    QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
+    let claimed = QueueHarness::claim_committed(catalog, "Probe").await;
 
     let claim_token = QueueHarness::token(&claimed);
     let outcome = race_transactions(
@@ -650,17 +624,6 @@ pub async fn test_requeue_after_verified_claim_in_concurrent_transactions(catalo
 
     assert_matches!(outcome, RacingTransactionOutcome::Committed);
     assert_eq!(QueueHarness::committed_claims(catalog, "Probe").await, 0);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The second transaction never commits: Postgres fails its write once the
-/// first commits, the in-memory transactions fail its commit
-fn assert_not_committed<E: Debug>(outcome: &RacingTransactionOutcome<E>) {
-    assert_matches!(
-        outcome,
-        RacingTransactionOutcome::FailedAtWrite(_) | RacingTransactionOutcome::FailedAtCommit(_)
-    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

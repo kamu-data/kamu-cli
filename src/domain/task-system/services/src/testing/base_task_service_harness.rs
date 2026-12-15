@@ -41,6 +41,8 @@ use kamu_resources::{
     ApplyResourceUseCase,
     ApplyResourceUseCaseError,
     DeclarativeResourceState,
+    ResourceConditionUpdateError,
+    ResourceConditionsPatch,
     ResourceID,
     ResourceLifecycleService,
     ResourceOperationError,
@@ -73,7 +75,6 @@ use kamu_task_system_inmem::{
     InMemoryTaskQueueState,
     InMemoryTaskWorkerWakeupSource,
 };
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeCancelled, TaskStatus};
 
 use crate::testing::FakeTaskWorkerDescriptor;
 use crate::{
@@ -429,10 +430,12 @@ impl BaseTaskServiceHarness {
         let task = self.task(id).await;
         assert_eq!(task.status().phase, ResourcePhase::Deleted);
         let lifecycle = Self::lifecycle(&task);
-        assert_eq!(lifecycle.status, TaskStatus::Finished);
+        assert_eq!(lifecycle.status, odf::metadata::tasks::TaskStatus::Finished);
         assert_eq!(
             lifecycle.outcome,
-            Some(TaskOutcome::Cancelled(TaskOutcomeCancelled {}))
+            Some(odf::metadata::tasks::TaskOutcome::Cancelled(
+                odf::metadata::tasks::TaskOutcomeCancelled {}
+            ))
         );
         assert!(lifecycle.timing.finished_at.is_some());
         assert_eq!(
@@ -452,6 +455,18 @@ impl BaseTaskServiceHarness {
                 .unwrap();
         })
         .await;
+    }
+
+    pub async fn update_conditions(
+        &self,
+        task: &TaskResourceState,
+        patch: &ResourceConditionsPatch,
+    ) -> Result<TaskResourceState, ResourceConditionUpdateError<TaskResource>> {
+        self.catalog()
+            .get_one::<dyn ResourceLifecycleService<TaskResource>>()
+            .unwrap()
+            .update_conditions(task.id(), task.headers().status_generation, patch)
+            .await
     }
 
     pub async fn queue_is_empty(&self) -> bool {

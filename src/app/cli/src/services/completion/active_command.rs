@@ -14,7 +14,7 @@ use crate::completion::PositionalKind;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The subcommand the cursor sits in
-pub struct ActiveCommand<'a> {
+pub(crate) struct ActiveCommand<'a> {
     pub command: &'a clap::Command,
     /// Matched subcommand names, outermost first, distinguishing
     /// `context delete` from the top-level `delete`.

@@ -9,6 +9,7 @@
 
 mod current_targets;
 mod delete_request_resolver;
+mod dependencies;
 mod r#impl;
 mod list_resources_scope;
 mod resource_changes;
@@ -29,7 +30,7 @@ mod test_resource_views;
 
 pub use current_targets::*;
 pub(crate) use delete_request_resolver::*;
-use dill::CatalogBuilder;
+pub use dependencies::*;
 pub use r#impl::{
     ANY_SELECTOR,
     DATASET_TARGET,
@@ -41,10 +42,10 @@ pub use r#impl::{
     usage_error_at,
 };
 pub use list_resources_scope::*;
-pub use resource_changes::*;
+pub(crate) use resource_changes::*;
 pub use resource_facade_factory::*;
-pub use resource_list_renderer::*;
-pub use resource_listing::*;
+pub(crate) use resource_list_renderer::*;
+pub(crate) use resource_listing::*;
 pub use resource_manifest_discovery_service::*;
 pub use resource_manifest_execution_service::*;
 pub use resource_selection_resolution_service::*;
@@ -56,19 +57,3 @@ pub use resource_type_lookup_service::*;
 pub(crate) use resource_update_times::*;
 #[cfg(test)]
 pub(crate) use test_resource_views::*;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
-    catalog_builder.add::<r#impl::ResourceFacadeFactoryImpl>();
-    catalog_builder.add::<r#impl::ResourceTypeLookupServiceImpl>();
-    catalog_builder.add::<r#impl::ResourceManifestDiscoveryServiceImpl>();
-    catalog_builder.add::<r#impl::ResourceManifestExecutionServiceImpl>();
-    catalog_builder.add::<r#impl::ResourceSelectionResolutionServiceImpl>();
-    catalog_builder.add::<r#impl::ResourceSelectionSyntaxServiceImpl>();
-    catalog_builder.add::<r#impl::ResourceSelectorResolutionServiceImpl>();
-    catalog_builder.add::<r#impl::ResourceSummaryServiceImpl>();
-    catalog_builder.add::<ResourceTargetLookupService>();
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

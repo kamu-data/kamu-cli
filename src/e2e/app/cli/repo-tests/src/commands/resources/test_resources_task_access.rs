@@ -6,14 +6,16 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use kamu_auth_rebac::AccountToDatasetRelation;
 use kamu_cli_e2e_common::{CreateDatasetResponse, KamuApiServerClient, KamuApiServerClientExt};
 use kamu_cli_puppet::KamuCliPuppet;
 use odf::metadata::testing::MetadataFactory;
+use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use crate::resources::{ResourceCtx, WatchReader};
-use crate::utils::{make_logged_client, make_logged_clients};
+use crate::utils::make_logged_clients;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -23,40 +25,22 @@ use crate::utils::{make_logged_client, make_logged_clients};
 pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiServerClient) {
     let [alice, mut reader, mut maintainer] =
         make_logged_clients(&anonymous, ["alice", "reader", "maintainer"]).await;
-    let CreateDatasetResponse { dataset_id, .. } = alice
-        .dataset()
-        .create_dataset_from_snapshot_with_visibility(
-            MetadataFactory::dataset_snapshot().name("scores").build(),
-            odf::DatasetVisibility::Private,
+    let reader_id = reader.auth().logged_account_id();
+    let harness = TaskAccessHarness::new(anonymous, alice).await;
+    let dataset_id = harness.create_private_dataset("scores").await;
+    harness
+        .grant(&dataset_id, &reader_id, AccountToDatasetRelation::Reader)
+        .await;
+    harness
+        .grant(
+            &dataset_id,
+            &maintainer.auth().logged_account_id(),
+            AccountToDatasetRelation::Maintainer,
         )
         .await;
-    for (account, role) in [
-        (&mut reader, AccountToDatasetRelation::Reader),
-        (&mut maintainer, AccountToDatasetRelation::Maintainer),
-    ] {
-        let account_id = account.auth().logged_account_id();
-        let collaboration = alice.dataset();
-        collaboration
-            .collaboration()
-            .set_role(&dataset_id, &account_id, role)
-            .await
-            .unwrap();
-    }
 
-    let manifest = indoc::indoc!(
-        r#"
-        $schema: https://opendatafabric.org/schemas/tasks/v1alpha1/Task
-        headers: {}
-        spec:
-          kind: Compaction
-          target: Dataset:alice/scores
-        "#
-    );
-
-    let admin = ResourceCtx::login(&anonymous, "admin").await;
-    admin
-        .assert_success_with_stdin(["apply", "--stdin"], manifest, None)
-        .await;
+    let admin = &harness.admin;
+    admin.apply_compaction("alice/scores").await;
 
     let list_by_alias = ["tasks", "--target", "alice/scores", "--include-deleted"];
     let tasks = admin.list_json(&list_by_alias).await;
@@ -73,14 +57,15 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
     let list_by_did = ["tasks", "--target", &did, "--include-deleted"];
     let list_by_pattern = ["tasks", "--target", "alice/sc%", "--include-deleted"];
     let list_any_type = ["%", "--target", "alice/scores", "--include-deleted"];
-    let owner = ResourceCtx::login(&anonymous, "alice").await;
+    let owner = harness.login("alice").await;
     let task_id = owner
         .get_one(["get", "tasks", &name, "--include-deleted"])
         .await
         .id();
 
+    let manifest = ResourceCtx::compaction_manifest("alice/scores");
     for account in ["alice", "reader", "maintainer"] {
-        let ctx = ResourceCtx::login(&anonymous, account).await;
+        let ctx = harness.login(account).await;
         for list in [list_by_alias, list_by_did, list_by_pattern, list_any_type] {
             assert_eq!(ctx.list_names_of(&list).await, [name.as_str()], "{account}");
         }
@@ -91,11 +76,11 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         }
 
         // Only an administrator creates tasks
-        ctx.assert_failure_with_stdin(["apply", "--stdin"], manifest, None)
+        ctx.assert_failure_with_stdin(["apply", "--stdin"], &manifest, None)
             .await;
     }
 
-    let stranger = ResourceCtx::login(&anonymous, "bob").await;
+    let stranger = harness.login("bob").await;
     stranger
         .assert_failure(
             ["list", "tasks", "--target", "alice/scores"],
@@ -113,13 +98,12 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
     }
 
     // Reading one dataset does not open the rest of its owner's account
-    let mut reader = make_logged_client(&anonymous, "reader").await;
     assert_eq!(
-        find_tasks_of_alice(&reader, json!({})).await,
+        TaskAccessHarness::find_tasks_of_alice(&reader, json!({})).await,
         Err("Unauthorized".to_owned())
     );
     assert_eq!(
-        find_tasks_of_alice(
+        TaskAccessHarness::find_tasks_of_alice(
             &reader,
             json!({"targets": ["alice/scores"], "visibility": "INCLUDE_DELETED"})
         )
@@ -127,8 +111,7 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         Ok(1)
     );
 
-    let reader_id = reader.auth().logged_account_id();
-    check_watch_follows_access(&anonymous, &alice, &reader_id, &admin, &dataset_id).await;
+    check_watch_follows_access(&harness, &reader_id, &dataset_id).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -201,23 +184,16 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
 /// The reader watches one dataset by ID and others by a pattern, loses the
 /// first and gets access to another
 async fn check_watch_follows_access(
-    anonymous: &KamuApiServerClient,
-    alice: &KamuApiServerClient,
+    harness: &TaskAccessHarness,
     reader_id: &odf::AccountID,
-    admin: &ResourceCtx,
     lost_dataset_id: &odf::DatasetID,
 ) {
-    let CreateDatasetResponse { dataset_id, .. } = alice
-        .dataset()
-        .create_dataset_from_snapshot_with_visibility(
-            MetadataFactory::dataset_snapshot().name("totals").build(),
-            odf::DatasetVisibility::Private,
-        )
-        .await;
+    let admin = &harness.admin;
+    let dataset_id = harness.create_private_dataset("totals").await;
     admin.apply_compaction("alice/totals").await;
 
     let lost_did = lost_dataset_id.to_string();
-    let ctx = ResourceCtx::login(anonymous, "reader").await;
+    let ctx = harness.login("reader").await;
     let watch_args = [
         "tasks",
         "--target",
@@ -229,17 +205,11 @@ async fn check_watch_follows_access(
     let mut watch = WatchReader::start(&ctx, &watch_args);
     assert_eq!(watch.next_target().await, "alice/scores");
 
-    let datasets = alice.dataset();
-    let collaboration = datasets.collaboration();
-    collaboration
-        .unset_role(lost_dataset_id, &[reader_id])
-        .await
-        .unwrap();
+    harness.revoke(lost_dataset_id, reader_id).await;
     admin.apply_compaction("alice/scores").await;
-    collaboration
-        .set_role(&dataset_id, reader_id, AccountToDatasetRelation::Reader)
-        .await
-        .unwrap();
+    harness
+        .grant(&dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .await;
     assert_eq!(watch.next_target().await, "alice/totals");
     admin.apply_compaction("alice/totals").await;
     assert_eq!(watch.next_target().await, "alice/totals");
@@ -266,46 +236,105 @@ async fn check_watch_follows_access(
     )
     .await;
 
-    collaboration
-        .set_role(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)
-        .await
-        .unwrap();
+    harness
+        .grant(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .await;
     assert_eq!(watch.next_target().await, "alice/scores");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The number of tasks a search in alice's account finds, or its error
-async fn find_tasks_of_alice(
-    client: &KamuApiServerClient,
-    filter: serde_json::Value,
-) -> Result<u64, String> {
-    let mut query = filter;
-    query["selectors"] = json!([{"type": {"selector": "tasks"}, "account": {"name": "alice"}}]);
-    client
-        .graphql_api_call(
-            indoc::indoc!(
-                r#"
-                query ($query: SearchResourcesInput!) {
-                  resources {
-                    handlesBySelectors(query: $query) {
-                      ... on ResourceHandleConnection {
-                        totalCount
+// Harness
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Private datasets of alice, shared with other accounts
+struct TaskAccessHarness {
+    anonymous: KamuApiServerClient,
+    alice: KamuApiServerClient,
+    admin: ResourceCtx,
+}
+
+impl TaskAccessHarness {
+    async fn new(anonymous: KamuApiServerClient, alice: KamuApiServerClient) -> Self {
+        let admin = ResourceCtx::login(&anonymous, "admin").await;
+        Self {
+            anonymous,
+            alice,
+            admin,
+        }
+    }
+
+    async fn login(&self, account_name: &str) -> ResourceCtx {
+        ResourceCtx::login(&self.anonymous, account_name).await
+    }
+
+    async fn create_private_dataset(&self, name: &str) -> odf::DatasetID {
+        let CreateDatasetResponse { dataset_id, .. } = self
+            .alice
+            .dataset()
+            .create_dataset_from_snapshot_with_visibility(
+                MetadataFactory::dataset_snapshot().name(name).build(),
+                odf::DatasetVisibility::Private,
+            )
+            .await;
+        dataset_id
+    }
+
+    async fn grant(
+        &self,
+        dataset_id: &odf::DatasetID,
+        account_id: &odf::AccountID,
+        role: AccountToDatasetRelation,
+    ) {
+        self.alice
+            .dataset()
+            .collaboration()
+            .set_role(dataset_id, account_id, role)
+            .await
+            .unwrap();
+    }
+
+    async fn revoke(&self, dataset_id: &odf::DatasetID, account_id: &odf::AccountID) {
+        self.alice
+            .dataset()
+            .collaboration()
+            .unset_role(dataset_id, &[account_id])
+            .await
+            .unwrap();
+    }
+
+    /// The number of tasks a search in alice's account finds, or its error
+    async fn find_tasks_of_alice(
+        client: &KamuApiServerClient,
+        filter: serde_json::Value,
+    ) -> Result<u64, String> {
+        let mut query = filter;
+        query["selectors"] = json!([{"type": {"selector": "tasks"}, "account": {"name": "alice"}}]);
+        client
+            .graphql_api_call(
+                indoc::indoc!(
+                    r#"
+                    query ($query: SearchResourcesInput!) {
+                      resources {
+                        handlesBySelectors(query: $query) {
+                          ... on ResourceHandleConnection {
+                            totalCount
+                          }
+                        }
                       }
                     }
-                  }
-                }
-                "#
-            ),
-            Some(json!({"query": query})),
-        )
-        .await
-        .map(|data| {
-            data["resources"]["handlesBySelectors"]["totalCount"]
-                .as_u64()
-                .unwrap()
-        })
-        .map_err(|errors| errors[0].message.clone())
+                    "#
+                ),
+                Some(json!({"query": query})),
+            )
+            .await
+            .map(|data| {
+                data["resources"]["handlesBySelectors"]["totalCount"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .map_err(|errors| errors[0].message.clone())
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

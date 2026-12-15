@@ -49,11 +49,13 @@ pub struct ResourceExtensionSchemaMeta {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// How a condition may be written and reported. Kamu declares it at
-/// registration, so it also covers conditions whose schema ODF publishes
 /// The limit of a condition whose schema declares none
 pub const RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE: usize = 16 * 1024;
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How a condition may be written and reported. Kamu declares it at
+/// registration, so it also covers conditions whose schema ODF publishes
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ResourceConditionSchemaMeta {
     /// Whether a `StatusUpdated` lifecycle message carries the condition's new

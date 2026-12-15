@@ -16,7 +16,7 @@ use crate::completion::ActiveCommand;
 
 /// One kind of candidate to emit. A cursor position can yield several.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Completion {
+pub(crate) enum Completion {
     Subcommands,
     /// Keyed by the option's clap `value_name`.
     OptionValue(String),
@@ -31,7 +31,7 @@ pub enum Completion {
 /// The domain behind a positional, resolved from its
 /// (command path, clap positional id) pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PositionalKind {
+pub(crate) enum PositionalKind {
     Alias,
     ConfigKey,
     Dataset,
@@ -48,7 +48,7 @@ pub enum PositionalKind {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct CompletionPlan {
+pub(crate) struct CompletionPlan {
     pub completions: Vec<Completion>,
     /// The prefix every candidate must match.
     pub to_complete: String,

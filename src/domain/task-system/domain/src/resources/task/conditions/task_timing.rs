@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use odf::metadata::resources::{ResourceConditionType, ResourceExtensionType};
 use serde::{Deserialize, Serialize};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -57,7 +56,7 @@ impl TaskTiming {
     }
 }
 
-impl ResourceExtensionType for TaskTiming {
+impl odf::metadata::resources::ResourceExtensionType for TaskTiming {
     fn type_uri_str() -> &'static str {
         TASK_CONDITION_TIMING_SCHEMA_URI
     }
@@ -71,6 +70,6 @@ impl ResourceExtensionType for TaskTiming {
     }
 }
 
-impl ResourceConditionType for TaskTiming {}
+impl odf::metadata::resources::ResourceConditionType for TaskTiming {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

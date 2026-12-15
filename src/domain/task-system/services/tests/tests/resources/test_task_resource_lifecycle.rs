@@ -12,9 +12,8 @@ use kamu_resources::{
     DeclarativeResourceState,
     ResourceConditionUpdateError,
     ResourceConditionsPatch,
-    ResourceLifecycleService,
 };
-use kamu_task_system::{TaskResource, TaskTiming};
+use kamu_task_system::TaskTiming;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::{assert_eq, assert_matches};
 
@@ -27,11 +26,7 @@ async fn test_applied_task_is_pending_with_a_generated_name() {
     let task = harness.apply_probe_as_admin().await;
 
     assert_eq!(
-        task.status()
-            .conditions
-            .get::<odf::metadata::tasks::TaskStatus>()
-            .unwrap()
-            .unwrap(),
+        BaseTaskServiceHarness::lifecycle(&task).status,
         odf::metadata::tasks::TaskStatus::Pending
     );
     assert_eq!(
@@ -40,25 +35,17 @@ async fn test_applied_task_is_pending_with_a_generated_name() {
     );
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_condition_patches_follow_the_task_lifecycle() {
     let harness = BaseTaskServiceHarness::new().await;
     let task = harness.apply_probe_as_admin().await;
-    let lifecycle = harness
-        .catalog()
-        .get_one::<dyn ResourceLifecycleService<TaskResource>>()
-        .unwrap();
 
     let skipped_queue =
         ResourceConditionsPatch::new().set(odf::metadata::tasks::TaskStatus::Running);
     assert_matches!(
-        lifecycle
-            .update_conditions(
-                &task.headers().id,
-                task.headers().status_generation,
-                &skipped_queue
-            )
-            .await,
+        harness.update_conditions(&task, &skipped_queue).await,
         Err(ResourceConditionUpdateError::Rejected(_))
     );
 
@@ -68,20 +55,9 @@ async fn test_condition_patches_follow_the_task_lifecycle() {
             queued_at: Some(Utc::now()),
             ..Default::default()
         });
-    let task = lifecycle
-        .update_conditions(
-            &task.headers().id,
-            task.headers().status_generation,
-            &queued,
-        )
-        .await
-        .unwrap();
+    let task = harness.update_conditions(&task, &queued).await.unwrap();
     assert_eq!(
-        task.status()
-            .conditions
-            .get::<odf::metadata::tasks::TaskStatus>()
-            .unwrap()
-            .unwrap(),
+        BaseTaskServiceHarness::lifecycle(&task).status,
         odf::metadata::tasks::TaskStatus::Queued
     );
 }

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod kamu_task_kind;
+mod kamu_task_spec;
 mod polling_ingest;
 mod probe;
 mod reset_to_metadata;
@@ -20,6 +21,7 @@ mod task_spec_fields;
 mod webhook_delivery;
 
 pub use kamu_task_kind::*;
+pub use kamu_task_spec::*;
 pub use polling_ingest::*;
 pub use probe::*;
 pub use reset_to_metadata::*;

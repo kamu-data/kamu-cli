@@ -24,11 +24,6 @@ pub(crate) struct PushIngestProgress {
     state: Mutex<PushIngestProgressState>,
 }
 
-struct PushIngestProgressState {
-    stage: PushIngestStage,
-    curr_progress: indicatif::ProgressBar,
-}
-
 impl PushIngestProgress {
     pub fn new(
         dataset_handle: &odf::DatasetHandle,
@@ -190,6 +185,13 @@ impl PullImageListener for PushIngestProgress {
         };
         self.on_stage_progress(stage, 0, TotalSteps::Exact(0));
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+struct PushIngestProgressState {
+    stage: PushIngestStage,
+    curr_progress: indicatif::ProgressBar,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

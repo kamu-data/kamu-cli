@@ -32,11 +32,6 @@ pub(crate) struct PrettySyncProgress {
     state: Mutex<PrettySyncProgressState>,
 }
 
-struct PrettySyncProgressState {
-    stage: SyncStage,
-    progress: indicatif::ProgressBar,
-}
-
 impl PrettySyncProgress {
     const COUNT_TEMPLATE: &str = "{pos}/{len} ({eta})";
     const BYTES_TEMPLATE: &str = "{bytes}/{total_bytes} ({bytes_per_sec}, {eta})";
@@ -178,6 +173,13 @@ impl SyncListener for PrettySyncProgress {
         };
         self.finish(style(message).red().to_string());
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+struct PrettySyncProgressState {
+    stage: SyncStage,
+    progress: indicatif::ProgressBar,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

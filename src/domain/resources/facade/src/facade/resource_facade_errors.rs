@@ -362,6 +362,8 @@ pub enum ListResourcesError {
     Internal(#[from] InternalError),
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Error)]
 pub enum ResourcesSummaryError {
     #[error(transparent)]

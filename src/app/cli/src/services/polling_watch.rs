@@ -19,7 +19,7 @@ use crate::CLIError;
 /// What a command follows with a [`PollingWatch`]: how to read it, what to do
 /// with each reading, and when there is nothing more to wait for
 #[async_trait::async_trait]
-pub trait Watched: Send {
+pub(crate) trait Watched: Send {
     type Reading: Send;
 
     async fn read(&mut self) -> Result<Self::Reading, CLIError>;
@@ -50,7 +50,7 @@ pub trait Watched: Send {
 /// next one, and reports when they start and stop failing. A watch holds no transaction between the
 /// readings, and must not be run inside one.
 #[derive(Debug, Clone, Copy)]
-pub struct PollingWatch {
+pub(crate) struct PollingWatch {
     interval: Duration,
     deadline: Option<Instant>,
 }
@@ -142,6 +142,7 @@ struct ReadingTimedOutError;
 mod tests {
     use internal_error::InternalError;
     use pretty_assertions::assert_eq;
+    use tokio::time::sleep;
 
     use super::*;
 
@@ -160,7 +161,7 @@ mod tests {
         type Reading = u64;
 
         async fn read(&mut self) -> Result<u64, CLIError> {
-            tokio::time::sleep(self.reading_takes).await;
+            sleep(self.reading_takes).await;
             self.readings += 1;
             match self.readings {
                 2 | 3 => Err(InternalError::new("Server is restarting").into()),

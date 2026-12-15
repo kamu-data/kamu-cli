@@ -22,13 +22,6 @@ pub struct CurrentTargets {
     unreadable: UnreadableDatasets,
 }
 
-#[derive(Debug)]
-pub(crate) enum ReadableTargets {
-    Local(Vec<odf::DatasetHandle>),
-    /// Datasets of a remote node
-    Remote(Vec<odf::DatasetID>),
-}
-
 impl CurrentTargets {
     pub(crate) fn new(readable: ReadableTargets, unreadable: UnreadableDatasets) -> Self {
         Self {
@@ -139,6 +132,15 @@ impl CurrentTargets {
             })
             .collect()
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug)]
+pub(crate) enum ReadableTargets {
+    Local(Vec<odf::DatasetHandle>),
+    /// Datasets of a remote node
+    Remote(Vec<odf::DatasetID>),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -58,7 +58,7 @@ impl ResourcePlacement<TestResource> for TestResourcePlacement {
         _principal: &odf::metadata::auth::PrincipalHandle,
         spec: &TestResourceSpec,
     ) -> Result<ResourcePlacementOutcome, InternalError> {
-        let Some(name) = token_values(spec, "place").next() else {
+        let Some(name) = spec.token_values("place").next() else {
             return Ok(ResourcePlacementOutcome::Default);
         };
 
@@ -105,7 +105,10 @@ impl TestResourceOperationGuard {
         tokens: &[&str],
     ) -> bool {
         tokens.iter().any(|token| {
-            token_values(resource.spec(), token).any(|name| name == principal.name.as_str())
+            resource
+                .spec()
+                .token_values(token)
+                .any(|name| name == principal.name.as_str())
         })
     }
 
@@ -161,12 +164,16 @@ impl ResourceOperationGuard<TestResource> for TestResourceOperationGuard {
         };
 
         let places_in_account = |spec: &TestResourceSpec| {
-            token_values(spec, "place").any(|name| name == request.account.name.as_str())
+            spec.token_values("place")
+                .any(|name| name == request.account.name.as_str())
         };
 
         match &request.operation {
             ResourceOperation::Create { spec } => {
-                if token_values(spec, "hide").any(|name| name == request.account.name.as_str()) {
+                if spec
+                    .token_values("hide")
+                    .any(|name| name == request.account.name.as_str())
+                {
                     Err(ResourceOperationError::NotFound(ResourceIDNotFoundError(
                         ResourceID::new(Uuid::nil()),
                     )))
@@ -221,18 +228,6 @@ impl ResourceOperationGuard<TestResource> for TestResourceOperationGuard {
             }
         }
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The values of the `<token>:<value>` words of the spec value
-pub(crate) fn token_values<'a>(
-    spec: &'a TestResourceSpec,
-    token: &'a str,
-) -> impl Iterator<Item = &'a str> {
-    spec.value
-        .split_whitespace()
-        .filter_map(move |word| word.strip_prefix(token)?.strip_prefix(':'))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

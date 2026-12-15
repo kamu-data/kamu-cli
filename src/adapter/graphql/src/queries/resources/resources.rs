@@ -410,6 +410,8 @@ fn reads_total_count(ctx: &Context<'_>) -> bool {
     })
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Looking ahead finds also the fields that `@include` or `@skip` leave out
 fn is_left_out(field: &SelectionField<'_>) -> bool {
     field.directives().is_ok_and(|directives| {
@@ -490,7 +492,7 @@ pub(crate) fn map_account_access_error(
 
 #[cfg(test)]
 mod tests {
-    use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Variables, value};
+    use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Variables};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -516,9 +518,38 @@ mod tests {
         page_info: usize,
     }
 
+    struct TotalCountHarness {
+        schema: Schema<Query, EmptyMutation, EmptySubscription>,
+    }
+
+    impl TotalCountHarness {
+        fn new() -> Self {
+            Self {
+                schema: Schema::new(Query, EmptyMutation, EmptySubscription),
+            }
+        }
+
+        /// Whether a search reading `fields` counts its matches. `$count` in
+        /// them is a variable set to `false`
+        async fn is_counted(&self, fields: &str) -> bool {
+            let variables = if fields.contains("$count") {
+                "($count: Boolean!)"
+            } else {
+                ""
+            };
+            let query = format!("query {variables} {{ search {{ isCounted {fields} }} }}");
+            let request =
+                Request::new(query).variables(Variables::from_json(json!({"count": false})));
+            let data = self.schema.execute(request).await.into_result().unwrap();
+            data.data.into_json().unwrap()["search"]["isCounted"]
+                .as_bool()
+                .unwrap()
+        }
+    }
+
     #[tokio::test]
     async fn test_counts_only_for_queries_that_read_the_count() {
-        let schema = Schema::new(Query, EmptyMutation, EmptySubscription);
+        let harness = TotalCountHarness::new();
         for (fields, is_counted) in [
             ("", false),
             ("totalCount", true),
@@ -528,22 +559,7 @@ mod tests {
             ("totalCount @skip(if: true)", false),
             ("totalCount @skip(if: false) pageInfo @skip(if: true)", true),
         ] {
-            let variables = if fields.contains("$count") {
-                "($count: Boolean!)"
-            } else {
-                ""
-            };
-            let query = format!("query {variables} {{ search {{ isCounted {fields} }} }}");
-            let request =
-                Request::new(query).variables(Variables::from_json(json!({"count": false})));
-            let data = schema.execute(request).await.into_result().unwrap().data;
-            let Value::Object(mut data) = data else {
-                panic!("{data}")
-            };
-            let Some(Value::Object(search)) = data.swap_remove("search") else {
-                panic!("{data:?}")
-            };
-            assert_eq!(search["isCounted"], value!(is_counted), "{fields}");
+            assert_eq!(harness.is_counted(fields).await, is_counted, "{fields}");
         }
     }
 }

@@ -29,6 +29,18 @@ pub(crate) enum DiagnosticCheckError {
     ),
 }
 
+impl From<io::Error> for DiagnosticCheckError {
+    fn from(e: io::Error) -> Self {
+        Self::Failed(CommandExecError::new(
+            vec![],
+            "Unable to perform io operation".to_string(),
+            e.to_string(),
+        ))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Error, Debug)]
 pub(crate) struct CommandExecError {
     pub message: String,
@@ -43,16 +55,6 @@ impl CommandExecError {
             message,
             error_log,
         }
-    }
-}
-
-impl From<io::Error> for DiagnosticCheckError {
-    fn from(e: io::Error) -> Self {
-        Self::Failed(CommandExecError::new(
-            vec![],
-            "Unable to perform io operation".to_string(),
-            e.to_string(),
-        ))
     }
 }
 

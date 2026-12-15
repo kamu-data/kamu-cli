@@ -10,5 +10,5 @@
 mod active_command;
 mod completion_plan;
 
-pub use active_command::*;
-pub use completion_plan::*;
+pub(crate) use active_command::*;
+pub(crate) use completion_plan::*;

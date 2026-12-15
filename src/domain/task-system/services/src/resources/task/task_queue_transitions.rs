@@ -6,6 +6,7 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -34,7 +35,6 @@ use kamu_task_system::{
     TaskResource,
     TaskResourceState,
 };
-use odf::metadata::tasks::TaskOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -85,12 +85,8 @@ impl TaskQueueTransitions {
             concurrency_key: spec.concurrency_key(),
             priority: TaskPriority::default(),
         };
-        match self.task_queue_repository.enqueue(entry, now).await {
-            Ok(_) => Ok(queued),
-            // Queued by another run of the same step
-            Err(EnqueueTaskError::AlreadyQueued(_)) => Err(TaskQueueTransitionError::Interrupted),
-            Err(EnqueueTaskError::Internal(err)) => Err(err.into()),
-        }
+        self.task_queue_repository.enqueue(entry, now).await?;
+        Ok(queued)
     }
 
     /// Takes the task out of the queue before any worker claimed it, and
@@ -100,14 +96,7 @@ impl TaskQueueTransitions {
         task: &TaskResourceState,
         now: DateTime<Utc>,
     ) -> Result<TaskResourceState, TaskQueueTransitionError> {
-        match self.task_queue_repository.remove(task.id()).await {
-            Ok(()) => {}
-            // A worker claimed the entry, or finished it, meanwhile
-            Err(RemoveTaskError::Claimed(_) | RemoveTaskError::NotQueued(_)) => {
-                return Err(TaskQueueTransitionError::Interrupted);
-            }
-            Err(RemoveTaskError::Internal(err)) => return Err(err.into()),
-        }
+        self.task_queue_repository.remove(task.id()).await?;
 
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
         let patch = conditions.cancelled(now, task.headers().deletion_requested_at);
@@ -154,17 +143,9 @@ impl TaskQueueTransitions {
         claim_token: &ClaimToken,
         count_attempt: bool,
     ) -> Result<TaskResourceState, TaskQueueTransitionError> {
-        match self
-            .task_queue_repository
+        self.task_queue_repository
             .requeue(claim_token, count_attempt)
-            .await
-        {
-            Ok(_) => {}
-            Err(RequeueTaskError::ClaimNotHeld(_)) => {
-                return Err(TaskQueueTransitionError::ClaimLost);
-            }
-            Err(RequeueTaskError::Internal(err)) => return Err(err.into()),
-        }
+            .await?;
 
         self.update_conditions(task, &TaskLifecycleConditions::requeued())
             .await
@@ -176,30 +157,19 @@ impl TaskQueueTransitions {
         &self,
         task: &TaskResourceState,
         claim_token: &ClaimToken,
-        outcome: TaskOutcome,
+        outcome: odf::metadata::tasks::TaskOutcome,
         now: DateTime<Utc>,
     ) -> Result<(), TaskQueueTransitionError> {
-        use ResourceLifecycleTransitionError as E;
-
-        match self.task_queue_repository.complete(claim_token).await {
-            Ok(()) => {}
-            Err(CompleteTaskError::ClaimNotHeld(_)) => {
-                return Err(TaskQueueTransitionError::ClaimLost);
-            }
-            Err(CompleteTaskError::Internal(err)) => return Err(err.into()),
-        }
+        self.task_queue_repository.complete(claim_token).await?;
 
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
         let patch = conditions.finished(outcome, now, task.headers().deletion_requested_at);
         self.update_conditions(task, &patch).await?;
 
-        match self.lifecycle_service.request_deletion(&[*task.id()]).await {
-            Ok(()) => Ok(()),
-            Err(E::ConcurrentModification(_)) => Err(TaskQueueTransitionError::Interrupted),
-            Err(err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_))) => {
-                Err(err.int_err().into())
-            }
-        }
+        self.lifecycle_service
+            .request_deletion(&[*task.id()])
+            .await?;
+        Ok(())
     }
 
     /// A status change alone, for a task whose queue entry stays as it is
@@ -208,23 +178,10 @@ impl TaskQueueTransitions {
         task: &TaskResourceState,
         patch: &ResourceConditionsPatch,
     ) -> Result<TaskResourceState, TaskQueueTransitionError> {
-        use ResourceConditionUpdateError as E;
-
-        match self
+        Ok(self
             .lifecycle_service
             .update_conditions(task.id(), task.headers().status_generation, patch)
-            .await
-        {
-            Ok(state) => Ok(state),
-            Err(E::ConcurrentModification(_)) => Err(TaskQueueTransitionError::Interrupted),
-            Err(
-                err @ (E::InvalidPatch(_)
-                | E::Rejected(_)
-                | E::LoadFailed(_)
-                | E::Lifecycle(_)
-                | E::Internal(_)),
-            ) => Err(err.int_err().into()),
-        }
+            .await?)
     }
 }
 
@@ -243,6 +200,74 @@ pub enum TaskQueueTransitionError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl From<EnqueueTaskError> for TaskQueueTransitionError {
+    fn from(err: EnqueueTaskError) -> Self {
+        use EnqueueTaskError as E;
+        match err {
+            // Queued by another run of the same step
+            E::AlreadyQueued(_) => Self::Interrupted,
+            E::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<RemoveTaskError> for TaskQueueTransitionError {
+    fn from(err: RemoveTaskError) -> Self {
+        use RemoveTaskError as E;
+        match err {
+            // A worker claimed the entry, or finished it, meanwhile
+            E::Claimed(_) | E::NotQueued(_) => Self::Interrupted,
+            E::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<RequeueTaskError> for TaskQueueTransitionError {
+    fn from(err: RequeueTaskError) -> Self {
+        use RequeueTaskError as E;
+        match err {
+            E::ClaimNotHeld(_) => Self::ClaimLost,
+            E::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<CompleteTaskError> for TaskQueueTransitionError {
+    fn from(err: CompleteTaskError) -> Self {
+        use CompleteTaskError as E;
+        match err {
+            E::ClaimNotHeld(_) => Self::ClaimLost,
+            E::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<ResourceLifecycleTransitionError<TaskResource>> for TaskQueueTransitionError {
+    fn from(err: ResourceLifecycleTransitionError<TaskResource>) -> Self {
+        use ResourceLifecycleTransitionError as E;
+        match err {
+            E::ConcurrentModification(_) => Self::Interrupted,
+            err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_)) => {
+                Self::Internal(err.int_err())
+            }
+        }
+    }
+}
+
+impl From<ResourceConditionUpdateError<TaskResource>> for TaskQueueTransitionError {
+    fn from(err: ResourceConditionUpdateError<TaskResource>) -> Self {
+        use ResourceConditionUpdateError as E;
+        match err {
+            E::ConcurrentModification(_) => Self::Interrupted,
+            err @ (E::InvalidPatch(_)
+            | E::Rejected(_)
+            | E::LoadFailed(_)
+            | E::Lifecycle(_)
+            | E::Internal(_)) => Self::Internal(err.int_err()),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

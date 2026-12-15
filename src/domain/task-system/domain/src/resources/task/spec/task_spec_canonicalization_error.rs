@@ -27,17 +27,4 @@ pub enum TaskSpecCanonicalizationError {
     ProbeConcurrencyKeyTooLong { max_chars: usize },
 }
 
-impl TaskSpecCanonicalizationError {
-    /// The stored service account: none, as none can be resolved yet
-    pub(crate) fn check_no_service_account(
-        given: bool,
-    ) -> Result<Option<odf::metadata::auth::PrincipalHandle>, Self> {
-        if given {
-            Err(Self::ServiceAccountNotSupported)
-        } else {
-            Ok(None)
-        }
-    }
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

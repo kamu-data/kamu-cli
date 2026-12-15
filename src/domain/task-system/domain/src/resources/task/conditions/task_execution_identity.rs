@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use odf::metadata::resources::{ResourceConditionType, ResourceExtensionType};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
@@ -28,7 +27,7 @@ pub struct TaskExecutionIdentity {
     pub principal: odf::metadata::auth::PrincipalHandle,
 }
 
-impl ResourceExtensionType for TaskExecutionIdentity {
+impl odf::metadata::resources::ResourceExtensionType for TaskExecutionIdentity {
     fn type_uri_str() -> &'static str {
         TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_URI
     }
@@ -42,6 +41,6 @@ impl ResourceExtensionType for TaskExecutionIdentity {
     }
 }
 
-impl ResourceConditionType for TaskExecutionIdentity {}
+impl odf::metadata::resources::ResourceConditionType for TaskExecutionIdentity {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

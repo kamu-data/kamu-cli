@@ -46,7 +46,6 @@ use kamu_task_system_services::{
     TaskWorkerAgent,
     register_worker_dependencies,
 };
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeNoOp, TaskPlan, TaskStatus};
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 use time_source::FakeSystemTimeSource;
@@ -71,11 +70,17 @@ async fn test_a_probe_runs_to_the_outcome_it_asks_for() {
     agent.stop().await.unwrap();
     harness.settle().await;
 
-    assert_matches!(harness.outcome(&success).await, TaskOutcome::Success(_));
-    assert_matches!(harness.outcome(&no_op).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&success).await,
+        odf::metadata::tasks::TaskOutcome::Success(_)
+    );
+    assert_matches!(
+        harness.outcome(&no_op).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_matches!(
         harness.outcome(&failed).await,
-        TaskOutcome::Failed(failed) if failed.recoverable
+        odf::metadata::tasks::TaskOutcome::Failed(failed) if failed.recoverable
     );
     for id in [success, no_op, failed] {
         let task = harness.task(&id).await;
@@ -96,7 +101,9 @@ async fn test_a_probe_waits_its_duration() {
     let harness = TaskExecutionHarness::with_probe_worker().await;
     let id = harness.apply(json!({"duration": "1h"})).await;
     let agent = harness.start_agent();
-    harness.wait_status(&id, TaskStatus::Running).await;
+    harness
+        .wait_status(&id, odf::metadata::tasks::TaskStatus::Running)
+        .await;
 
     harness
         .advance_until_finished(&id, ClaimedTask::CANCELLATION_CHECK_INTERVAL * 60)
@@ -114,7 +121,9 @@ async fn test_a_running_probe_is_cancelled_by_its_deletion() {
     let harness = TaskExecutionHarness::with_probe_worker().await;
     let id = harness.apply(json!({"duration": "24h"})).await;
     let agent = harness.start_agent();
-    harness.wait_status(&id, TaskStatus::Running).await;
+    harness
+        .wait_status(&id, odf::metadata::tasks::TaskStatus::Running)
+        .await;
 
     harness.request_deletion(&id).await;
     harness.settle().await;
@@ -135,7 +144,9 @@ async fn test_a_probe_ending_before_the_next_cancellation_check_is_cancelled() {
     let harness = TaskExecutionHarness::with_probe_worker().await;
     let id = harness.apply(json!({"duration": "2s"})).await;
     let agent = harness.start_agent();
-    harness.wait_status(&id, TaskStatus::Running).await;
+    harness
+        .wait_status(&id, odf::metadata::tasks::TaskStatus::Running)
+        .await;
 
     harness.request_deletion(&id).await;
     // Short of the next check, however often the clock moves
@@ -162,7 +173,10 @@ async fn test_a_task_being_deleted_is_not_claimed() {
     harness.wait_finished(&next).await;
     agent.stop().await.unwrap();
 
-    assert_eq!(harness.status(&deleted).await, TaskStatus::Queued);
+    assert_eq!(
+        harness.status(&deleted).await,
+        odf::metadata::tasks::TaskStatus::Queued
+    );
     harness.settle().await;
     harness.assert_cancelled(&deleted).await;
 }
@@ -275,13 +289,19 @@ async fn test_a_shutdown_requeues_without_counting_an_attempt() {
     harness.wait_attempts(1).await;
     let started_at = harness.timing_started_at(&id).await;
     agent.stop().await.unwrap();
-    assert_eq!(harness.status(&id).await, TaskStatus::Queued);
+    assert_eq!(
+        harness.status(&id).await,
+        odf::metadata::tasks::TaskStatus::Queued
+    );
 
     harness.advance(TimeDelta::minutes(1));
     harness.script().push(Behavior::Finish);
     harness.run_until_finished(&id).await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.timing_started_at(&id).await, started_at);
 }
 
@@ -354,7 +374,10 @@ async fn test_an_error_after_the_task_finished_changes_nothing() {
     harness.run_until_finished(&ids[2]).await;
 
     for id in &ids {
-        assert_matches!(harness.outcome(id).await, TaskOutcome::NoOp(_));
+        assert_matches!(
+            harness.outcome(id).await,
+            odf::metadata::tasks::TaskOutcome::NoOp(_)
+        );
     }
     assert_eq!(harness.script().attempts().len(), 3);
 }
@@ -444,7 +467,10 @@ async fn test_a_finish_interrupted_by_another_writer_is_redone() {
     .unwrap();
 
     assert_eq!(commits.into_inner(), 2);
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     let task = harness.task(&id).await;
     assert_eq!(
         BaseTaskServiceHarness::lifecycle(&task)
@@ -518,11 +544,6 @@ type StartAgent = fn(&dill::Catalog) -> RunningAgent;
 struct TaskExecutionHarness {
     base: BaseTaskServiceHarness,
     start_agent: StartAgent,
-}
-
-enum ClaimEnding {
-    ShutDown,
-    Abandoned,
 }
 
 impl TaskExecutionHarness {
@@ -612,11 +633,11 @@ impl TaskExecutionHarness {
         *task.id()
     }
 
-    async fn status(&self, id: &ResourceID) -> TaskStatus {
+    async fn status(&self, id: &ResourceID) -> odf::metadata::tasks::TaskStatus {
         BaseTaskServiceHarness::lifecycle(&self.task(id).await).status
     }
 
-    async fn outcome(&self, id: &ResourceID) -> TaskOutcome {
+    async fn outcome(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcome {
         BaseTaskServiceHarness::lifecycle(&self.task(id).await)
             .outcome
             .unwrap()
@@ -633,7 +654,7 @@ impl TaskExecutionHarness {
     where
         P: TaskErrorPayload + Debug + PartialEq,
     {
-        let TaskOutcome::Failed(failed) = self.outcome(id).await else {
+        let odf::metadata::tasks::TaskOutcome::Failed(failed) = self.outcome(id).await else {
             panic!("task {id} did not fail");
         };
         assert!(failed.recoverable);
@@ -653,12 +674,12 @@ impl TaskExecutionHarness {
     async fn advance_until_finished(&self, id: &ResourceID, step: TimeDelta) {
         self.wait_until("the task to finish", async || {
             self.advance(step);
-            self.status(id).await == TaskStatus::Finished
+            self.status(id).await == odf::metadata::tasks::TaskStatus::Finished
         })
         .await;
     }
 
-    async fn wait_status(&self, id: &ResourceID, status: TaskStatus) {
+    async fn wait_status(&self, id: &ResourceID, status: odf::metadata::tasks::TaskStatus) {
         self.wait_until(&format!("task {id} to be {status:?}"), async || {
             self.status(id).await == status
         })
@@ -666,7 +687,8 @@ impl TaskExecutionHarness {
     }
 
     async fn wait_finished(&self, id: &ResourceID) {
-        self.wait_status(id, TaskStatus::Finished).await;
+        self.wait_status(id, odf::metadata::tasks::TaskStatus::Finished)
+            .await;
     }
 
     async fn wait_attempts(&self, attempts: usize) {
@@ -707,16 +729,23 @@ impl TaskExecutionHarness {
         .await;
     }
 
-    fn no_op() -> TaskOutcome {
-        TaskOutcome::NoOp(TaskOutcomeNoOp {})
+    fn no_op() -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {})
     }
 
     /// A condition a worker saves while it runs
     fn plan() -> ResourceConditionsPatch {
-        ResourceConditionsPatch::new().set(TaskPlan {
+        ResourceConditionsPatch::new().set(odf::metadata::tasks::TaskPlan {
             entries: [("kind".to_string(), json!("TestPlan"))].into(),
         })
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+enum ClaimEnding {
+    ShutDown,
+    Abandoned,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -774,6 +803,8 @@ impl TaskWorker for ScriptedClaimedTaskWorker {
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Clone, Copy)]
 enum Behavior {
     /// Runs until a shutdown
@@ -784,6 +815,8 @@ enum Behavior {
     FinishThenFail,
     FinishThenPanic,
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What the executions do, in the order they start: [`Behavior::Hang`] once
 /// the script ran out
@@ -833,6 +866,8 @@ impl ExecutionScript {
         self.max_running.load(Ordering::SeqCst)
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 struct RunningAttempt<'a> {
     script: &'a ExecutionScript,

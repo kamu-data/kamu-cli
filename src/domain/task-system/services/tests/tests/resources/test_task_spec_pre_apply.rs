@@ -45,6 +45,8 @@ async fn test_target_is_resolved_from_every_reference_form() {
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_missing_target_dataset_is_rejected() {
     let harness = BaseTaskServiceHarness::new().await;
@@ -66,6 +68,8 @@ async fn test_missing_target_dataset_is_rejected() {
     );
     assert_eq!(rejection.message, "target dataset 'alice/foo' not found");
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_specs_the_node_cannot_run_are_rejected() {
@@ -99,6 +103,8 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
     }
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_identical_reapply_changes_nothing() {
     let harness = BaseTaskServiceHarness::new().await;
@@ -119,6 +125,8 @@ async fn test_identical_reapply_changes_nothing() {
     assert_eq!(second.outcome, ApplyResourceOutcome::Untouched);
     assert_eq!(second.id, first.id);
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_changed_spec_is_rejected_in_plan_and_apply() {
@@ -147,6 +155,8 @@ async fn test_changed_spec_is_rejected_in_plan_and_apply() {
             if rejection.category == ApplyResourceRejectionCategory::ImmutableFieldChanged
     );
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_reference_by_identity_keeps_matching_after_rename() {
@@ -188,6 +198,8 @@ async fn test_reference_by_identity_keeps_matching_after_rename() {
         assert_eq!(reapplied.state.spec().target(), Some(&dataset), "{name}");
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_defaults_are_stored() {

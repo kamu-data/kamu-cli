@@ -9,10 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use kamu_cli_e2e_common::{KamuApiServerClient, KamuApiServerClientExt};
-
 use super::ResourceCtx;
-use crate::utils::generate_password;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -23,46 +20,8 @@ impl ResourceCtx {
     const TASK_OUTCOME_CONDITION: &'static str =
         "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome";
 
-    /// [`Self::remote_from_server`] with the rights of a predefined account
-    pub async fn login(client: &KamuApiServerClient, account_name: &str) -> Self {
-        Self::login_with_password(client, account_name, &generate_password(&account_name)).await
-    }
-
-    /// [`Self::remote_from_server`] with the rights of the default account
-    pub async fn login_as_admin(client: &KamuApiServerClient) -> Self {
-        Self::login_with_password(client, "kamu", "kamu.dev").await
-    }
-
-    async fn login_with_password(
-        client: &KamuApiServerClient,
-        account_name: &str,
-        password: &str,
-    ) -> Self {
-        let mut client = client.clone();
-        let token = client
-            .auth()
-            .login_with_password(account_name, password)
-            .await;
-        Self::remote_from_server_with_token(&client, Self::DEFAULT_REMOTE_CONTEXT, &token).await
-    }
-
-    pub async fn add_root_dataset(&self, dataset: &str) {
-        let snapshot = indoc::formatdoc!(
-            r#"
-            kind: DatasetSnapshot
-            version: 1
-            content:
-              name: {dataset}
-              kind: Root
-              metadata: []
-            "#
-        );
-        self.assert_success_with_stdin(["add", "--stdin"], &snapshot, None)
-            .await;
-    }
-
-    pub async fn apply_compaction(&self, dataset: &str) {
-        let manifest = indoc::formatdoc!(
+    pub fn compaction_manifest(dataset: &str) -> String {
+        indoc::formatdoc!(
             r#"
             $schema: {task_schema}
             headers: {{}}
@@ -71,7 +30,11 @@ impl ResourceCtx {
               target: Dataset:{dataset}
             "#,
             task_schema = Self::TASK_SCHEMA,
-        );
+        )
+    }
+
+    pub async fn apply_compaction(&self, dataset: &str) {
+        let manifest = Self::compaction_manifest(dataset);
         self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
             .await;
     }

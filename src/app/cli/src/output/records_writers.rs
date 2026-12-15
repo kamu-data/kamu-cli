@@ -441,7 +441,7 @@ where
 /// The first batch sets the width of each column for good. A longer value that
 /// comes later continues on the next lines of its cell, as does a value with
 /// line breaks.
-pub struct StreamingTableWriter<W> {
+pub(crate) struct StreamingTableWriter<W> {
     out: W,
     format: RecordsFormat,
     widths: Vec<usize>,
@@ -595,17 +595,10 @@ where
 
 /// Prints one line per record, each complete as soon as it is written. The
 /// writers for output that ends put the line break before the next record.
-pub struct StreamingLinesWriter<W> {
+pub(crate) struct StreamingLinesWriter<W> {
     out: W,
     format: LinesFormat,
     is_first: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum LinesFormat {
-    /// With one header
-    Csv,
-    NdJson,
 }
 
 impl<W> StreamingLinesWriter<W> {
@@ -643,6 +636,15 @@ where
         self.is_first = false;
         Ok(())
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LinesFormat {
+    /// With one header
+    Csv,
+    NdJson,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

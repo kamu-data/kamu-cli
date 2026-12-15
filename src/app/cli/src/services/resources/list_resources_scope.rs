@@ -32,7 +32,10 @@ impl ListResourcesScope {
     /// Whether the generic column set applies (`Type` column, no per-type
     /// columns).
     pub(crate) fn is_generic(&self) -> bool {
-        !matches!(self, Self::ByType(..))
+        match self {
+            Self::ByType(..) => false,
+            Self::Types(_) | Self::All(_) => true,
+        }
     }
 
     /// Ids find resources in any state, so a scope of ids alone includes

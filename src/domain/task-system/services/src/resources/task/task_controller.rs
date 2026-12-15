@@ -6,6 +6,7 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
+
 use std::sync::Arc;
 
 use database_common::transaction;
@@ -49,8 +50,7 @@ use messaging_outbox::{
     MessageConsumerT,
     MessageConsumptionMode,
 };
-use odf::metadata::resources::ResourceExtensionType;
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeFailed, TaskStatus};
+use odf::metadata::resources::ResourceExtensionType as _;
 use time_source::SystemTimeSource;
 
 use crate::{TaskQueueTransitionError, TaskQueueTransitions, TaskWorkerRegistry};
@@ -142,10 +142,12 @@ impl TaskController {
     /// Whether the update finished a task, such as a worker recording the
     /// outcome of a task whose deletion waits for it
     fn finishes_task(updated: &ResourceLifecycleMessageStatusUpdated) -> bool {
-        let key = TypeUri::new_unchecked(TaskStatus::type_uri_str());
+        use odf::metadata::tasks::TaskStatus as S;
+
+        let key = TypeUri::new_unchecked(S::type_uri_str());
         match updated.changed_conditions.get(&key) {
             Some(ResourceLifecycleMessageConditionChange::Set { value }) => {
-                TaskStatus::from_json(value.clone()).ok() == Some(TaskStatus::Finished)
+                S::from_json(value.clone()).ok() == Some(S::Finished)
             }
             Some(
                 ResourceLifecycleMessageConditionChange::SetEmpty
@@ -189,13 +191,15 @@ impl TaskController {
     /// Cancels a task that has not finished, unless a worker runs it: the
     /// worker records its outcome, and that update brings the task back here
     async fn process_deletion(&self, task: &TaskResourceState) -> Result<(), TaskStepError> {
+        use odf::metadata::tasks::TaskStatus as S;
+
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
         let now = self.time_source.now();
         let id = *task.id();
 
         match conditions.status {
-            TaskStatus::Running => Ok(()),
-            TaskStatus::Pending => {
+            S::Running => Ok(()),
+            S::Pending => {
                 let patch = conditions.cancelled(now, task.headers().deletion_requested_at);
                 let expected = task.headers().status_generation;
                 transaction!(|lifecycle_service: Arc<
@@ -208,7 +212,7 @@ impl TaskController {
                     Self::complete_deletion(lifecycle_service.as_ref(), &cancelled).await
                 })
             }
-            TaskStatus::Queued => {
+            S::Queued => {
                 transaction!(|lifecycle_service: Arc<
                     dyn ResourceLifecycleService<TaskResource>,
                 >,
@@ -218,7 +222,7 @@ impl TaskController {
                     Self::complete_deletion(lifecycle_service.as_ref(), &cancelled).await
                 })
             }
-            TaskStatus::Finished => {
+            S::Finished => {
                 transaction!(|lifecycle_service: Arc<
                     dyn ResourceLifecycleService<TaskResource>,
                 >|
@@ -254,6 +258,8 @@ impl TaskController {
     /// Admits or rejects a task still `Pending`. For a task past it, such as
     /// after a label edit, only records the generation as reconciled
     async fn process_reconciliation(&self, id: ResourceID) -> Result<(), TaskStepError> {
+        use odf::metadata::tasks::TaskStatus as S;
+
         // 1: Start, committed before admission, the point a restart resumes from
         let started = transaction!(|lifecycle_service: Arc<
             dyn ResourceLifecycleService<TaskResource>,
@@ -269,10 +275,8 @@ impl TaskController {
 
         // 2: Admit, reject, or only record the generation
         let decision = match conditions.status {
-            TaskStatus::Pending => self.decide_admission(&started)?,
-            TaskStatus::Queued | TaskStatus::Running | TaskStatus::Finished => {
-                AdmissionDecision::AlreadyAdmitted
-            }
+            S::Pending => self.decide_admission(&started)?,
+            S::Queued | S::Running | S::Finished => AdmissionDecision::AlreadyAdmitted,
         };
         let now = self.time_source.now();
         transaction!(
@@ -297,11 +301,13 @@ impl TaskController {
                         let failed = lifecycle_service
                             .fail_reconciliation(&id, version, &error)
                             .await?;
-                        let outcome = TaskOutcome::Failed(TaskOutcomeFailed {
-                            message: error.to_string(),
-                            recoverable: false,
-                            error: error.to_task_error()?,
-                        });
+                        let outcome = odf::metadata::tasks::TaskOutcome::Failed(
+                            odf::metadata::tasks::TaskOutcomeFailed {
+                                message: error.to_string(),
+                                recoverable: false,
+                                error: error.to_task_error()?,
+                            },
+                        );
                         lifecycle_service
                             .update_conditions(
                                 &id,

@@ -29,7 +29,7 @@ use crate::resources::{CurrentTargets, ResourceUpdateTimes};
 /// a resource created and deleted between two readings. A resource that stops
 /// matching the search is not reported. One that starts matching along with its
 /// target dataset is, though it did not change itself.
-pub struct ResourceChanges {
+pub(crate) struct ResourceChanges {
     request: SearchResourcesRequest,
     seen: HashMap<ResourceID, ResourceSummaryView>,
     times: ResourceUpdateTimes,
@@ -348,7 +348,7 @@ struct JoiningTargets {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What one reading found, changed or not
-pub struct ResourceChangesReading {
+pub(crate) struct ResourceChangesReading {
     /// Of a search without targets, or of all targets but those below
     latest: Vec<ResourceSummaryView>,
     /// Of the targets added by the reading before
