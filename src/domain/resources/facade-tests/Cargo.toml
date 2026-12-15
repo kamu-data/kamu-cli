@@ -33,7 +33,6 @@ kamu-accounts-inmem = { workspace = true }
 kamu-accounts-services = { workspace = true }
 kamu-adapter-graphql = { workspace = true }
 kamu-adapter-resources-facade-graphql = { workspace = true }
-kamu-auth-rebac = { workspace = true }
 kamu-auth-rebac-inmem = { workspace = true }
 kamu-auth-rebac-services = { workspace = true }
 kamu-configuration = { workspace = true }

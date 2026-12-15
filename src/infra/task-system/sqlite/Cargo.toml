@@ -54,4 +54,3 @@ test-group = { version = "1" }
 test-log = { version = "0.2", features = [
     "trace",
 ] }
-tracing = { version = "0.1" }
