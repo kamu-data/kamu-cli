@@ -41,10 +41,6 @@ impl TaskWorkerRegistry {
     pub fn serves(&self, task_kind: &TaskKind) -> bool {
         self.task_kinds.contains(task_kind)
     }
-
-    pub fn task_kinds(&self) -> impl Iterator<Item = &TaskKind> {
-        self.task_kinds.iter()
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
