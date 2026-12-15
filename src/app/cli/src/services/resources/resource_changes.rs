@@ -101,10 +101,18 @@ impl ResourceChanges {
                 .is_some_and(|joining| joining.ids.contains(id))
         };
 
+        let requests = match &current_targets {
+            // Even then one search is sent: a caller whose token expired finds
+            // no target, and only the search tells them why
+            Some(targets) if targets.is_empty() => {
+                CurrentTargets::searches(Some(targets), &self.request)
+            }
+            Some(_) | None => self.requests(current_targets.as_ref(), |id| {
+                !is_joining(id) && !added_ids.contains(id)
+            }),
+        };
         let mut latest = Vec::new();
-        for request in self.requests(current_targets.as_ref(), |id| {
-            !is_joining(id) && !added_ids.contains(id)
-        }) {
+        for request in requests {
             latest.extend(Self::read_since(resource_facade, &request, &self.times).await?);
         }
 
@@ -385,7 +393,7 @@ mod tests {
         ResourceSearchTargets,
         SearchResourcesResponse,
     };
-    use pretty_assertions::assert_eq;
+    use pretty_assertions::{assert_eq, assert_ne};
 
     use super::*;
     use crate::resources::{ReadableTargets, task_summary_view};
@@ -569,6 +577,36 @@ mod tests {
         assert_eq!(server.read_changes(&mut changes).await.len(), 60);
         // Three pages of live resources, and the one without deleted ones
         assert_eq!(server.take_request_count(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_stops_reading_a_past_change_of_many_resources() {
+        let names = (0..100).map(|i| format!("r{i}")).collect::<Vec<_>>();
+        let mut server = Server::with(names.iter().map(|name| (name.as_str(), 100)));
+        let mut changes = server.watch(None).await;
+
+        // Some may still be about to be committed
+        assert_eq!(server.read_changes(&mut changes).await, [""; 0]);
+        server.put("late", 95, ResourcePhase::Ready);
+        assert_eq!(server.read_changes(&mut changes).await, ["late Ready"]);
+        for _ in 0..8 {
+            assert_eq!(server.read_changes(&mut changes).await, [""; 0]);
+        }
+
+        server.take_request_count();
+        server.put("r1", 101, ResourcePhase::Failed);
+        assert_eq!(server.read_changes(&mut changes).await, ["r1 Failed"]);
+        assert_eq!(server.take_request_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_asks_the_server_even_when_no_target_is_found() {
+        let server = Server::with([("a/task", 1)]);
+        let mut changes = server.watch_targets(&["a"]).await;
+
+        server.take_request_count();
+        assert_eq!(server.read_targets(&mut changes, &[]).await, [""; 0]);
+        assert_ne!(server.take_request_count(), 0);
     }
 
     /// Answers searches in the order a server does

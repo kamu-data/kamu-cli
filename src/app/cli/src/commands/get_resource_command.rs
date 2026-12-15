@@ -38,7 +38,7 @@ use crate::resources::{
     ResourceSelectionSyntaxService,
     ResourceTarget,
 };
-use crate::{PollingWatch, PostCommandAction, PostCommandActions, Watched};
+use crate::{PollingWatch, PostCommandAction, PostCommandActions, Watched, WatchedReadError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -516,7 +516,7 @@ impl WatchedResources {
 impl Watched for WatchedResources {
     type Reading = Vec<Result<Resource, ResourceLookupProblem>>;
 
-    async fn read(&mut self) -> Result<Self::Reading, CLIError> {
+    async fn read(&mut self) -> Result<Self::Reading, WatchedReadError> {
         let targets = self
             .resources
             .iter()
@@ -530,7 +530,7 @@ impl Watched for WatchedResources {
         } = self;
         transaction!(
             #[catalog(*catalog)]
-            |resource_facade_factory: Arc<dyn ResourceFacadeFactory>| -> Result<_, CLIError> {
+            |resource_facade_factory: Arc<dyn ResourceFacadeFactory>| -> Result<_, WatchedReadError> {
                 let resource_facade =
                     resource_facade_factory.get_resource_facade(Some(context_name))?;
                 Ok(GetResourceCommand::get_resources(

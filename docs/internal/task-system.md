@@ -862,8 +862,8 @@ opens for each call. The hooks over the `Task` resource are in [§18](#18-runnin
 
 **The loop.** While a slot is free (`backgroundAgents.taskWorkers.concurrency`, overridden per kind
 by `concurrencyByKind`), the agent claims, and starts each accepted entry in a task of its own. An
-entry that is refused or lost to another claimer goes on a skip list, which the next wakeup
-clears, so that the agent moves on to other candidates without retrying it in a loop; a
+entry that is refused, lost to another claimer or failed by `on_claim` goes on a skip list, which
+the next wakeup clears, so that the agent moves on to other candidates without retrying it in a loop; a
 shutdown stops the claiming before the next claim. Then it waits for whichever comes first: an
 execution ending, whose hook it calls, a queue wakeup of its kind ([§14](#wakeups)) or the
 fallback timeout, or a shutdown. One wakeup wait lasts across the executions ending meanwhile, so
@@ -885,9 +885,10 @@ blocking work comes with the first worker that needs one; until then, the ban ho
 transaction is rolled back, and the runtime claims again or calls the hook again at once, the latter
 up to 10 times.
 
-**Failures of the runtime.** A failed claim transaction, including an `on_claim` error, or a failed
-read of the queue's statistics leaves no claim behind: the agent logs it, counts it
-(`task_worker_loop_errors_total`) and tries again at its next wakeup, keeping its executions. An
+**Failures of the runtime.** A failed claim transaction, or a failed read of the queue's statistics,
+leaves no claim behind: the agent logs it, counts it (`task_worker_loop_errors_total`) and tries
+again at its next wakeup, keeping its executions. After an error of `on_claim` it goes on with the
+other entries, so one that can never be claimed does not stop its kind. An
 internal error of any other hook leaves its entry claimed, so it ends the run: the host restarts the
 agent, and the restart's abandoned pass recovers the claims the run left, its healthy executions'
 included, at the cost of a reschedule attempt each.
@@ -1092,7 +1093,7 @@ through `TaskQueueTransitions`, in one transaction.
 | --- | --- | --- |
 | `on_claim` | `Running`, with `startedAt` at the first start | Refused; the controller cancels the task |
 | `on_error` | `Finished` with a recoverable `Failed`, whose `error` is `InternalError`. The details are only logged | The same: the task did fail |
-| `on_panic`, `on_abandoned` | Back to `Queued`, counting a reschedule attempt. Once `backgroundAgents.taskWorkers.maxRescheduleAttempts` were counted, `Finished` with a recoverable `Failed`, whose `error` is `ExecutionAttemptsExhausted` | `Finished` with `Cancelled` |
+| `on_panic`, `on_abandoned` | Back to `Queued`, counting a reschedule attempt. Once `backgroundAgents.taskWorkers.maxRescheduleAttempts` were counted, `Finished` with a recoverable `Failed`, whose `error` is `ExecutionAttemptsExhausted`. A panic's message is only logged | `Finished` with `Cancelled` |
 | `on_shutdown` | Back to `Queued`, not counted | `Finished` with `Cancelled` |
 
 A task requeued keeps its place. Nothing here waits before a retry: that is left to whoever

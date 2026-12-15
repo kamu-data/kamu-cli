@@ -66,6 +66,20 @@ impl GraphqlHttpRequestError {
             extensions,
         }
     }
+
+    /// Whether the server does not know the caller, such as after their token
+    /// expired, or does not let them do what they ask
+    pub fn is_access_refused(&self) -> bool {
+        match self {
+            Self::HttpStatus { status_code, .. } => matches!(status_code, 401 | 403),
+            Self::Graphql { extensions, .. } => extensions
+                .as_ref()
+                .and_then(|extensions| extensions.get("code"))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|code| matches!(code, "UNAUTHENTICATED" | "UNAUTHORIZED")),
+            Self::Transport { .. } | Self::Internal(_) => false,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -104,10 +104,11 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
     }
 
     /// Claims and starts entries while a slot is free and the queue has a
-    /// candidate that is not skipped. A refused entry or one lost to another
-    /// claimer is added to `skipped`. A failed claim leaves no claim behind,
-    /// so it stops claiming until the next wakeup rather than failing the run.
-    /// A shutdown stops it before the next claim
+    /// candidate that is not skipped. An entry refused, lost to another claimer
+    /// or failed by the integration is added to `skipped`, so that it does not
+    /// hold back the others. A failed claim leaves no claim behind, so it stops
+    /// claiming until the next wakeup rather than failing the run. A shutdown
+    /// stops it before the next claim
     async fn claim_while_free(
         &self,
         executions: &mut TaskWorkerExecutions<'_>,
@@ -122,6 +123,11 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                 Ok(Some(entry)) => entry,
                 Ok(None) => return,
                 Err(ClaimNextError::Skipped { sequence }) => {
+                    skipped.push(sequence);
+                    continue;
+                }
+                Err(ClaimNextError::HookFailed { sequence, error }) => {
+                    self.on_loop_error(&error, "Task claim failed, skipped until the next wakeup");
                     skipped.push(sequence);
                     continue;
                 }
@@ -160,13 +166,18 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                 return Ok(None);
             };
             let entry = ClaimedTaskQueueEntry::try_from(entry)?;
-            match lifecycle.on_claim(&entry).await? {
+            let sequence = entry.entry().sequence;
+            let decision = lifecycle.on_claim(&entry).await.map_err(|e| match e {
+                TaskClaimLifecycleError::Interrupted => ClaimNextError::Interrupted,
+                TaskClaimLifecycleError::Internal(error) => {
+                    ClaimNextError::HookFailed { sequence, error }
+                }
+            })?;
+            match decision {
                 TaskClaimDecision::Accept => Ok(Some(entry)),
                 TaskClaimDecision::Refuse => {
                     tracing::info!(task_id = %entry.entry().task_id, "Task claim refused");
-                    Err(ClaimNextError::Skipped {
-                        sequence: entry.entry().sequence,
-                    })
+                    Err(ClaimNextError::Skipped { sequence })
                 }
             }
         })
@@ -328,7 +339,7 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
         let wakeup_listener = self
             .wakeup_source
             .new_wakeup_listener(&self.task_kind, W::AGENT_NAME);
-        // Entries refused or lost to another claimer, until the next wakeup
+        // Entries that could not be claimed, until the next wakeup
         let mut skipped = Vec::new();
         // One wait outlives the executions ending meanwhile: restarting it on
         // each would push its timeout back and could drop a signal mid-debounce.
@@ -387,6 +398,14 @@ enum ClaimNextError {
     #[error("Task queue entry {sequence} skipped")]
     Skipped { sequence: i64 },
 
+    /// The integration failed on the claimed entry; skip it
+    #[error("Claim of task queue entry {sequence} failed")]
+    HookFailed {
+        sequence: i64,
+        #[source]
+        error: InternalError,
+    },
+
     /// Another writer changed the task during the claim; claim again
     #[error("Task changed concurrently")]
     Interrupted,
@@ -402,15 +421,6 @@ impl From<ClaimTaskError> for ClaimNextError {
                 sequence: e.sequence,
             },
             ClaimTaskError::Internal(e) => Self::Internal(e),
-        }
-    }
-}
-
-impl From<TaskClaimLifecycleError> for ClaimNextError {
-    fn from(e: TaskClaimLifecycleError) -> Self {
-        match e {
-            TaskClaimLifecycleError::Interrupted => Self::Interrupted,
-            TaskClaimLifecycleError::Internal(e) => Self::Internal(e),
         }
     }
 }

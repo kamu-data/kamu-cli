@@ -37,7 +37,14 @@ use crate::resources::{
     ResourceListing,
     ResourceTargetLookupService,
 };
-use crate::{PollingWatch, PostCommandAction, PostCommandActions, Watched, accounts};
+use crate::{
+    PollingWatch,
+    PostCommandAction,
+    PostCommandActions,
+    Watched,
+    WatchedReadError,
+    accounts,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -370,7 +377,7 @@ impl WatchedResourceList {
 impl Watched for WatchedResourceList {
     type Reading = ResourceChangesReading;
 
-    async fn read(&mut self) -> Result<Self::Reading, CLIError> {
+    async fn read(&mut self) -> Result<Self::Reading, WatchedReadError> {
         let Self {
             catalog,
             resolved_context,
@@ -382,7 +389,7 @@ impl Watched for WatchedResourceList {
             #[catalog(*catalog)]
             |resource_facade_factory: Arc<dyn ResourceFacadeFactory>,
              resource_target_lookup_service: Arc<ResourceTargetLookupService>|
-             -> Result<_, CLIError> {
+             -> Result<_, WatchedReadError> {
                 let resource_facade =
                     resource_facade_factory.get_resource_facade(Some(resolved_context.name()))?;
                 // Who may read which dataset may have changed since the last reading

@@ -223,7 +223,7 @@ async fn test_panics_exhaust_the_attempts() {
                 &id,
                 &ExecutionAttemptsExhausted {
                     attempts,
-                    last_error: "The execution panicked: scripted panic".to_string(),
+                    last_error: "The execution panicked".to_string(),
                 },
             )
             .await;

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, sleep_until, timeout_at};
 
-use crate::CLIError;
+use crate::{CLIError, WatchedReadError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -22,7 +22,7 @@ use crate::CLIError;
 pub(crate) trait Watched: Send {
     type Reading: Send;
 
-    async fn read(&mut self) -> Result<Self::Reading, CLIError>;
+    async fn read(&mut self) -> Result<Self::Reading, WatchedReadError>;
 
     /// Reports what is new in the reading. Breaks to end the watch.
     fn observe(&mut self, reading: Self::Reading) -> Result<ControlFlow<()>, CLIError>;
@@ -47,8 +47,9 @@ pub(crate) trait Watched: Send {
 ///
 /// The command makes the first reading itself, so that it fails on a wrong
 /// request; a watch skips the readings that fail, as a server may be back by the
-/// next one, and reports when they start and stop failing. A watch holds no transaction between the
-/// readings, and must not be run inside one.
+/// next one, and reports when they start and stop failing. Access refused right
+/// after another failure ends it, as waiting does not bring access back. A watch
+/// holds no transaction between the readings, and must not be run inside one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PollingWatch {
     interval: Duration,
@@ -57,6 +58,9 @@ pub(crate) struct PollingWatch {
 
 impl PollingWatch {
     const DEFAULT_INTERVAL: Duration = Duration::from_secs(1);
+
+    /// Ends a reading that a server never answers
+    const MAX_READING_TIME: Duration = Duration::from_secs(30);
 
     /// Keeps the deadline within what an [`Instant`] can hold
     pub const MAX_TIMEOUT: Duration = Duration::from_hours(24 * 365);
@@ -80,7 +84,7 @@ impl PollingWatch {
     }
 
     /// Returns once `watched` is done or the time is up; `watched` knows which.
-    /// Fails only if it can't report a reading.
+    /// Fails if access is refused or a reading can't be reported.
     pub async fn run(self, watched: &mut impl Watched) -> Result<(), CLIError> {
         let mut is_failing = false;
         while self.has_time_left() {
@@ -93,7 +97,10 @@ impl PollingWatch {
 
             let reading = match self.read(watched).await {
                 Ok(reading) => reading,
-                Err(err) => {
+                // Refused once, a target may only have been lost since the
+                // reading looked it up
+                Err(WatchedReadError::AccessRefused(err)) if is_failing => return Err(err),
+                Err(WatchedReadError::AccessRefused(err) | WatchedReadError::Failed(err)) => {
                     tracing::warn!(error = ?err, error_msg = %err, "Skipped a failed reading of a watch");
                     if !is_failing && self.has_time_left() {
                         watched.report_failing(&err);
@@ -120,20 +127,21 @@ impl PollingWatch {
 
     /// The last reading starts at the deadline, so a reading may end up to an
     /// interval after it
-    async fn read<W: Watched>(&self, watched: &mut W) -> Result<W::Reading, CLIError> {
-        match self.deadline {
-            Some(deadline) => timeout_at(deadline + self.interval, watched.read())
-                .await
-                .map_err(|_| CLIError::failure(ReadingTimedOutError))?,
-            None => watched.read().await,
-        }
+    async fn read<W: Watched>(&self, watched: &mut W) -> Result<W::Reading, WatchedReadError> {
+        let longest = Instant::now() + Self::MAX_READING_TIME;
+        let read_until = self
+            .deadline
+            .map_or(longest, |deadline| longest.min(deadline + self.interval));
+        timeout_at(read_until, watched.read())
+            .await
+            .map_err(|_| CLIError::failure(ReadingTimedOutError))?
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, thiserror::Error)]
-#[error("The last reading took too long")]
+#[error("A reading took too long")]
 struct ReadingTimedOutError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -146,7 +154,8 @@ mod tests {
 
     use super::*;
 
-    /// Counts its readings, and fails the second and third one
+    /// Counts its readings, fails the second and third one, and refuses access
+    /// to those given
     #[derive(Default)]
     struct Countdown {
         readings: u64,
@@ -154,16 +163,20 @@ mod tests {
         reports: Vec<&'static str>,
         done_at: Option<u64>,
         reading_takes: Duration,
+        refused: Vec<u64>,
     }
 
     #[async_trait::async_trait]
     impl Watched for Countdown {
         type Reading = u64;
 
-        async fn read(&mut self) -> Result<u64, CLIError> {
+        async fn read(&mut self) -> Result<u64, WatchedReadError> {
             sleep(self.reading_takes).await;
             self.readings += 1;
             match self.readings {
+                reading if self.refused.contains(&reading) => Err(WatchedReadError::AccessRefused(
+                    CLIError::usage_error("Expired access token"),
+                )),
                 2 | 3 => Err(InternalError::new("Server is restarting").into()),
                 reading => Ok(reading),
             }
@@ -225,6 +238,31 @@ mod tests {
                 (expected, timeout)
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_ends_when_access_is_refused_twice_in_a_row() {
+        let mut refused = Countdown {
+            refused: vec![5, 7, 8],
+            ..Countdown::default()
+        };
+        let err = PollingWatch::unbounded()
+            .run(&mut refused)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Expired access token");
+        assert_eq!(refused.observed, [1, 4, 6]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_reports_a_reading_that_hangs() {
+        let mut hanging = Countdown {
+            reading_takes: Duration::from_hours(1),
+            ..Countdown::default()
+        };
+        let watch = PollingWatch::with_timeout(Duration::from_mins(5));
+        watch.run(&mut hanging).await.unwrap();
+        assert_eq!(hanging.reports, ["failing"]);
     }
 
     #[tokio::test(start_paused = true)]

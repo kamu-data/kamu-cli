@@ -24,6 +24,10 @@ impl ResourceUpdateTimes {
     /// reading may find one older than the newest seen
     const COMMIT_LAG: TimeDelta = TimeDelta::seconds(10);
 
+    /// Readings start at least a second apart, so this many outlast the commit
+    /// lag
+    const READINGS_IN_COMMIT_LAG: u32 = 10;
+
     /// `resources` are the newest ones there are at the start
     pub fn starting_with<'a>(
         is_live_read: bool,
@@ -48,8 +52,11 @@ impl ResourceUpdateTimes {
             } else {
                 self.live.as_mut()
             };
-            if let Some(times) = times {
-                times.newest = times.newest.max(Some(resource.updated_at));
+            if let Some(times) = times
+                && times.newest < Some(resource.updated_at)
+            {
+                times.newest = Some(resource.updated_at);
+                times.readings_since_newest = 0;
             }
         }
     }
@@ -58,6 +65,7 @@ impl ResourceUpdateTimes {
     pub fn see_reading(&mut self, resources: &[ResourceSummaryView]) {
         for times in self.live.iter_mut().chain([&mut self.deleted]) {
             times.newest_before = times.newest;
+            times.readings_since_newest += 1;
         }
         self.see(resources);
     }
@@ -110,6 +118,8 @@ impl ResourceUpdateTimes {
 #[derive(Default)]
 struct UpdateTimes {
     newest: Option<DateTime<Utc>>,
+    /// How many readings found nothing newer
+    readings_since_newest: u32,
     /// The newest one known when the last reading began. A reading makes several
     /// searches, and what the last one finds may be newer than what the first
     /// one missed, so only this bounds the next reading
@@ -120,12 +130,18 @@ struct UpdateTimes {
 
 impl UpdateTimes {
     fn read_until(&self) -> Option<DateTime<Utc>> {
+        // Nothing up to the newest is left to be committed. Not reading it again
+        // matters after a change of many resources at once
+        if self.readings_since_newest >= ResourceUpdateTimes::READINGS_IN_COMMIT_LAG {
+            return self.newest.map(|newest| newest + TimeDelta::nanoseconds(1));
+        }
         self.newest_before
             .map(ResourceUpdateTimes::before_commit_lag)
     }
 
     fn merge(&mut self, other: &Self) {
         self.newest = self.newest.max(other.newest);
+        self.readings_since_newest = self.readings_since_newest.min(other.readings_since_newest);
         self.newest_before = self.newest_before.max(other.newest_before);
         self.started_at = self.started_at.max(other.started_at);
     }

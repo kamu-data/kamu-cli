@@ -68,9 +68,11 @@ impl TaskClaimLifecycle for TaskClaimLifecycleImpl {
     async fn on_panic(
         &self,
         entry: &ClaimedTaskQueueEntry,
-        panic_message: &str,
+        // Only in the log, as the details of an error: not for the readers of the
+        // task, and of any length
+        _panic_message: &str,
     ) -> Result<(), TaskClaimLifecycleError> {
-        let last_error = format!("The execution panicked: {panic_message}");
+        let last_error = "The execution panicked".to_string();
         Self::unless_ended(entry, self.reschedule_after_crash(entry, last_error).await)
     }
 

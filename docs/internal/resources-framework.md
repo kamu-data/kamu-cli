@@ -1540,7 +1540,8 @@ ones apart from the IDs the principal may not read.
   [placement](#per-type-guard-and-placement) puts the resources that work on the datasets.
 - A dataset the principal may not read is the same as a missing one. By alias it is
   `ListResourcesError::TargetLookup`. By DID the search covers the caller's own account, so the
-  owner of a deleted dataset still finds what worked on it.
+  owner of a deleted dataset still finds what worked on it. Such a DID together with datasets of
+  other accounts fails the whole search, so it takes a search of its own.
 
 ---
 
@@ -2067,7 +2068,9 @@ Deletion runs in two steps, as the ODF resource framework defines them
 - **`PollingWatch`** ([`services/polling_watch.rs`](/src/app/cli/src/services/polling_watch.rs)) is
   the polling loop under `--wait`, for any command that follows something: it owns the interval, the
   deadline and skipping failed readings, and reports when readings start and stop failing. A
-  `Watched` says what to read, what to report of each reading and when to stop.
+  reading that takes more than 30 seconds has failed. Access refused right after another failed
+  reading ends the watch with that error, such as after the token expired. A `Watched` says what to
+  read, what to report of each reading and when to stop.
 - **`--watch`** follows resources after the first output, also as a `PostCommandActions` step. The
   step asks for no transaction (`PostCommandAction::needs_transaction`), and each reading opens one
   of its own, so a local workspace sees what other processes commit.
@@ -2078,7 +2081,9 @@ Deletion runs in two steps, as the ODF resource framework defines them
     it reaches what it has seen. It asks for no total count, which would read every match. A write is
     committed after the time it carries, so a reading also looks ten seconds further back. How far
     back is known from the reading before the last (`ResourceUpdateTimes`): a reading makes several
-    searches, and the last one may find something newer than what the first one missed.
+    searches, and the last one may find something newer than what the first one missed. Once ten
+    readings found nothing newer, the next ones stop at the newest update: a change of thousands of
+    resources at once would otherwise be read again each time.
     Deletions are shown whatever the visibility, since a finished task is deleted at once.
   - The datasets of `--target` are looked up again for each reading, pattern by pattern
     (`ResourceTargetLookupService`; a server answers `datasets.byRefPattern`). One the user may no

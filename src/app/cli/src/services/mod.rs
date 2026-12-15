@@ -32,4 +32,7 @@ pub use post_command_actions::*;
 mod system_info;
 pub use system_info::*;
 
+mod watched_read_error;
+pub(crate) use watched_read_error::*;
+
 pub mod odf_server;
