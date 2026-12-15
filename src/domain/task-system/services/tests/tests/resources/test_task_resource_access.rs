@@ -19,6 +19,7 @@ use kamu_resources::{
     ResourceOperationError,
     ResourceOperationRequest,
 };
+use kamu_task_system::TaskResourceSpecInput;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
@@ -122,7 +123,7 @@ async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_reading_and_cancelling_follow_access_to_the_target() {
+async fn test_access_to_a_task_follows_access_to_its_target() {
     let harness = BaseTaskServiceHarness::new().await;
     let dataset = harness.add_dataset("alice", "foo").await;
     harness.grant("bob", &dataset, DatasetPermission::Maintain);
@@ -132,15 +133,18 @@ async fn test_reading_and_cancelling_follow_access_to_the_target() {
         .await;
     let account = &task.headers().account;
 
+    let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
+
+    // Read, delete, update. Only administrators update a task, as they create it
     let cases = [
-        ("alice", Outcome::Allowed, Outcome::Allowed),
-        ("bob", Outcome::Allowed, Outcome::Allowed),
-        ("carol", Outcome::Allowed, Outcome::Denied),
-        ("dave", Outcome::Hidden, Outcome::Hidden),
-        (ADMIN, Outcome::Allowed, Outcome::Allowed),
+        ("alice", Outcome::Allowed, Outcome::Allowed, Outcome::Denied),
+        ("bob", Outcome::Allowed, Outcome::Allowed, Outcome::Denied),
+        ("carol", Outcome::Allowed, Outcome::Denied, Outcome::Denied),
+        ("dave", Outcome::Hidden, Outcome::Hidden, Outcome::Denied),
+        (ADMIN, Outcome::Allowed, Outcome::Allowed, Outcome::Allowed),
     ];
 
-    for (actor, read, delete) in cases {
+    for (actor, read, delete, update) in cases {
         let read_request = ResourceOperationRequest {
             account,
             operation: ResourceOperation::Read { resource: &task },
@@ -148,6 +152,13 @@ async fn test_reading_and_cancelling_follow_access_to_the_target() {
         let delete_request = ResourceOperationRequest {
             account,
             operation: ResourceOperation::Delete { resource: &task },
+        };
+        let update_request = ResourceOperationRequest {
+            account,
+            operation: ResourceOperation::Update {
+                current: &task,
+                new_spec: &new_spec,
+            },
         };
 
         assert_eq!(
@@ -158,6 +169,11 @@ async fn test_reading_and_cancelling_follow_access_to_the_target() {
         assert_eq!(
             Outcome::of(harness.check_operation(actor, &delete_request).await),
             delete,
+            "{actor}"
+        );
+        assert_eq!(
+            Outcome::of(harness.check_operation(actor, &update_request).await),
+            update,
             "{actor}"
         );
     }

@@ -267,6 +267,14 @@ pub async fn test_resources_bare_id_selector(ctx: ResourceCtx) {
     let missing_id = "51a420dc-f0a0-4842-a148-4481195a4b34";
     ctx.assert_failure(["get", missing_id], None).await;
 
+    // An ID may name a resource of another account, so the prompt says whose it is
+    ctx.assert_failure(
+        ["delete", &vars_id],
+        Some(&[&format!(r"VariableSet/{vars_name} \(account \S+\)")]),
+    )
+    .await;
+    ctx.assert_resource_present("vs", vars_name).await;
+
     ctx.assert_deleted(
         ["delete", &vars_id, "--force"],
         &[&format!("VariableSet/{vars_name}")],
