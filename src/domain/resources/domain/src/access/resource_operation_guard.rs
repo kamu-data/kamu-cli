@@ -122,9 +122,8 @@ pub enum ResourceAccountAccess {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// What a search selector filters by, as the repository will: a guard may
-/// require a filter before it allows another account
-/// The datasets one of which listed resources must work on
+/// The datasets one of which listed resources must work on. A guard may allow a
+/// search of another account because of them
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceListTargets {
     pub dataset_ids: Vec<odf::DatasetID>,

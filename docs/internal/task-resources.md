@@ -182,8 +182,8 @@ update: a recorded rejection changes the status, so reacting to its own echo wou
 `Finished` writes do come back. After a cancellation, which completes the deletion in the same
 transaction, they find the task deleted. A rejection writes `Finished` before its deletion request,
 so that echo is the message that completes the deletion, and the later `DeletionRequested` finds the
-task deleted. Each step reads the task
-anew; a step another writer interrupts is redone (`ConflictRetry`, shared with the simple controller).
+task deleted. Each step reads the task anew; a step another writer interrupts is redone
+(`ConflictRetry`, shared with the simple controller).
 
 **Admission** of a `Pending` task, in two transactions:
 
@@ -217,8 +217,9 @@ seen there. Admission runs right after apply, so a check there would catch nothi
 
 `TaskQueueService` is the only writer of the queue entry and of the lifecycle conditions. It makes a
 queue change and the status change that records it together, in the caller's transaction: enqueue with
-`Queued`, and removal with `Cancelled`, next to the claim and the changes of a claimed entry ([§6](#6-running-a-task)). An entry already queued, or claimed meanwhile,
-interrupts the step, which is redone on the current state.
+`Queued`, and removal with `Cancelled`, next to the claim and the changes of a claimed entry
+([§6](#6-running-a-task)). An entry already queued, or claimed meanwhile, interrupts the step, which
+is redone on the current state.
 
 ---
 

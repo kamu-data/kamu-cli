@@ -432,7 +432,9 @@ impl RetentionHarness {
     async fn apply_and_request_deletion_in(&self, catalog: &Catalog, name: &str) -> ResourceID {
         let id = self.apply_and_get_id(&self.account, name).await;
         in_committed_transaction(catalog, |catalog| async move {
-            Self::primitives_in(&catalog).request_deletion(&[id]).await
+            Self::lifecycle_service_in(&catalog)
+                .request_deletion(&[id])
+                .await
         })
         .await
         .unwrap();
@@ -441,7 +443,7 @@ impl RetentionHarness {
 
     async fn complete_deletion(&self, catalog: &Catalog, id: ResourceID) {
         let deleted = in_committed_transaction(catalog, |catalog| async move {
-            Self::primitives_in(&catalog)
+            Self::lifecycle_service_in(&catalog)
                 .complete_deletion(&id, None)
                 .await
         })
@@ -506,11 +508,11 @@ impl RetentionHarness {
             .expect_applied()
             .id;
         in_committed_transaction(catalog, |catalog| async move {
-            let primitives = catalog
+            let lifecycle_service = catalog
                 .get_one::<dyn ResourceLifecycleService<ImmutableTestResource>>()
                 .unwrap();
-            primitives.request_deletion(&[id]).await?;
-            primitives.complete_deletion(&id, None).await
+            lifecycle_service.request_deletion(&[id]).await?;
+            lifecycle_service.complete_deletion(&id, None).await
         })
         .await
         .unwrap();
@@ -612,7 +614,7 @@ impl RetentionHarness {
             .collect()
     }
 
-    fn primitives_in(catalog: &Catalog) -> Arc<dyn ResourceLifecycleService<TestResource>> {
+    fn lifecycle_service_in(catalog: &Catalog) -> Arc<dyn ResourceLifecycleService<TestResource>> {
         catalog.get_one().unwrap()
     }
 }

@@ -446,7 +446,7 @@ backgroundAgents:
 | Postgres hub: shared connection, routing, late subscription, connection loss | `src/infra/wakeup-listener/postgres/tests/tests/test_postgres_notification_hub.rs` |
 | SQLite hub: routing, late subscriber, backoff reset, failing query | `src/infra/wakeup-listener/sqlite/tests/tests/test_sqlite_polling_hub.rs` |
 | In-memory hub: routing, coalescing, late subscriber; waits recorded per agent, also when dropped | `src/infra/wakeup-listener/inmem/tests/tests/test_inmem_wakeup_hub.rs` |
-| Task queue triggers / SQLite query filter | `src/infra/task-system/{postgres,sqlite}/tests/tests/test_*_task_queue_wakeup_source.rs` |
+| Task queue triggers / SQLite query filter | `src/infra/task-system/repo-tests/src/task_queue_wakeup_source_test_suite.rs` |
 | Agent wakes on a queued task, not on timeout | `src/domain/task-system/services/tests/tests/test_task_agent_impl.rs` |
 | Flow activation triggers / SQLite query filter | `src/infra/flow-system/{postgres,sqlite}/tests/tests/test_*_flow_activation_wakeup_source.rs` |
 | Flow agent: earlier activation wakes it, failing flow doesn't block others | `src/domain/flow-system/services/tests/tests/test_flow_agent/`: `test_pending_flow_updates.rs` (`test_flow_scheduled_earlier_than_awaited_activation`), `test_scheduling.rs` (`test_flow_failing_to_schedule_does_not_block_later_flows`) |

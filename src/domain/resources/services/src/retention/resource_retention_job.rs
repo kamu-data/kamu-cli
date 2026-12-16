@@ -37,10 +37,9 @@ pub const RESOURCE_RETENTION_JOB_NAME: &str = "dev.kamu.domain.resources.Resourc
 /// Purges deleted resources whose retention ended, in one transaction per
 /// batch: claims the due resources, then deletes their events and their rows,
 /// which take the labels, owners and configuration projections with them by
-/// cascade, and what the removal listeners keep.
-/// Posts one `Purged` message per type of the batch, and never touches messages
-/// already in the Outbox, so a consumer behind still receives the outcomes of a
-/// purged resource.
+/// cascade. Posts one `Purged` message per type of the batch, and never touches
+/// messages already in the Outbox, so a consumer behind still receives the
+/// outcomes of a purged resource.
 ///
 /// The claim is a compare-and-set on the deadline, so of two purgers that found
 /// the same resources, the second claims none of them and purges nothing.

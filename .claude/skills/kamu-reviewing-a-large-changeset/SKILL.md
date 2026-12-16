@@ -48,13 +48,13 @@ changesets whose diff does not fit in one careful read.
 | 13 | Wrap-up | Is the whole branch verified and described? | `kamu-github-operations` | See below |
 
 **Why this order.** Removing code first shrinks what every later pass reads, and what is not needed
-at all goes before what is merely unused: it takes its callers and tests with it. Roles come before duplication, as moving a responsibility to its
-owner removes copies and shows others. Roles, duplication and the Rust rules reshape the code
-before the integration audit reads it, so the audit sees settled code.
-Coverage gaps come before the trim, so trimming knows which coverage must stay. Every step up to
-the trim can add or drop a dependency, so the dependency step follows it. The text steps come
-last, once code and tests stop moving: comments, then the changelog written from them, then the
-design docs, which every earlier step can invalidate.
+at all goes before what is merely unused: it takes its callers and tests with it. Roles come before
+duplication, as moving a responsibility to its owner removes copies and shows others. Roles,
+duplication and the Rust rules reshape the code before the integration audit reads it, so the audit
+sees settled code. Coverage gaps come before the trim, so trimming knows which coverage must stay.
+Every step up to the trim can add or drop a dependency, so the dependency step follows it. The text
+steps come last, once code and tests stop moving: comments, then the changelog written from them,
+then the design docs, which every earlier step can invalidate.
 
 ### The necessity step
 
