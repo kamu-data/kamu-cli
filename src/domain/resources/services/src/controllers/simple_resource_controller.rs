@@ -73,8 +73,8 @@ use crate::{
 /// It reacts to `Applied` and `DeletionRequested`. A write that interrupts a
 /// step, whatever it changed, makes `process` read the resource again and do
 /// its next step, so a write whose message the controller ignores cannot leave
-/// the resource behind. After `MAX_ATTEMPTS` interrupted steps it gives up
-/// with an error, and the next start retries.
+/// the resource behind. After too many interrupted steps in a row
+/// ([`ConflictRetry`]) it gives up with an error, and the next start retries.
 ///
 /// Register one per type, `b.add::<SimpleResourceController<S>>()`.
 #[dill::component(pub)]
