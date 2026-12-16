@@ -86,6 +86,7 @@ kamu-messaging-outbox-inmem = { workspace = true }
 kamu-resources = { workspace = true, features = [
     "testing",
 ] }
+kamu-resources-inmem = { workspace = true }
 kamu-resources-services = { workspace = true, features = [
     "testing",
 ] }

@@ -8,20 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::InternalError;
-
-use crate::ResourceID;
+use kamu_resources::ResourceID;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Removes the rows a repository keys by resources being purged, where no
-/// foreign key with `ON DELETE CASCADE` removes them: a table of another
-/// read model, or an in-memory repository standing in for a cascade.
-/// [`crate::ResourceRepository::purge_resources`] calls every registered
-/// listener in its transaction, before it deletes the resources' rows.
-///
-/// A database-backed listener declares its tables in
-/// [`crate::RESOURCE_KEYED_TABLES_WITHOUT_CASCADE`], with a
-/// [`crate::ResourceKeyedTablePurge`] variant it adds for listeners.
+/// An in-memory repository that keeps rows by resource, standing in for the
+/// foreign key with `ON DELETE CASCADE` of its table. `InMemoryResourceRepository`
+/// calls every registered one when it purges resources, in its transaction
 #[async_trait::async_trait]
 pub trait ResourceRemovalListener: Send + Sync {
     async fn on_resources_removed(&self, ids: &[ResourceID]) -> Result<(), InternalError>;

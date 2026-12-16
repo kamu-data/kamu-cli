@@ -27,7 +27,7 @@ use crate::{
     ResourceHeadersValidationError,
     ResourceID,
     ResourceIDNotFoundError,
-    ResourceListScope,
+    ResourceListTargets,
     ResourceOperationError,
     ResourceTypeMismatchError,
     ResourceTypeSelectorRaw,
@@ -93,7 +93,7 @@ pub trait ResourceCrudDispatcher: Send + Sync {
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
         account: &odf::ResourceOwnerHandle,
-        scope: &ResourceListScope,
+        targets: Option<&ResourceListTargets>,
     ) -> Result<(), ResourceOperationError>;
 }
 

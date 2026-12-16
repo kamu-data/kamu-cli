@@ -760,9 +760,8 @@ time. It never runs controller logic. Each batch is one transaction:
    found the same resources, the second waits for the first's rows and claims none of them, so
    each resource is purged once. The in-memory repository fails the second commit instead.
 3. Delete the claimed resources' events (`delete_events_of_resources`).
-4. Delete their rows (`purge_resources`). The repository first calls every registered
-   `ResourceRemovalListener` with the IDs, then deletes the rows, which take their labels, owners
-   and configuration projections with them by cascade.
+4. Delete their rows (`purge_resources`), which take their labels, owners and configuration
+   projections with them by cascade.
 5. Post one `Purged` lifecycle message per type of the batch, and report the removed counts by
    type and whether more is due. No consumer acts on `Purged` yet: it is the only way for a later
    one, such as a cascade to owned resources or a cache outside the node, to learn that a resource
@@ -788,16 +787,16 @@ owns, and the row goes with the owned resource.
 | By the purge itself | `resource_events` |
 | They outlive the resource, with the reason | `accounts`, `dataset_entries`: the permanent resource IDs of accounts and datasets, which are not stored as resources |
 
-The contract test reads the migrated schema of each database (`test_*_resource_purge_contract.rs`)
+Both lists and the contract test are in the storage tests
+([`resource_keyed_table.rs`](/src/infra/resources/repo-tests/src/resource_keyed_table.rs)). The
+test reads the migrated schema of each database (`test_*_resource_purge_contract.rs`)
 and fails for a resource-keyed table that is neither, and for a declaration that matches no such
 table or column.
 
-**Removal listeners** follow `DatasetEntryRemovalListener` of the datasets context: the repository
-takes every `dyn ResourceRemovalListener` registered in its catalog. A database-backed repository
-registers as one only for a table without a cascade; the first such table adds a
-`ResourceKeyedTablePurge` variant to be declared with. The in-memory repositories of what cascades
-in SQL (the labels and owners projections, the configuration projections) register as listeners in
-every in-memory catalog, so that tests on the in-memory stack see purged resources gone everywhere.
+**In memory** there is no cascade. The in-memory repositories of what cascades in SQL (the labels and
+owners projections, the configuration projections) register as `ResourceRemovalListener`, a trait of
+`kamu-resources-inmem`, and the in-memory resource repository calls them on a purge. Tests on the
+in-memory stack therefore see purged resources gone everywhere.
 
 ### Unsettled resources
 
@@ -882,7 +881,7 @@ Where each operation is decided:
 | --- | --- | --- |
 | Apply (plan alike) | In the apply use case, after placement: `Create`, or `Update` with the current resource | `AccountAccess`, the whole call |
 | Get, render, handles, delete | First `check_account` before the query: allowed, denied, or per resource. Per resource, each loaded resource after | On the account, the whole call. Per resource, an unreadable one is not found and a readable one is an `Access` problem of its item |
-| Search | One `List` per selector naming an account, on what it filters by (`ResourceListScope`) | The whole call |
+| Search | One `List` per selector naming an account, with the target datasets of the search, if any (`ResourceListTargets`) | The whole call |
 
 - **Placement runs after preparation.** The use case prepares the spec in the account the manifest
   names, or the caller's own, then places it. A manifest naming another account than the placement

@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use database_common::{PaginationOpts, TransactionRefT, sql_like_escape_pattern};
@@ -29,7 +28,6 @@ use kamu_resources::{
     ResourcePurgeDeadline,
     ResourceQuery,
     ResourceRawEventQuery,
-    ResourceRemovalListener,
     ResourceRepository,
     ResourceScope,
     ResourceSearchFilter,
@@ -54,7 +52,6 @@ use odf::metadata::AsStackString;
 #[interface(dyn ResourceRepository)]
 pub struct PostgresResourceRepository {
     transaction: TransactionRefT<sqlx::Postgres>,
-    removal_listeners: Vec<Arc<dyn ResourceRemovalListener>>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1438,10 +1435,6 @@ impl ResourceRepository for PostgresResourceRepository {
     async fn purge_resources(&self, ids: &[ResourceID]) -> Result<(), InternalError> {
         if ids.is_empty() {
             return Ok(());
-        }
-
-        for listener in &self.removal_listeners {
-            listener.on_resources_removed(ids).await?;
         }
 
         let mut tr = self.transaction.lock().await;

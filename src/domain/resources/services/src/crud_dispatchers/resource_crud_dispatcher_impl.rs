@@ -37,7 +37,7 @@ use crate::domain::{
     ResourceEventStore,
     ResourceID,
     ResourceIDNotFoundError,
-    ResourceListScope,
+    ResourceListTargets,
     ResourceOperation,
     ResourceOperationError,
     ResourceOperationGuard,
@@ -194,14 +194,14 @@ where
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
         account: &odf::ResourceOwnerHandle,
-        scope: &ResourceListScope,
+        targets: Option<&ResourceListTargets>,
     ) -> Result<(), ResourceOperationError> {
         self.operation_guard()
             .check_operation(
                 principal,
                 &ResourceOperationRequest {
                     account,
-                    operation: ResourceOperation::List { scope },
+                    operation: ResourceOperation::List { targets },
                 },
             )
             .await

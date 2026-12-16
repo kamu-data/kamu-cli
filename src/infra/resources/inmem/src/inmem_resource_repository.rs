@@ -32,7 +32,6 @@ use kamu_resources::{
     ResourcePurgeDeadline,
     ResourceQuery,
     ResourceRawEventQuery,
-    ResourceRemovalListener,
     ResourceRepository,
     ResourceScope,
     ResourceSearchFilter,
@@ -49,7 +48,7 @@ use kamu_resources::{
     string_label_entries,
 };
 
-use crate::{InMemoryResourceState, ResourceLookupKey, ResourceStateView};
+use crate::{InMemoryResourceState, ResourceLookupKey, ResourceRemovalListener, ResourceStateView};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

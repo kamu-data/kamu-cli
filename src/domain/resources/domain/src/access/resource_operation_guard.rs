@@ -10,13 +10,7 @@
 use internal_error::InternalError;
 use thiserror::Error;
 
-use crate::{
-    DeclarativeResource,
-    ResourceID,
-    ResourceIDNotFoundError,
-    ResourceLabelPair,
-    ResourceVisibility,
-};
+use crate::{DeclarativeResource, ResourceIDNotFoundError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -103,7 +97,7 @@ pub enum ResourceOperation<'a, R: DeclarativeResource> {
     },
     /// A search of the account by one selector of this type
     List {
-        scope: &'a ResourceListScope,
+        targets: Option<&'a ResourceListTargets>,
     },
 }
 
@@ -130,44 +124,7 @@ pub enum ResourceAccountAccess {
 
 /// What a search selector filters by, as the repository will: a guard may
 /// require a filter before it allows another account
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ResourceListScope {
-    pub id: Option<ResourceID>,
-    /// SQL `LIKE` pattern
-    pub name_pattern: Option<String>,
-    /// Canonical label pairs, all of which a listed resource carries
-    pub label_pairs: Vec<ResourceLabelPair>,
-    /// The resource that listed resources must name as an owner
-    pub owner: Option<ResourceListOwner>,
-    /// The datasets one of which listed resources must work on
-    pub targets: Option<ResourceListTargets>,
-    /// The states of deletion listed resources may be in
-    pub visibility: ResourceVisibility,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The owner a search narrows by, and whether the principal may read it
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceListOwner {
-    /// A live resource the principal may read
-    Found(ResourceID),
-    /// An ID that names no live resource the principal may read: the owner
-    /// may be gone, hidden from the principal, or never have existed
-    NotFound(ResourceID),
-}
-
-impl ResourceListOwner {
-    pub fn id(self) -> ResourceID {
-        match self {
-            Self::Found(id) | Self::NotFound(id) => id,
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The target datasets a search filters by
+/// The datasets one of which listed resources must work on
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceListTargets {
     pub dataset_ids: Vec<odf::DatasetID>,

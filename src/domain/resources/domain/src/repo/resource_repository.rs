@@ -261,10 +261,8 @@ pub trait ResourceRepository: Send + Sync {
 
     /// Deletes the snapshot rows of resources claimed for a purge, with what
     /// the storage removes along with them by cascade (labels, owners,
-    /// configuration projections), after every registered
-    /// [`crate::ResourceRemovalListener`] removed what it keeps of them. The
-    /// events and the controller bookkeeping of the resources are removed
-    /// first, by their own repositories.
+    /// configuration projections). The events of the resources are removed
+    /// first, by their own repository.
     async fn purge_resources(&self, ids: &[ResourceID]) -> Result<(), InternalError>;
 
     /// Returns the earliest purge deadline after `now`.
