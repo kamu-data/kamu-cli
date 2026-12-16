@@ -1016,7 +1016,11 @@ impl DatasetApi<'_> {
     ) -> (StatusCode, String) {
         let response = self
             .client
-            .rest_api_call(Method::POST, &format!("{dataset_alias}/ingest"), Some(data))
+            .rest_api_call(
+                Method::POST,
+                &format!("{}/ingest", self.client.dataset_path(dataset_alias)),
+                Some(data),
+            )
             .await;
         let status = response.status();
 
@@ -1036,7 +1040,10 @@ impl DatasetApi<'_> {
         self.client
             .rest_api_call(
                 Method::POST,
-                &format!("{dataset_alias}/ingest?{query_params}"),
+                &format!(
+                    "{}/ingest?{query_params}",
+                    self.client.dataset_path(dataset_alias)
+                ),
                 None,
             )
             .await

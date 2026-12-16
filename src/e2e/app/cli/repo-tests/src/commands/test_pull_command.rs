@@ -180,8 +180,8 @@ pub async fn test_pull_derivative_reports_why_it_cannot_run(kamu: KamuCliPuppet)
         &[
             "Failed to update 1 dataset(s)",
             &format!(
-                "Failed to pull {derivative_name}: Input dataset {root_name} has no data yet, \
-                 pull it first"
+                "Failed to pull {derivative_name}: Input dataset kamu/{root_name} has no data \
+                 yet, pull it first"
             ),
         ],
     )
@@ -616,8 +616,8 @@ pub async fn test_pull_derivative_after_inputs_changed_fails(kamu: KamuCliPuppet
         ["pull", DATASET_DERIVATIVE_LEADERBOARD_NAME.as_str()],
         None,
         Some([
-            "Failed to pull leaderboard: Transform of leaderboard changed its inputs since it \
-             last ran, which is not supported yet",
+            "Failed to pull leaderboard: Transform of kamu/leaderboard changed its inputs since \
+             it last ran, which is not supported yet",
         ]),
     )
     .await;

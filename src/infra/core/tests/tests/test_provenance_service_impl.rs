@@ -49,7 +49,7 @@ async fn test_lineage_over_unreadable_upstream_is_access_error() {
 
     // The readable derivative is entered before its upstream is checked
     assert_matches!(result, Err(GetLineageError::Access(_)));
-    assert_eq!(entered, vec![alias_bar]);
+    assert_eq!(entered, vec!["kamu/bar".parse().unwrap()]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

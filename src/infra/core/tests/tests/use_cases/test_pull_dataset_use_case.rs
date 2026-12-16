@@ -962,7 +962,8 @@ async fn test_pull_transform_input_not_pulled_hides_unreadable_input() {
 
     assert_matches!(
         pull_response.result,
-        Err(PullError::NotFound(e)) if e.dataset_ref.to_string() == alias_baz.to_string()
+        Err(PullError::NotFound(e))
+            if e.dataset_ref.to_string() == alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME).to_string()
     );
     assert_eq!(harness.get_head(&bar).await, bar.head);
 }

@@ -928,8 +928,8 @@ async fn test_pull_without_recursion_skips_upstream_that_cannot_be_planned() {
             .await
             .unwrap(),
         vec![vec![
-            PullJob::Transform(ar!["b"]),
-            PullJob::Ingest(ar!["c"])
+            PullJob::Transform(ar!["kamu/b"]),
+            PullJob::Ingest(ar!["kamu/c"])
         ]],
     );
 
@@ -962,8 +962,8 @@ async fn test_pull_requested_upstream_is_planned_from_its_request_in_any_order()
         .await;
 
     let expected = vec![
-        vec![PullJob::Sync((rr!("kamu.dev/a").into(), n!("a").into()))],
-        vec![PullJob::Transform(ar!["b"])],
+        vec![PullJob::Sync((rr!("kamu.dev/a").into(), ar!("kamu/a")))],
+        vec![PullJob::Transform(ar!["kamu/b"])],
     ];
     for refs in [refs!["b", "kamu.dev/a"], refs!["kamu.dev/a", "b"]] {
         for recursive in [false, true] {

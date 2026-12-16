@@ -276,7 +276,7 @@ async fn test_transform_diverged_input_fails_as_input_compacted() {
     assert_eq!(
         TaskOutcome::Failed(
             TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
-                dataset_id: odf::DatasetID::new_seeded_ed25519(b"input"),
+                dataset_id: MockTransformPlanner::diverged_input().id,
             })
             .into_task_error()
         ),

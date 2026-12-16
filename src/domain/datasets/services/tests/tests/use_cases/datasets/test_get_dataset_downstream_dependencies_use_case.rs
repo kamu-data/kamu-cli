@@ -13,7 +13,6 @@ use kamu::testing::{BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu_accounts::{AccountConfig, DidSecretEncryptionConfig, PredefinedAccountsConfig};
 use kamu_accounts_inmem::InMemoryDidSecretKeyRepository;
 use kamu_accounts_services::{
-    AccountServiceImpl,
     CreateAccountUseCaseImpl,
     LoginPasswordAuthProvider,
     PredefinedAccountsRegistrator,
@@ -340,7 +339,6 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
             .add::<LoginPasswordAuthProvider>()
             .add::<FakeDatasetEntryService>()
             .add::<DependencyGraphServiceImpl>()
-            .add::<AccountServiceImpl>()
             .add::<InMemoryDidSecretKeyRepository>()
             .add_value(DidSecretEncryptionConfig::sample());
 

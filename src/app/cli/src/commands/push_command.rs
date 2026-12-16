@@ -80,6 +80,20 @@ impl PushCommand {
             .map_err(CLIError::failure)
     }
 
+    /// The pushed dataset and its destination as shown to users
+    fn describe_response(&self, response: &PushResponse) -> String {
+        let local_alias = response
+            .local_handle
+            .as_ref()
+            .map(|handle| self.tenancy_config.display_alias(handle));
+        match (local_alias, &response.target) {
+            (Some(local_alias), None) => local_alias.to_string(),
+            (None, Some(target)) => target.to_string(),
+            (Some(local_alias), Some(target)) => format!("{local_alias} to {target}"),
+            (None, None) => "???".to_string(),
+        }
+    }
+
     fn sync_options(&self) -> SyncOptions {
         SyncOptions {
             force: self.force,
@@ -183,7 +197,7 @@ impl Command for PushCommand {
                     .into_iter()
                     .filter(|res| res.result.is_err())
                     .map(|res| {
-                        let push_err = format!("Failed to push {res}");
+                        let push_err = format!("Failed to push {}", self.describe_response(&res));
                         let err = res.result.err().unwrap();
                         (err, push_err)
                     }),

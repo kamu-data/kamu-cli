@@ -16,6 +16,7 @@ use kamu_accounts::{
     Account,
     AccountRepository,
     CurrentAccountSubject,
+    DEFAULT_ACCOUNT_NAME,
     GetAccountByNameError,
     Principal,
 };
@@ -50,7 +51,7 @@ pub struct BaseRepoHarness {
     dataset_registry: Arc<dyn DatasetRegistry>,
     dataset_storage_unit_writer: Arc<dyn odf::DatasetStorageUnitWriter>,
     account_repo: Arc<dyn AccountRepository>,
-    subject: CurrentAccountSubject,
+    principal: Arc<Principal>,
 }
 
 #[bon]
@@ -96,7 +97,7 @@ impl BaseRepoHarness {
                 b.add::<odf::dataset::DatasetLfsBuilderDefault>();
             }
 
-            subject.clone().register_acting_as(principal, &mut b);
+            subject.register_acting_as(principal, &mut b);
 
             if let Some(mock_did_generator) = mock_did_generator {
                 b.add_value(mock_did_generator)
@@ -122,7 +123,7 @@ impl BaseRepoHarness {
             dataset_registry: catalog.get_one().unwrap(),
             dataset_storage_unit_writer: catalog.get_one().unwrap(),
             account_repo: catalog.get_one().unwrap(),
-            subject,
+            principal: catalog.get_one().unwrap(),
             catalog,
         }
     }
@@ -167,8 +168,8 @@ impl BaseRepoHarness {
     }
 
     async fn ensure_account_exists(&self, account_name: &odf::AccountName) {
-        // The registry resolves the subject's own account without a lookup
-        if let CurrentAccountSubject::Logged(account) = &self.subject
+        // The registry resolves the principal's own account without a lookup
+        if let Principal::User(account) = self.principal.as_ref()
             && account.name == *account_name
         {
             return;
@@ -191,9 +192,13 @@ impl BaseRepoHarness {
         &self,
         snapshot: odf::DatasetSnapshot,
     ) -> CreateDatasetResult {
-        if let Some(account_name) = &snapshot.name.account_name {
-            self.ensure_account_exists(account_name).await;
-        }
+        // A single-tenant registry resolves an alias without an account to the default one
+        let account_name = snapshot
+            .name
+            .account_name
+            .as_ref()
+            .unwrap_or(&DEFAULT_ACCOUNT_NAME);
+        self.ensure_account_exists(account_name).await;
 
         let store_result = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),

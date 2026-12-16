@@ -845,6 +845,13 @@ pub async fn test_update_dataset_entry_name(catalog: &dill::Catalog) {
     {
         // Renaming the owner keeps the entry's own name
         let new_owner_name = odf::AccountName::new_unchecked("renamed-owner");
+        account_repo
+            .update_account(&Account {
+                account_name: new_owner_name.clone(),
+                ..account.clone()
+            })
+            .await
+            .unwrap();
         dataset_entry_repo
             .update_owner_entries_after_rename(&account.id, &new_owner_name)
             .await
@@ -1266,7 +1273,7 @@ pub async fn test_rename_and_rename_owner_in_concurrent_transactions(catalog: &d
         |catalog| async move {
             rename_entry(&catalog, &foo, "bar").await.unwrap();
         },
-        move |catalog| async move { rename_owner(&catalog, &owner.id, "bob").await },
+        move |catalog| async move { rename_owner(&catalog, &owner, "bob").await },
     )
     .await;
 
@@ -1286,18 +1293,27 @@ pub async fn test_rename_and_rename_owner_in_concurrent_transactions(catalog: &d
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Renames `owner` as an account rename does: the account first, then its
+/// entries
 async fn rename_owner(
     catalog: &dill::Catalog,
-    owner_id: &odf::AccountID,
+    owner: &Account,
     new_owner_name: &str,
 ) -> Result<(), InternalError> {
+    let new_owner_name = odf::AccountName::new_unchecked(new_owner_name);
+    catalog
+        .get_one::<dyn AccountRepository>()
+        .unwrap()
+        .update_account(&Account {
+            account_name: new_owner_name.clone(),
+            ..owner.clone()
+        })
+        .await
+        .unwrap();
     catalog
         .get_one::<dyn DatasetEntryRepository>()
         .unwrap()
-        .update_owner_entries_after_rename(
-            owner_id,
-            &odf::AccountName::new_unchecked(new_owner_name),
-        )
+        .update_owner_entries_after_rename(&owner.id, &new_owner_name)
         .await
 }
 
