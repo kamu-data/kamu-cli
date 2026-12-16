@@ -7,11 +7,15 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::time::Duration;
+
 use database_common::SqliteTransactionManager;
-use database_common_macros::database_transactional_test;
+use database_common_macros::{database_concurrent_transactions_test, database_transactional_test};
 use dill::{Catalog, CatalogBuilder};
-use kamu_task_system_sqlite::SqliteTaskEventStore;
+use kamu_task_system_sqlite::{SqliteTaskEventStore, SqliteTaskQueueWakeupSource};
+use kamu_wakeup_listener_sqlite::SqlitePollingHub;
 use sqlx::SqlitePool;
+use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -112,6 +116,14 @@ database_transactional_test!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+database_concurrent_transactions_test!(
+    storage = sqlite,
+    fixture = kamu_task_system_repo_tests::test_wakes_up_only_when_task_is_queued,
+    harness = SqliteTaskSystemEventStoreHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 struct SqliteTaskSystemEventStoreHarness {
     catalog: Catalog,
 }
@@ -123,6 +135,15 @@ impl SqliteTaskSystemEventStoreHarness {
         catalog_builder.add_value(sqlite_pool);
         catalog_builder.add::<SqliteTransactionManager>();
         catalog_builder.add::<SqliteTaskEventStore>();
+        catalog_builder.add::<SqliteTaskQueueWakeupSource>();
+        catalog_builder.add::<SqlitePollingHub>();
+        catalog_builder.add::<WakeupListenerMetrics>();
+        // Polling backoff capped well below the wait timeout, so a change is
+        // always noticed within one wait
+        catalog_builder.add_value(WakeupListenerConfig {
+            min_debounce_interval: Duration::from_millis(20),
+            max_listening_timeout: Duration::from_millis(100),
+        });
 
         Self {
             catalog: catalog_builder.build(),
