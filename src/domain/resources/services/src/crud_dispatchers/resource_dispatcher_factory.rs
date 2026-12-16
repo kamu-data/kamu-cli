@@ -78,12 +78,12 @@ impl ResourceDispatcherFactory {
     ///
     /// A duplicate registration is a static wiring bug and is always an
     /// [`InternalError`], regardless of how the caller treats a miss.
-    fn try_dispatcher_in<TDispatcher: ?Sized + 'static>(
-        target_catalog: &dill::Catalog,
+    fn try_dispatcher<TDispatcher: ?Sized + 'static>(
+        &self,
         schema: &str,
         dispatcher_name: &str,
     ) -> Result<Option<Arc<TDispatcher>>, InternalError> {
-        let mut dispatchers = target_catalog.builders_for_with_meta::<TDispatcher, _>(
+        let mut dispatchers = self.catalog.builders_for_with_meta::<TDispatcher, _>(
             |meta: &ResourceDispatcherMeta| meta.schema == schema,
         );
 
@@ -97,22 +97,7 @@ impl ResourceDispatcherFactory {
             )));
         }
 
-        builder.get(target_catalog).int_err().map(Some)
-    }
-
-    /// Constructs the single CRUD dispatcher registered for `schema` in
-    /// `target_catalog`, or `None` if there is none. A duplicate registration
-    /// is a static wiring bug and is always an [`InternalError`],
-    /// regardless of how the caller treats a miss.
-    fn try_crud_dispatcher_in(
-        target_catalog: &dill::Catalog,
-        schema: &str,
-    ) -> Result<Option<Arc<dyn ResourceCrudDispatcher>>, InternalError> {
-        Self::try_dispatcher_in::<dyn ResourceCrudDispatcher>(
-            target_catalog,
-            schema,
-            "CRUD dispatcher",
-        )
+        builder.get(&self.catalog).int_err().map(Some)
     }
 
     /// The short names of the types that have a CRUD dispatcher in
@@ -138,17 +123,7 @@ impl ResourceDispatcherFactory {
         &self,
         schema: &str,
     ) -> Result<Arc<dyn ResourceCrudDispatcher>, GetResourceCrudDispatcherError> {
-        Self::crud_dispatcher_in(&self.catalog, schema)
-    }
-
-    /// [`Self::crud_dispatcher`] against an explicitly supplied catalog, for
-    /// callers that are handed one rather than injecting this factory (see the
-    /// type-level docs).
-    pub fn crud_dispatcher_in(
-        target_catalog: &dill::Catalog,
-        schema: &str,
-    ) -> Result<Arc<dyn ResourceCrudDispatcher>, GetResourceCrudDispatcherError> {
-        Self::try_crud_dispatcher_in(target_catalog, schema)?.ok_or_else(|| {
+        self.try_crud_dispatcher(schema)?.ok_or_else(|| {
             UnsupportedResourceDescriptorError::NotFound {
                 schema: TypeUri::new_unchecked(schema),
             }
@@ -166,20 +141,18 @@ impl ResourceDispatcherFactory {
         &self,
         schema: &str,
     ) -> Result<Arc<dyn ResourceCrudDispatcher>, InternalError> {
-        Self::crud_dispatcher_for_trusted_schema_in(&self.catalog, schema)
-    }
-
-    /// [`Self::crud_dispatcher_for_trusted_schema`] against an explicitly
-    /// supplied catalog.
-    pub fn crud_dispatcher_for_trusted_schema_in(
-        target_catalog: &dill::Catalog,
-        schema: &str,
-    ) -> Result<Arc<dyn ResourceCrudDispatcher>, InternalError> {
-        Self::try_crud_dispatcher_in(target_catalog, schema)?.ok_or_else(|| {
+        self.try_crud_dispatcher(schema)?.ok_or_else(|| {
             InternalError::new(format!(
                 "No CRUD dispatcher registered for trusted schema '{schema}'"
             ))
         })
+    }
+
+    fn try_crud_dispatcher(
+        &self,
+        schema: &str,
+    ) -> Result<Option<Arc<dyn ResourceCrudDispatcher>>, InternalError> {
+        self.try_dispatcher(schema, "CRUD dispatcher")
     }
 
     /// Returns the spec view dispatcher for the given resource schema, or
@@ -188,22 +161,8 @@ impl ResourceDispatcherFactory {
     pub fn spec_view_dispatcher(
         &self,
         schema: &TypeUri,
-    ) -> Option<Arc<dyn ResourceSpecViewDispatcher>> {
-        Self::spec_view_dispatcher_in(&self.catalog, schema)
-    }
-
-    /// [`Self::spec_view_dispatcher`] against an explicitly supplied catalog.
-    pub fn spec_view_dispatcher_in(
-        target_catalog: &dill::Catalog,
-        schema: &TypeUri,
-    ) -> Option<Arc<dyn ResourceSpecViewDispatcher>> {
-        Self::try_dispatcher_in::<dyn ResourceSpecViewDispatcher>(
-            target_catalog,
-            schema.as_str(),
-            "resource spec view dispatcher",
-        )
-        .ok()
-        .flatten()
+    ) -> Result<Option<Arc<dyn ResourceSpecViewDispatcher>>, InternalError> {
+        self.try_dispatcher(schema.as_str(), "resource spec view dispatcher")
     }
 
     /// Constructs every registered presentation dispatcher.
@@ -215,17 +174,9 @@ impl ResourceDispatcherFactory {
     pub fn presentation_dispatchers(
         &self,
     ) -> Result<Vec<Arc<dyn ResourcePresentationDispatcher>>, InternalError> {
-        Self::presentation_dispatchers_in(&self.catalog)
-    }
-
-    /// [`Self::presentation_dispatchers`] against an explicitly supplied
-    /// catalog.
-    pub fn presentation_dispatchers_in(
-        target_catalog: &dill::Catalog,
-    ) -> Result<Vec<Arc<dyn ResourcePresentationDispatcher>>, InternalError> {
-        target_catalog
+        self.catalog
             .builders_for::<dyn ResourcePresentationDispatcher>()
-            .map(|builder| builder.get(target_catalog).int_err())
+            .map(|builder| builder.get(&self.catalog).int_err())
             .collect()
     }
 }

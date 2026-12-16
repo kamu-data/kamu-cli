@@ -467,10 +467,13 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskWorkerDescriptor`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
-| Pre-apply, placement, guard, condition schemas, controller, `TaskQueueService`, `TaskExecution` | `src/domain/task-system/services/src/resources/task/` |
-| `TaskWorker`, `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| Pre-apply, placement, guard | `src/domain/task-system/services/src/resources/task/` |
+| Condition schemas | `src/domain/task-system/services/src/resource_extension_schemas/` |
+| `TaskController` | `src/domain/task-system/services/src/controllers/` |
+| `TaskQueueService` | `src/domain/task-system/services/src/services/` |
+| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |
-| Test harness; tests of the resource; tests of the worker agent | `src/domain/task-system/services/src/testing/`; `services/tests/tests/resources/`; `services/tests/tests/test_task_worker_agent.rs` |
+| Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |
 | Queue tables | `migrations/{postgres,sqlite}/*_task_queue.sql` |
 | App wiring | `src/app/cli/src/app.rs`, `src/app/cli/src/database.rs` |
