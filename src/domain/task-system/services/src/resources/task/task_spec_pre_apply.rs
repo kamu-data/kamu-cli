@@ -22,14 +22,14 @@ use kamu_resources::{
 };
 use kamu_task_system::{TaskResource, TaskResourceSpec, TaskResourceSpecInput};
 
-use crate::TaskTargetAccess;
+use crate::TaskTargetAccessHelper;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskSpecPreApply {
     account_service: Arc<dyn AccountService>,
     dataset_entry_service: Arc<dyn DatasetEntryService>,
-    target_access: TaskTargetAccess,
+    target_access_helper: TaskTargetAccessHelper,
 }
 
 #[dill::component(pub)]
@@ -44,7 +44,10 @@ impl TaskSpecPreApply {
         Self {
             account_service,
             dataset_entry_service,
-            target_access: TaskTargetAccess::new(dataset_permission_checker, rebac_service),
+            target_access_helper: TaskTargetAccessHelper::new(
+                dataset_permission_checker,
+                rebac_service,
+            ),
         }
     }
 
@@ -81,7 +84,7 @@ impl TaskSpecPreApply {
         };
         if let Some(handle) = maybe_handle
             && self
-                .target_access
+                .target_access_helper
                 .may_read(context.principal, &handle)
                 .await?
         {

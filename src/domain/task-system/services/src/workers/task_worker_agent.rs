@@ -26,7 +26,6 @@ use wakeup_listener::{WakeupListener, WakeupListenerConfig};
 
 use crate::{
     ClaimNextError,
-    EndedTaskExecution,
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
@@ -51,7 +50,7 @@ pub struct TaskWorkerAgent<W: TaskWorker> {
     wakeup_config: Arc<WakeupListenerConfig>,
     metrics: Arc<TaskWorkerMetrics>,
     time_source: Arc<dyn SystemTimeSource>,
-    executions: Mutex<JoinSet<EndedTaskExecution>>,
+    executions: Mutex<JoinSet<(usize, TaskExecution, TaskExecutionResult)>>,
 }
 
 #[component(pub)]
@@ -208,11 +207,12 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
     async fn on_ended(
         &self,
         slots: &TaskExecutionSlots<'_>,
-        ended: EndedTaskExecution,
+        execution: &TaskExecution,
+        result: &TaskExecutionResult,
     ) -> Result<(), InternalError> {
         self.metrics.set_running(&self.task_kind, slots.running());
-        self.metrics.on_ended(&self.task_kind, &ended.result);
-        self.end_claim(&ended.execution, &ended.result).await
+        self.metrics.on_ended(&self.task_kind, result);
+        self.end_claim(execution, result).await
     }
 
     /// Ends the claim of an execution that did not end it itself
@@ -366,7 +366,8 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
                     self.refresh_queue_metrics().await;
                 }
                 Some(ended) = slots.join_next() => {
-                    self.on_ended(&slots, ended?).await?;
+                    let (execution, result) = ended?;
+                    self.on_ended(&slots, &execution, &result).await?;
                 }
             }
         }
@@ -374,7 +375,8 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
 
         slots.request_shutdown();
         while let Some(ended) = slots.join_next().await {
-            self.on_ended(&slots, ended?).await?;
+            let (execution, result) = ended?;
+            self.on_ended(&slots, &execution, &result).await?;
         }
         Ok(())
     }

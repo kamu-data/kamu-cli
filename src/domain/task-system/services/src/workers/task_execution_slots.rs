@@ -25,7 +25,8 @@ use crate::{TaskExecution, TaskExecutionResult};
 /// an error, a panic or an abort, they are cancelled and aborted, and the next
 /// run waits until they have ended
 pub(crate) struct TaskExecutionSlots<'a> {
-    tasks: MutexGuard<'a, JoinSet<EndedTaskExecution>>,
+    /// Each returns its slot with the execution and how it ended
+    tasks: MutexGuard<'a, JoinSet<(usize, TaskExecution, TaskExecutionResult)>>,
     free_slots: BTreeSet<usize>,
     concurrency: usize,
     shutdown: CancellationToken,
@@ -33,7 +34,7 @@ pub(crate) struct TaskExecutionSlots<'a> {
 
 impl<'a> TaskExecutionSlots<'a> {
     pub async fn take(
-        tasks: &'a Mutex<JoinSet<EndedTaskExecution>>,
+        tasks: &'a Mutex<JoinSet<(usize, TaskExecution, TaskExecutionResult)>>,
         concurrency: NonZeroUsize,
     ) -> Self {
         let mut tasks = tasks.lock().await;
@@ -68,21 +69,19 @@ impl<'a> TaskExecutionSlots<'a> {
         let running = execute(self.shutdown.clone());
         self.tasks.spawn(async move {
             let (execution, result) = running.await;
-            EndedTaskExecution {
-                execution,
-                slot,
-                result,
-            }
+            (slot, execution, result)
         });
     }
 
     /// The next execution to end, its slot freed; `None` when none runs
-    pub async fn join_next(&mut self) -> Option<Result<EndedTaskExecution, InternalError>> {
-        let ended = self.tasks.join_next().await?.int_err();
-        if let Ok(ended) = &ended {
-            self.free_slots.insert(ended.slot);
-        }
-        Some(ended)
+    pub async fn join_next(
+        &mut self,
+    ) -> Option<Result<(TaskExecution, TaskExecutionResult), InternalError>> {
+        let joined = self.tasks.join_next().await?.int_err();
+        Some(joined.map(|(slot, execution, result)| {
+            self.free_slots.insert(slot);
+            (execution, result)
+        }))
     }
 
     /// Asks every execution to stop
@@ -96,14 +95,6 @@ impl Drop for TaskExecutionSlots<'_> {
         self.shutdown.cancel();
         self.tasks.abort_all();
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub(crate) struct EndedTaskExecution {
-    pub execution: TaskExecution,
-    pub slot: usize,
-    pub result: TaskExecutionResult,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

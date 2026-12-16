@@ -10,9 +10,9 @@
 mod task_resource_operation_guard;
 mod task_resource_placement;
 mod task_spec_pre_apply;
-mod task_target_access;
+mod task_target_access_helper;
 
 pub use task_resource_operation_guard::*;
 pub use task_resource_placement::*;
 pub use task_spec_pre_apply::*;
-pub(crate) use task_target_access::*;
+pub(crate) use task_target_access_helper::*;
