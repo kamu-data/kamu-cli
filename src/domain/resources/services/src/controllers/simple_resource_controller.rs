@@ -43,7 +43,12 @@ use crate::domain::{
     ResourceVersion,
     SimpleResourceReconciler,
 };
-use crate::{ResourceControllerStep, SimpleResourceControllerSpec, UnsettledResourcesScan};
+use crate::{
+    ConflictRetry,
+    ResourceProcessingError,
+    SimpleResourceControllerSpec,
+    UnsettledResourcesScan,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -133,12 +138,12 @@ impl<S: SimpleResourceControllerSpec> InitOnStartup for SimpleResourceController
 #[async_trait::async_trait]
 impl<S: SimpleResourceControllerSpec> ResourceController for SimpleResourceController<S> {
     async fn process(&self, id: &ResourceID) -> Result<(), InternalError> {
-        ResourceControllerStep::run(id, || self.process_step(*id)).await
+        ConflictRetry::run(id, || self.process_step(*id)).await
     }
 }
 
 impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
-    async fn process_step(&self, id: ResourceID) -> Result<ResourceControllerStep, InternalError> {
+    async fn process_step(&self, id: ResourceID) -> Result<(), ResourceProcessingError> {
         let resource = transaction!(|event_store: Arc<
             dyn EventStore<<S::Resource as DeclarativeResource>::ResourceState>,
         >|
@@ -153,7 +158,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             }
         })?;
         let Some(resource) = resource else {
-            return Ok(ResourceControllerStep::Done(()));
+            return Ok(());
         };
 
         if resource.needs_cleanup() {
@@ -161,14 +166,11 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         } else if resource.needs_reconciliation() {
             self.process_reconciliation(id).await
         } else {
-            Ok(ResourceControllerStep::Done(()))
+            Ok(())
         }
     }
 
-    async fn process_reconciliation<R>(
-        &self,
-        id: ResourceID,
-    ) -> Result<ResourceControllerStep, InternalError>
+    async fn process_reconciliation<R>(&self, id: ResourceID) -> Result<(), ResourceProcessingError>
     where
         S: SimpleResourceControllerSpec<Resource = R>,
         R: EventSourcedResource + 'static,
@@ -184,14 +186,9 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             |lifecycle_service: Arc<dyn ResourceLifecycleService<R>>| -> Result<_, E<R>> {
                 lifecycle_service.begin_reconciliation(&id, None).await
             }
-        );
-        let started = match started {
-            Ok(Some(started)) => started,
-            Ok(None) => return Ok(ResourceControllerStep::Done(())),
-            Err(E::ConcurrentModification(_)) => return Ok(ResourceControllerStep::Interrupted),
-            Err(err @ (E::LoadFailed(_) | E::Lifecycle(_) | E::Internal(_))) => {
-                return Err(err.int_err());
-            }
+        )?;
+        let Some(started) = started else {
+            return Ok(());
         };
 
         let started_version = ResourceVersion::from(started.headers());
@@ -225,21 +222,14 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
             }
             Err(Reconcile::Reconciliation(err)) => Err(err),
         };
-        match finished {
+        match finished? {
             // Retried at the next start
-            Ok(Outcome::Failed { error }) if error.is_transient() => Err(error.int_err()),
-            Ok(Outcome::Reconciled | Outcome::Failed { .. }) => {
-                Ok(ResourceControllerStep::Done(()))
-            }
-            Err(E::ConcurrentModification(_)) => Ok(ResourceControllerStep::Interrupted),
-            Err(err @ (E::LoadFailed(_) | E::Internal(_) | E::Lifecycle(_))) => Err(err.int_err()),
+            Outcome::Failed { error } if error.is_transient() => Err(error.int_err().into()),
+            Outcome::Reconciled | Outcome::Failed { .. } => Ok(()),
         }
     }
 
-    async fn process_deletion<R>(
-        &self,
-        id: ResourceID,
-    ) -> Result<ResourceControllerStep, InternalError>
+    async fn process_deletion<R>(&self, id: ResourceID) -> Result<(), ResourceProcessingError>
     where
         S: SimpleResourceControllerSpec<Resource = R>,
         R: EventSourcedResource + 'static,
@@ -257,7 +247,7 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
         match cleaned_up {
             Ok(CleanupOutcome::CleanedUp) => {}
             // The deletion completed meanwhile
-            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(ResourceControllerStep::Done(())),
+            Ok(CleanupOutcome::NotAwaitingCleanup) => return Ok(()),
             Err(Cleanup::CleanupFailed {
                 status_generation,
                 error,
@@ -281,27 +271,22 @@ impl<S: SimpleResourceControllerSpec> SimpleResourceController<S> {
                         );
                     }
                     Err(err @ (E::LoadFailed(_) | E::Internal(_) | E::Lifecycle(_))) => {
-                        return Err(err.int_err());
+                        return Err(err.int_err().into());
                     }
                 }
                 // Retried at the next start
-                return Err(error.int_err());
+                return Err(error.int_err().into());
             }
-            Err(Cleanup::Deletion(err)) => return Err(err.int_err()),
+            Err(Cleanup::Deletion(err)) => return Err(err.into()),
         }
 
-        // 2b: Complete the deletion
-        let completed = transaction!(
+        // 2b: Complete the deletion, unless it completed meanwhile
+        transaction!(
             |lifecycle_service: Arc<dyn ResourceLifecycleService<R>>| -> Result<_, E<R>> {
                 lifecycle_service.complete_deletion(&id, None).await
             }
-        );
-        match completed {
-            // Completed now or meanwhile
-            Ok(_) => Ok(ResourceControllerStep::Done(())),
-            Err(E::ConcurrentModification(_)) => Ok(ResourceControllerStep::Interrupted),
-            Err(err @ (E::LoadFailed(_) | E::Internal(_) | E::Lifecycle(_))) => Err(err.int_err()),
-        }
+        )?;
+        Ok(())
     }
 
     /// Runs the cleanup of one resource. A failed cleanup is returned as an

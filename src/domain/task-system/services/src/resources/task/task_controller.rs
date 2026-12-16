@@ -30,7 +30,7 @@ use kamu_resources::{
     ResourceVersion,
     TypeUri,
 };
-use kamu_resources_services::{ResourceControllerStep, UnsettledResourcesScan};
+use kamu_resources_services::{ConflictRetry, ResourceProcessingError, UnsettledResourcesScan};
 use kamu_task_system::{
     TaskExecutionIdentity,
     TaskLifecycleConditions,
@@ -130,7 +130,7 @@ impl InitOnStartup for TaskController {
 #[async_trait::async_trait]
 impl ResourceController for TaskController {
     async fn process(&self, id: &ResourceID) -> Result<(), InternalError> {
-        ResourceControllerStep::run(id, || self.process_step(*id)).await
+        ConflictRetry::run(id, || self.process_step(*id)).await
     }
 }
 
@@ -153,7 +153,7 @@ impl TaskController {
         }
     }
 
-    async fn process_step(&self, id: ResourceID) -> Result<ResourceControllerStep, InternalError> {
+    async fn process_step(&self, id: ResourceID) -> Result<(), ResourceProcessingError> {
         let task = transaction!(
             |event_store: Arc<dyn EventStore<TaskResourceState>>| -> Result<_, InternalError> {
                 match TaskResource::load(&id, event_store.as_ref()).await {
@@ -167,7 +167,7 @@ impl TaskController {
             }
         )?;
         let Some(task) = task else {
-            return Ok(ResourceControllerStep::Done(()));
+            return Ok(());
         };
 
         let outcome = if task.needs_cleanup() {
@@ -178,12 +178,12 @@ impl TaskController {
             Ok(())
         };
         match outcome {
-            Ok(()) => Ok(ResourceControllerStep::Done(())),
+            Ok(()) => Ok(()),
             // The controller changes only unclaimed entries
             Err(TaskQueueError::Interrupted | TaskQueueError::ClaimLost) => {
-                Ok(ResourceControllerStep::Interrupted)
+                Err(ResourceProcessingError::Interrupted)
             }
-            Err(TaskQueueError::Internal(err)) => Err(err),
+            Err(TaskQueueError::Internal(err)) => Err(err.into()),
         }
     }
 

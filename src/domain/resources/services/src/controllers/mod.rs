@@ -7,12 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod resource_controller_step;
 mod simple_resource_controller;
 mod simple_resource_controller_spec;
 mod unsettled_resources_scan;
 
-pub use resource_controller_step::*;
 pub use simple_resource_controller::*;
 pub use simple_resource_controller_spec::*;
 pub use unsettled_resources_scan::*;

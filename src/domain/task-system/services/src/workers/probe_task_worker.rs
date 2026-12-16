@@ -17,7 +17,7 @@ use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::{ProbeOutcome, ProbeParams, TaskResourceSpec};
 use time_source::SystemTimeSource;
 
-use crate::{ClaimedTask, ClaimedTaskError, OnCancellation, TaskExecutionEnd, TaskWorker};
+use crate::{OnCancellation, TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -35,10 +35,10 @@ impl TaskWorker for ProbeTaskWorker {
 
     async fn execute(
         &self,
-        task: &mut ClaimedTask,
+        execution: &mut TaskExecution,
         shutdown: CancellationToken,
-    ) -> Result<TaskExecutionEnd, ClaimedTaskError> {
-        let TaskResourceSpec::Probe(spec) = task.state().spec() else {
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        let TaskResourceSpec::Probe(spec) = execution.state().spec() else {
             return Err(InternalError::new("The task claimed as a probe is not one").into());
         };
         let duration = match spec.params.duration {
@@ -50,10 +50,10 @@ impl TaskWorker for ProbeTaskWorker {
             biased;
 
             () = shutdown.cancelled() => return Ok(TaskExecutionEnd::ShutDown),
-            () = task.cancellation_requested() => task.cancel().await?,
+            () = execution.cancellation_requested() => execution.cancel().await?,
             () = self.time_source.sleep(duration) => {
                 let outcome = Self::outcome(&spec.params);
-                task.finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) }).await?;
+                execution.finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) }).await?;
             }
         }
         Ok(TaskExecutionEnd::Finished)

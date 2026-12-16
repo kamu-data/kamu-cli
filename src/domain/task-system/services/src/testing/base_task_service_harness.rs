@@ -77,7 +77,7 @@ use uuid::Uuid;
 
 use crate::testing::FakeTaskWorkerDescriptor;
 use crate::{
-    ClaimedTask,
+    TaskExecution,
     TaskQueueService,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
@@ -514,7 +514,7 @@ impl BaseTaskServiceHarness {
 
     /// Claims the task, next in the queue of its kind, and records it
     /// `Running`, as the worker runtime does
-    pub async fn claim_task(&self, id: &ResourceID) -> ClaimedTask {
+    pub async fn claim_task(&self, id: &ResourceID) -> TaskExecution {
         let (entry, state) = in_committed_transaction(&self.catalog, |catalog| async move {
             catalog
                 .get_one::<TaskQueueService>()
@@ -531,7 +531,7 @@ impl BaseTaskServiceHarness {
         })
         .await;
         assert_eq!(entry.entry().task_id, *id);
-        ClaimedTask::new(
+        TaskExecution::new(
             self.catalog.clone(),
             self.catalog.get_one().unwrap(),
             entry,
@@ -541,8 +541,9 @@ impl BaseTaskServiceHarness {
 
     /// Takes the claim from its execution, as if it had crashed: the task is
     /// queued again
-    pub async fn abandon_claim(task: &ClaimedTask) {
-        task.reschedule_after_crash("abandoned by the test", 1)
+    pub async fn abandon_claim(execution: &TaskExecution) {
+        execution
+            .reschedule_after_crash("abandoned by the test", 1)
             .await
             .unwrap();
     }

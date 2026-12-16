@@ -26,15 +26,14 @@ use wakeup_listener::{WakeupListener, WakeupListenerConfig};
 
 use crate::{
     ClaimNextError,
-    ClaimedTask,
-    ClaimedTaskError,
+    EndedTaskExecution,
+    TaskExecution,
     TaskExecutionEnd,
-    TaskExecutionEnded,
-    TaskExecutionEnding,
-    TaskExecutionOutcome,
+    TaskExecutionError,
+    TaskExecutionResult,
+    TaskExecutionSlots,
     TaskQueueService,
     TaskWorker,
-    TaskWorkerExecutions,
     TaskWorkerMetrics,
 };
 
@@ -52,7 +51,7 @@ pub struct TaskWorkerAgent<W: TaskWorker> {
     wakeup_config: Arc<WakeupListenerConfig>,
     metrics: Arc<TaskWorkerMetrics>,
     time_source: Arc<dyn SystemTimeSource>,
-    executions: Mutex<JoinSet<TaskExecutionEnded>>,
+    executions: Mutex<JoinSet<EndedTaskExecution>>,
 }
 
 #[component(pub)]
@@ -101,17 +100,12 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                 worker_id = %entry.claim().worker_id,
                 "Releasing an abandoned task claim"
             );
-            let task =
-                ClaimedTask::load(self.catalog.upgrade(), self.time_source.clone(), entry).await?;
-            let released = task
-                .reschedule_after_crash(
-                    "The execution was cut off before it ended",
-                    self.config.max_reschedule_attempts,
-                )
-                .await;
-            Self::unless_claim_ended(&task, released)?;
-            self.metrics
-                .on_ended(&self.task_kind, TaskExecutionEnding::Abandoned);
+            let execution =
+                TaskExecution::load(self.catalog.upgrade(), self.time_source.clone(), entry)
+                    .await?;
+            let result = TaskExecutionResult::Abandoned;
+            self.end_claim(&execution, &result).await?;
+            self.metrics.on_ended(&self.task_kind, &result);
         }
         Ok(())
     }
@@ -124,16 +118,16 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
     /// stops it before the next claim
     async fn claim_while_free(
         &self,
-        executions: &mut TaskWorkerExecutions<'_>,
+        slots: &mut TaskExecutionSlots<'_>,
         skipped: &mut Vec<i64>,
         shutdown: &CancellationToken,
     ) {
         while !shutdown.is_cancelled()
-            && let Some(slot) = executions.next_free_slot()
+            && let Some(slot) = slots.next_free_slot()
         {
             let worker_id = WorkerId::of_slot(&self.task_kind, slot);
-            let task = match self.claim_next(&worker_id, skipped).await {
-                Ok(Some(task)) => task,
+            let execution = match self.claim_next(&worker_id, skipped).await {
+                Ok(Some(execution)) => execution,
                 Ok(None) => return,
                 Err(ClaimNextError::Skipped { sequence }) => {
                     skipped.push(sequence);
@@ -151,9 +145,9 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                 }
             };
 
-            tracing::debug!(task_id = %task.id(), %worker_id, "Claimed a task");
+            tracing::debug!(task_id = %execution.id(), %worker_id, "Claimed a task");
             self.metrics.on_claim(&self.task_kind);
-            self.start(executions, slot, task);
+            self.start(slots, slot, execution);
         }
     }
 
@@ -162,7 +156,7 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         &self,
         worker_id: &WorkerId,
         skipped: &[i64],
-    ) -> Result<Option<ClaimedTask>, ClaimNextError> {
+    ) -> Result<Option<TaskExecution>, ClaimNextError> {
         let now = self.time_source.now();
         let claimed = transaction!(
             |task_queue_service: Arc<TaskQueueService>| -> Result<_, ClaimNextError> {
@@ -172,7 +166,7 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
             }
         )?;
         Ok(claimed.map(|(entry, state)| {
-            ClaimedTask::new(
+            TaskExecution::new(
                 self.catalog.upgrade(),
                 self.time_source.clone(),
                 entry,
@@ -181,93 +175,107 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         }))
     }
 
-    fn start(&self, executions: &mut TaskWorkerExecutions<'_>, slot: usize, mut task: ClaimedTask) {
+    fn start(&self, slots: &mut TaskExecutionSlots<'_>, slot: usize, mut execution: TaskExecution) {
         let worker = self.worker.clone();
         let span = root_span!(
             "TaskWorkerAgent::execute",
             task_kind = %self.task_kind,
-            task_id = %task.id(),
+            task_id = %execution.id(),
         );
-        executions.spawn(slot, move |shutdown| {
+        slots.spawn(slot, move |shutdown| {
             async move {
-                let outcome = match AssertUnwindSafe(worker.execute(&mut task, shutdown))
+                let result = match AssertUnwindSafe(worker.execute(&mut execution, shutdown))
                     .catch_unwind()
                     .await
                 {
                     // The task of a lost claim is no longer this execution's
-                    Ok(Ok(TaskExecutionEnd::Finished) | Err(ClaimedTaskError::ClaimLost)) => {
-                        TaskExecutionOutcome::Finished
+                    Ok(Ok(TaskExecutionEnd::Finished) | Err(TaskExecutionError::ClaimLost)) => {
+                        TaskExecutionResult::Finished
                     }
-                    Ok(Ok(TaskExecutionEnd::ShutDown)) => TaskExecutionOutcome::ShutDown,
-                    Ok(Err(ClaimedTaskError::Internal(e))) => TaskExecutionOutcome::Errored(e),
-                    Err(payload) => TaskExecutionOutcome::Panicked(panic_message(payload.as_ref())),
+                    Ok(Ok(TaskExecutionEnd::ShutDown)) => TaskExecutionResult::ShutDown,
+                    Ok(Err(TaskExecutionError::Internal(e))) => TaskExecutionResult::Errored(e),
+                    Err(payload) => TaskExecutionResult::Panicked(panic_message(payload.as_ref())),
                 };
-                (task, outcome)
+                (execution, result)
             }
             .instrument(span)
         });
-        self.metrics
-            .set_running(&self.task_kind, executions.running());
+        self.metrics.set_running(&self.task_kind, slots.running());
     }
 
-    /// Ends the claim of an execution that did not end it itself. An error here
-    /// ends the run and every execution with it
+    /// Records the end of an execution, and ends its claim. An error here ends
+    /// the run and every execution with it
     async fn on_ended(
         &self,
-        executions: &TaskWorkerExecutions<'_>,
-        ended: TaskExecutionEnded,
+        slots: &TaskExecutionSlots<'_>,
+        ended: EndedTaskExecution,
     ) -> Result<(), InternalError> {
-        let TaskExecutionEnded { task, outcome, .. } = ended;
-        self.metrics
-            .set_running(&self.task_kind, executions.running());
-        self.metrics.on_ended(&self.task_kind, outcome.ending());
+        self.metrics.set_running(&self.task_kind, slots.running());
+        self.metrics.on_ended(&self.task_kind, &ended.result);
+        self.end_claim(&ended.execution, &ended.result).await
+    }
 
-        let task_id = task.id();
-        let claim_ended = match outcome {
-            TaskExecutionOutcome::Finished => return Ok(()),
-            TaskExecutionOutcome::ShutDown => {
+    /// Ends the claim of an execution that did not end it itself
+    async fn end_claim(
+        &self,
+        execution: &TaskExecution,
+        result: &TaskExecutionResult,
+    ) -> Result<(), InternalError> {
+        let task_id = execution.id();
+        let claim_ended = match result {
+            TaskExecutionResult::Finished => return Ok(()),
+            TaskExecutionResult::ShutDown => {
                 tracing::info!(%task_id, "Task execution stopped on a shutdown");
-                task.release_on_shutdown().await
+                execution.release_on_shutdown().await
             }
-            TaskExecutionOutcome::Errored(error) => {
+            TaskExecutionResult::Errored(error) => {
                 tracing::error!(
                     %task_id,
                     error = ?error,
                     error_msg = %error,
                     "Task execution failed"
                 );
-                task.fail(&error).await
+                execution.fail(error).await
             }
-            TaskExecutionOutcome::Panicked(message) => {
+            TaskExecutionResult::Panicked(message) => {
                 // Only in the log, as the details of an error: not for the
                 // readers of the task, and of any length
                 tracing::error!(%task_id, panic = %message, "Task execution panicked");
-                task.reschedule_after_crash(
-                    "The execution panicked",
-                    self.config.max_reschedule_attempts,
-                )
-                .await
+                execution
+                    .reschedule_after_crash(
+                        "The execution panicked",
+                        self.config.max_reschedule_attempts,
+                    )
+                    .await
+            }
+            TaskExecutionResult::Abandoned => {
+                execution
+                    .reschedule_after_crash(
+                        "The execution was cut off before it ended",
+                        self.config.max_reschedule_attempts,
+                    )
+                    .await
             }
         };
-        Self::unless_claim_ended(&task, claim_ended)
+        Self::unless_claim_ended(execution, claim_ended)
     }
 
     /// An execution may end its claim itself and then panic or return an
     /// error: what it recorded stands
     fn unless_claim_ended(
-        task: &ClaimedTask,
-        result: Result<(), ClaimedTaskError>,
+        execution: &TaskExecution,
+        result: Result<(), TaskExecutionError>,
     ) -> Result<(), InternalError> {
         match result {
             Ok(()) => Ok(()),
-            Err(ClaimedTaskError::ClaimLost) => {
+            Err(TaskExecutionError::ClaimLost) => {
                 tracing::warn!(
-                    task_id = %task.id(),
+                    task_id = %execution.id(),
                     "Task execution had already ended its claim"
                 );
                 Ok(())
             }
-            Err(ClaimedTaskError::Internal(err)) => Err(err),
+            Err(TaskExecutionError::Internal(err)) => Err(err),
         }
     }
 
@@ -323,7 +331,7 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
 
     async fn run(&self, shutdown: CancellationToken) -> Result<(), InternalError> {
         let concurrency = self.config.concurrency_of(&self.task_kind);
-        let mut executions = TaskWorkerExecutions::take(&self.executions, concurrency).await;
+        let mut slots = TaskExecutionSlots::take(&self.executions, concurrency).await;
         self.metrics.set_running(&self.task_kind, 0);
         self.release_abandoned_claims().await?;
         self.refresh_queue_metrics().await;
@@ -340,7 +348,7 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
         let mut wait = Box::pin(self.wait_wake(wakeup_listener.as_ref()));
 
         while !shutdown.is_cancelled() {
-            self.claim_while_free(&mut executions, &mut skipped, &shutdown)
+            self.claim_while_free(&mut slots, &mut skipped, &shutdown)
                 .await;
             wakeup_listener.heartbeat();
 
@@ -357,16 +365,16 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
                     skipped.clear();
                     self.refresh_queue_metrics().await;
                 }
-                Some(ended) = executions.join_next() => {
-                    self.on_ended(&executions, ended?).await?;
+                Some(ended) = slots.join_next() => {
+                    self.on_ended(&slots, ended?).await?;
                 }
             }
         }
         drop(wait);
 
-        executions.request_shutdown();
-        while let Some(ended) = executions.join_next().await {
-            self.on_ended(&executions, ended?).await?;
+        slots.request_shutdown();
+        while let Some(ended) = slots.join_next().await {
+            self.on_ended(&slots, ended?).await?;
         }
         Ok(())
     }

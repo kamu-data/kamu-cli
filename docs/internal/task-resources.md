@@ -183,8 +183,7 @@ update: a recorded rejection changes the status, so reacting to its own echo wou
 transaction, they find the task deleted. A rejection writes `Finished` before its deletion request,
 so that echo is the message that completes the deletion, and the later `DeletionRequested` finds the
 task deleted. Each step reads the task
-anew; a step another writer interrupts is redone (`ResourceControllerStep`, shared with the simple
-controller).
+anew; a step another writer interrupts is redone (`ConflictRetry`, shared with the simple controller).
 
 **Admission** of a `Pending` task, in two transactions:
 
@@ -326,7 +325,7 @@ A **task worker** runs the queue entries of one kind (`TaskWorker`, with the kin
 name as associated constants). Each worker gets an agent of its own, the generic
 `TaskWorkerAgent<W>`, registered once per worker as a `BackgroundAgent`
 ([background-agents.md](background-agents.md)), so the agent host restarts a failing kind alone.
-A worker gets its task as a `ClaimedTask` ([§6](#6-running-a-task)), through which every change to the
+A worker gets its task as a `TaskExecution` ([§6](#6-running-a-task)), through which every change to the
 task and its claim is made. The agent makes the changes the worker did not:
 
 | Moment | Agent |
@@ -364,7 +363,7 @@ future awaiting it and would run next to the attempt that replaces it.
 
 **Interrupted changes.** When another writer changed the task during a change above, its transaction
 is rolled back. A claim is made again at once; a claim's end is redone up to 10 times
-(`ResourceControllerStep`).
+(`ConflictRetry`).
 
 **Failures of the runtime.** A failed claim transaction, or a failed read of the queue's statistics,
 leaves no claim behind: the agent logs it, counts it (`task_worker_loop_errors_total`) and tries
@@ -394,9 +393,10 @@ included, at the cost of a reschedule attempt each.
 
 ## 6. Running a task
 
-`ClaimedTask` is a task together with the claim held on it. A worker runs it, and the agent ends its
-claim when the worker did not ([§5](#5-worker-runtime)). Each method that writes changes the queue
-entry and the task through `TaskQueueService`, in one transaction of its own.
+`TaskExecution` is the run of a claimed task, from its claim to the end of the claim. A worker does
+the work through it, and the agent ends the claim when the worker did not
+([§5](#5-worker-runtime)). Each method that writes changes the queue entry and the task through
+`TaskQueueService`, in one transaction of its own.
 
 **For the worker:**
 
@@ -441,7 +441,7 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
    against the shutdown token and `cancellation_requested`, and end with `finish` or `cancel`.
    `ProbeTaskWorker` is the smallest example.
 2. Return `Finished` after ending the claim and `ShutDown` on a shutdown. Pass on the errors of
-   `ClaimedTask`, `ClaimLost` included.
+   `TaskExecution`, `ClaimLost` included.
 3. Add the worker and its `TaskWorkerAgent` to `register_worker_dependencies`. Admission then accepts
    the kind, in CLI commands too.
 
@@ -467,7 +467,7 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskWorkerDescriptor`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
-| Pre-apply, placement, guard, condition schemas, controller, `TaskQueueService`, `ClaimedTask` | `src/domain/task-system/services/src/resources/task/` |
+| Pre-apply, placement, guard, condition schemas, controller, `TaskQueueService`, `TaskExecution` | `src/domain/task-system/services/src/resources/task/` |
 | `TaskWorker`, `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

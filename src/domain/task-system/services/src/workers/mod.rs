@@ -8,15 +8,17 @@
 // by the Apache License, Version 2.0.
 
 mod probe_task_worker;
+mod task_execution_result;
+mod task_execution_slots;
 mod task_worker;
 mod task_worker_agent;
-mod task_worker_executions;
 mod task_worker_metrics;
 mod task_worker_registry;
 
 pub use probe_task_worker::*;
+pub(crate) use task_execution_result::*;
+pub(crate) use task_execution_slots::*;
 pub use task_worker::*;
 pub use task_worker_agent::*;
-pub(crate) use task_worker_executions::*;
 pub use task_worker_metrics::*;
 pub use task_worker_registry::*;

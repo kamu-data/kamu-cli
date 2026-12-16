@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use kamu_task_system_services::{
-    ClaimedTask,
-    ClaimedTaskError,
     OnCancellation,
+    TaskExecution,
     TaskExecutionEnd,
+    TaskExecutionError,
     TaskWorker,
 };
 use tokio::sync::oneshot;
@@ -75,10 +75,10 @@ impl<K: ScriptedTaskKind> TaskWorker for ScriptedTaskWorker<K> {
 
     async fn execute(
         &self,
-        task: &mut ClaimedTask,
+        execution: &mut TaskExecution,
         shutdown: CancellationToken,
-    ) -> Result<TaskExecutionEnd, ClaimedTaskError> {
-        let task_id = *task.id();
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        let task_id = *execution.id();
         let (command_tx, command_rx) = oneshot::channel();
         let _running = self.script.start(task_id, command_tx);
         self.script.wait_while_held(task_id);
@@ -97,7 +97,8 @@ impl<K: ScriptedTaskKind> TaskWorker for ScriptedTaskWorker<K> {
                 let outcome = odf::metadata::tasks::TaskOutcome::NoOp(
                     odf::metadata::tasks::TaskOutcomeNoOp {},
                 );
-                task.finish(outcome, OnCancellation::Finish, |_| async { Ok(()) })
+                execution
+                    .finish(outcome, OnCancellation::Finish, |_| async { Ok(()) })
                     .await?;
                 Ok(TaskExecutionEnd::Finished)
             }
