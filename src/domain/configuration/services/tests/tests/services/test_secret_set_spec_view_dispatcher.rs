@@ -83,6 +83,7 @@ async fn test_spec_view_dispatcher_reveals_encrypted_secrets_as_plaintext() {
         .get_one::<ResourceDispatcherFactory>()
         .unwrap()
         .spec_view_dispatcher(SecretSetResource::type_uri())
+        .unwrap()
         .expect("SecretSetSpecViewDispatcher must be registered");
 
     let revealed_json = dispatcher

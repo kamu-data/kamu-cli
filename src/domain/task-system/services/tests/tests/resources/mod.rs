@@ -7,9 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod test_task_controller;
-mod test_task_execution;
-mod test_task_queue_service;
 mod test_task_resource_access;
 mod test_task_resource_lifecycle;
 mod test_task_spec_pre_apply;

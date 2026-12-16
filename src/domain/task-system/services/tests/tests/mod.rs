@@ -7,10 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod controllers;
 mod resources;
+mod services;
 mod test_task_aggregate;
 
 mod test_task_agent_impl;
 mod test_task_scheduler_impl;
-mod test_task_worker_agent;
 mod utils;
+mod workers;

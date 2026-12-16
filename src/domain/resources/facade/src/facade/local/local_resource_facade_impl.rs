@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -1637,11 +1638,14 @@ impl LocalResourceFacadeImpl {
         let mut viewed = Vec::with_capacity(resources.len());
 
         for mut resource in resources {
-            let maybe_dispatcher = dispatchers
-                .entry(resource.item.schema.clone())
-                .or_insert_with(|| {
-                    self.try_resolve_spec_view_dispatcher(&resource.item.schema, spec_view)
-                });
+            let maybe_dispatcher = match dispatchers.entry(resource.item.schema.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let dispatcher =
+                        self.try_resolve_spec_view_dispatcher(entry.key(), spec_view)?;
+                    entry.insert(dispatcher)
+                }
+            };
 
             if let Some(d) = maybe_dispatcher {
                 if resource.item.headers.deleted_at.is_some() {
@@ -1766,11 +1770,11 @@ impl LocalResourceFacadeImpl {
         &self,
         schema: &TypeUri,
         spec_view: SpecViewOpts,
-    ) -> Option<Arc<dyn ResourceSpecViewDispatcher>> {
+    ) -> Result<Option<Arc<dyn ResourceSpecViewDispatcher>>, InternalError> {
         if spec_view.revealed {
             self.dispatcher_factory.spec_view_dispatcher(schema)
         } else {
-            None
+            Ok(None)
         }
     }
 }
