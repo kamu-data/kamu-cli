@@ -43,11 +43,11 @@ async fn test_check_remotes_status_equal() {
 
     let local_ds = harness.create_dataset().await;
 
-    let remote = harness.push_dataset(&local_ds.dataset_handle).await;
+    let remote = harness.push_dataset(&local_ds.handle).await;
 
     let result = harness
         .remote_status_service
-        .check_remotes_status(&local_ds.dataset_handle)
+        .check_remotes_status(&local_ds.handle)
         .await
         .unwrap();
 
@@ -66,7 +66,7 @@ async fn test_check_remotes_status_remote_behind() {
 
     let local_ds = harness.create_dataset().await;
 
-    let remote = harness.push_dataset(&local_ds.dataset_handle).await;
+    let remote = harness.push_dataset(&local_ds.handle).await;
 
     let head = &local_ds.head;
     let schema_block = RemoteStatusTestHarness::schema_block(head);
@@ -78,7 +78,7 @@ async fn test_check_remotes_status_remote_behind() {
 
     let result = harness
         .remote_status_service
-        .check_remotes_status(&local_ds.dataset_handle)
+        .check_remotes_status(&local_ds.handle)
         .await
         .unwrap();
 
@@ -108,7 +108,7 @@ async fn test_check_remotes_status_remote_ahead() {
         .await
         .unwrap();
 
-    let remote = harness.push_dataset(&local_ds.dataset_handle).await;
+    let remote = harness.push_dataset(&local_ds.handle).await;
 
     local_chain
         .set_ref(
@@ -122,7 +122,7 @@ async fn test_check_remotes_status_remote_ahead() {
 
     let result = harness
         .remote_status_service
-        .check_remotes_status(&local_ds.dataset_handle)
+        .check_remotes_status(&local_ds.handle)
         .await
         .unwrap();
 
@@ -152,7 +152,7 @@ async fn test_check_remotes_status_remote_diverge() {
         .await
         .unwrap();
 
-    let remote = harness.push_dataset(&local_ds.dataset_handle).await;
+    let remote = harness.push_dataset(&local_ds.handle).await;
 
     local_chain
         .set_ref(
@@ -183,7 +183,7 @@ async fn test_check_remotes_status_remote_diverge() {
 
     let result = harness
         .remote_status_service
-        .check_remotes_status(&local_ds.dataset_handle)
+        .check_remotes_status(&local_ds.handle)
         .await
         .unwrap();
 
@@ -205,12 +205,12 @@ async fn test_check_remotes_status_not_found() {
 
     let local_ds = harness.create_dataset().await;
 
-    let remote = harness.push_dataset(&local_ds.dataset_handle).await;
+    let remote = harness.push_dataset(&local_ds.handle).await;
     fs::remove_dir_all(harness.remote_repos_dir.join("repo1")).unwrap();
 
     let result = harness
         .remote_status_service
-        .check_remotes_status(&local_ds.dataset_handle)
+        .check_remotes_status(&local_ds.handle)
         .await
         .unwrap();
 
@@ -277,11 +277,8 @@ impl RemoteStatusTestHarness {
     }
 
     async fn create_dataset(&self) -> CreateDatasetResult {
-        self.create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("local"),
-        ))
-        .await
+        self.create_root_dataset(&odf::DatasetAlias::try_from("local").unwrap())
+            .await
     }
 
     async fn push_dataset(&self, handle: &odf::DatasetHandle) -> odf::DatasetRefRemote {
@@ -289,7 +286,7 @@ impl RemoteStatusTestHarness {
         let remote = odf::DatasetRefRemote::from(&repo_url);
         let sync_request = self
             .sync_builder
-            .build_sync_request(handle.alias.as_local_ref(), remote.clone(), true)
+            .build_sync_request(handle.alias().as_local_ref(), remote.clone(), true)
             .await
             .unwrap();
 

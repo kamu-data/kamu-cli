@@ -41,10 +41,13 @@ impl DatasetMut {
     }
 
     /// Convert to read-only accessor to a dataset
-    async fn dataset(&self, ctx: &Context<'_>) -> Result<Dataset> {
-        let owner = Account::from_dataset_alias(ctx, self.dataset_request_state.dataset_alias())
-            .await?
-            .expect("Account must exist");
+    #[expect(
+        clippy::unused_async,
+        reason = "async-graphql resolvers are async by framework contract"
+    )]
+    async fn dataset(&self) -> Result<Dataset> {
+        let owner =
+            Account::from_handle(self.dataset_request_state.dataset_handle().account.clone());
 
         // NOTE: Not reusing any cached state as it could've been altered by preceding
         // mutations
@@ -91,7 +94,7 @@ impl DatasetMut {
 
         let dataset_handle = self.dataset_request_state.dataset_handle();
 
-        if dataset_handle.alias.dataset_name.as_str() == new_name.as_str() {
+        if dataset_handle.name.as_str() == new_name.as_str() {
             return Ok(RenameResult::NoChanges(RenameResultNoChanges {
                 preserved_name: new_name,
             }));
@@ -104,12 +107,12 @@ impl DatasetMut {
             .await
         {
             Ok(_) => Ok(RenameResult::Success(RenameResultSuccess {
-                old_name: (&dataset_handle.alias.dataset_name).into(),
+                old_name: (&dataset_handle.name).into(),
                 new_name,
             })),
             Err(RenameDatasetError::NameCollision(e)) => {
                 Ok(RenameResult::NameCollision(RenameResultNameCollision {
-                    colliding_alias: e.alias.into(),
+                    colliding_alias: e.colliding_alias().as_input().into(),
                 }))
             }
             Err(RenameDatasetError::Access(_)) => {
@@ -145,7 +148,7 @@ impl DatasetMut {
             Err(DeleteDatasetPlanEvaluationError::DanglingReference(e)) => {
                 return Ok(DeleteResult::DanglingReference(
                     DeleteResultDanglingReference {
-                        not_deleted_dataset: (&dataset_handle.alias).into(),
+                        not_deleted_dataset: dataset_handle.alias().as_input().into(),
                         dangling_child_refs: e
                             .children
                             .iter()
@@ -164,7 +167,7 @@ impl DatasetMut {
 
         match delete_dataset_use_case.execute_plan(plan).await {
             Ok(_) => Ok(DeleteResult::Success(DeleteResultSuccess {
-                deleted_dataset: (&dataset_handle.alias).into(),
+                deleted_dataset: dataset_handle.alias().as_input().into(),
             })),
             Err(DeleteDatasetError::Internal(e)) => Err(e.into()),
         }

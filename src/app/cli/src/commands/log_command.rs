@@ -15,6 +15,7 @@ use std::sync::Arc;
 use chrono::prelude::*;
 use console::style;
 use futures::{StreamExt, TryStreamExt};
+use kamu::domain::TenancyConfig;
 use kamu_auth_rebac::RebacDatasetRegistryFacade;
 use kamu_datasets::{DatasetPermission, DatasetRegistry};
 
@@ -45,6 +46,7 @@ pub struct LogCommand {
     output_config: Arc<OutputConfig>,
     dataset_registry: Arc<dyn DatasetRegistry>,
     rebac_dataset_registry_facade: Arc<dyn RebacDatasetRegistryFacade>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     dataset_ref: odf::DatasetRef,
@@ -108,7 +110,7 @@ impl Command for LogCommand {
         let id_to_alias_lookup: BTreeMap<_, _> = self
             .dataset_registry
             .all_dataset_handles()
-            .map_ok(|h| (h.id, h.alias))
+            .map_ok(|h| (h.id.clone(), self.tenancy_config.display_alias(&h)))
             .try_collect()
             .await?;
 
@@ -116,14 +118,14 @@ impl Command for LogCommand {
             self.output_format,
             self.output_config.is_tty && self.output_config.verbosity_level == 0,
         ) {
-            (None | Some(MetadataLogOutputFormat::Shell), true) => {
-                Box::new(PagedAsciiRenderer::new(id_to_alias_lookup, self.limit))
-            }
+            (None | Some(MetadataLogOutputFormat::Shell), true) => Box::new(
+                PagedAsciiRenderer::new(id_to_alias_lookup, self.limit, self.tenancy_config),
+            ),
             (None | Some(MetadataLogOutputFormat::Shell), false) => {
                 Box::new(AsciiRenderer::new(id_to_alias_lookup, self.limit))
             }
             (Some(MetadataLogOutputFormat::Yaml), true) => {
-                Box::new(PagedYamlRenderer::new(self.limit))
+                Box::new(PagedYamlRenderer::new(self.limit, self.tenancy_config))
             }
             (Some(MetadataLogOutputFormat::Yaml), false) => Box::new(YamlRenderer::new(self.limit)),
             (Some(MetadataLogOutputFormat::Json), _) => {
@@ -567,13 +569,19 @@ impl MetadataRenderer for AsciiRenderer {
 struct PagedAsciiRenderer {
     id_to_name_lookup: BTreeMap<odf::DatasetID, odf::DatasetAlias>,
     limit: usize,
+    tenancy_config: TenancyConfig,
 }
 
 impl PagedAsciiRenderer {
-    fn new(id_to_name_lookup: BTreeMap<odf::DatasetID, odf::DatasetAlias>, limit: usize) -> Self {
+    fn new(
+        id_to_name_lookup: BTreeMap<odf::DatasetID, odf::DatasetAlias>,
+        limit: usize,
+        tenancy_config: TenancyConfig,
+    ) -> Self {
         Self {
             id_to_name_lookup,
             limit,
+            tenancy_config,
         }
     }
 }
@@ -586,7 +594,13 @@ impl MetadataRenderer for PagedAsciiRenderer {
         blocks: odf::dataset::DynMetadataStream<'a>,
     ) -> Result<(), CLIError> {
         let mut pager = minus::Pager::new();
-        pager.set_prompt(dataset_handle.alias.to_string()).unwrap();
+        pager
+            .set_prompt(
+                self.tenancy_config
+                    .display_alias(dataset_handle)
+                    .to_string(),
+            )
+            .unwrap();
 
         let renderer = AsciiRenderer::new(self.id_to_name_lookup.clone(), self.limit);
         let mut write = WritePager(&mut pager);
@@ -676,11 +690,15 @@ impl MetadataRenderer for YamlRenderer {
 
 struct PagedYamlRenderer {
     limit: usize,
+    tenancy_config: TenancyConfig,
 }
 
 impl PagedYamlRenderer {
-    fn new(limit: usize) -> Self {
-        Self { limit }
+    fn new(limit: usize, tenancy_config: TenancyConfig) -> Self {
+        Self {
+            limit,
+            tenancy_config,
+        }
     }
 }
 
@@ -692,7 +710,13 @@ impl MetadataRenderer for PagedYamlRenderer {
         blocks: odf::dataset::DynMetadataStream<'a>,
     ) -> Result<(), CLIError> {
         let mut pager = minus::Pager::new();
-        pager.set_prompt(dataset_handle.alias.to_string()).unwrap();
+        pager
+            .set_prompt(
+                self.tenancy_config
+                    .display_alias(dataset_handle)
+                    .to_string(),
+            )
+            .unwrap();
 
         {
             let mut write = WritePager(&mut pager);

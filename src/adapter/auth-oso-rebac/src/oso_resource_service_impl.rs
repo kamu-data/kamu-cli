@@ -64,7 +64,7 @@ impl OsoResourceServiceImpl {
         };
         let dataset_properties = self
             .rebac_service
-            .get_dataset_properties(&dataset_entry.id)
+            .get_dataset_properties(&dataset_entry.handle.id)
             .await
             .int_err()?;
         let authorized_accounts = self
@@ -74,7 +74,7 @@ impl OsoResourceServiceImpl {
             .int_err()?;
 
         let mut dataset_resource = DatasetResource::new(
-            &dataset_entry.owner_id,
+            &dataset_entry.handle.account.did,
             dataset_properties.allows_public_read,
         );
         for AuthorizedAccount { account_id, role } in authorized_accounts {
@@ -110,12 +110,15 @@ impl OsoResourceServiceImpl {
                     dataset_entries_page
                         .iter()
                         .fold(HashMap::new(), |mut acc, dataset_entry| {
-                            acc.insert(dataset_entry.id.clone(), dataset_entry.owner_id.clone());
+                            acc.insert(
+                                dataset_entry.handle.id.cheap_clone(),
+                                dataset_entry.handle.account.did.cheap_clone(),
+                            );
                             acc
                         });
                 let dataset_ids = dataset_entries_page
                     .iter()
-                    .map(|dataset_entry| dataset_entry.id.clone())
+                    .map(|dataset_entry| dataset_entry.handle.id.cheap_clone())
                     .collect::<Vec<_>>();
 
                 async move {

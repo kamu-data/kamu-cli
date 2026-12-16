@@ -21,7 +21,7 @@ use crate::harness::*;
 async fn test_get_dataset_info_by_id() {
     let harness = DatasetInfoHarness::new(TenancyConfig::SingleTenant).await;
 
-    let dataset_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let dataset_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness
         .server_harness
         .cli_create_dataset_use_case()
@@ -41,7 +41,7 @@ async fn test_get_dataset_info_by_id() {
         let res = cl
             .get(format!(
                 "{}datasets/{}",
-                harness.root_url, create_result.dataset_handle.id
+                harness.root_url, create_result.handle.id
             ))
             .header(
                 "Authorization",
@@ -56,8 +56,8 @@ async fn test_get_dataset_info_by_id() {
         pretty_assertions::assert_eq!(
             res.json::<serde_json::Value>().await.unwrap(),
             json!({
-                "id": create_result.dataset_handle.id,
-                "datasetName": create_result.dataset_handle.alias.dataset_name,
+                "id": create_result.handle.id,
+                "datasetName": create_result.handle.name,
                 "owner": {
                     "accountId": *TEST_ACCOUNT_ID,
                     "accountName": "kamu"

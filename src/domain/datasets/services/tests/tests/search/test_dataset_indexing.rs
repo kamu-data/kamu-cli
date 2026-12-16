@@ -41,8 +41,8 @@ async fn test_dataset_index_initially_empty(ctx: Arc<ElasticsearchTestContext>) 
 #[test_log::test(kamu_search_elasticsearch::test)]
 async fn test_predefined_st_datasets_indexed_properly(ctx: Arc<ElasticsearchTestContext>) {
     let aliases = vec![
-        odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
-        odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo")),
+        odf::DatasetAlias::try_from("bar").unwrap(),
+        odf::DatasetAlias::try_from("foo").unwrap(),
     ];
 
     let predefined_datasets_config = PredefinedDatasetsConfig {
@@ -74,7 +74,7 @@ async fn test_predefined_st_datasets_indexed_properly(ctx: Arc<ElasticsearchTest
         dataset_index_response.entities(),
         [
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "bar",
+                dataset_search_schema::fields::ALIAS: "kamu/bar",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "bar",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -85,7 +85,7 @@ async fn test_predefined_st_datasets_indexed_properly(ctx: Arc<ElasticsearchTest
                 kamu_search::fields::PRINCIPAL_IDS: vec![TEST_ACCOUNT_ID.to_string()],
             }),
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "foo",
+                dataset_search_schema::fields::ALIAS: "kamu/foo",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "foo",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -195,12 +195,15 @@ async fn test_creating_st_datasets_reflected_in_index(ctx: Arc<ElasticsearchTest
     let dataset_names = vec!["alpha", "beta", "gamma"];
     let mut dataset_ids = Vec::with_capacity(dataset_names.len());
     for dataset_name in &dataset_names {
-        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name));
+        let alias = odf::DatasetAliasResolved::new(
+            DEFAULT_ACCOUNT_NAME.clone(),
+            odf::DatasetName::new_unchecked(dataset_name),
+        );
         dataset_ids.push(
             harness
                 .create_root_dataset(harness.system_user_catalog(), &alias)
                 .await
-                .dataset_handle
+                .handle
                 .id,
         );
     }
@@ -221,7 +224,7 @@ async fn test_creating_st_datasets_reflected_in_index(ctx: Arc<ElasticsearchTest
         datasets_index_response.entities(),
         [
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "alpha",
+                dataset_search_schema::fields::ALIAS: "kamu/alpha",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "alpha",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -232,7 +235,7 @@ async fn test_creating_st_datasets_reflected_in_index(ctx: Arc<ElasticsearchTest
                 kamu_search::fields::PRINCIPAL_IDS: vec![TEST_ACCOUNT_ID.to_string()],
             }),
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "beta",
+                dataset_search_schema::fields::ALIAS: "kamu/beta",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "beta",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -243,7 +246,7 @@ async fn test_creating_st_datasets_reflected_in_index(ctx: Arc<ElasticsearchTest
                 kamu_search::fields::PRINCIPAL_IDS: vec![TEST_ACCOUNT_ID.to_string()],
             }),
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "gamma",
+                dataset_search_schema::fields::ALIAS: "kamu/gamma",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "gamma",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -347,12 +350,15 @@ async fn test_renaming_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
     let dataset_names = vec!["alpha", "beta", "gamma"];
     let mut dataset_ids = Vec::with_capacity(dataset_names.len());
     for dataset_name in &dataset_names {
-        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name));
+        let alias = odf::DatasetAliasResolved::new(
+            DEFAULT_ACCOUNT_NAME.clone(),
+            odf::DatasetName::new_unchecked(dataset_name),
+        );
         dataset_ids.push(
             harness
                 .create_root_dataset(harness.system_user_catalog(), &alias)
                 .await
-                .dataset_handle
+                .handle
                 .id,
         );
     }
@@ -389,7 +395,7 @@ async fn test_renaming_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
         datasets_index_response.entities(),
         [
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "beta-renamed",
+                dataset_search_schema::fields::ALIAS: "kamu/beta-renamed",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "beta-renamed",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -400,7 +406,7 @@ async fn test_renaming_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
                 kamu_search::fields::PRINCIPAL_IDS: vec![TEST_ACCOUNT_ID.to_string()],
             }),
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "gamma",
+                dataset_search_schema::fields::ALIAS: "kamu/gamma",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "gamma",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -411,7 +417,7 @@ async fn test_renaming_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
                 kamu_search::fields::PRINCIPAL_IDS: vec![TEST_ACCOUNT_ID.to_string()],
             }),
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "test-alpha",
+                dataset_search_schema::fields::ALIAS: "kamu/test-alpha",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "test-alpha",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -439,12 +445,15 @@ async fn test_deleting_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
     let dataset_names = vec!["alpha", "beta", "gamma"];
     let mut dataset_ids = Vec::with_capacity(dataset_names.len());
     for dataset_name in &dataset_names {
-        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name));
+        let alias = odf::DatasetAliasResolved::new(
+            DEFAULT_ACCOUNT_NAME.clone(),
+            odf::DatasetName::new_unchecked(dataset_name),
+        );
         dataset_ids.push(
             harness
                 .create_root_dataset(harness.system_user_catalog(), &alias)
                 .await
-                .dataset_handle
+                .handle
                 .id,
         );
     }
@@ -470,7 +479,7 @@ async fn test_deleting_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
         datasets_index_response.entities(),
         [
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "alpha",
+                dataset_search_schema::fields::ALIAS: "kamu/alpha",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "alpha",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -481,7 +490,7 @@ async fn test_deleting_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
                 kamu_search::fields::PRINCIPAL_IDS: vec![TEST_ACCOUNT_ID.to_string()],
             }),
             serde_json::json!({
-                dataset_search_schema::fields::ALIAS: "gamma",
+                dataset_search_schema::fields::ALIAS: "kamu/gamma",
                 dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
                 dataset_search_schema::fields::DATASET_NAME: "gamma",
                 dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -642,7 +651,10 @@ async fn test_index_dataset_with_all_kinds_of_metadata(ctx: Arc<ElasticsearchTes
         .build()
         .await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
 
     let foo_created = harness
         .create_root_dataset(harness.system_user_catalog(), &foo_alias)
@@ -701,13 +713,13 @@ async fn test_index_dataset_with_all_kinds_of_metadata(ctx: Arc<ElasticsearchTes
 
     pretty_assertions::assert_eq!(
         datasets_index_response.ids(),
-        vec![foo_created.dataset_handle.id.to_string()],
+        vec![foo_created.handle.id.to_string()],
     );
 
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -738,7 +750,10 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
         .build()
         .await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
 
     let foo_created = harness
         .create_root_dataset(harness.system_user_catalog(), &foo_alias)
@@ -769,13 +784,13 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
 
     pretty_assertions::assert_eq!(
         datasets_index_response.ids(),
-        vec![foo_created.dataset_handle.id.to_string()],
+        vec![foo_created.handle.id.to_string()],
     );
 
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -826,7 +841,7 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -879,7 +894,7 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -921,7 +936,7 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -986,7 +1001,7 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -1019,7 +1034,10 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
         .build()
         .await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
 
     let foo_created = harness
         .create_root_dataset(harness.system_user_catalog(), &foo_alias)
@@ -1031,7 +1049,7 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
     // Switch to public visibility
     harness
         .set_dataset_visibility(
-            &foo_created.dataset_handle.id,
+            &foo_created.handle.id,
             odf::dataset::DatasetVisibility::Public,
         )
         .await;
@@ -1042,7 +1060,7 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,
@@ -1058,7 +1076,7 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
 
     harness
         .set_dataset_visibility(
-            &foo_created.dataset_handle.id,
+            &foo_created.handle.id,
             odf::dataset::DatasetVisibility::Private,
         )
         .await;
@@ -1069,7 +1087,7 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
     pretty_assertions::assert_eq!(
         datasets_index_response.entities(),
         [serde_json::json!({
-            dataset_search_schema::fields::ALIAS: "foo",
+            dataset_search_schema::fields::ALIAS: "kamu/foo",
             dataset_search_schema::fields::CREATED_AT: harness.fixed_time().to_rfc3339(),
             dataset_search_schema::fields::DATASET_NAME: "foo",
             dataset_search_schema::fields::KIND: dataset_search_schema::fields::values::KIND_ROOT,

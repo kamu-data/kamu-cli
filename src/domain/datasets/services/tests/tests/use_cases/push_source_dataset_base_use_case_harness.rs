@@ -24,8 +24,9 @@ use kamu::{
     QueryServiceImpl,
     SessionContextBuilder,
 };
-use kamu_accounts_inmem::{InMemoryAccountQuotaEventStore, InMemoryAccountRepository};
-use kamu_accounts_services::{AccountQuotaServiceImpl, AccountServiceImpl};
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
+use kamu_accounts_inmem::InMemoryAccountQuotaEventStore;
+use kamu_accounts_services::AccountQuotaServiceImpl;
 use kamu_auth_rebac_inmem::InMemoryRebacRepository;
 use kamu_auth_rebac_services::{
     DefaultAccountProperties,
@@ -88,8 +89,6 @@ impl PushSourceDatasetBaseUseCaseHarness {
             .add::<DummyOutboxImpl>()
             .add_value(EngineConfigDatafusionEmbeddedIngest::default())
             .add::<EngineProvisionerNull>()
-            .add::<AccountServiceImpl>()
-            .add::<InMemoryAccountRepository>()
             .add::<InMemoryAccountQuotaEventStore>()
             .add::<AccountQuotaServiceImpl>()
             .add::<DatasetStatisticsServiceImpl>()
@@ -140,7 +139,14 @@ impl PushSourceDatasetBaseUseCaseHarness {
         .await
         .unwrap();
 
-        ResolvedDataset::from_stored(&store_result, &alias)
+        let handle = odf::DatasetHandle::new(
+            odf::ResourceOwnerHandle::new_user_seeded(&DEFAULT_ACCOUNT_NAME),
+            store_result.did,
+            alias.dataset_name,
+            store_result.kind,
+        );
+
+        ResolvedDataset::new(store_result.dataset, handle)
     }
 
     /// Writes records directly to the push source of the dataset, as any client with

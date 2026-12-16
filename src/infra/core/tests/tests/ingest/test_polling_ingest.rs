@@ -21,6 +21,8 @@ use kamu::domain::*;
 use kamu::testing::*;
 use kamu::*;
 use kamu_accounts::CurrentAccountSubject;
+use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_accounts_services::AccountServiceImpl;
 use kamu_datasets::*;
 use kamu_datasets_services::DatasetKeyValueServiceSysEnv;
 use kamu_ingest_datafusion::DataWriterDataFusion;
@@ -102,8 +104,7 @@ async fn test_ingest_polling_snapshot() {
 
     let dataset_alias = dataset_snapshot.name.clone();
 
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -277,8 +278,7 @@ async fn test_ingest_polling_ledger() {
 
     let dataset_alias = dataset_snapshot.name.clone();
 
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -495,8 +495,7 @@ async fn test_ingest_polling_empty_data() {
 
     let dataset_alias = dataset_snapshot.name.clone();
 
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -554,8 +553,7 @@ async fn test_ingest_polling_event_time_as_date() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -649,10 +647,7 @@ async fn test_ingest_polling_event_time_of_invalid_type() {
         })
         .build();
 
-    let dataset_alias = dataset_snapshot.name.clone();
-
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     std::fs::write(
         &src_path,
@@ -707,8 +702,7 @@ async fn test_ingest_polling_bad_column_names_preserve() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -797,8 +791,7 @@ async fn test_ingest_polling_bad_column_names_rename() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -888,8 +881,7 @@ async fn test_ingest_polling_schema_case_sensitivity() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -1080,8 +1072,7 @@ async fn test_ingest_polling_preprocess_with_spark() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     harness.ingest(target).await.unwrap();
 
@@ -1173,8 +1164,7 @@ async fn test_ingest_polling_preprocess_with_flink() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     harness.ingest(target).await.unwrap();
 
@@ -1250,8 +1240,7 @@ async fn test_ingest_polling_deprecated_ddl_schema() {
 
     let dataset_alias = dataset_snapshot.name.clone();
 
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -1670,7 +1659,9 @@ impl IngestTestHarness {
             .add_value(ContainerRuntimeConfig::default())
             .add::<ContainerRuntime>()
             .add::<ObjectStoreRegistryImpl>()
-            .add::<ObjectStoreBuilderLocalFs>();
+            .add::<ObjectStoreBuilderLocalFs>()
+            .add::<AccountServiceImpl>()
+            .add::<InMemoryAccountRepository>();
         CurrentAccountSubject::new_test().register(&mut b);
         b.add_value(TenancyConfig::SingleTenant)
             .add_builder(odf::dataset::DatasetStorageUnitLocalFs::builder(
@@ -1704,11 +1695,8 @@ impl IngestTestHarness {
         }
     }
 
-    async fn create_dataset(
-        &self,
-        dataset_snapshot: odf::DatasetSnapshot,
-    ) -> odf::dataset::StoreDatasetResult {
-        create_test_dataset_from_snapshot(
+    async fn create_dataset(&self, dataset_snapshot: odf::DatasetSnapshot) -> ResolvedDataset {
+        let stored = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),
             self.dataset_storage_unit_writer.as_ref(),
             dataset_snapshot,
@@ -1716,7 +1704,12 @@ impl IngestTestHarness {
             self.time_source.now(),
         )
         .await
-        .unwrap()
+        .unwrap();
+
+        self.dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap()
     }
 
     /// A root dataset polling a CSV file with `city` and `population`
@@ -1768,9 +1761,7 @@ impl IngestTestHarness {
             )
             .build();
 
-        let dataset_alias = dataset_snapshot.name.clone();
-        let stored = self.create_dataset(dataset_snapshot).await;
-        ResolvedDataset::from_stored(&stored, &dataset_alias)
+        self.create_dataset(dataset_snapshot).await
     }
 
     async fn create_csv_dataset_fetching(
@@ -1808,9 +1799,7 @@ impl IngestTestHarness {
             .push_event(source.build())
             .build();
 
-        let dataset_alias = dataset_snapshot.name.clone();
-        let stored = self.create_dataset(dataset_snapshot).await;
-        ResolvedDataset::from_stored(&stored, &dataset_alias)
+        self.create_dataset(dataset_snapshot).await
     }
 
     /// Serves `name` with `contents` over HTTP and returns its URL
@@ -1870,9 +1859,7 @@ impl IngestTestHarness {
             .push_event(source)
             .build();
 
-        let dataset_alias = dataset_snapshot.name.clone();
-        let stored = self.create_dataset(dataset_snapshot).await;
-        ResolvedDataset::from_stored(&stored, &dataset_alias)
+        self.create_dataset(dataset_snapshot).await
     }
 
     /// Data the prepare steps wrote into the cache

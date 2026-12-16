@@ -145,7 +145,7 @@ impl AxumServerPushProtocolInstance {
                 let payload = DatasetPushObjectsTransferResponse::Err(
                     DatasetPushObjectsTransferError::NameCollision(
                         DatasetPushObjectsTransferNameCollisionError {
-                            dataset_alias: err.alias.clone(),
+                            dataset_alias: err.colliding_alias().into(),
                         },
                     ),
                 );
@@ -268,7 +268,7 @@ impl AxumServerPushProtocolInstance {
                     |create_dataset_use_case: Arc<dyn CreateDatasetUseCase>|
                      -> Result<_, CreateDatasetError> {
                         create_dataset_use_case
-                            .execute(dataset_alias, seed_block, create_options)
+                            .execute(&dataset_alias, seed_block, create_options)
                             .await
                             .inspect(|res| res.dataset.detach_from_transaction())
                     }
@@ -277,7 +277,7 @@ impl AxumServerPushProtocolInstance {
                     Ok(res) => {
                         // The remaining blocks build on the Seed just committed
                         expected_head = Some(first_block_hash);
-                        self.maybe_dataset_handle = Some(res.dataset_handle);
+                        self.maybe_dataset_handle = Some(res.handle);
                     }
                     Err(CreateDatasetError::RefCollision(err)) => {
                         return Err(PushServerError::RefCollision(

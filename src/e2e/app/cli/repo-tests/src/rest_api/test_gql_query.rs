@@ -95,7 +95,7 @@ pub async fn test_gql_query_mut_create_empty_returns_correct_alias_st(
                   "datasets": {
                     "createEmpty": {
                       "dataset": {
-                        "alias": "empty-root-dataset",
+                        "alias": "kamu/empty-root-dataset",
                         "owner": {
                           "accountName": "kamu"
                         }
@@ -228,7 +228,7 @@ pub async fn test_gql_query_mut_create_from_snapshot_returns_correct_alias_st(
                   "datasets": {
                     "createFromSnapshot": {
                       "dataset": {
-                        "alias": "foo",
+                        "alias": "kamu/foo",
                         "kind": "ROOT",
                         "name": "foo",
                         "owner": {

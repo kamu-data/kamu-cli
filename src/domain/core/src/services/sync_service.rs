@@ -10,12 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::{BoxedError, InternalError};
-use kamu_datasets::{
-    CreateDatasetError,
-    DatasetPermissionError,
-    NameCollisionError,
-    ResolvedDataset,
-};
+use kamu_datasets::{CreateDatasetError, DatasetPermissionError, ResolvedDataset};
 use thiserror::Error;
 use url::Url;
 
@@ -398,6 +393,14 @@ impl SyncError {
     }
 }
 
+#[derive(Error, Debug)]
+#[error("Dataset `{alias}` already exists")]
+pub struct NameCollisionError {
+    pub alias: odf::DatasetAlias,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 impl From<odf::dataset::SetChainRefError> for SyncError {
     fn from(v: odf::dataset::SetChainRefError) -> Self {
         map_set_chain_ref_error(v)
@@ -668,7 +671,7 @@ pub struct OverwriteSeedBlockError {}
 #[cfg(test)]
 mod tests {
     use internal_error::ErrorIntoInternal;
-    use kamu_datasets::DatasetReferenceCASError;
+    use kamu_datasets::{DatasetEntryNameCollisionError, DatasetReferenceCASError};
 
     use super::*;
 
@@ -718,9 +721,10 @@ mod tests {
             ),
             (
                 SyncError::CreateDatasetFailed(CreateDatasetError::NameCollision(
-                    NameCollisionError {
-                        alias: fixtures.alias(),
-                    },
+                    DatasetEntryNameCollisionError::new(
+                        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+                        fixtures.alias().dataset_name,
+                    ),
                 )),
                 false,
             ),

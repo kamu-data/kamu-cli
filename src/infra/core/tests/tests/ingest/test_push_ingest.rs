@@ -71,8 +71,7 @@ async fn test_ingest_push_url_stream() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -215,8 +214,7 @@ async fn test_ingest_push_media_type_override() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -403,8 +401,7 @@ async fn test_ingest_push_schema_stability() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -636,8 +633,7 @@ async fn test_ingest_inference_automatic_coercion_of_event_time_from_string() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -714,8 +710,7 @@ async fn test_ingest_inference_automatic_coercion_of_event_time_from_unixtime() 
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -792,8 +787,7 @@ async fn test_ingest_inference_automatic_renaming_of_conflicting_columns() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -891,8 +885,7 @@ async fn test_ingest_sql_case_sensitivity() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -987,8 +980,7 @@ async fn test_ingest_push_with_predefined_data_schema() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -1095,8 +1087,7 @@ async fn test_ingest_push_schema_and_source_evolution() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -1251,8 +1242,7 @@ async fn test_ingest_push_deprecated_ddl_schema() {
         .build();
 
     let dataset_alias = dataset_snapshot.name.clone();
-    let stored = harness.create_dataset(dataset_snapshot).await;
-    let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+    let target = harness.create_dataset(dataset_snapshot).await;
 
     let data_helper = harness.dataset_data_helper(&dataset_alias).await;
 
@@ -1415,11 +1405,8 @@ impl IngestTestHarness {
         }
     }
 
-    async fn create_dataset(
-        &self,
-        dataset_snapshot: odf::DatasetSnapshot,
-    ) -> odf::dataset::StoreDatasetResult {
-        create_test_dataset_from_snapshot(
+    async fn create_dataset(&self, dataset_snapshot: odf::DatasetSnapshot) -> ResolvedDataset {
+        let stored = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),
             self.dataset_storage_unit_writer.as_ref(),
             dataset_snapshot,
@@ -1427,7 +1414,12 @@ impl IngestTestHarness {
             self.time_source.now(),
         )
         .await
-        .unwrap()
+        .unwrap();
+
+        self.dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap()
     }
 
     /// A root dataset with a CSV push source of `city` and `population`
@@ -1449,9 +1441,7 @@ impl IngestTestHarness {
             )
             .build();
 
-        let dataset_alias = dataset_snapshot.name.clone();
-        let stored = self.create_dataset(dataset_snapshot).await;
-        ResolvedDataset::from_stored(&stored, &dataset_alias)
+        self.create_dataset(dataset_snapshot).await
     }
 
     fn ingest_dirs_left(&self) -> Vec<String> {

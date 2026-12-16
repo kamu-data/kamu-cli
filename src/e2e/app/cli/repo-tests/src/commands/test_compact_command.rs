@@ -146,7 +146,7 @@ pub async fn test_compact_verify(kamu: KamuCliPuppet) {
         ],
         None,
         Some([
-            "verify with target_alias: player-scores",
+            "verify with target_alias: kamu/player-scores",
             r#"1 dataset\(s\) were compacted"#,
         ]),
     )

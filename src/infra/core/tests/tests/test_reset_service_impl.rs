@@ -13,6 +13,7 @@ use std::sync::Arc;
 use kamu::domain::*;
 use kamu::testing::BaseRepoHarness;
 use kamu::*;
+use kamu_accounts::CurrentAccountSubject;
 use kamu_datasets::ResolvedDataset;
 use odf::metadata::testing::MetadataFactory;
 
@@ -226,8 +227,6 @@ impl ResetTestHarness {
         )
         .build_typed();
 
-        let dataset_alias = odf::DatasetAlias::new(None, dataset_name.clone());
-
         let stored = self
             .dataset_storage_unit_writer()
             .store_dataset(seed_block, odf::dataset::StoreDatasetOpts::default())
@@ -240,7 +239,7 @@ impl ResetTestHarness {
             .set_ref(
                 &odf::BlockRef::Head,
                 None,
-                &stored.seed,
+                &stored.last_block_hash,
                 odf::dataset::SetRefOpts {
                     validate_block_present: true,
                 },
@@ -248,10 +247,14 @@ impl ResetTestHarness {
             .await
             .unwrap();
 
-        let dataset_handle =
-            odf::DatasetHandle::new(stored.dataset_id, dataset_alias, stored.dataset_kind);
+        let dataset_handle = odf::DatasetHandle::new(
+            CurrentAccountSubject::new_test().account_handle().clone(),
+            stored.did,
+            dataset_name,
+            stored.kind,
+        );
 
-        let hash_seed_block = stored.seed;
+        let hash_seed_block = stored.last_block_hash;
         let hash_polling_source_block = stored
             .dataset
             .commit_event(

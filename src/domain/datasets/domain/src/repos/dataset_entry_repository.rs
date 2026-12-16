@@ -67,7 +67,7 @@ pub trait DatasetEntryRepository: Send + Sync {
 
     async fn update_dataset_entry_name(
         &self,
-        dataset_id: &odf::DatasetID,
+        dataset_handle: &odf::DatasetHandle,
         new_name: &odf::DatasetName,
     ) -> Result<(), UpdateDatasetEntryNameError>;
 
@@ -107,7 +107,7 @@ impl DatasetEntriesResolution {
         self.resolved_entries
             .iter()
             .fold(HashSet::new(), |mut acc, entry| {
-                acc.insert(entry.owner_id.clone());
+                acc.insert(entry.handle.account.did.cheap_clone());
                 acc
             })
     }
@@ -116,7 +116,9 @@ impl DatasetEntriesResolution {
         let mut map =
             HashMap::with_capacity(self.resolved_entries.len() + self.unresolved_entries.len());
         for entry in self.resolved_entries {
-            let has_no_duplicate = map.insert(entry.id.clone(), Some(entry)).is_none();
+            let has_no_duplicate = map
+                .insert(entry.handle.id.cheap_clone(), Some(entry))
+                .is_none();
             debug_assert!(has_no_duplicate);
         }
         for dataset_id in self.unresolved_entries {
@@ -286,14 +288,22 @@ pub enum UpdateDatasetEntryNameError {
 }
 
 #[derive(Error, Debug)]
-#[error("Dataset entry with name '{dataset_name}' for same owner already exists")]
+#[error("Dataset entry '{}/{dataset_name}' already exists", account.name)]
 pub struct DatasetEntryNameCollisionError {
+    pub account: odf::ResourceOwnerHandle,
     pub dataset_name: odf::DatasetName,
 }
 
 impl DatasetEntryNameCollisionError {
-    pub fn new(dataset_name: odf::DatasetName) -> Self {
-        Self { dataset_name }
+    pub fn new(account: odf::ResourceOwnerHandle, dataset_name: odf::DatasetName) -> Self {
+        Self {
+            account,
+            dataset_name,
+        }
+    }
+
+    pub fn colliding_alias(&self) -> odf::DatasetAliasResolved {
+        odf::DatasetAliasResolved::new(self.account.name.clone(), self.dataset_name.clone())
     }
 }
 

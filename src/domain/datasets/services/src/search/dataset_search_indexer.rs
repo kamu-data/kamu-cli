@@ -107,11 +107,7 @@ impl DatasetIndexingHelper<'_> {
                 let mut index_doc: serde_json::Value = serde_json::json!({
                     fields::DATASET_NAME: alias.dataset_name.to_string(),
                     fields::ALIAS: alias.to_string(),
-                    fields::OWNER_NAME: alias
-                        .account_name
-                        .as_ref()
-                        .map(std::string::ToString::to_string)
-                        .unwrap_or_else(|| DEFAULT_ACCOUNT_NAME_STR.to_string()),
+                    fields::OWNER_NAME: alias.account_name.to_string(),
                     fields::OWNER_ID: owner_id.to_string(),
                     fields::KIND: match dataset.get_kind() {
                         odf::DatasetKind::Root => fields::values::KIND_ROOT.to_string(),
@@ -568,7 +564,7 @@ pub(crate) async fn index_datasets(
     while let Some(entry) = entries_stream.try_next().await? {
         // Resolve dataset
         let dataset = dataset_registry
-            .get_dataset_by_id(&entry.id)
+            .get_dataset_by_id(&entry.handle.id)
             .await
             .int_err()?;
 
@@ -580,8 +576,8 @@ pub(crate) async fn index_datasets(
             .int_err()?;
         let Some(head) = maybe_head else {
             tracing::warn!(
-                dataset_id = %entry.id,
-                dataset_name = %entry.name,
+                dataset_id = %entry.handle.id,
+                dataset_name = %entry.handle.name,
                 "Dataset has no HEAD, skipping indexing",
             );
             continue;
@@ -589,21 +585,21 @@ pub(crate) async fn index_datasets(
 
         // Index dataset
         let dataset_document = indexing_helper
-            .index_dataset_from_scratch(dataset, &entry.owner_id, &head)
+            .index_dataset_from_scratch(dataset, &entry.handle.account.did, &head)
             .await?;
 
         let dataset_document_json = serde_json::to_value(dataset_document).int_err()?;
 
         tracing::debug!(
-            dataset_id = %entry.id,
-            dataset_name = %entry.name,
+            dataset_id = %entry.handle.id,
+            dataset_name = %entry.handle.name,
             search_document = %dataset_document_json,
             "Indexed dataset search document",
         );
 
         // Add dataset document to the chunk
         operations.push(SearchIndexUpdateOperation::Index {
-            id: entry.id.to_string(),
+            id: entry.handle.id.to_string(),
             doc: dataset_document_json,
         });
 

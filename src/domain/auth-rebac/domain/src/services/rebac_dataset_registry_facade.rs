@@ -120,7 +120,7 @@ impl ClassifyDatasetRefsByAccessResponse {
             itertools::join(
                 self.insufficient
                     .iter()
-                    .map(|(_, h)| format!("{}", h.alias)),
+                    .map(|(_, h)| format!("{}/{}", h.account.name, h.name)),
                 ","
             ),
             unresolved

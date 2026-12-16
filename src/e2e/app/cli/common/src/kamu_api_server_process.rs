@@ -31,12 +31,16 @@ pub struct KamuApiServerProcess {
 
 impl KamuApiServerProcess {
     /// Starts the server in the puppet's workspace and waits until it serves
-    pub async fn start(kamu: &KamuCliPuppet) -> Self {
+    pub async fn start(kamu: &KamuCliPuppet, is_multi_tenant: bool) -> Self {
         let child = kamu.spawn_api_server();
         let base_url = get_server_api_base_url(kamu.get_e2e_output_data_path())
             .await
             .unwrap();
-        let client = KamuApiServerClient::new(base_url, kamu.workspace_path().to_path_buf());
+        let client = KamuApiServerClient::new(
+            base_url,
+            kamu.workspace_path().to_path_buf(),
+            is_multi_tenant,
+        );
         client.e2e().ready().await.unwrap();
 
         Self { child, client }

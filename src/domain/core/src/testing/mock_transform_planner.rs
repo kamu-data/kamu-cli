@@ -21,18 +21,18 @@ use crate::*;
 impl MockTransformPlanner {
     /// Elaborates a transform without inputs. The request's head is a fixed
     /// placeholder: the mocked executors report the heads they commit.
-    pub fn make_expect_elaborate_transform(self, target_alias: odf::DatasetAlias) -> Self {
+    pub fn make_expect_elaborate_transform(self, target_alias: odf::DatasetAliasResolved) -> Self {
         self.make_expect_elaborate_transform_reading(target_alias, Vec::new())
     }
 
     /// Elaborates a transform that reads `inputs`, without new data in them
     pub fn make_expect_elaborate_transform_reading(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         inputs: Vec<odf::DatasetHandle>,
     ) -> Self {
         self.expect_elaborate_transform()
-            .withf(move |target| target.get_alias() == &target_alias)
+            .withf(move |target| target.get_alias() == target_alias)
             .times(1)
             .returning(move |target| {
                 Ok(TransformElaboration::Elaborated(TransformExecutionPlan {
@@ -57,10 +57,10 @@ impl MockTransformPlanner {
 
     pub fn make_expect_elaborate_transform_up_to_date(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
     ) -> Self {
         self.expect_elaborate_transform()
-            .withf(move |target| target.get_alias() == &target_alias)
+            .withf(move |target| target.get_alias() == target_alias)
             .times(1)
             .returning(|_| Ok(TransformElaboration::UpToDate));
         self
@@ -70,14 +70,17 @@ impl MockTransformPlanner {
     /// The input whose history diverged in
     /// [`Self::make_expect_elaborate_transform_diverged`]
     pub fn diverged_input() -> odf::DatasetHandle {
-        odf::DatasetHandle::new(
-            odf::DatasetID::new_seeded_ed25519(b"input"),
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("input")),
+        odf::DatasetHandle::new_seeded(
+            odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+            "input",
             odf::DatasetKind::Root,
         )
     }
 
-    pub fn make_expect_elaborate_transform_diverged(self, target_alias: odf::DatasetAlias) -> Self {
+    pub fn make_expect_elaborate_transform_diverged(
+        self,
+        target_alias: odf::DatasetAliasResolved,
+    ) -> Self {
         self.make_expect_elaborate_transform_error(target_alias, || {
             InvalidInputIntervalError {
                 input_dataset: Self::diverged_input(),
@@ -90,11 +93,11 @@ impl MockTransformPlanner {
 
     pub fn make_expect_elaborate_transform_error(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         make_error: impl Fn() -> TransformElaborateError + Send + 'static,
     ) -> Self {
         self.expect_elaborate_transform()
-            .withf(move |target| target.get_alias() == &target_alias)
+            .withf(move |target| target.get_alias() == target_alias)
             .times(1)
             .returning(move |_| Err(make_error()));
         self
@@ -113,7 +116,7 @@ impl MockTransformPlanner {
     fn unchanged_input(handle: &odf::DatasetHandle) -> TransformRequestInputExt {
         TransformRequestInputExt {
             dataset_handle: handle.clone(),
-            alias: handle.alias.dataset_name.to_string(),
+            alias: handle.name.to_string(),
             vocab: odf::metadata::DatasetVocabulary::default(),
             prev_block_hash: None,
             new_block_hash: None,

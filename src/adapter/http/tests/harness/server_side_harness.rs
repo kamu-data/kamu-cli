@@ -25,11 +25,9 @@ use kamu_accounts::{
     AccountType,
     AuthConfig,
     CurrentAccountSubject,
-    DEFAULT_ACCOUNT_NAME,
     DidSecretEncryptionConfig,
     JwtAuthenticationConfig,
     PredefinedAccountsConfig,
-    TEST_ACCOUNT_ID,
 };
 use kamu_accounts_inmem::{
     InMemoryAccessTokenRepository,
@@ -108,22 +106,12 @@ pub(crate) trait ServerSideHarness {
         &self.base().account
     }
 
+    fn server_account_handle(&self) -> odf::ResourceOwnerHandle {
+        self.server_account().clone().into()
+    }
+
     fn system_time_source(&self) -> &SystemTimeSourceStub {
         &self.base().time_source
-    }
-
-    fn server_account_id(&self) -> odf::AccountID {
-        match self.tenancy_config() {
-            TenancyConfig::MultiTenant => odf::metadata::testing::account_id(&SERVER_ACCOUNT_NAME),
-            TenancyConfig::SingleTenant => TEST_ACCOUNT_ID.clone(),
-        }
-    }
-
-    fn server_account_name(&self) -> odf::AccountName {
-        match self.tenancy_config() {
-            TenancyConfig::MultiTenant => odf::AccountName::new_unchecked(SERVER_ACCOUNT_NAME),
-            TenancyConfig::SingleTenant => DEFAULT_ACCOUNT_NAME.clone(),
-        }
     }
 
     fn operating_account_name(&self) -> Option<odf::AccountName> {
@@ -193,11 +181,8 @@ pub(crate) trait ServerSideHarness {
     async fn create_headless_dataset(&self, dataset_name: &str) -> odf::DatasetHandle {
         self.headless_datasets()
             .create(
-                &self.server_account_id(),
-                &odf::DatasetAlias::new(
-                    self.operating_account_name(),
-                    odf::DatasetName::new_unchecked(dataset_name),
-                ),
+                &self.server_account_handle(),
+                &odf::DatasetName::new_unchecked(dataset_name),
             )
             .await
     }

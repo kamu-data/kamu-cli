@@ -118,12 +118,10 @@ impl Auth {
                             }))
                         }
                     })?;
-                let gql_dataset_owner = Account::new(
-                    dataset.owner_id.clone().into(),
-                    dataset.owner_name.clone().into(),
-                );
+                let gql_dataset_owner = Account::from_handle(dataset.handle.account.clone());
                 // As admin, we should have access to everything
-                let gql_dataset = Dataset::new_access_checked(gql_dataset_owner, dataset.handle());
+                let gql_dataset =
+                    Dataset::new_access_checked(gql_dataset_owner, dataset.handle.clone());
 
                 let auth_relation = AuthRelation {
                     account: gql_account,

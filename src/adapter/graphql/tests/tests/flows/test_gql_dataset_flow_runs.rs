@@ -51,11 +51,11 @@ async fn test_trigger_ingest_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -86,7 +86,7 @@ async fn test_trigger_ingest_root_dataset() {
     let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -101,7 +101,7 @@ async fn test_trigger_ingest_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -155,7 +155,7 @@ async fn test_trigger_ingest_root_dataset() {
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -170,7 +170,7 @@ async fn test_trigger_ingest_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -229,7 +229,7 @@ async fn test_trigger_ingest_root_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -244,7 +244,7 @@ async fn test_trigger_ingest_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -319,7 +319,7 @@ async fn test_trigger_ingest_root_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -334,7 +334,7 @@ async fn test_trigger_ingest_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": {
@@ -402,7 +402,7 @@ async fn test_trigger_reset_root_dataset_flow() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let root_dataset_blocks: Vec<_> = create_root_result
@@ -415,7 +415,7 @@ async fn test_trigger_reset_root_dataset_flow() {
 
     let response = harness
         .trigger_reset_flow_mutation(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             ResetFlowMode::Custom {
                 new_head_hash: &root_dataset_blocks[1].0,
             },
@@ -476,7 +476,7 @@ async fn test_trigger_reset_root_dataset_flow() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_root_result.dataset_handle.id)
+        .list_flows_query(&create_root_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -491,7 +491,7 @@ async fn test_trigger_reset_root_dataset_flow() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_root_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_root_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetReset",
                                             "resetResult": {
@@ -557,7 +557,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let new_invalid_head = odf::Multihash::from_digest_sha3_256(b"new_invalid_head");
@@ -565,7 +565,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
 
     let response = harness
         .trigger_reset_flow_mutation(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             ResetFlowMode::Custom {
                 new_head_hash: &new_invalid_head,
             },
@@ -602,7 +602,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
 
     let response = harness
         .trigger_reset_flow_mutation(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             ResetFlowMode::Custom {
                 new_head_hash: &root_dataset_blocks[0].0,
             },
@@ -641,16 +641,16 @@ async fn test_trigger_execute_transform_derived_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let response = harness
-        .trigger_transform_flow_mutation(&create_derived_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -681,7 +681,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
     let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
 
     let response = harness
-        .list_flows_query(&create_derived_result.dataset_handle.id)
+        .list_flows_query(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -696,7 +696,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_derived_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_derived_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetExecuteTransform",
                                             "transformResult": null,
@@ -783,7 +783,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_derived_result.dataset_handle.id)
+        .list_flows_query(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -798,7 +798,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_derived_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_derived_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetExecuteTransform",
                                             "transformResult": {
@@ -872,11 +872,11 @@ async fn test_trigger_compaction_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_compaction_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -907,7 +907,7 @@ async fn test_trigger_compaction_root_dataset() {
     let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -922,7 +922,7 @@ async fn test_trigger_compaction_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetHardCompaction",
                                             "compactionResult": null,
@@ -971,7 +971,7 @@ async fn test_trigger_compaction_root_dataset() {
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -986,7 +986,7 @@ async fn test_trigger_compaction_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetHardCompaction",
                                             "compactionResult": null,
@@ -1040,7 +1040,7 @@ async fn test_trigger_compaction_root_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1055,7 +1055,7 @@ async fn test_trigger_compaction_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetHardCompaction",
                                             "compactionResult": null,
@@ -1123,7 +1123,7 @@ async fn test_trigger_compaction_root_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1138,7 +1138,7 @@ async fn test_trigger_compaction_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetHardCompaction",
                                             "compactionResult": {
@@ -1201,11 +1201,11 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_reset_to_metadata_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_reset_to_metadata_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1236,7 +1236,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
     let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1251,7 +1251,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetResetToMetadata",
                                             "resetToMetadataResult": null,
@@ -1300,7 +1300,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
     let flow_task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, "0")]);
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1315,7 +1315,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetResetToMetadata",
                                             "resetToMetadataResult": null,
@@ -1369,7 +1369,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1384,7 +1384,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetResetToMetadata",
                                             "resetToMetadataResult": null,
@@ -1452,7 +1452,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1467,7 +1467,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetResetToMetadata",
                                             "resetToMetadataResult": {
@@ -1530,16 +1530,16 @@ async fn test_list_flows_with_filters_and_pagination() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     harness
-        .trigger_compaction_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -1571,7 +1571,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -1631,7 +1631,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -1696,7 +1696,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -1757,7 +1757,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -1821,7 +1821,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string(),
+                "datasetId": create_result.handle.id.to_string(),
                 "accountIds": [harness.logged_account_id().to_string()],
             })),
         )
@@ -1884,7 +1884,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -1921,11 +1921,11 @@ async fn test_list_flows_with_ordering() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
     let response_json = response.data.into_json().unwrap();
@@ -1934,7 +1934,7 @@ async fn test_list_flows_with_ordering() {
         .to_owned();
 
     let response = harness
-        .trigger_compaction_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
     let response_json = response.data.into_json().unwrap();
@@ -1943,7 +1943,7 @@ async fn test_list_flows_with_ordering() {
         .to_owned();
 
     let response = harness
-        .trigger_reset_to_metadata_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_reset_to_metadata_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
     let response_json = response.data.into_json().unwrap();
@@ -1972,7 +1972,7 @@ async fn test_list_flows_with_ordering() {
 
     let response = harness
         .list_flows_ordered_query(
-            &create_result.dataset_handle.id,
+            &create_result.handle.id,
             Some(value!("SCHEDULED_FOR_ACTIVATION")),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -2015,7 +2015,7 @@ async fn test_list_flows_with_ordering() {
     );
 
     let response = harness
-        .list_flows_ordered_query(&create_result.dataset_handle.id, Some(value!("QUEUE")))
+        .list_flows_ordered_query(&create_result.handle.id, Some(value!("QUEUE")))
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2067,27 +2067,27 @@ async fn test_list_flows_with_webhooks() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let subscription_alpha_id = harness
-        .create_webhook_for_dataset_updates(&create_result.dataset_handle.id, "alpha")
+        .create_webhook_for_dataset_updates(&create_result.handle.id, "alpha")
         .await;
 
     let subscription_beta_id = harness
-        .create_webhook_for_dataset_updates(&create_result.dataset_handle.id, "beta")
+        .create_webhook_for_dataset_updates(&create_result.handle.id, "beta")
         .await;
 
     harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     harness
-        .trigger_webhook_flow(&create_result.dataset_handle.id, subscription_alpha_id)
+        .trigger_webhook_flow(&create_result.handle.id, subscription_alpha_id)
         .await;
     harness
-        .trigger_webhook_flow(&create_result.dataset_handle.id, subscription_beta_id)
+        .trigger_webhook_flow(&create_result.handle.id, subscription_beta_id)
         .await;
 
     // Pure listing
@@ -2118,7 +2118,7 @@ async fn test_list_flows_with_webhooks() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -2189,7 +2189,7 @@ async fn test_list_flows_with_webhooks() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -2259,7 +2259,7 @@ async fn test_list_flows_with_webhooks() {
     let response = GraphQLQueryRequest::new(
         request_code,
         async_graphql::Variables::from_json(serde_json::json!({
-            "datasetId": create_result.dataset_handle.id.to_string(),
+            "datasetId": create_result.handle.id.to_string(),
             "subscriptionId": subscription_alpha_id.to_string(),
         })),
     )
@@ -2295,7 +2295,7 @@ async fn test_list_flows_with_webhooks() {
     let response = GraphQLQueryRequest::new(
         request_code,
         async_graphql::Variables::from_json(serde_json::json!({
-            "datasetId": create_result.dataset_handle.id.to_string(),
+            "datasetId": create_result.handle.id.to_string(),
             "subscriptionId": subscription_beta_id.to_string(),
         })),
     )
@@ -2339,16 +2339,16 @@ async fn test_list_flow_initiators() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     harness
-        .trigger_compaction_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2380,7 +2380,7 @@ async fn test_list_flow_initiators() {
                 "#
             ),
             async_graphql::Variables::from_json(serde_json::json!({
-                "datasetId": create_result.dataset_handle.id.to_string()
+                "datasetId": create_result.handle.id.to_string()
             })),
         )
         .execute(&schema, &harness.catalog_authorized)
@@ -2421,16 +2421,16 @@ async fn test_conditions_not_met_for_flows() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset_no_source(foo_alias).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness.create_derived_dataset_no_transform(bar_alias).await;
 
     ////
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_root_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_root_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2455,7 +2455,7 @@ async fn test_conditions_not_met_for_flows() {
     ////
 
     let response = harness
-        .trigger_transform_flow_mutation(&create_derived_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2489,10 +2489,10 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
@@ -2500,7 +2500,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     ////
 
     let response = harness
-        .trigger_transform_flow_mutation(&create_root_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&create_root_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2525,7 +2525,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     ////
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_derived_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2550,7 +2550,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     ////
 
     let response = harness
-        .trigger_compaction_flow_mutation(&create_derived_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2584,11 +2584,11 @@ async fn test_cancel_ingest_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2604,7 +2604,7 @@ async fn test_cancel_ingest_root_dataset() {
 
     // Cancellation
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2646,16 +2646,16 @@ async fn test_cancel_running_transform_derived_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let response = harness
-        .trigger_transform_flow_mutation(&create_derived_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2672,7 +2672,7 @@ async fn test_cancel_running_transform_derived_dataset() {
     // Cancellation
 
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_derived_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_derived_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2714,11 +2714,11 @@ async fn test_cancel_hard_compaction_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_compaction_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2735,7 +2735,7 @@ async fn test_cancel_hard_compaction_root_dataset() {
     // Cancellation
 
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2777,11 +2777,11 @@ async fn test_cancel_wrong_flow_id_fails() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, "5")
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, "5")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2815,16 +2815,16 @@ async fn test_cancel_foreign_flow_fails() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_root_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_root_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2835,7 +2835,7 @@ async fn test_cancel_foreign_flow_fails() {
     // Cancellation of foreign flow
 
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_derived_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_derived_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2869,11 +2869,11 @@ async fn test_cancel_waiting_flow() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2888,7 +2888,7 @@ async fn test_cancel_waiting_flow() {
     // Cancellation
 
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2930,11 +2930,11 @@ async fn test_cancel_already_aborted_flow() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -2953,13 +2953,13 @@ async fn test_cancel_already_aborted_flow() {
     // First Cancellation
 
     harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     // Apply 2nd time
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3001,11 +3001,11 @@ async fn test_cancel_already_succeeded_flow() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3030,7 +3030,7 @@ async fn test_cancel_already_succeeded_flow() {
     // Cancellation
 
     let response = harness
-        .cancel_scheduled_tasks_mutation(&create_result.dataset_handle.id, flow_id)
+        .cancel_scheduled_tasks_mutation(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3071,11 +3071,11 @@ async fn test_history_of_completed_ingest_flow() {
     .await;
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3107,7 +3107,7 @@ async fn test_history_of_completed_ingest_flow() {
         .await;
 
     let response = harness
-        .flow_history_query(&create_result.dataset_handle.id, flow_id)
+        .flow_history_query(&create_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3204,16 +3204,16 @@ async fn test_history_of_completed_transform_flow() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_result = harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let bar_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let response = harness
-        .trigger_transform_flow_mutation(&bar_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&bar_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3234,7 +3234,7 @@ async fn test_history_of_completed_transform_flow() {
                     new_watermark: None,
                 }),
                 details: serde_json::to_value(DatasetResourceUpdateDetails {
-                    dataset_id: foo_result.dataset_handle.id.clone(),
+                    dataset_id: foo_result.handle.id.clone(),
                     source: DatasetUpdateSource::ExternallyDetectedChange,
                     new_head: odf::Multihash::from_digest_sha3_256(b"new-slice"),
                     old_head_maybe: Some(odf::Multihash::from_digest_sha3_256(b"old-slice")),
@@ -3256,7 +3256,7 @@ async fn test_history_of_completed_transform_flow() {
                     new_watermark: None,
                 }),
                 details: serde_json::to_value(DatasetResourceUpdateDetails {
-                    dataset_id: foo_result.dataset_handle.id.clone(),
+                    dataset_id: foo_result.handle.id.clone(),
                     source: DatasetUpdateSource::UpstreamFlow {
                         flow_type: FLOW_TYPE_DATASET_INGEST.to_string(),
                         flow_id: FlowID::new(5),
@@ -3284,7 +3284,7 @@ async fn test_history_of_completed_transform_flow() {
         .await;
 
     let response = harness
-        .flow_history_query(&bar_result.dataset_handle.id, flow_id)
+        .flow_history_query(&bar_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3316,9 +3316,9 @@ async fn test_history_of_completed_transform_flow() {
                                             "eventId": "3",
                                             "activationCause": {
                                                 "__typename": "FlowActivationCauseDatasetUpdate",
-                                                "datasetId": foo_result.dataset_handle.id.to_string(),
+                                                "datasetId": foo_result.handle.id.to_string(),
                                                 "dataset": {
-                                                    "id": foo_result.dataset_handle.id.to_string(),
+                                                    "id": foo_result.handle.id.to_string(),
                                                     "name": "foo"
                                                 },
                                                 "source": {
@@ -3331,9 +3331,9 @@ async fn test_history_of_completed_transform_flow() {
                                             "eventId": "4",
                                             "activationCause": {
                                                 "__typename": "FlowActivationCauseDatasetUpdate",
-                                                "datasetId": foo_result.dataset_handle.id.to_string(),
+                                                "datasetId": foo_result.handle.id.to_string(),
                                                 "dataset": {
-                                                    "id": foo_result.dataset_handle.id.to_string(),
+                                                    "id": foo_result.handle.id.to_string(),
                                                     "name": "foo"
                                                 },
                                                 "source": {
@@ -3405,16 +3405,16 @@ async fn test_history_with_activation_cause_of_missing_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let bar_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let response = harness
-        .trigger_transform_flow_mutation(&bar_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&bar_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3451,7 +3451,7 @@ async fn test_history_with_activation_cause_of_missing_dataset() {
         .await;
 
     let response = harness
-        .flow_history_query(&bar_result.dataset_handle.id, flow_id)
+        .flow_history_query(&bar_result.handle.id, flow_id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3514,17 +3514,17 @@ async fn test_execute_transform_flow_error_after_compaction() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let response = harness
         .trigger_compaction_flow_mutation_with_config(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             10000,
             1_000_000,
         )
@@ -3586,7 +3586,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_root_result.dataset_handle.id)
+        .list_flows_query(&create_root_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3601,7 +3601,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_root_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_root_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetHardCompaction",
                                             "compactionResult": {
@@ -3657,7 +3657,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
     );
 
     let response = harness
-        .trigger_transform_flow_mutation(&create_derived_result.dataset_handle.id)
+        .trigger_transform_flow_mutation(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3701,7 +3701,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
             complete_time,
             ts::TaskOutcome::Failed(
                 TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
-                    dataset_id: create_root_result.dataset_handle.id.clone(),
+                    dataset_id: create_root_result.handle.id.clone(),
                 })
                 .into_task_error(),
             ),
@@ -3709,7 +3709,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_derived_result.dataset_handle.id)
+        .list_flows_query(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3724,7 +3724,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
                                 "nodes": [
                                     {
                                         "flowId": "1",
-                                        "datasetId": create_derived_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_derived_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetExecuteTransform",
                                             "transform": {
@@ -3745,7 +3745,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
                                             "reason": {
                                                 "message": "Input dataset was compacted",
                                                 "inputDataset": {
-                                                    "id": create_root_result.dataset_handle.id.to_string()
+                                                    "id": create_root_result.handle.id.to_string()
                                                 }
                                             }
                                         },
@@ -3799,18 +3799,18 @@ async fn test_anonymous_operation_fails() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let mutation_requests = [
-        harness.trigger_ingest_flow_mutation(&create_root_result.dataset_handle.id),
-        harness.trigger_transform_flow_mutation(&create_derived_result.dataset_handle.id),
-        harness.cancel_scheduled_tasks_mutation(&create_root_result.dataset_handle.id, "0"),
+        harness.trigger_ingest_flow_mutation(&create_root_result.handle.id),
+        harness.trigger_transform_flow_mutation(&create_derived_result.handle.id),
+        harness.cancel_scheduled_tasks_mutation(&create_root_result.handle.id, "0"),
     ];
 
     for mutation_request in mutation_requests {
@@ -3834,15 +3834,11 @@ async fn test_config_snapshot_returned_correctly() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
-        .trigger_compaction_flow_mutation_with_config(
-            &create_result.dataset_handle.id,
-            10000,
-            1_000_000,
-        )
+        .trigger_compaction_flow_mutation_with_config(&create_result.handle.id, 10000, 1_000_000)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3873,7 +3869,7 @@ async fn test_config_snapshot_returned_correctly() {
     let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -3888,7 +3884,7 @@ async fn test_config_snapshot_returned_correctly() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetHardCompaction",
                                             "compactionResult": null,
@@ -3949,13 +3945,13 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     // Set ingest retry policy for the flow
     let response = harness
         .set_ingest_config(
-            &create_result.dataset_handle.id,
+            &create_result.handle.id,
             false,
             false,
             Some(value!({
@@ -4008,7 +4004,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
     // Trigger the flow manually
 
     let response = harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -4058,7 +4054,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
         .await;
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -4075,7 +4071,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -4150,7 +4146,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
     let next_scheduled_at_1 = complete_time_1 + Duration::minutes(1);
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -4165,7 +4161,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -4251,7 +4247,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
 
     // Now, let's see flow history with these retries
     let response = harness
-        .flow_history_query(&create_result.dataset_handle.id, "0" /* flowId */)
+        .flow_history_query(&create_result.handle.id, "0" /* flowId */)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -4414,7 +4410,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
     })
     .await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let schedule_time = Utc::now().duration_round(Duration::seconds(1)).unwrap();
@@ -4422,12 +4418,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     let response = harness
-        .set_time_delta_trigger(
-            &create_result.dataset_handle.id,
-            "INGEST",
-            (1, "DAYS"),
-            None,
-        )
+        .set_time_delta_trigger(&create_result.handle.id, "INGEST", (1, "DAYS"), None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -4464,7 +4455,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
     );
 
     let response = harness
-        .list_flows_query(&create_result.dataset_handle.id)
+        .list_flows_query(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -4479,7 +4470,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -4534,7 +4525,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
 async fn test_flows_failed_with_ref_moved_are_recoverable() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo = harness.create_foo_dataset().await;
-    let foo_id = &foo.dataset_handle.id;
+    let foo_id = &foo.handle.id;
 
     let flow_id = harness
         .run_triggered_flow(
@@ -4561,7 +4552,7 @@ async fn test_flows_failed_with_ref_moved_are_recoverable() {
 async fn test_reset_flows_failed_with_reset_errors_are_not_recoverable() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo = harness.create_foo_dataset().await;
-    let foo_id = &foo.dataset_handle.id;
+    let foo_id = &foo.handle.id;
     let blocks = harness.chain_hashes(&foo).await;
 
     let cases = [
@@ -4612,7 +4603,7 @@ async fn test_reset_flows_failed_with_reset_errors_are_not_recoverable() {
 async fn test_ingest_up_to_date_uncacheable_per_pull_result() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo = harness.create_foo_dataset().await;
-    let foo_id = &foo.dataset_handle.id;
+    let foo_id = &foo.handle.id;
 
     let cases = [
         (
@@ -4666,7 +4657,7 @@ async fn test_ingest_up_to_date_uncacheable_per_pull_result() {
 async fn test_trigger_reset_to_seed_flow_checks_old_head() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo = harness.create_foo_dataset().await;
-    let foo_id = &foo.dataset_handle.id;
+    let foo_id = &foo.handle.id;
     let stale_head = odf::Multihash::from_digest_sha3_256(b"stale_head");
 
     let response = harness
@@ -4702,7 +4693,7 @@ async fn test_trigger_reset_to_seed_flow_checks_old_head() {
 async fn test_trigger_reset_flow_of_dataset_without_head() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo = harness.create_foo_dataset().await;
-    let foo_id = &foo.dataset_handle.id;
+    let foo_id = &foo.handle.id;
 
     harness.remove_head_reference(foo_id).await;
 

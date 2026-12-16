@@ -15,6 +15,7 @@ use kamu::domain::{
     CompactionJob,
     CompactionMultiListener,
     CompactionOptions,
+    TenancyConfig,
     VerificationOptions,
     VerifyJob,
 };
@@ -40,6 +41,7 @@ pub struct CompactCommand {
     catalog: dill::Catalog,
     compaction_job: Arc<dyn CompactionJob>,
     verify_job: Arc<dyn VerifyJob>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     dataset_ref_patterns: Vec<odf::DatasetRefPattern>,
@@ -62,7 +64,7 @@ pub struct CompactCommand {
 
 impl CompactCommand {
     async fn verify_dataset(&self, dataset_handle: &odf::DatasetHandle) -> Result<(), CLIError> {
-        let progress = VerificationMultiProgress::new();
+        let progress = VerificationMultiProgress::new(self.tenancy_config);
         let listener = Arc::new(progress.clone());
         let draw_thread = std::thread::spawn(move || {
             progress.draw();
@@ -111,7 +113,12 @@ impl Command for CompactCommand {
                 "You are about to perform a hard compaction of the following dataset(s):"
             )
             .yellow(),
-            itertools::join(dataset_handles.iter().map(|h| &h.alias), "\n  "),
+            itertools::join(
+                dataset_handles
+                    .iter()
+                    .map(|h| self.tenancy_config.display_alias(h)),
+                "\n  "
+            ),
             console::style("This operation is history-altering and irreversible!").yellow(),
         ))?;
 
@@ -128,7 +135,7 @@ impl Command for CompactCommand {
             }
         }
 
-        let progress = CompactionMultiProgress::new();
+        let progress = CompactionMultiProgress::new(self.tenancy_config);
         let listener = Arc::new(progress.clone());
 
         let draw_thread = std::thread::spawn(move || {

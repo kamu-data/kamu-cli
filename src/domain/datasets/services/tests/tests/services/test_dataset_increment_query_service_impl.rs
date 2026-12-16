@@ -24,17 +24,14 @@ async fn test_initial_increment() {
     let harness = DatasetIncrementQueryServiceHarness::new();
 
     let foo = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("foo"),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("foo").unwrap())
         .await;
 
     // "foo" initially has Seed and SetPollingSource events
 
     let increment_between = harness
         .dataset_increment_query_service
-        .get_increment_between(&foo.dataset_handle.id, None, &foo.head)
+        .get_increment_between(&foo.handle.id, None, &foo.head)
         .await
         .unwrap();
     assert_eq!(
@@ -54,15 +51,12 @@ async fn test_no_changes_with_same_bounds() {
     let harness = DatasetIncrementQueryServiceHarness::new();
 
     let foo = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("foo"),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("foo").unwrap())
         .await;
 
     let increment_between = harness
         .dataset_increment_query_service
-        .get_increment_between(&foo.dataset_handle.id, Some(&foo.head), &foo.head)
+        .get_increment_between(&foo.handle.id, Some(&foo.head), &foo.head)
         .await
         .unwrap();
     assert_eq!(increment_between, MetadataChainIncrementInterval::default());
@@ -75,10 +69,7 @@ async fn test_add_data_differences() {
     let harness = DatasetIncrementQueryServiceHarness::new();
 
     let foo = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("foo"),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("foo").unwrap())
         .await;
 
     // Commit SetDataSchema and 2 data nodes
@@ -212,7 +203,7 @@ async fn test_add_data_differences() {
     ];
 
     harness
-        .check_between_cases(&foo.dataset_handle.id, &between_cases)
+        .check_between_cases(&foo.handle.id, &between_cases)
         .await;
 }
 
@@ -223,15 +214,12 @@ async fn test_execute_transform_differences() {
     let harness = DatasetIncrementQueryServiceHarness::new();
 
     let foo = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("foo"),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("foo").unwrap())
         .await;
     let bar = harness
         .create_derived_dataset(
-            &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
-            vec![foo.dataset_handle.as_local_ref()],
+            &odf::DatasetAlias::try_from("bar").unwrap(),
+            vec![foo.handle.as_local_ref()],
         )
         .await;
 
@@ -253,7 +241,7 @@ async fn test_execute_transform_differences() {
         .commit_event(
             odf::MetadataEvent::ExecuteTransform(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([foo.dataset_handle.id.clone()])
+                    .empty_query_inputs_from_particular_ids([foo.handle.id.clone()])
                     .some_new_data_with_offset(0, 14)
                     .new_checkpoint(Some(odf::Checkpoint {
                         physical_hash: odf::Multihash::from_digest_sha3_256(b"checkpoint-1"),
@@ -274,7 +262,7 @@ async fn test_execute_transform_differences() {
         .commit_event(
             odf::MetadataEvent::ExecuteTransform(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([foo.dataset_handle.id.clone()])
+                    .empty_query_inputs_from_particular_ids([foo.handle.id.clone()])
                     .some_new_data_with_offset(15, 19)
                     .prev_checkpoint(Some(odf::Multihash::from_digest_sha3_256(b"checkpoint-1")))
                     .new_checkpoint(Some(odf::Checkpoint {
@@ -366,7 +354,7 @@ async fn test_execute_transform_differences() {
     ];
 
     harness
-        .check_between_cases(&bar.dataset_handle.id, &between_cases)
+        .check_between_cases(&bar.handle.id, &between_cases)
         .await;
 }
 
@@ -377,10 +365,7 @@ async fn test_multiple_watermarks_within_interval() {
     let harness = DatasetIncrementQueryServiceHarness::new();
 
     let foo = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("foo"),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("foo").unwrap())
         .await;
 
     // Commit SetDataSchema and 2 data nodes each having a watermark
@@ -487,7 +472,7 @@ async fn test_multiple_watermarks_within_interval() {
     ];
 
     harness
-        .check_between_cases(&foo.dataset_handle.id, &between_cases)
+        .check_between_cases(&foo.handle.id, &between_cases)
         .await;
 }
 
@@ -498,10 +483,7 @@ async fn test_older_watermark_before_interval() {
     let harness = DatasetIncrementQueryServiceHarness::new();
 
     let foo = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("foo"),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("foo").unwrap())
         .await;
 
     // Commit SetDataSchema and 3 data nodes, with #1,3 containing watermark
@@ -640,7 +622,7 @@ async fn test_older_watermark_before_interval() {
     ];
 
     harness
-        .check_between_cases(&foo.dataset_handle.id, &between_cases)
+        .check_between_cases(&foo.handle.id, &between_cases)
         .await;
 }
 

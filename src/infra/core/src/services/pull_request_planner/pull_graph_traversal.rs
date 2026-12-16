@@ -56,7 +56,7 @@ impl<'a> PullGraphDepthFirstTraversal<'a> {
             // A request that cannot be resolved fails when it is traversed
             if let Ok(target) = self.target_resolver.resolve(request).await {
                 self.requested
-                    .entry(target.local_alias().clone())
+                    .entry(target.local_alias())
                     .or_insert_with(|| request.clone());
                 self.resolved_requests.push((request.clone(), target));
             }
@@ -85,7 +85,7 @@ impl<'a> PullGraphDepthFirstTraversal<'a> {
             Some((_, target)) => target.clone(),
             None => self.target_resolver.resolve(request).await?,
         };
-        let local_alias = target.local_alias().clone();
+        let local_alias = target.local_alias();
 
         if let Some(pi) = self.visited.get_mut(&local_alias) {
             tracing::debug!("Already visited - continuing");
@@ -152,7 +152,7 @@ impl<'a> PullGraphDepthFirstTraversal<'a> {
         match self.target_resolver.resolve(&local_request).await {
             Ok(target) => self
                 .requested
-                .get(target.local_alias())
+                .get(&target.local_alias())
                 .cloned()
                 .unwrap_or(local_request),
             Err(_) => local_request,

@@ -18,7 +18,7 @@ use kamu_resources_services::testing::BaseResourceServiceHarness;
 #[test_log::test(tokio::test)]
 async fn test_reconcile_secret_set_decrypts_and_reprojects_values() {
     let harness = BaseConfigurationServiceHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("secret-set-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("secret-set-owner");
 
     let spec = SecretSetSpecInput::new(odf::metadata::config::SecretSetSpecInput {
         secrets: odf::metadata::config::Secrets {
@@ -101,7 +101,7 @@ async fn test_reconcile_secret_set_decrypts_and_reprojects_values() {
 #[test_log::test(tokio::test)]
 async fn test_cleanup_secret_set_removes_its_projection_entries() {
     let harness = BaseConfigurationServiceHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("secret-set-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("secret-set-owner");
 
     let id = harness
         .apply_secret_set(
@@ -130,7 +130,7 @@ async fn test_cleanup_secret_set_removes_its_projection_entries() {
 #[test_log::test(tokio::test)]
 async fn test_requested_deletion_of_secret_set_removes_its_projection_entries() {
     let harness = BaseConfigurationServiceHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("secret-set-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("secret-set-owner");
 
     let id_deleted = harness
         .apply_secret_set(

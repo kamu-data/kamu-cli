@@ -41,7 +41,7 @@ async fn test_lineage_over_unreadable_upstream_is_access_error() {
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     harness.index_dataset_dependencies().await;
 

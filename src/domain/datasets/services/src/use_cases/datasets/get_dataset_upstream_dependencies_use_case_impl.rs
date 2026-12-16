@@ -13,7 +13,6 @@ use std::sync::Arc;
 use dill::{component, interface};
 use internal_error::ResultIntoInternal;
 use kamu_accounts::Principal;
-use kamu_core::TenancyConfig;
 use kamu_datasets::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -21,11 +20,10 @@ use kamu_datasets::*;
 #[component]
 #[interface(dyn GetDatasetUpstreamDependenciesUseCase)]
 pub struct GetDatasetUpstreamDependenciesUseCaseImpl {
-    tenancy_config: Arc<TenancyConfig>,
     dependency_graph_service: Arc<dyn DependencyGraphService>,
     dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
-    principal: Arc<Principal>,
     dataset_entry_service: Arc<dyn DatasetEntryService>,
+    principal: Arc<Principal>,
 }
 
 #[async_trait::async_trait]
@@ -59,7 +57,9 @@ impl GetDatasetUpstreamDependenciesUseCase for GetDatasetUpstreamDependenciesUse
             .into_iter()
             .map(Cow::Owned)
             .collect::<Vec<_>>();
+
         let mut upstream_dependencies = Vec::with_capacity(upstream_dependency_ids.len());
+
         let ClassifyByAllowanceIdsResponse {
             authorized_ids,
             unauthorized_ids_with_errors,
@@ -86,22 +86,12 @@ impl GetDatasetUpstreamDependenciesUseCase for GetDatasetUpstreamDependenciesUse
             .await
             .int_err()?;
 
-        for dataset_entry in dataset_entries_resolution.resolved_entries {
-            let dataset_alias = self
-                .tenancy_config
-                .make_alias(dataset_entry.owner_name.clone(), dataset_entry.name);
-            let dataset_handle =
-                odf::DatasetHandle::new(dataset_entry.id, dataset_alias, dataset_entry.kind);
-
-            upstream_dependencies.push(DatasetDependency::resolved(
-                dataset_handle,
-                dataset_entry.owner_id,
-                dataset_entry.owner_name,
-            ));
+        for entry in dataset_entries_resolution.resolved_entries {
+            upstream_dependencies.push(DatasetDependency::Resolved(entry.handle));
         }
 
         for dataset_id in dataset_entries_resolution.unresolved_entries {
-            upstream_dependencies.push(DatasetDependency::unresolved(dataset_id));
+            upstream_dependencies.push(DatasetDependency::Unresolved(dataset_id));
         }
 
         Ok(upstream_dependencies)

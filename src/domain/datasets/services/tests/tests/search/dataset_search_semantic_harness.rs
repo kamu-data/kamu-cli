@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
 
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::TenancyConfig;
 use kamu_datasets::ResolvedDataset;
 use kamu_search_elasticsearch::testing::ElasticsearchTestContext;
@@ -187,7 +188,10 @@ impl DatasetSearchSemanticHarness {
             .inner
             .create_root_dataset(
                 self.inner.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
@@ -201,7 +205,7 @@ impl DatasetSearchSemanticHarness {
             )
             .await;
 
-        res.dataset_handle.id
+        res.handle.id
     }
 
     async fn create_dataset_with_keywords(
@@ -214,7 +218,10 @@ impl DatasetSearchSemanticHarness {
             .inner
             .create_root_dataset(
                 self.inner.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
@@ -231,7 +238,7 @@ impl DatasetSearchSemanticHarness {
             )
             .await;
 
-        res.dataset_handle.id
+        res.handle.id
     }
 
     async fn create_dataset_with_attachment(
@@ -243,7 +250,10 @@ impl DatasetSearchSemanticHarness {
             .inner
             .create_root_dataset(
                 self.inner.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
@@ -266,7 +276,7 @@ impl DatasetSearchSemanticHarness {
             )
             .await;
 
-        res.dataset_handle.id
+        res.handle.id
     }
 
     fn dataset_name(&self, prefix: &str, suffix: &str) -> String {

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use chrono::{DateTime, SecondsFormat, Utc};
 use console::style;
 use internal_error::ResultIntoInternal;
+use kamu::domain::TenancyConfig;
 use kamu_auth_rebac::RebacDatasetRegistryFacade;
 use kamu_datasets::{DatasetPermission, ResolvedDataset};
 
@@ -26,6 +27,7 @@ use crate::{OutputConfig, WritePager};
 pub struct InspectQueryCommand {
     output_config: Arc<OutputConfig>,
     rebac_dataset_registry_facade: Arc<dyn RebacDatasetRegistryFacade>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     dataset_ref: odf::DatasetRef,
@@ -136,10 +138,11 @@ impl InspectQueryCommand {
 
                 if let Some(queries) = &tr.queries {
                     for query in queries {
-                        let alias = query
-                            .alias
-                            .clone()
-                            .unwrap_or_else(|| dataset_handle.alias.to_string());
+                        let alias = query.alias.clone().unwrap_or_else(|| {
+                            self.tenancy_config
+                                .display_alias(dataset_handle)
+                                .to_string()
+                        });
                         writeln!(output, "{} {}", style("Query:").dim(), style(alias).bold())?;
                         for line in query.query.trim_end().split('\n') {
                             writeln!(output, "  {line}")?;
@@ -152,7 +155,7 @@ impl InspectQueryCommand {
                         output,
                         "{} {}",
                         style("Query:").dim(),
-                        style(&dataset_handle.alias).bold(),
+                        style(self.tenancy_config.display_alias(dataset_handle)).bold(),
                     )?;
                     for line in query.trim_end().split('\n') {
                         writeln!(output, "  {line}")?;
@@ -176,7 +179,11 @@ impl Command for InspectQueryCommand {
         if self.output_config.is_tty && self.output_config.verbosity_level == 0 {
             let mut pager = minus::Pager::new();
             pager
-                .set_prompt(resolved_dataset.get_alias().to_string())
+                .set_prompt(
+                    self.tenancy_config
+                        .display_alias(resolved_dataset.get_handle())
+                        .to_string(),
+                )
                 .unwrap();
 
             self.render(&mut WritePager(&mut pager), resolved_dataset)

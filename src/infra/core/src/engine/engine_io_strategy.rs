@@ -153,8 +153,8 @@ impl EngineIoStrategy for EngineIoStrategyLocalVolume {
             };
 
             query_inputs.push(odf::metadata::TransformRequestInput {
+                dataset_alias: input.dataset_handle.alias().into(),
                 dataset_id: input.dataset_handle.id,
-                dataset_alias: input.dataset_handle.alias,
                 query_alias: input.alias,
                 vocab: input.vocab,
                 offset_interval,
@@ -165,8 +165,8 @@ impl EngineIoStrategy for EngineIoStrategyLocalVolume {
         }
 
         let engine_request = odf::metadata::TransformRequest {
+            dataset_alias: request.dataset_handle.alias().into(),
             dataset_id: request.dataset_handle.id,
-            dataset_alias: request.dataset_handle.alias,
             system_time: request.system_time,
             next_offset: request.prev_offset.map_or(0, |v| v + 1),
             vocab: request.vocab,
@@ -324,8 +324,8 @@ impl EngineIoStrategy for EngineIoStrategyRemoteProxy {
             };
 
             query_inputs.push(odf::metadata::TransformRequestInput {
+                dataset_alias: input.dataset_handle.alias().into(),
                 dataset_id: input.dataset_handle.id,
-                dataset_alias: input.dataset_handle.alias,
                 query_alias: input.alias,
                 vocab: input.vocab,
                 offset_interval,
@@ -336,8 +336,8 @@ impl EngineIoStrategy for EngineIoStrategyRemoteProxy {
         }
 
         let engine_request = odf::metadata::TransformRequest {
+            dataset_alias: request.dataset_handle.alias().into(),
             dataset_id: request.dataset_handle.id,
-            dataset_alias: request.dataset_handle.alias,
             system_time: request.system_time,
             next_offset: request.prev_offset.map_or(0, |v| v + 1),
             vocab: request.vocab,

@@ -27,6 +27,7 @@ default = [
 
 testing = [
     "dep:mockall",
+    "odf/testing",
 ]
 utoipa = [
     "dep:utoipa",

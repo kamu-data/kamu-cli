@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
+use kamu_accounts::{DEFAULT_ACCOUNT_NAME, DEFAULT_ACCOUNT_NAME_STR};
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{
     DatasetPermission,
@@ -35,7 +36,10 @@ use super::dataset_base_use_case_harness::{
 
 #[tokio::test]
 async fn test_delete_dataset_success_via_plan() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let (_, foo_id) = odf::DatasetID::new_generated_ed25519();
 
     let harness = DeleteUseCaseHarness::new(
@@ -51,10 +55,7 @@ async fn test_delete_dataset_success_via_plan() {
         .await;
     harness.reset_collected_outbox_messages();
 
-    harness
-        .execute_plan(vec![foo.dataset_handle], false)
-        .await
-        .unwrap();
+    harness.execute_plan(vec![foo.handle], false).await.unwrap();
 
     assert_matches!(
         harness.check_dataset_exists(&alias_foo).await,
@@ -81,7 +82,10 @@ async fn test_delete_dataset_success_via_plan() {
 
 #[tokio::test]
 async fn test_delete_dataset_success_via_resolved_handle_plan() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let (_, foo_id) = odf::DatasetID::new_generated_ed25519();
 
     let harness = DeleteUseCaseHarness::new(
@@ -98,7 +102,7 @@ async fn test_delete_dataset_success_via_resolved_handle_plan() {
     harness.reset_collected_outbox_messages();
 
     harness
-        .execute_plan(vec![foo.dataset_handle.clone()], false)
+        .execute_plan(vec![foo.handle.clone()], false)
         .await
         .unwrap();
 
@@ -127,7 +131,10 @@ async fn test_delete_dataset_success_via_resolved_handle_plan() {
 
 #[tokio::test]
 async fn test_execute_plan_is_idempotent_for_stale_plan() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
 
     let harness = DeleteUseCaseHarness::new(MockDatasetPermissionChecker::allowing(), None).await;
 
@@ -138,7 +145,7 @@ async fn test_execute_plan_is_idempotent_for_stale_plan() {
 
     let plan = harness
         .use_case
-        .plan_delete(vec![foo.dataset_handle.clone()], false)
+        .plan_delete(vec![foo.handle.clone()], false)
         .await
         .unwrap()
         .into_executable_plan(false)
@@ -156,13 +163,10 @@ async fn test_execute_plan_is_idempotent_for_stale_plan() {
     let second_summary = harness.use_case.execute_plan(second_plan).await.unwrap();
 
     assert_eq!(
-        vec![foo.dataset_handle.clone()],
+        vec![foo.handle.clone()],
         first_summary.deleted_dataset_handles
     );
-    assert_eq!(
-        vec![foo.dataset_handle],
-        second_summary.deleted_dataset_handles
-    );
+    assert_eq!(vec![foo.handle], second_summary.deleted_dataset_handles);
     assert_matches!(
         harness.check_dataset_exists(&alias_foo).await,
         Err(odf::DatasetRefUnresolvedError::NotFound(_))
@@ -176,8 +180,9 @@ async fn test_delete_dataset_plan_recursive_not_found() {
     let harness = DeleteUseCaseHarness::new(MockDatasetPermissionChecker::new(), None).await;
 
     let missing_dataset_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded(DEFAULT_ACCOUNT_NAME_STR),
         odf::DatasetID::new_seeded_ed25519(b"missing"),
-        odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("missing")),
+        odf::DatasetName::new_unchecked("missing"),
         odf::DatasetKind::Root,
     );
 
@@ -196,7 +201,10 @@ async fn test_delete_dataset_plan_recursive_not_found() {
 
 #[tokio::test]
 async fn test_delete_unauthorized() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
 
     let harness = DeleteUseCaseHarness::new(
@@ -217,7 +225,7 @@ async fn test_delete_unauthorized() {
     harness.reset_collected_outbox_messages();
 
     assert_matches!(
-        harness.execute_plan(vec![foo.dataset_handle], false,).await,
+        harness.execute_plan(vec![foo.handle], false,).await,
         Err(DeleteDatasetPlanEvaluationError::Access(_))
     );
 
@@ -230,8 +238,14 @@ async fn test_delete_unauthorized() {
 
 #[tokio::test]
 async fn test_delete_dataset_respects_dangling_refs() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
 
     let harness = DeleteUseCaseHarness::new(MockDatasetPermissionChecker::allowing(), None).await;
 
@@ -246,18 +260,18 @@ async fn test_delete_dataset_respects_dangling_refs() {
     assert_matches!(
         harness
             .execute_plan(
-                vec![root.dataset_handle.clone()],
+                vec![root.handle.clone()],
                 false,
             )
             .await,
-        Err(DeleteDatasetPlanEvaluationError::DanglingReference(e)) if e.children == vec![derived.dataset_handle.clone()]
+        Err(DeleteDatasetPlanEvaluationError::DanglingReference(e)) if e.children == vec![derived.handle.clone()]
     );
 
     assert_matches!(harness.check_dataset_exists(&alias_foo).await, Ok(_));
     assert_matches!(harness.check_dataset_exists(&alias_bar).await, Ok(_));
 
     harness
-        .execute_plan(vec![derived.dataset_handle.clone()], false)
+        .execute_plan(vec![derived.handle.clone()], false)
         .await
         .unwrap();
 
@@ -268,7 +282,7 @@ async fn test_delete_dataset_respects_dangling_refs() {
     );
 
     harness
-        .execute_plan(vec![root.dataset_handle.clone()], false)
+        .execute_plan(vec![root.handle.clone()], false)
         .await
         .unwrap();
 
@@ -293,8 +307,8 @@ async fn test_delete_dataset_respects_dangling_refs() {
               }
             "#
         )
-        .replace("{foo_id}", root.dataset_handle.id.to_string().as_str())
-        .replace("{bar_id}", derived.dataset_handle.id.to_string().as_str()),
+        .replace("{foo_id}", root.handle.id.to_string().as_str())
+        .replace("{bar_id}", derived.handle.id.to_string().as_str()),
         harness.collected_outbox_messages(),
     );
 }
@@ -303,7 +317,10 @@ async fn test_delete_dataset_respects_dangling_refs() {
 
 #[tokio::test]
 async fn test_plan_delete_selected_unauthorized() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
 
     let harness = DeleteUseCaseHarness::new(
         MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
@@ -322,7 +339,7 @@ async fn test_plan_delete_selected_unauthorized() {
 
     let plan = harness
         .use_case
-        .plan_delete(vec![foo.dataset_handle.clone()], false)
+        .plan_delete(vec![foo.handle.clone()], false)
         .await
         .unwrap();
 
@@ -343,8 +360,14 @@ async fn test_plan_delete_selected_unauthorized() {
 
 #[tokio::test]
 async fn test_plan_delete_recursive_orders_authorized_targets() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
 
     let harness = DeleteUseCaseHarness::new(MockDatasetPermissionChecker::allowing(), None).await;
 
@@ -357,7 +380,7 @@ async fn test_plan_delete_recursive_orders_authorized_targets() {
 
     let plan = harness
         .use_case
-        .plan_delete(vec![root.dataset_handle], true)
+        .plan_delete(vec![root.handle], true)
         .await
         .unwrap();
 
@@ -365,10 +388,10 @@ async fn test_plan_delete_recursive_orders_authorized_targets() {
         .plan
         .authorized_targets
         .iter()
-        .map(|target| target.dataset_handle.alias.to_string())
+        .map(|target| target.dataset_handle.alias())
         .collect::<Vec<_>>();
 
-    pretty_assertions::assert_eq!(vec!["bar", "foo"], planned_aliases);
+    pretty_assertions::assert_eq!(vec![alias_bar, alias_foo], planned_aliases);
     assert!(plan.issues.unauthorized_selected_handles.is_empty());
     assert!(plan.issues.inaccessible_downstream_handles.is_empty());
     assert_eq!(plan.issues.directly_dangling_references, []);
@@ -378,8 +401,14 @@ async fn test_plan_delete_recursive_orders_authorized_targets() {
 
 #[tokio::test]
 async fn test_plan_delete_recursive_foreign_downstream_blocks_without_force() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
 
     let harness = DeleteUseCaseHarness::new(
         MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
@@ -401,7 +430,7 @@ async fn test_plan_delete_recursive_foreign_downstream_blocks_without_force() {
 
     let plan = harness
         .use_case
-        .plan_delete(vec![root.dataset_handle], true)
+        .plan_delete(vec![root.handle], true)
         .await
         .unwrap();
 
@@ -424,8 +453,14 @@ async fn test_plan_delete_recursive_foreign_downstream_blocks_without_force() {
 
 #[tokio::test]
 async fn test_plan_delete_recursive_force_orphans_foreign_downstream() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
 
     let harness = DeleteUseCaseHarness::new(
         MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
@@ -447,7 +482,7 @@ async fn test_plan_delete_recursive_force_orphans_foreign_downstream() {
 
     let plan = harness
         .use_case
-        .plan_delete(vec![root.dataset_handle], true)
+        .plan_delete(vec![root.handle], true)
         .await
         .unwrap();
 
@@ -466,8 +501,14 @@ async fn test_plan_delete_recursive_force_orphans_foreign_downstream() {
 
 #[tokio::test]
 async fn test_plan_delete_non_recursive_dangling_refs_allowed_with_force() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
 
     let harness = DeleteUseCaseHarness::new(MockDatasetPermissionChecker::allowing(), None).await;
 
@@ -480,7 +521,7 @@ async fn test_plan_delete_non_recursive_dangling_refs_allowed_with_force() {
 
     let plan = harness
         .use_case
-        .plan_delete(vec![root.dataset_handle], false)
+        .plan_delete(vec![root.handle], false)
         .await
         .unwrap();
 

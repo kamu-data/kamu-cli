@@ -33,7 +33,7 @@ async fn test_data_push_ingest_handler() {
 
     let create_result = harness.create_population_dataset(true).await;
 
-    let dataset_url = harness.dataset_http_url(&create_result.dataset_handle.alias);
+    let dataset_url = harness.dataset_http_url(&create_result.handle.alias());
 
     let client = async move {
         let cl = reqwest::Client::new();
@@ -314,7 +314,7 @@ async fn test_data_push_ingest_upload_token_no_initial_source() {
         content_length: FILE_CONTENT.len(),
     });
 
-    let dataset_url = harness.dataset_http_url(&create_result.dataset_handle.alias);
+    let dataset_url = harness.dataset_http_url(&create_result.handle.alias());
 
     let client = async move {
         let cl = reqwest::Client::new();
@@ -405,7 +405,7 @@ async fn test_data_push_ingest_upload_token_with_initial_source() {
         content_length: FILE_CONTENT.len(),
     });
 
-    let dataset_url = harness.dataset_http_url(&create_result.dataset_handle.alias);
+    let dataset_url = harness.dataset_http_url(&create_result.handle.alias());
 
     let client = async move {
         let cl = reqwest::Client::new();
@@ -488,7 +488,7 @@ async fn test_data_push_ingest_upload_content_type_not_specified() {
         content_length: FILE_CONTENT.len(),
     });
 
-    let dataset_url = harness.dataset_http_url(&create_result.dataset_handle.alias);
+    let dataset_url = harness.dataset_http_url(&create_result.handle.alias());
 
     let client = async move {
         let cl = reqwest::Client::new();
@@ -579,7 +579,7 @@ async fn test_data_push_ingest_upload_token_actual_file_different_size() {
         content_length: FILE_CONTENT.len() - 17, // Intentionally wrong file size
     });
 
-    let dataset_url = harness.dataset_http_url(&create_result.dataset_handle.alias);
+    let dataset_url = harness.dataset_http_url(&create_result.handle.alias());
 
     let client = async move {
         let cl = reqwest::Client::new();
@@ -619,20 +619,19 @@ async fn test_data_push_ingest_rejected_request_status() {
         .create_root_dataset("population-without-source", false)
         .await;
     let derivative = harness
-        .create_derivative_dataset(&with_source.dataset_handle.alias)
+        .create_derivative_dataset(&with_source.handle.alias())
         .await;
     let reading_system_column = harness.create_dataset_reading_system_column().await;
     let declaring_other_schema = harness
         .create_population_dataset_declaring_other_schema()
         .await;
     let census = harness.create_census_dataset_with_object_links().await;
-    let with_source_url = harness.ingest_url(&with_source.dataset_handle.alias);
-    let without_source_url = harness.ingest_url(&without_source.dataset_handle.alias);
-    let derivative_url = harness.ingest_url(&derivative.dataset_handle.alias);
-    let reading_system_column_url = harness.ingest_url(&reading_system_column.dataset_handle.alias);
-    let declaring_other_schema_url =
-        harness.ingest_url(&declaring_other_schema.dataset_handle.alias);
-    let census_url = harness.ingest_url(&census.dataset_handle.alias);
+    let with_source_url = harness.ingest_url(&with_source.handle.alias());
+    let without_source_url = harness.ingest_url(&without_source.handle.alias());
+    let derivative_url = harness.ingest_url(&derivative.handle.alias());
+    let reading_system_column_url = harness.ingest_url(&reading_system_column.handle.alias());
+    let declaring_other_schema_url = harness.ingest_url(&declaring_other_schema.handle.alias());
+    let census_url = harness.ingest_url(&census.handle.alias());
 
     let cases = [
         (
@@ -719,8 +718,8 @@ async fn test_data_push_ingest_without_write_access_fails_without_committing() {
     ] {
         let harness = DataIngestHarness::with_restricted_web_access(web_access).await;
         let create_result = harness.create_population_dataset(true).await;
-        let dataset_id = create_result.dataset_handle.id.clone();
-        let ingest_url = harness.ingest_url(&create_result.dataset_handle.alias);
+        let dataset_id = create_result.handle.id.clone();
+        let ingest_url = harness.ingest_url(&create_result.handle.alias());
         let stored_heads = harness.server_harness.stored_heads();
         let head_before = stored_heads.get(&dataset_id).await;
 
@@ -746,11 +745,11 @@ async fn test_data_push_ingest_without_write_access_fails_without_committing() {
 async fn test_data_push_ingest_ref_moved_concurrently_is_conflict() {
     let harness = DataIngestHarness::new().await;
     let create_result = harness.create_population_dataset(true).await;
-    let dataset_id = create_result.dataset_handle.id.clone();
-    let ingest_url = harness.ingest_url(&create_result.dataset_handle.alias);
+    let dataset_id = create_result.handle.id.clone();
+    let ingest_url = harness.ingest_url(&create_result.handle.alias());
     let concurrent_head = harness
         .server_harness
-        .append_unreferenced_block(&create_result.dataset_handle)
+        .append_unreferenced_block(&create_result.handle)
         .await;
     harness
         .server_harness
@@ -970,7 +969,10 @@ impl DataIngestHarness {
         .into()
     }
 
-    async fn create_derivative_dataset(&self, input: &odf::DatasetAlias) -> CreateDatasetResult {
+    async fn create_derivative_dataset(
+        &self,
+        input: &odf::DatasetAliasResolved,
+    ) -> CreateDatasetResult {
         self.server_harness
             .cli_create_dataset_from_snapshot_use_case()
             .execute(
@@ -982,7 +984,7 @@ impl DataIngestHarness {
                     .kind(odf::DatasetKind::Derivative)
                     .push_event(
                         MetadataFactory::set_transform()
-                            .inputs_from_refs_and_aliases([(input.clone(), "population")])
+                            .inputs_from_refs_and_aliases([(input.as_input(), "population")])
                             .build(),
                     )
                     .build(),
@@ -992,11 +994,12 @@ impl DataIngestHarness {
             .unwrap()
     }
 
-    fn dataset_http_url(&self, alias: &odf::DatasetAlias) -> Url {
-        self.server_harness.dataset_url_with_scheme(alias, "http")
+    fn dataset_http_url(&self, alias: &odf::DatasetAliasResolved) -> Url {
+        self.server_harness
+            .dataset_url_with_scheme(&alias.as_input(), "http")
     }
 
-    fn ingest_url(&self, alias: &odf::DatasetAlias) -> String {
+    fn ingest_url(&self, alias: &odf::DatasetAliasResolved) -> String {
         format!("{}/ingest", self.dataset_http_url(alias))
     }
 

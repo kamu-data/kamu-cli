@@ -66,7 +66,7 @@ pub fn make_created_event(id: ResourceID, name: &str, value: &str) -> TestEvent 
         event_time: Utc::now(),
         id,
         headers: BaseResourceServiceHarness::make_headers_input(
-            odf::ResourceOwnerHandle::new_test("test"),
+            odf::ResourceOwnerHandle::new_user_seeded("test"),
             name,
         ),
         spec: TestResourceSpec {

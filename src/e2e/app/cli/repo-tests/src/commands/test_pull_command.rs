@@ -735,9 +735,8 @@ async fn test_pull_env_var_from_labelled_variable_set(kamu: KamuCliPuppet) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 async fn test_pull_reset_derivative(kamu: KamuCliPuppet) {
-    let dataset_alias = odf::DatasetAlias::new(None, DATASET_ROOT_PLAYER_NAME.clone());
-    let dataset_derivative_alias =
-        odf::DatasetAlias::new(None, DATASET_DERIVATIVE_LEADERBOARD_NAME.clone());
+    let dataset_alias = DATASET_ROOT_PLAYER_NAME.as_unqualified_alias();
+    let dataset_derivative_alias = DATASET_DERIVATIVE_LEADERBOARD_NAME.as_unqualified_alias();
 
     add_player_scores_with_derivative(&kamu).await;
 

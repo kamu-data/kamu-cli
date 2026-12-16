@@ -66,12 +66,12 @@ impl DatasetRequestState {
 
     #[inline]
     pub fn dataset_name(&self) -> &odf::DatasetName {
-        &self.dataset_handle.alias.dataset_name
+        &self.dataset_handle.name
     }
 
     #[inline]
-    pub fn dataset_alias(&self) -> &odf::DatasetAlias {
-        &self.dataset_handle.alias
+    pub fn dataset_alias(&self) -> odf::DatasetAliasResolved {
+        self.dataset_handle.alias()
     }
 
     #[inline]

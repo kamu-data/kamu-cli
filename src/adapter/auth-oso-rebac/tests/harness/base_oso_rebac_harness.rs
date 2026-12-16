@@ -163,17 +163,8 @@ impl BaseOsoRebacHarness {
         handle: &odf::DatasetHandle,
         visibility: odf::DatasetVisibility,
     ) {
-        let owner_name = handle.alias.account_name.as_ref().unwrap();
-        let owner_id = odf::metadata::testing::account_id(owner_name);
-
         self.dataset_entry_writer
-            .create_entry(
-                &handle.id,
-                &owner_id,
-                owner_name,
-                &handle.alias.dataset_name,
-                odf::DatasetKind::Root,
-            )
+            .create_entry(handle)
             .await
             .unwrap();
 
@@ -183,9 +174,9 @@ impl BaseOsoRebacHarness {
                 DatasetLifecycleMessage::created(
                     Utc::now(),
                     handle.id.clone(),
-                    owner_id,
+                    handle.account.did.clone(),
                     visibility,
-                    handle.alias.dataset_name.clone(),
+                    handle.name.clone(),
                 ),
             )
             .await

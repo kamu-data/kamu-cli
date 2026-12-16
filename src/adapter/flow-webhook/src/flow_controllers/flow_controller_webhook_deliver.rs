@@ -155,7 +155,7 @@ impl FlowControllerWebhookDeliver {
         let webhook_payload = serde_json::to_value(WebhookDatasetRefUpdatedPayload {
             version: WEBHOOK_DATASET_REF_UPDATED_VERSION,
             dataset_id: input_dataset_id.to_string(),
-            owner_account_id: dataset_entry.owner_id.to_string(),
+            owner_account_id: dataset_entry.handle.account.did.to_string(),
             block_ref: odf::BlockRef::Head.to_string(),
             new_hash: new_head.to_string(),
             old_hash: old_head.map(|h| h.to_string()),

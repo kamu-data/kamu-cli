@@ -51,19 +51,18 @@ impl<TServerHarness: ServerSideHarness> SmartPullNewDatasetScenario<TServerHarne
 
         let server_commit_result = commit_add_data_event(
             server_harness.cli_dataset_registry().as_ref(),
-            &server_create_result.dataset_handle,
+            &server_create_result.handle,
             None,
         )
         .await;
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&server_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.id);
 
         let server_alias =
             odf::DatasetAlias::new(server_account_name, odf::DatasetName::new_unchecked("foo"));
         let server_odf_url = server_harness.dataset_url(&server_alias);
         let server_dataset_ref = odf::DatasetRefRemote::from(&server_odf_url);
-        let server_dataset_handle = server_create_result.dataset_handle;
+        let server_dataset_handle = server_create_result.handle;
 
         Self {
             client_harness,

@@ -44,7 +44,7 @@ pub async fn test_crud_single_dependency(catalog: &Catalog) {
     );
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id])
+        .add_upstream_dependencies(&entry_bar.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
@@ -63,8 +63,8 @@ pub async fn test_crud_single_dependency(catalog: &Catalog) {
     assert_eq!(
         dependencies,
         vec![DatasetDependencies {
-            downstream_dataset_id: entry_bar.id,
-            upstream_dataset_ids: vec![entry_foo.id]
+            downstream_dataset_id: entry_bar.handle.id,
+            upstream_dataset_ids: vec![entry_foo.handle.id]
         }]
     );
 }
@@ -90,12 +90,12 @@ pub async fn test_several_unrelated_dependencies(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_beta.id, &[&entry_alpha.id])
+        .add_upstream_dependencies(&entry_beta.handle.id, &[&entry_alpha.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_ksi.id, &[&entry_phi.id])
+        .add_upstream_dependencies(&entry_ksi.handle.id, &[&entry_phi.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
@@ -110,12 +110,12 @@ pub async fn test_several_unrelated_dependencies(catalog: &Catalog) {
         sorted(dependencies),
         sorted(vec![
             DatasetDependencies {
-                downstream_dataset_id: entry_beta.id,
-                upstream_dataset_ids: vec![entry_alpha.id],
+                downstream_dataset_id: entry_beta.handle.id,
+                upstream_dataset_ids: vec![entry_alpha.handle.id],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_ksi.id,
-                upstream_dataset_ids: vec![entry_phi.id],
+                downstream_dataset_id: entry_ksi.handle.id,
+                upstream_dataset_ids: vec![entry_phi.handle.id],
             },
         ]),
     );
@@ -140,12 +140,12 @@ pub async fn test_dependency_chain(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id])
+        .add_upstream_dependencies(&entry_bar.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_baz.id, &[&entry_bar.id])
+        .add_upstream_dependencies(&entry_baz.handle.id, &[&entry_bar.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
@@ -160,12 +160,12 @@ pub async fn test_dependency_chain(catalog: &Catalog) {
         sorted(dependencies),
         sorted(vec![
             DatasetDependencies {
-                downstream_dataset_id: entry_bar.id.clone(),
-                upstream_dataset_ids: vec![entry_foo.id],
+                downstream_dataset_id: entry_bar.handle.id.clone(),
+                upstream_dataset_ids: vec![entry_foo.handle.id],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_baz.id,
-                upstream_dataset_ids: vec![entry_bar.id],
+                downstream_dataset_id: entry_baz.handle.id,
+                upstream_dataset_ids: vec![entry_bar.handle.id],
             },
         ]),
     );
@@ -205,17 +205,26 @@ pub async fn test_dependency_fanins(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_abc.id, &[&entry_a.id, &entry_b.id, &entry_c.id])
+        .add_upstream_dependencies(
+            &entry_abc.handle.id,
+            &[&entry_a.handle.id, &entry_b.handle.id, &entry_c.handle.id],
+        )
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_de.id, &[&entry_d.id, &entry_e.id])
+        .add_upstream_dependencies(
+            &entry_de.handle.id,
+            &[&entry_d.handle.id, &entry_e.handle.id],
+        )
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_abc_de.id, &[&entry_abc.id, &entry_de.id])
+        .add_upstream_dependencies(
+            &entry_abc_de.handle.id,
+            &[&entry_abc.handle.id, &entry_de.handle.id],
+        )
         .await;
     assert_matches!(res, Ok(()));
 
@@ -230,16 +239,22 @@ pub async fn test_dependency_fanins(catalog: &Catalog) {
         sorted(dependencies),
         sorted(vec![
             DatasetDependencies {
-                downstream_dataset_id: entry_abc.id.clone(),
-                upstream_dataset_ids: sorted(vec![entry_a.id, entry_b.id, entry_c.id]).collect(),
+                downstream_dataset_id: entry_abc.handle.id.clone(),
+                upstream_dataset_ids: sorted(vec![
+                    entry_a.handle.id,
+                    entry_b.handle.id,
+                    entry_c.handle.id,
+                ])
+                .collect(),
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_de.id.clone(),
-                upstream_dataset_ids: sorted(vec![entry_d.id, entry_e.id]).collect(),
+                downstream_dataset_id: entry_de.handle.id.clone(),
+                upstream_dataset_ids: sorted(vec![entry_d.handle.id, entry_e.handle.id]).collect(),
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_abc_de.id,
-                upstream_dataset_ids: sorted(vec![entry_abc.id, entry_de.id]).collect(),
+                downstream_dataset_id: entry_abc_de.handle.id,
+                upstream_dataset_ids: sorted(vec![entry_abc.handle.id, entry_de.handle.id])
+                    .collect(),
             },
         ]),
     );
@@ -277,32 +292,32 @@ pub async fn test_dependency_fanouts(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_a1.id, &[&entry_a.id])
+        .add_upstream_dependencies(&entry_a1.handle.id, &[&entry_a.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_a2.id, &[&entry_a.id])
+        .add_upstream_dependencies(&entry_a2.handle.id, &[&entry_a.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_a1_1.id, &[&entry_a1.id])
+        .add_upstream_dependencies(&entry_a1_1.handle.id, &[&entry_a1.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_a1_2.id, &[&entry_a1.id])
+        .add_upstream_dependencies(&entry_a1_2.handle.id, &[&entry_a1.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_a2_1.id, &[&entry_a2.id])
+        .add_upstream_dependencies(&entry_a2_1.handle.id, &[&entry_a2.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_a2_2.id, &[&entry_a2.id])
+        .add_upstream_dependencies(&entry_a2_2.handle.id, &[&entry_a2.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
@@ -317,28 +332,28 @@ pub async fn test_dependency_fanouts(catalog: &Catalog) {
         sorted(dependencies),
         sorted(vec![
             DatasetDependencies {
-                downstream_dataset_id: entry_a1.id.clone(),
-                upstream_dataset_ids: vec![entry_a.id.clone()],
+                downstream_dataset_id: entry_a1.handle.id.clone(),
+                upstream_dataset_ids: vec![entry_a.handle.id.clone()],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_a2.id.clone(),
-                upstream_dataset_ids: vec![entry_a.id],
+                downstream_dataset_id: entry_a2.handle.id.clone(),
+                upstream_dataset_ids: vec![entry_a.handle.id],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_a1_1.id,
-                upstream_dataset_ids: vec![entry_a1.id.clone()],
+                downstream_dataset_id: entry_a1_1.handle.id,
+                upstream_dataset_ids: vec![entry_a1.handle.id.clone()],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_a1_2.id,
-                upstream_dataset_ids: vec![entry_a1.id],
+                downstream_dataset_id: entry_a1_2.handle.id,
+                upstream_dataset_ids: vec![entry_a1.handle.id],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_a2_1.id,
-                upstream_dataset_ids: vec![entry_a2.id.clone()],
+                downstream_dataset_id: entry_a2_1.handle.id,
+                upstream_dataset_ids: vec![entry_a2.handle.id.clone()],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_a2_2.id,
-                upstream_dataset_ids: vec![entry_a2.id],
+                downstream_dataset_id: entry_a2_2.handle.id,
+                upstream_dataset_ids: vec![entry_a2.handle.id],
             },
         ]),
     );
@@ -363,12 +378,12 @@ pub async fn test_add_duplicate_dependency(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id])
+        .add_upstream_dependencies(&entry_bar.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id])
+        .add_upstream_dependencies(&entry_bar.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(
         res,
@@ -376,7 +391,7 @@ pub async fn test_add_duplicate_dependency(catalog: &Catalog) {
             AddDependencyDuplicateError {
                 downstream_dataset_id
             }
-        )) if downstream_dataset_id == entry_bar.id
+        )) if downstream_dataset_id == entry_bar.handle.id
     );
 }
 
@@ -399,7 +414,10 @@ pub async fn test_add_dependency_twice_in_one_request(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id, &entry_foo.id])
+        .add_upstream_dependencies(
+            &entry_bar.handle.id,
+            &[&entry_foo.handle.id, &entry_foo.handle.id],
+        )
         .await;
     assert_matches!(
         res,
@@ -407,7 +425,7 @@ pub async fn test_add_dependency_twice_in_one_request(catalog: &Catalog) {
             AddDependencyDuplicateError {
                 downstream_dataset_id
             }
-        )) if downstream_dataset_id == entry_bar.id
+        )) if downstream_dataset_id == entry_bar.handle.id
     );
 }
 
@@ -431,7 +449,10 @@ pub async fn test_remove_dependency(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_baz.id, &[&entry_foo.id, &entry_bar.id])
+        .add_upstream_dependencies(
+            &entry_baz.handle.id,
+            &[&entry_foo.handle.id, &entry_bar.handle.id],
+        )
         .await;
     assert_matches!(res, Ok(()));
 
@@ -445,14 +466,17 @@ pub async fn test_remove_dependency(catalog: &Catalog) {
     assert_equal(
         dependencies,
         vec![DatasetDependencies {
-            downstream_dataset_id: entry_baz.id.clone(),
-            upstream_dataset_ids: sorted(vec![entry_foo.id.clone(), entry_bar.id.clone()])
-                .collect(),
+            downstream_dataset_id: entry_baz.handle.id.clone(),
+            upstream_dataset_ids: sorted(vec![
+                entry_foo.handle.id.clone(),
+                entry_bar.handle.id.clone(),
+            ])
+            .collect(),
         }],
     );
 
     let res = dataset_dependency_repo
-        .remove_upstream_dependencies(&entry_baz.id, &[&entry_foo.id])
+        .remove_upstream_dependencies(&entry_baz.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
@@ -465,13 +489,13 @@ pub async fn test_remove_dependency(catalog: &Catalog) {
     assert_equal(
         dependencies,
         vec![DatasetDependencies {
-            downstream_dataset_id: entry_baz.id.clone(),
-            upstream_dataset_ids: vec![entry_bar.id.clone()],
+            downstream_dataset_id: entry_baz.handle.id.clone(),
+            upstream_dataset_ids: vec![entry_bar.handle.id.clone()],
         }],
     );
 
     let res = dataset_dependency_repo
-        .remove_upstream_dependencies(&entry_baz.id, &[&entry_bar.id])
+        .remove_upstream_dependencies(&entry_baz.handle.id, &[&entry_bar.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
@@ -504,16 +528,16 @@ pub async fn test_remove_missing_dependency(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id])
+        .add_upstream_dependencies(&entry_bar.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .remove_upstream_dependencies(&entry_baz.id, &[&entry_foo.id])
+        .remove_upstream_dependencies(&entry_baz.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Err(RemoveDependenciesError::NotFound(RemoveDependencyMissingError {
         downstream_dataset_id
-    })) if downstream_dataset_id == entry_baz.id);
+    })) if downstream_dataset_id == entry_baz.handle.id);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -536,12 +560,15 @@ pub async fn test_remove_all_dataset_dependencies(catalog: &Catalog) {
     }
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_bar.id, &[&entry_foo.id])
+        .add_upstream_dependencies(&entry_bar.handle.id, &[&entry_foo.handle.id])
         .await;
     assert_matches!(res, Ok(()));
 
     let res = dataset_dependency_repo
-        .add_upstream_dependencies(&entry_baz.id, &[&entry_foo.id, &entry_bar.id])
+        .add_upstream_dependencies(
+            &entry_baz.handle.id,
+            &[&entry_foo.handle.id, &entry_bar.handle.id],
+        )
         .await;
     assert_matches!(res, Ok(()));
 
@@ -556,20 +583,25 @@ pub async fn test_remove_all_dataset_dependencies(catalog: &Catalog) {
         sorted(dependencies),
         sorted(vec![
             DatasetDependencies {
-                downstream_dataset_id: entry_bar.id.clone(),
-                upstream_dataset_ids: vec![entry_foo.id.clone()],
+                downstream_dataset_id: entry_bar.handle.id.clone(),
+                upstream_dataset_ids: vec![entry_foo.handle.id.clone()],
             },
             DatasetDependencies {
-                downstream_dataset_id: entry_baz.id.clone(),
-                upstream_dataset_ids: sorted(vec![entry_foo.id.clone(), entry_bar.id.clone()])
-                    .collect(),
+                downstream_dataset_id: entry_baz.handle.id.clone(),
+                upstream_dataset_ids: sorted(vec![
+                    entry_foo.handle.id.clone(),
+                    entry_bar.handle.id.clone(),
+                ])
+                .collect(),
             },
         ]),
     );
 
     /////
 
-    let res = dataset_entry_repo.delete_dataset_entry(&entry_foo.id).await;
+    let res = dataset_entry_repo
+        .delete_dataset_entry(&entry_foo.handle.id)
+        .await;
     assert_matches!(res, Ok(()));
 
     let dependencies: Vec<_> = dataset_dependency_repo
@@ -581,14 +613,16 @@ pub async fn test_remove_all_dataset_dependencies(catalog: &Catalog) {
     assert_equal(
         dependencies,
         vec![DatasetDependencies {
-            downstream_dataset_id: entry_baz.id.clone(),
-            upstream_dataset_ids: vec![entry_bar.id.clone()],
+            downstream_dataset_id: entry_baz.handle.id.clone(),
+            upstream_dataset_ids: vec![entry_bar.handle.id.clone()],
         }],
     );
 
     /////
 
-    let res = dataset_entry_repo.delete_dataset_entry(&entry_baz.id).await;
+    let res = dataset_entry_repo
+        .delete_dataset_entry(&entry_baz.handle.id)
+        .await;
     assert_matches!(res, Ok(()));
 
     let dependencies: Vec<_> = dataset_dependency_repo
@@ -617,7 +651,9 @@ pub async fn test_remove_orphan_dependencies(catalog: &Catalog) {
         .await
         .unwrap();
 
-    let res = dataset_entry_repo.delete_dataset_entry(&entry_foo.id).await;
+    let res = dataset_entry_repo
+        .delete_dataset_entry(&entry_foo.handle.id)
+        .await;
     assert_matches!(res, Ok(()));
 
     use futures::TryStreamExt;
@@ -643,7 +679,7 @@ pub async fn test_add_same_dependency_in_concurrent_transactions(catalog: &Catal
         ],
     )
     .await;
-    let (foo, bar) = (entries[0].id.clone(), entries[1].id.clone());
+    let (foo, bar) = (entries[0].handle.id.clone(), entries[1].handle.id.clone());
 
     let outcome = race_dependency_additions(catalog, &bar, &foo, &foo).await;
 
@@ -675,9 +711,9 @@ pub async fn test_add_different_dependencies_in_concurrent_transactions(catalog:
     )
     .await;
     let (foo, baz, bar) = (
-        entries[0].id.clone(),
-        entries[1].id.clone(),
-        entries[2].id.clone(),
+        entries[0].handle.id.clone(),
+        entries[1].handle.id.clone(),
+        entries[2].handle.id.clone(),
     );
 
     let outcome = race_dependency_additions(catalog, &bar, &foo, &baz).await;

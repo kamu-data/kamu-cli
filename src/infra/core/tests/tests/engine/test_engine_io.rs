@@ -15,8 +15,10 @@ use container_runtime::ContainerRuntime;
 use indoc::indoc;
 use kamu::domain::*;
 use kamu::*;
-use kamu_accounts::{CurrentAccountSubject, Principal};
-use kamu_datasets::{AlwaysHappyDatasetPermissionChecker, ResolvedDataset};
+use kamu_accounts::{AccountService, CurrentAccountSubject, Principal};
+use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_accounts_services::AccountServiceImpl;
+use kamu_datasets::{AlwaysHappyDatasetPermissionChecker, DatasetRegistryExt, ResolvedDataset};
 use kamu_datasets_services::DatasetKeyValueServiceSysEnv;
 use odf::dataset::testing::create_test_dataset_from_snapshot;
 use odf::metadata::testing::MetadataFactory;
@@ -41,9 +43,17 @@ async fn test_engine_io_common<
     let run_info_dir = Arc::new(RunInfoDir::new(run_info_dir.to_path_buf()));
     let cache_dir = Arc::new(CacheDir::new(cache_dir.to_path_buf()));
 
+    let account_service = dill::CatalogBuilder::new()
+        .add::<AccountServiceImpl>()
+        .add::<InMemoryAccountRepository>()
+        .build()
+        .get_one::<dyn AccountService>()
+        .unwrap();
+
     let dataset_registry = DatasetRegistrySoloUnitBridge::new(
         storage_unit.clone(),
         Arc::new(Principal::new_test()),
+        account_service.clone(),
         Arc::new(TenancyConfig::SingleTenant),
     );
 
@@ -80,6 +90,7 @@ async fn test_engine_io_common<
         Arc::new(DatasetRegistrySoloUnitBridge::new(
             storage_unit.clone(),
             Arc::new(Principal::new_test()),
+            account_service,
             Arc::new(TenancyConfig::SingleTenant),
         )),
         time_source.clone(),
@@ -138,7 +149,10 @@ async fn test_engine_io_common<
     .await
     .unwrap();
 
-    let root_target = ResolvedDataset::from_stored(&root_stored, &root_alias);
+    let root_target = dataset_registry
+        .get_dataset_by_id(&root_stored.did)
+        .await
+        .unwrap();
 
     let root_metadata_state =
         DataWriterMetadataState::build(root_target.clone(), &odf::BlockRef::Head, None, None)
@@ -167,8 +181,6 @@ async fn test_engine_io_common<
         )
         .build();
 
-    let deriv_alias = deriv_snapshot.name.clone();
-
     let deriv_stored = create_test_dataset_from_snapshot(
         &dataset_registry,
         storage_unit.as_ref(),
@@ -179,7 +191,10 @@ async fn test_engine_io_common<
     .await
     .unwrap();
 
-    let deriv_target = ResolvedDataset::from_stored(&deriv_stored, &deriv_alias);
+    let deriv_target = dataset_registry
+        .get_dataset_by_id(&deriv_stored.did)
+        .await
+        .unwrap();
 
     let block_hash = match transform_helper
         .transform_dataset(deriv_target.clone())

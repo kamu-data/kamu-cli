@@ -12,7 +12,13 @@ use std::sync::Arc;
 
 use database_common::{PaginationOpts, collect_stream_page};
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::{DEFAULT_ACCOUNT_NAME_STR, Principal};
+use kamu_accounts::{
+    AccountService,
+    DEFAULT_ACCOUNT_NAME,
+    DEFAULT_ACCOUNT_NAME_STR,
+    GetAccountByNameError,
+    Principal,
+};
 use kamu_core::TenancyConfig;
 use kamu_datasets::{
     DatasetHandlesResolution,
@@ -29,33 +35,35 @@ use odf::dataset::ResolveDatasetHandlesByRefsResponse;
 pub struct DatasetRegistrySoloUnitBridge {
     dataset_storage_unit: Arc<dyn odf::DatasetStorageUnit>,
     principal: Arc<Principal>,
+    account_service: Arc<dyn AccountService>,
     tenancy_config: Arc<TenancyConfig>,
 }
 
 impl DatasetRegistrySoloUnitBridge {
     /// `None` for a bare alias the principal has no account to scope
-    fn normalize_alias(&self, alias: &odf::DatasetAlias) -> Option<odf::DatasetAlias> {
+    fn resolve_full_alias(&self, alias: &odf::DatasetAlias) -> Option<odf::DatasetAliasResolved> {
         match self.tenancy_config.as_ref() {
             TenancyConfig::SingleTenant => {
-                if alias.is_multi_tenant() {
-                    assert!(
-                        !alias.is_multi_tenant()
-                            || alias.account_name.as_ref().unwrap() == DEFAULT_ACCOUNT_NAME_STR,
-                        "Multi-tenant refs shouldn't have reached down to here with earlier \
-                         validations"
-                    );
-                }
-                Some(alias.clone())
+                assert!(
+                    alias.account_name.is_none()
+                        || alias.account_name.as_ref().unwrap() == DEFAULT_ACCOUNT_NAME_STR,
+                    "Multi-tenant refs shouldn't have reached down to here with earlier \
+                     validations"
+                );
+                Some(alias.as_resolved(&DEFAULT_ACCOUNT_NAME))
             }
             TenancyConfig::MultiTenant => {
-                if alias.is_multi_tenant() {
-                    Some(alias.clone())
+                if let Some(account_name) = &alias.account_name {
+                    Some(odf::DatasetAliasResolved::new(
+                        account_name.clone(),
+                        alias.dataset_name.clone(),
+                    ))
                 } else {
                     let owner_name = self
                         .tenancy_config
                         .bare_alias_account_name(&self.principal)?;
-                    Some(odf::DatasetAlias::new(
-                        Some(owner_name.clone()),
+                    Some(odf::DatasetAliasResolved::new(
+                        owner_name.clone(),
                         alias.dataset_name.clone(),
                     ))
                 }
@@ -63,9 +71,33 @@ impl DatasetRegistrySoloUnitBridge {
         }
     }
 
+    async fn resolve_account(
+        &self,
+        alias: &odf::DatasetAlias,
+    ) -> Result<odf::ResourceOwnerHandle, GetAccountByNameError> {
+        let account_name = match (&alias.account_name, self.tenancy_config.as_ref()) {
+            (Some(account_name), _) => account_name,
+            (None, TenancyConfig::SingleTenant) => &DEFAULT_ACCOUNT_NAME,
+            (None, TenancyConfig::MultiTenant) => {
+                panic!("Alias `{alias}` has no account in a multi-tenant repo")
+            }
+        };
+
+        // Quick check agains the subject as most likely account
+        if let Principal::User(acc) = self.principal.as_ref()
+            && acc.name == *account_name
+        {
+            Ok(acc.cheap_clone())
+        } else {
+            self.account_service
+                .get_account_by_name(account_name)
+                .await
+                .map(Into::into)
+        }
+    }
+
     async fn read_dataset_kind(&self, dataset: &dyn odf::Dataset) -> odf::DatasetKind {
-        // Knowing kind requires scanning down to Seed, but is inevitable without
-        // database
+        // TODO: PERF: Knowing kind without a database entry currently requires full metadata scan
         let mut seed_visitor = odf::dataset::SearchSeedVisitor::new();
         use odf::dataset::MetadataChainExt;
         dataset
@@ -89,13 +121,18 @@ impl DatasetRegistrySoloUnitBridge {
             .get_stored_dataset_by_id(dataset_id)
             .await
             .map_err(odf::DatasetRefUnresolvedError::from)?;
-        let dataset_alias = odf::dataset::read_dataset_alias(dataset.as_ref()).await?;
-        let dataset_kind = self.read_dataset_kind(dataset.as_ref()).await;
+
+        let alias = odf::dataset::read_dataset_alias(dataset.as_ref()).await?;
+
+        let account = self.resolve_account(&alias).await.int_err()?;
+
+        let kind = self.read_dataset_kind(dataset.as_ref()).await;
 
         Ok(odf::DatasetHandle::new(
+            account,
             dataset_id.clone(),
-            dataset_alias,
-            dataset_kind,
+            alias.dataset_name,
+            kind,
         ))
     }
 }
@@ -109,12 +146,12 @@ impl odf::dataset::DatasetHandleResolver for DatasetRegistrySoloUnitBridge {
         match dataset_ref {
             odf::DatasetRef::Handle(h) => Ok(h.clone()),
             odf::DatasetRef::Alias(alias) => {
-                if let Some(normalized_alias) = self.normalize_alias(alias) {
+                if let Some(normalized_alias) = self.resolve_full_alias(alias) {
                     use futures::StreamExt;
                     let mut datasets = self.all_dataset_handles();
                     while let Some(hdl) = datasets.next().await {
                         let hdl = hdl?;
-                        if hdl.alias == normalized_alias {
+                        if hdl.alias() == normalized_alias {
                             return Ok(hdl);
                         }
                     }
@@ -191,7 +228,7 @@ impl DatasetRegistry for DatasetRegistrySoloUnitBridge {
             while let Some(hdl) = dataset_handles_stream.try_next().await? {
                 match self.tenancy_config.as_ref() {
                     TenancyConfig::MultiTenant => {
-                        if hdl.alias.account_name.as_ref() == Some(&owner_name) {
+                        if hdl.account.name == owner_name {
                             yield hdl;
                         }
                     }

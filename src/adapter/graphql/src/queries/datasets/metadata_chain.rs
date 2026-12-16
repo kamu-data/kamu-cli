@@ -76,9 +76,10 @@ impl<'a> MetadataChain<'a> {
             .as_metadata_chain()
             .try_get_block(&hash)
             .await?;
-        let account = Account::from_dataset_alias(ctx, self.dataset_request_state.dataset_alias())
-            .await?
-            .expect("Account must exist");
+        let account =
+            Account::from_handle(self.dataset_request_state.dataset_handle().account.clone());
+
+        // TODO: Populate with an author from the block
         Ok(block_maybe.map(|block| MetadataBlockExtended::new(hash, block, account)))
     }
 
@@ -146,9 +147,8 @@ impl<'a> MetadataChain<'a> {
         let head_block = chain.get_block(&head).await.int_err()?;
         let total_count = usize::try_from(head_block.sequence_number).unwrap() + 1;
 
-        let account = Account::from_dataset_alias(ctx, self.dataset_request_state.dataset_alias())
-            .await?
-            .expect("Account must exist");
+        let account =
+            Account::from_handle(self.dataset_request_state.dataset_handle().account.clone());
 
         // Special case: head block request
         if page == 0 && per_page == 1 {
@@ -200,9 +200,8 @@ impl<'a> MetadataChain<'a> {
             )
             .await?;
 
-        let account = Account::from_dataset_alias(ctx, self.dataset_request_state.dataset_alias())
-            .await?
-            .expect("Account must exist");
+        let account =
+            Account::from_handle(self.dataset_request_state.dataset_handle().account.clone());
 
         let mut nodes = Vec::with_capacity(listing.blocks.len());
         for (hash, block) in listing.blocks {

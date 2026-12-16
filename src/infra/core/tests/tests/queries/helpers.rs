@@ -23,10 +23,13 @@ use kamu::{
     SessionContextBuilder,
 };
 use kamu_accounts::CurrentAccountSubject;
+use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_accounts_services::AccountServiceImpl;
 use kamu_core::{DidGenerator, DidGeneratorDefault, TenancyConfig};
 use kamu_datasets::{
     DatasetPermissionChecker,
     DatasetRegistry,
+    DatasetRegistryExt,
     MockDatasetPermissionChecker,
     ResolvedDataset,
 };
@@ -40,7 +43,7 @@ use time_source::{SystemTimeSource, SystemTimeSourceStub};
 pub(crate) async fn create_empty_dataset(
     catalog: &dill::Catalog,
     name: &str,
-) -> (odf::dataset::StoreDatasetResult, odf::DatasetAlias) {
+) -> (ResolvedDataset, odf::DatasetAlias) {
     let dataset_storage_unit_writer = catalog
         .get_one::<dyn odf::DatasetStorageUnitWriter>()
         .unwrap();
@@ -65,7 +68,12 @@ pub(crate) async fn create_empty_dataset(
     .await
     .unwrap();
 
-    (stored, dataset_alias)
+    let target = dataset_registry
+        .get_dataset_by_id(&stored.did)
+        .await
+        .unwrap();
+
+    (target, dataset_alias)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -76,7 +84,7 @@ pub(crate) async fn create_test_dataset(
     name: &str,
 ) -> ResolvedDataset {
     // Empty dataset first
-    let (stored, dataset_alias) = create_empty_dataset(catalog, name).await;
+    let (target, _) = create_empty_dataset(catalog, name).await;
 
     // Write schema
     let tmp_data_path = tempdir.join("data");
@@ -85,8 +93,7 @@ pub(crate) async fn create_test_dataset(
         Field::new("blah", DataType::Utf8, false),
     ]));
 
-    stored
-        .dataset
+    target
         .commit_event(
             MetadataFactory::set_data_schema()
                 .schema_from_arrow(&schema)
@@ -119,8 +126,7 @@ pub(crate) async fn create_test_dataset(
         let start_offset = prev_offset.map_or(0, |v| v + 1);
         let end_offset = start_offset + u64::try_from(record_batch.num_rows()).unwrap() - 1;
 
-        stored
-            .dataset
+        target
             .commit_add_data(
                 odf::dataset::AddDataParams {
                     prev_checkpoint: None,
@@ -143,7 +149,7 @@ pub(crate) async fn create_test_dataset(
         prev_offset = Some(end_offset);
     }
 
-    ResolvedDataset::from_stored(&stored, &dataset_alias)
+    target
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -156,7 +162,9 @@ fn create_base_catalog(dataset_permission_checker: MockDatasetPermissionChecker)
         .add::<DatasetRegistrySoloUnitBridge>()
         .add_value(EngineConfigDatafusionEmbeddedBatchQuery::default())
         .add::<SessionContextBuilder>()
-        .add::<ObjectStoreRegistryImpl>();
+        .add::<ObjectStoreRegistryImpl>()
+        .add::<AccountServiceImpl>()
+        .add::<InMemoryAccountRepository>();
     CurrentAccountSubject::new_test().register(&mut b);
     b.add_value(dataset_permission_checker)
         .bind::<dyn DatasetPermissionChecker, MockDatasetPermissionChecker>();

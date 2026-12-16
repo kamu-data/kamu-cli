@@ -10,7 +10,7 @@
 use internal_error::InternalError;
 use thiserror::Error;
 
-use crate::NameCollisionError;
+use crate::DatasetEntryNameCollisionError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -31,7 +31,7 @@ pub enum RenameDatasetError {
     NotFound(#[from] odf::DatasetNotFoundError),
 
     #[error(transparent)]
-    NameCollision(#[from] NameCollisionError),
+    NameCollision(#[from] DatasetEntryNameCollisionError),
 
     #[error(transparent)]
     Access(

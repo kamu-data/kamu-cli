@@ -21,9 +21,9 @@ impl MockTransformExecutor {
             updated_watermark: None,
         };
 
-    pub fn make_expect_transform(mut self, target_alias: odf::DatasetAlias) -> Self {
+    pub fn make_expect_transform(mut self, target_alias: odf::DatasetAliasResolved) -> Self {
         self.expect_execute_transform()
-            .withf(move |target, _, _, _| target.get_alias() == &target_alias)
+            .withf(move |target, _, _, _| target.get_alias() == target_alias)
             .times(1)
             .returning(|target, _, _, _| (target, Ok(TransformResult::UpToDate)));
         self
@@ -33,11 +33,11 @@ impl MockTransformExecutor {
     /// test sets before it runs; moves no reference.
     pub fn make_expect_transform_updated(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         heads: ReportedHeads,
     ) -> Self {
         self.expect_execute_transform()
-            .withf(move |target, _, _, _| target.get_alias() == &target_alias)
+            .withf(move |target, _, _, _| target.get_alias() == target_alias)
             .times(1)
             .returning(move |target, _, _, _| {
                 let (old_head, new_head) = heads.get();
@@ -59,11 +59,11 @@ impl MockTransformExecutor {
 
     pub fn make_expect_transform_error(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         make_error: impl Fn() -> TransformExecuteError + Send + 'static,
     ) -> Self {
         self.expect_execute_transform()
-            .withf(move |target, _, _, _| target.get_alias() == &target_alias)
+            .withf(move |target, _, _, _| target.get_alias() == target_alias)
             .times(1)
             .returning(move |target, _, _, _| (target, Err(make_error())));
         self

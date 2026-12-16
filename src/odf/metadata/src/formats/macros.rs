@@ -227,6 +227,9 @@ macro_rules! cheap_clone_str {
         impl_serde!($typ);
 
         impl_parse_error!($typ);
+
+        #[cfg(feature = "sqlx")]
+        impl_sqlx_str!($typ);
     };
 }
 

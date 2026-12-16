@@ -7,12 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_accounts::{
-    AccountNotFoundByIdError,
-    CurrentAccountSubject,
-    DEFAULT_ACCOUNT_NAME,
-    Principal,
-};
+use kamu_accounts::{AccountNotFoundByIdError, Principal};
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionCheckerExt};
 use tokio::sync::OnceCell;
@@ -58,6 +53,14 @@ impl Account {
         }
     }
 
+    pub(crate) fn from_handle(handle: odf::ResourceOwnerHandle) -> Self {
+        Self {
+            account_id: handle.did.into(),
+            account_name: handle.name.into(),
+            full_account_info: OnceCell::new(),
+        }
+    }
+
     pub(crate) fn from_account(account: kamu_accounts::Account) -> Self {
         Self {
             account_id: AccountDid::from(account.id.clone()),
@@ -96,39 +99,6 @@ impl Account {
             .map_err(data_loader_error_mapper)?;
 
         Ok(maybe_account.map(Self::from_account))
-    }
-
-    // TODO: We should get rid of this method. Whenever resolving a dataset we
-    // should get owner information that resides in the same table and avoid this
-    // extra lookup by account name
-    pub(crate) async fn from_dataset_alias(
-        ctx: &Context<'_>,
-        alias: &odf::DatasetAlias,
-    ) -> Result<Option<Self>, InternalError> {
-        if alias.is_multi_tenant() {
-            // Safety: In multi-tenant, we have a name.
-            let account_name = alias.account_name.as_ref().unwrap().clone();
-
-            Ok(Self::from_account_name(ctx, account_name).await?)
-        } else {
-            let current_account_subject = from_catalog_n!(ctx, CurrentAccountSubject);
-
-            Ok(match current_account_subject.as_ref() {
-                CurrentAccountSubject::Anonymous(_) => {
-                    let account_service = from_catalog_n!(ctx, dyn kamu_accounts::AccountService);
-
-                    let account = account_service
-                        .get_account_by_name(&DEFAULT_ACCOUNT_NAME)
-                        .await
-                        .int_err()?;
-
-                    Some(Self::new(account.id.into(), account.account_name.into()))
-                }
-                CurrentAccountSubject::Logged(l) => {
-                    Some(Self::new(l.did.clone().into(), l.name.clone().into()))
-                }
-            })
-        }
     }
 
     async fn resolve_full_account_info(&self, ctx: &Context<'_>) -> Result<kamu_accounts::Account> {
@@ -316,7 +286,7 @@ impl Account {
 
         let total_count = accessible_datasets_handles.len();
 
-        accessible_datasets_handles.sort_by(|a, b| a.alias.cmp(&b.alias));
+        accessible_datasets_handles.sort_by(odf::DatasetHandle::cmp_by_alias);
 
         let nodes = accessible_datasets_handles
             .into_iter()

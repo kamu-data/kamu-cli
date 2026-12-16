@@ -244,7 +244,7 @@ impl BaseResourceServiceHarness {
     /// Convenience: derives a handle from `account_name` (see
     /// [`test_account_handle`]) and registers it in one step.
     pub async fn ensure_test_account(&self, account_name: &str) -> odf::ResourceOwnerHandle {
-        let handle = odf::ResourceOwnerHandle::new_test(account_name);
+        let handle = odf::ResourceOwnerHandle::new_user_seeded(account_name);
         self.register_test_account(&handle).await;
         handle
     }

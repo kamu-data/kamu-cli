@@ -130,16 +130,11 @@ async fn test_dataset_tail_empty_dataset() {
     let tempdir = tempfile::tempdir().unwrap();
     let catalog =
         create_catalog_with_local_workspace(tempdir.path(), MockDatasetPermissionChecker::new());
-    let (created, dataset_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
+    let (created, _) = helpers::create_empty_dataset(&catalog, "foo").await;
 
     let query_svc = catalog.get_one::<dyn QueryService>().unwrap();
     let res = query_svc
-        .tail(
-            ResolvedDataset::from_stored(&created, &dataset_alias),
-            0,
-            10,
-            GetDataOptions::default(),
-        )
+        .tail(created, 0, 10, GetDataOptions::default())
         .await
         .unwrap();
     assert_matches!(res.df, None);
@@ -152,7 +147,7 @@ async fn test_dataset_sql_authorized_common(catalog: dill::Catalog, tempdir: &Te
     let dataset_alias = target.get_alias();
 
     let query_svc = catalog.get_one::<dyn QueryService>().unwrap();
-    let statement = format!("SELECT COUNT(*) AS num_records FROM {dataset_alias}");
+    let statement = format!("SELECT COUNT(*) AS num_records FROM \"{dataset_alias}\"");
     let res = query_svc
         .sql_statement(statement.as_str(), QueryOptions::default())
         .await
@@ -203,14 +198,14 @@ async fn test_dataset_sql_unauthorized_infer_common(catalog: dill::Catalog, temp
     let dataset_alias = target.get_alias();
 
     let query_svc = catalog.get_one::<dyn QueryService>().unwrap();
-    let statement = format!("SELECT COUNT(*) FROM {dataset_alias}");
+    let statement = format!("SELECT COUNT(*) FROM \"{dataset_alias}\"");
     let result = query_svc
         .sql_statement(statement.as_str(), QueryOptions::default())
         .await;
 
     assert_matches!(
         result,
-        Err(QueryError::BadQuery(e)) if e.to_string().contains("table 'kamu.kamu.foo' not found")
+        Err(QueryError::BadQuery(e)) if e.to_string().contains("table 'kamu.kamu.kamu/foo' not found")
     );
 }
 
@@ -249,7 +244,7 @@ async fn test_dataset_sql_unauthorized_specific() {
     let dataset_alias = target.get_alias();
 
     let query_svc = catalog.get_one::<dyn QueryService>().unwrap();
-    let statement = format!("SELECT COUNT(*) FROM {dataset_alias}");
+    let statement = format!("SELECT COUNT(*) FROM \"{dataset_alias}\"");
     let result = query_svc
         .sql_statement(
             statement.as_str(),
@@ -257,7 +252,7 @@ async fn test_dataset_sql_unauthorized_specific() {
                 input_datasets: Some(BTreeMap::from([(
                     target.get_id().clone(),
                     QueryOptionsDataset {
-                        alias: "foo".to_string(),
+                        alias: dataset_alias.to_string(),
                         ..Default::default()
                     },
                 )])),
@@ -267,7 +262,7 @@ async fn test_dataset_sql_unauthorized_specific() {
 
     assert_matches!(
         result,
-        Err(QueryError::BadQuery(e)) if e.to_string().contains("table 'kamu.kamu.foo' not found")
+        Err(QueryError::BadQuery(e)) if e.to_string().contains("table 'kamu.kamu.kamu/foo' not found")
     );
 }
 
@@ -401,10 +396,8 @@ async fn test_sql_statement_with_state_simple() {
     let ctx = SessionContext::new();
 
     // Dataset init
-    let (foo_stored, foo_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
-    let foo_id = &foo_stored.dataset_id;
-
-    let foo_target = ResolvedDataset::from_stored(&foo_stored, &foo_alias);
+    let (foo_target, foo_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
+    let foo_id = foo_target.get_id().clone();
 
     let mut writer = DataWriterDataFusion::from_metadata_chain(
         ctx.clone(),
@@ -480,8 +473,7 @@ async fn test_sql_statement_with_state_simple() {
             foo_id.clone(),
             QueryStateDataset {
                 alias: "foo".to_string(),
-                block_hash: foo_stored
-                    .dataset
+                block_hash: foo_target
                     .as_metadata_chain()
                     .resolve_ref(&odf::BlockRef::Head)
                     .await
@@ -616,10 +608,8 @@ async fn test_sql_statement_with_state_cte() {
     let ctx = SessionContext::new();
 
     // Dataset `foo`
-    let (foo_stored, foo_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
-    let foo_id = &foo_stored.dataset_id;
-
-    let foo_target = ResolvedDataset::from_stored(&foo_stored, &foo_alias);
+    let (foo_target, foo_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
+    let foo_id = foo_target.get_id().clone();
 
     let mut writer_foo = DataWriterDataFusion::from_metadata_chain(
         ctx.clone(),
@@ -656,10 +646,8 @@ async fn test_sql_statement_with_state_cte() {
     .await;
 
     // Dataset `bar`
-    let (bar_stored, bar_alias) = helpers::create_empty_dataset(&catalog, "bar").await;
-    let bar_id = &bar_stored.dataset_id;
-
-    let bar_target = ResolvedDataset::from_stored(&bar_stored, &bar_alias);
+    let (bar_target, bar_alias) = helpers::create_empty_dataset(&catalog, "bar").await;
+    let bar_id = bar_target.get_id().clone();
 
     let mut writer_bar = DataWriterDataFusion::from_metadata_chain(
         ctx.clone(),
@@ -742,8 +730,7 @@ async fn test_sql_statement_with_state_cte() {
                 foo_id.clone(),
                 QueryStateDataset {
                     alias: "foo".to_string(),
-                    block_hash: foo_stored
-                        .dataset
+                    block_hash: foo_target
                         .as_metadata_chain()
                         .resolve_ref(&odf::BlockRef::Head)
                         .await
@@ -754,8 +741,7 @@ async fn test_sql_statement_with_state_cte() {
                 bar_id.clone(),
                 QueryStateDataset {
                     alias: "bar".to_string(),
-                    block_hash: bar_stored
-                        .dataset
+                    block_hash: bar_target
                         .as_metadata_chain()
                         .resolve_ref(&odf::BlockRef::Head)
                         .await
@@ -939,7 +925,7 @@ async fn test_sql_statement_with_state_cte() {
                             block_hash: Some(
                                 res.state
                                     .input_datasets
-                                    .get(foo_id)
+                                    .get(&foo_id)
                                     .unwrap()
                                     .block_hash
                                     .clone(),
@@ -954,7 +940,7 @@ async fn test_sql_statement_with_state_cte() {
                             block_hash: Some(
                                 res.state
                                     .input_datasets
-                                    .get(bar_id)
+                                    .get(&bar_id)
                                     .unwrap()
                                     .block_hash
                                     .clone(),
@@ -1006,9 +992,7 @@ async fn test_sql_statement_with_schema_migration() {
     let ctx = SessionContext::new();
 
     // 0: Init dataset
-    let (foo_stored, foo_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
-
-    let foo_target = ResolvedDataset::from_stored(&foo_stored, &foo_alias);
+    let (foo_target, foo_alias) = helpers::create_empty_dataset(&catalog, "foo").await;
 
     foo_target
         .commit_event(

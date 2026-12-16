@@ -61,20 +61,19 @@ impl<TServerHarness: ServerSideHarness>
 
         let server_commit_result = commit_add_data_event(
             server_harness.cli_dataset_registry().as_ref(),
-            &server_create_result.dataset_handle,
+            &server_create_result.handle,
             None,
         )
         .await;
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&server_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.id);
 
         // Let's pretend that previous attempts uploaded some data files, but the rest
         // was discarded. To mimic this, artificially copy just the data folder,
         // containing a data block
         dataset_fixture
             .download_dataset_to(
-                &server_create_result.dataset_handle,
+                &server_create_result.handle,
                 &client_dataset_layout,
                 DatasetTransferScope::DataOnly,
             )
@@ -90,13 +89,7 @@ impl<TServerHarness: ServerSideHarness>
 
         client_harness
             .dataset_entry_writer()
-            .create_entry(
-                &server_create_result.dataset_handle.id,
-                &client_harness.client_account_id(),
-                &client_harness.client_account_name(),
-                &server_create_result.dataset_handle.alias.dataset_name,
-                odf::DatasetKind::Root,
-            )
+            .create_entry(&client_harness.client_dataset_handle(&server_create_result.handle))
             .await
             .unwrap();
 
@@ -108,7 +101,7 @@ impl<TServerHarness: ServerSideHarness>
             client_harness,
             server_harness,
             client_dataset_layout,
-            server_dataset_handle: server_create_result.dataset_handle,
+            server_dataset_handle: server_create_result.handle,
             server_dataset_ref,
             server_commit_result,
         }

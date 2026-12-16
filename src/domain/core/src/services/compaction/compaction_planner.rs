@@ -135,7 +135,7 @@ impl CompactionPlanningError {
 #[derive(Error, Debug)]
 #[error("Dataset '{dataset_alias}' is not a root dataset")]
 pub struct InvalidDatasetKindError {
-    pub dataset_alias: odf::DatasetAlias,
+    pub dataset_alias: odf::DatasetAliasResolved,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

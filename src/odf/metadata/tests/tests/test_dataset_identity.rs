@@ -215,16 +215,16 @@ fn test_dataset_refs_conversions() {
     takes_ref_local(DatasetDid::new_seeded_ed25519(b"key"));
     takes_ref_local(DatasetName::new_unchecked("bar"));
     takes_ref_local(&DatasetName::new_unchecked("baz"));
-    takes_ref_local(DatasetHandle {
-        id: DatasetDid::new_seeded_ed25519(b"key"),
-        alias: DatasetAlias::try_from("bar").unwrap(),
-        kind: DatasetKind::Root,
-    });
-    takes_ref_local(&DatasetHandle {
-        id: DatasetDid::new_seeded_ed25519(b"key"),
-        alias: DatasetAlias::try_from("bar").unwrap(),
-        kind: DatasetKind::Root,
-    });
+    takes_ref_local(DatasetHandle::new_seeded(
+        ResourceOwnerHandle::new_user_seeded("kamu"),
+        "bar",
+        DatasetKind::Root,
+    ));
+    takes_ref_local(&DatasetHandle::new_seeded(
+        ResourceOwnerHandle::new_user_seeded("kamu"),
+        "bar",
+        DatasetKind::Root,
+    ));
 
     takes_ref_remote(DatasetDid::new_seeded_ed25519(b"key"));
     takes_ref_remote(DatasetAliasRemote::try_from("foo/bar").unwrap());
@@ -235,16 +235,16 @@ fn test_dataset_refs_conversions() {
     takes_ref_any(&DatasetName::new_unchecked("baz"));
     takes_ref_any(DatasetAliasRemote::try_from("foo/bar").unwrap());
     takes_ref_any(&DatasetAliasRemote::try_from("foo/bar").unwrap());
-    takes_ref_any(DatasetHandle {
-        id: DatasetDid::new_seeded_ed25519(b"key"),
-        alias: DatasetAlias::try_from("bar").unwrap(),
-        kind: DatasetKind::Root,
-    });
-    takes_ref_any(&DatasetHandle {
-        id: DatasetDid::new_seeded_ed25519(b"key"),
-        alias: DatasetAlias::try_from("bar").unwrap(),
-        kind: DatasetKind::Root,
-    });
+    takes_ref_any(DatasetHandle::new_seeded(
+        ResourceOwnerHandle::new_user_seeded("kamu"),
+        "bar",
+        DatasetKind::Root,
+    ));
+    takes_ref_any(&DatasetHandle::new_seeded(
+        ResourceOwnerHandle::new_user_seeded("kamu"),
+        "bar",
+        DatasetKind::Root,
+    ));
 }
 
 #[test]

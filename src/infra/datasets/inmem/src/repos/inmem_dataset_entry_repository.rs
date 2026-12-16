@@ -49,9 +49,9 @@ impl InMemoryDatasetEntryRepository {
         let mut entries: Vec<_> = rows
             .iter()
             .map(|(_, entry)| entry)
-            .filter(|entry| &entry.owner_id == owner_id)
+            .filter(|entry| &entry.handle.account.did == owner_id)
             .collect();
-        entries.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+        entries.sort_by(|a, b| a.handle.name.as_str().cmp(b.handle.name.as_str()));
         entries
     }
 
@@ -63,7 +63,7 @@ impl InMemoryDatasetEntryRepository {
     ) -> Option<&'a DatasetEntry> {
         rows.iter()
             .map(|(_, entry)| entry)
-            .find(|entry| &entry.owner_id == owner_id && &entry.name == name)
+            .find(|entry| &entry.handle.account.did == owner_id && &entry.handle.name == name)
     }
 
     /// The dataset holding a name claim, unless the claim is stale: its
@@ -74,8 +74,9 @@ impl InMemoryDatasetEntryRepository {
         name_key: &(odf::AccountID, odf::DatasetName),
     ) -> Option<&'a odf::DatasetID> {
         names.get(name_key).filter(|dataset_id| {
-            rows.get(dataset_id)
-                .is_some_and(|entry| entry.owner_id == name_key.0 && entry.name == name_key.1)
+            rows.get(dataset_id).is_some_and(|entry| {
+                entry.handle.account.did == name_key.0 && entry.handle.name == name_key.1
+            })
         })
     }
 }
@@ -106,7 +107,7 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
     ) -> DatasetEntryStream<'a> {
         let dataset_entries_page = self.state.rows.read(self.transaction_id, |rows| {
             let mut entries: Vec<_> = rows.iter().map(|(_, entry)| entry).collect();
-            entries.sort_by(|a, b| a.id.cmp(&b.id));
+            entries.sort_by(|a, b| a.handle.id.cmp(&b.handle.id));
             entries
                 .into_iter()
                 .skip(pagination.offset)
@@ -195,8 +196,8 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         found_entries.sort_by(|a, b| {
             use std::cmp::Ordering;
 
-            match a.owner_name.cmp(&b.owner_name) {
-                Ordering::Equal => a.name.cmp(&b.name),
+            match a.handle.account.name.cmp(&b.handle.account.name) {
+                Ordering::Equal => a.handle.name.cmp(&b.handle.name),
                 owner_id_cmp_res @ (Ordering::Greater | Ordering::Less) => owner_id_cmp_res,
             }
         });
@@ -208,22 +209,23 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         &self,
         dataset_entry: &DatasetEntry,
     ) -> Result<(), SaveDatasetEntryError> {
-        let name_key = (dataset_entry.owner_id.clone(), dataset_entry.name.clone());
+        let handle = &dataset_entry.handle;
+        let name_key = (handle.account.did.clone(), handle.name.clone());
         self.state.names.write(self.transaction_id, |names| {
             self.state.rows.write(self.transaction_id, |rows| {
-                if rows.view().contains_key(&dataset_entry.id) {
-                    return Err(
-                        SaveDatasetEntryErrorDuplicate::new(dataset_entry.id.clone()).into(),
-                    );
+                if rows.view().contains_key(&handle.id) {
+                    return Err(SaveDatasetEntryErrorDuplicate::new(handle.id.clone()).into());
                 }
                 if Self::name_holder(&names.view(), &rows.view(), &name_key).is_some() {
-                    return Err(
-                        DatasetEntryNameCollisionError::new(dataset_entry.name.clone()).into(),
-                    );
+                    return Err(DatasetEntryNameCollisionError::new(
+                        handle.account.clone(),
+                        handle.name.clone(),
+                    )
+                    .into());
                 }
 
-                names.put(name_key.clone(), dataset_entry.id.clone());
-                rows.put(dataset_entry.id.clone(), dataset_entry.clone());
+                names.put(name_key.clone(), handle.id.clone());
+                rows.put(handle.id.clone(), dataset_entry.clone());
                 Ok(())
             })
         })
@@ -231,22 +233,29 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
 
     async fn update_dataset_entry_name(
         &self,
-        dataset_id: &odf::DatasetID,
+        dataset_handle: &odf::DatasetHandle,
         new_name: &odf::DatasetName,
     ) -> Result<(), UpdateDatasetEntryNameError> {
+        let dataset_id = &dataset_handle.id;
         self.state.names.write(self.transaction_id, |names| {
             self.state.rows.write(self.transaction_id, |rows| {
-                let Some(owner_id) = rows.view().get(dataset_id).map(|e| e.owner_id.clone()) else {
+                let Some(owner) = rows
+                    .view()
+                    .get(dataset_id)
+                    .map(|e| e.handle.account.clone())
+                else {
                     return Err(DatasetEntryNotFoundError::new(dataset_id.clone()).into());
                 };
-                let new_name_key = (owner_id, new_name.clone());
+                let new_name_key = (owner.did.clone(), new_name.clone());
                 let held_by_this_dataset =
                     Self::name_holder(&names.view(), &rows.view(), &new_name_key)
                         .map(|holder_id| holder_id == dataset_id);
                 match held_by_this_dataset {
                     Some(true) => {}
                     Some(false) => {
-                        return Err(DatasetEntryNameCollisionError::new(new_name.clone()).into());
+                        return Err(
+                            DatasetEntryNameCollisionError::new(owner, new_name.clone()).into()
+                        );
                     }
                     None => names.put(new_name_key, dataset_id.clone()),
                 }
@@ -254,9 +263,10 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 // The claim on the old name is left to go stale: deleting it would
                 // conflict with a concurrent rename, which Postgres lets win
                 let new_name = new_name.clone();
-                rows.update(dataset_id.clone(), move |entry| DatasetEntry {
-                    name: new_name.clone(),
-                    ..entry.clone()
+                rows.update(dataset_id.clone(), move |entry| {
+                    let mut entry = entry.clone();
+                    entry.handle.name = new_name.clone();
+                    entry
                 });
                 Ok(())
             })
@@ -271,13 +281,14 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         self.state.rows.write(self.transaction_id, |rows| {
             let owned_ids: Vec<_> = Self::owned_entries(&rows.view(), owner_id)
                 .into_iter()
-                .map(|entry| entry.id.clone())
+                .map(|entry| entry.handle.id.clone())
                 .collect();
             for dataset_id in owned_ids {
                 let new_owner_name = new_owner_name.clone();
-                rows.update(dataset_id, move |entry| DatasetEntry {
-                    owner_name: new_owner_name.clone(),
-                    ..entry.clone()
+                rows.update(dataset_id, move |entry| {
+                    let mut entry = entry.clone();
+                    entry.handle.account.name = new_owner_name.clone();
+                    entry
                 });
             }
         });
@@ -317,12 +328,12 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                     .filter_map(|dataset_id| rows.view().get(dataset_id.as_ref()).cloned())
                     .collect();
                 for entry in &deleted_entries {
-                    names.delete((entry.owner_id.clone(), entry.name.clone()));
-                    rows.delete(entry.id.clone());
+                    names.delete((entry.handle.account.did.clone(), entry.handle.name.clone()));
+                    rows.delete(entry.handle.id.clone());
                 }
                 deleted_entries
                     .into_iter()
-                    .map(|entry| entry.id)
+                    .map(|entry| entry.handle.id)
                     .collect::<Vec<_>>()
             })
         });

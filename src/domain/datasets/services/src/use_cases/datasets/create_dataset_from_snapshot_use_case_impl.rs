@@ -105,36 +105,38 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
         .await?;
 
         // Resolve a target account and full alias of the dataset
-        let (canonical_alias, target_account_id) = self
+        let account_handle = self
             .create_helper
-            .resolve_alias_target(&snapshot.name, principal_account)?;
+            .resolve_target_account(&snapshot.name, principal_account)?;
 
-        let dataset_did = self.did_generator.generate_dataset_id();
+        let (dataset_did, dataset_key) = self.did_generator.generate_dataset_id();
         // Make a seed block
         let system_time = self.system_time_source.now();
         let seed_block =
-            odf::dataset::make_seed_block(dataset_did.0.clone(), snapshot.kind, system_time);
+            odf::dataset::make_seed_block(dataset_did.clone(), snapshot.kind, system_time);
+
+        let dataset_handle = odf::DatasetHandle::new(
+            account_handle,
+            dataset_did,
+            snapshot.name.dataset_name,
+            snapshot.kind,
+        );
 
         // Dataset entry goes first, this guarantees name collision check
         self.create_helper
-            .create_dataset_entry(
-                &seed_block.event.dataset_id,
-                &target_account_id,
-                canonical_alias.as_ref(),
-                snapshot.kind,
-            )
+            .create_dataset_entry(&dataset_handle)
             .await?;
 
         if let Some(did_secret_encryption_key) = &self.did_secret_encryption_key {
             let dataset_did_secret_key =
-                DidSecretKey::try_new(&dataset_did.1, did_secret_encryption_key.expose_secret())
+                DidSecretKey::try_new(&dataset_key, did_secret_encryption_key.expose_secret())
                     .int_err()?;
 
             // Note: principal and target might be two different accounts, but we use the principal
             // here as the creator of the key
             self.did_secret_key_repo
                 .save_did_secret_key(
-                    &DidEntity::new_dataset(dataset_did.0.to_string()),
+                    &DidEntity::new_dataset(dataset_handle.id.to_string()),
                     &dataset_did_secret_key,
                 )
                 .await
@@ -145,7 +147,7 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
         let store_result = self
             .create_helper
             .store_dataset(
-                canonical_alias.as_ref(),
+                &dataset_handle.alias(),
                 seed_block,
                 odf::dataset::StoreDatasetOpts {
                     seed_block_bytes: None,
@@ -157,7 +159,7 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
         let append_result = odf::dataset::append_snapshot_metadata_to_dataset(
             snapshot.metadata,
             store_result.dataset.as_ref(),
-            &store_result.seed,
+            &store_result.last_block_hash,
             system_time,
         )
         .await?;
@@ -167,7 +169,7 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
         // into organization-level permissions.
         //
         // See: https://github.com/kamu-data/kamu-node/issues/233
-        if target_account_id != principal_account.did {
+        if dataset_handle.account.did != principal_account.did {
             let _ = self
                 .rebac_svc
                 .get()
@@ -175,7 +177,7 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
                 .set_account_dataset_relation(
                     &principal_account.did,
                     kamu_auth_rebac::AccountToDatasetRelation::Maintainer,
-                    &store_result.dataset_id,
+                    &store_result.did,
                 )
                 .await
                 .int_err()?;
@@ -183,18 +185,13 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
 
         // Notify interested parties the dataset was created
         self.create_helper
-            .notify_dataset_created(
-                &store_result.dataset_id,
-                canonical_alias.dataset_name(),
-                &target_account_id,
-                options.dataset_visibility,
-            )
+            .notify_dataset_created(&dataset_handle, options.dataset_visibility)
             .await?;
 
         // Set initial dataset HEAD
         self.create_helper
             .set_created_head(
-                ResolvedDataset::from_stored(&store_result, canonical_alias.as_ref()),
+                ResolvedDataset::new(store_result.dataset.clone(), dataset_handle.clone()),
                 &append_result.proposed_head,
             )
             .await?;
@@ -202,11 +199,7 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
         Ok(CreateDatasetResult {
             head: append_result.proposed_head,
             dataset: store_result.dataset,
-            dataset_handle: odf::DatasetHandle::new(
-                store_result.dataset_id,
-                canonical_alias.into_inner(),
-                store_result.dataset_kind,
-            ),
+            handle: dataset_handle,
         })
     }
 }

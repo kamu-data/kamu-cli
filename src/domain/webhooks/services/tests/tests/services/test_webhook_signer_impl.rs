@@ -50,10 +50,11 @@ fn test_sign_dataset_ref_updated_webhook(
     webhook_signer: &WebhookSignerImpl,
     webhook_secret: &WebhookSubscriptionSecret,
 ) {
+    // IDs are literals: the expected signature below is a fixed test vector over this payload
     let payload = serde_json::json!({
       "version": "1",
-      "datasetId": odf::DatasetID::new_seeded_ed25519(b"test_dataset_id").to_string(),
-      "ownerAccountId": odf::AccountID::new_seeded_ed25519(b"test_account_id").to_string(),
+      "datasetId": "did:odf:fed012696ad2e129e1ba4ab4ea75002ae4bfa39aee2a6cc86455bdc3726dbec32893e",
+      "ownerAccountId": "did:odf:fed012417a52e129b1d138fea35547fac4d69e72e03a7ccf6a2afe3b8a6b833c3bf9e",
       "blockRef": "head",
       "oldHash": odf::Multihash::from_digest_sha3_256(b"old_hash").to_string(),
       "newHash": odf::Multihash::from_digest_sha3_256(b"new_hash").to_string(),

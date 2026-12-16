@@ -29,7 +29,12 @@ use kamu_auth_rebac_services::{
     DefaultDatasetProperties,
     RebacServiceImpl,
 };
-use kamu_datasets::{AlwaysHappyDatasetPermissionChecker, DatasetRegistry, ResolvedDataset};
+use kamu_datasets::{
+    AlwaysHappyDatasetPermissionChecker,
+    DatasetRegistry,
+    DatasetRegistryExt,
+    ResolvedDataset,
+};
 use kamu_datasets_services::{
     AccountQuotaCheckerStorageImpl,
     DatasetKeyValueServiceSysEnv,
@@ -405,7 +410,11 @@ impl TestHarness {
         .await
         .unwrap();
 
-        let root_target = ResolvedDataset::from_stored(&root_stored, &root_alias);
+        let root_target = self
+            .dataset_registry
+            .get_dataset_by_id(&root_stored.did)
+            .await
+            .unwrap();
 
         let root_metadata_state = self.build_metadata_state(root_target.clone()).await;
 
@@ -423,8 +432,6 @@ impl TestHarness {
             )
             .build();
 
-        let deriv_alias = deriv_snapshot.name.clone();
-
         let deriv_stored = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),
             self.dataset_storage_unit_writer.as_ref(),
@@ -435,7 +442,11 @@ impl TestHarness {
         .await
         .unwrap();
 
-        let deriv_target = ResolvedDataset::from_stored(&deriv_stored, &deriv_alias);
+        let deriv_target = self
+            .dataset_registry
+            .get_dataset_by_id(&deriv_stored.did)
+            .await
+            .unwrap();
 
         (src_path, root_target, deriv_target)
     }
@@ -917,9 +928,11 @@ async fn test_transform_empty_inputs() {
     .await
     .unwrap();
 
-    let root_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("root"));
-
-    let root_target = ResolvedDataset::from_stored(&root_stored, &root_alias);
+    let root_target = harness
+        .dataset_registry
+        .get_dataset_by_id(&root_stored.did)
+        .await
+        .unwrap();
 
     ///////////////////////////////////////////////////////////////////////////
     // Derivative setup
@@ -930,10 +943,7 @@ async fn test_transform_empty_inputs() {
         .kind(odf::DatasetKind::Derivative)
         .push_event(
             MetadataFactory::set_transform()
-                .inputs_from_refs([&odf::DatasetAlias::new(
-                    None,
-                    odf::DatasetName::new_unchecked("root"),
-                )])
+                .inputs_from_refs([&odf::DatasetAlias::try_from("root").unwrap()])
                 .transform(
                     MetadataFactory::transform()
                         .engine("datafusion")
@@ -943,8 +953,6 @@ async fn test_transform_empty_inputs() {
                 .build(),
         )
         .build();
-
-    let deriv_alias = deriv_snapshot.name.clone();
 
     let deriv_stored = create_test_dataset_from_snapshot(
         harness.dataset_registry.as_ref(),
@@ -956,7 +964,11 @@ async fn test_transform_empty_inputs() {
     .await
     .unwrap();
 
-    let deriv_target = ResolvedDataset::from_stored(&deriv_stored, &deriv_alias);
+    let deriv_target = harness
+        .dataset_registry
+        .get_dataset_by_id(&deriv_stored.did)
+        .await
+        .unwrap();
 
     ///////////////////////////////////////////////////////////////////////////
     // 1: Input doesn't have schema yet - elaboration reports it as not pulled
@@ -968,7 +980,7 @@ async fn test_transform_empty_inputs() {
         .await;
     assert_matches!(
         res,
-        Err(TransformElaborateError::InputNotPulled(e)) if e.dataset_handle.alias == root_alias
+        Err(TransformElaborateError::InputNotPulled(e)) if e.dataset_handle == *root_target.get_handle()
     );
 
     ///////////////////////////////////////////////////////////////////////////

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT dataset_id   AS \"id: _\",\n                   owner_id     AS \"owner_id: _\",\n                   owner_name,\n                   dataset_name AS name,\n                   created_at   AS \"created_at: _\",\n                   kind         AS \"kind: _\"\n            FROM dataset_entries\n            WHERE (owner_id, lower(dataset_name)) IN (SELECT input_owner_id,\n                                                             lower(input_dataset_name)\n                                                      FROM unnest($1::TEXT[],\n                                                                  $2::TEXT[]) as t(input_owner_id, input_dataset_name))\n            ORDER BY owner_name, dataset_name\n            ",
+  "query": "\n                SELECT\n                    d.dataset_id   as \"did: _\",\n                    COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                    d.owner_id     as \"owner_did: _\",\n                    COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                    d.dataset_name as \"name: _\",\n                    d.created_at   as \"created_at: _\",\n                    d.kind         as \"kind: _\"\n                FROM dataset_entries d\n                LEFT JOIN accounts a ON d.owner_id = a.id\n                WHERE d.owner_id = $1\n                ORDER BY d.dataset_name\n                LIMIT $2 OFFSET $3\n                ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id: _",
+        "name": "did: _",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -16,7 +16,13 @@
       },
       {
         "ordinal": 1,
-        "name": "owner_id: _",
+        "name": "owner_id!: _",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "owner_did: _",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -26,19 +32,14 @@
         }
       },
       {
-        "ordinal": 2,
-        "name": "owner_name",
+        "ordinal": 3,
+        "name": "owner_name!: _",
         "type_info": "Varchar",
-        "origin": {
-          "Table": {
-            "table": "dataset_entries",
-            "name": "owner_name"
-          }
-        }
+        "origin": "Expression"
       },
       {
-        "ordinal": 3,
-        "name": "name",
+        "ordinal": 4,
+        "name": "name: _",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -48,7 +49,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "created_at: _",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +60,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "kind: _",
         "type_info": {
           "Custom": {
@@ -82,18 +83,20 @@
     ],
     "parameters": {
       "Left": [
-        "TextArray",
-        "TextArray"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
       false,
+      null,
       false,
-      false,
+      null,
       false,
       false,
       false
     ]
   },
-  "hash": "69b600fddaf3462a693b685956c0b403f0f154a44bd70f0930d54e512d2b4480"
+  "hash": "8b9667127550fd5018ab17073a4a3f02b7ea694fe6a576275f512e711c2289c5"
 }

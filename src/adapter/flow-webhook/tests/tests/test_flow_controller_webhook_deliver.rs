@@ -614,12 +614,17 @@ impl FlowControllerWebhookDeliverHarness {
 
     fn register_dataset(&self, dataset_id: &odf::DatasetID) {
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
-            id: dataset_id.clone(),
-            owner_id: TEST_ACCOUNT_ID.clone(),
-            owner_name: DEFAULT_ACCOUNT_NAME.clone(),
-            name: odf::DatasetName::new_unchecked("foo"),
+            handle: odf::DatasetHandle {
+                account: odf::ResourceOwnerHandle::new_user(
+                    odf::ResourceID::new(uuid::Uuid::new_v4()),
+                    TEST_ACCOUNT_ID.clone(),
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                ),
+                id: dataset_id.clone(),
+                name: odf::DatasetName::new_unchecked("foo"),
+                kind: odf::DatasetKind::Root,
+            },
             created_at: Utc::now(),
-            kind: odf::DatasetKind::Root,
         });
     }
 

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::ResultIntoInternal;
-use kamu_accounts::{AccountHandle, AccountService, Principal};
+use kamu_accounts::{AccountService, Principal};
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_resources::ResourceOwnerRef;
 
@@ -96,7 +96,7 @@ impl ResourceAccountResolverImpl {
         principal: &Principal,
     ) -> Result<odf::ResourceOwnerHandle, ResolveManifestAccountError> {
         match principal {
-            Principal::User(account) => Ok(account.into()),
+            Principal::User(account) => Ok(account.clone()),
             Principal::Node => Err(ResolveManifestAccountError::empty_selector()),
             Principal::Anonymous => Err(ResourceAccountAccessError::AnonymousSubject.into()),
         }

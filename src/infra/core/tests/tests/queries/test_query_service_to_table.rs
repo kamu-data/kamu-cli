@@ -15,7 +15,12 @@ use datafusion::prelude::*;
 use indoc::indoc;
 use kamu::domain::*;
 use kamu::*;
-use kamu_datasets::{DatasetRegistry, MockDatasetPermissionChecker, ResolvedDataset};
+use kamu_datasets::{
+    DatasetRegistry,
+    DatasetRegistryExt,
+    MockDatasetPermissionChecker,
+    ResolvedDataset,
+};
 use kamu_ingest_datafusion::{DataWriterDataFusion, ReaderCsv};
 use odf::dataset::testing::create_test_dataset_from_snapshot;
 use odf::metadata::testing::MetadataFactory;
@@ -1160,7 +1165,7 @@ async fn test_to_table_requires_primary_key() {
             .sql_query_error("SELECT * FROM to_table(foo)", QueryOptions::default())
             .await,
         QueryError::Internal(e)
-            if ToTableHarness::error_chain(&e).contains("'foo' has no primary keys")
+            if ToTableHarness::error_chain(&e).contains("'kamu/foo' has no primary keys")
     );
 }
 
@@ -1316,7 +1321,10 @@ impl ToTableHarness {
         .await
         .unwrap();
 
-        ResolvedDataset::from_stored(&stored, &alias)
+        self.dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap()
     }
 
     /// Ingests CSV data through the data writer and returns the new head
@@ -1491,7 +1499,7 @@ impl ToTableHarness {
                     input_datasets: Some(BTreeMap::from([(
                         dataset.get_id().clone(),
                         QueryOptionsDataset {
-                            alias: dataset.get_alias().dataset_name.to_string(),
+                            alias: dataset.get_handle().name.to_string(),
                             block_hash: Some(block_hash),
                             ..Default::default()
                         },

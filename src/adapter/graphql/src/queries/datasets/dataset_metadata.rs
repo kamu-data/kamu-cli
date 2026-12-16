@@ -170,10 +170,9 @@ impl<'a> DatasetMetadata<'a> {
             .int_err()?
             .into_iter()
             .map(|dependency| match dependency {
-                DatasetDependency::Resolved(r) => {
-                    let account = Account::new(r.owner_id.into(), r.owner_name.into());
-                    let dataset = Dataset::new_access_checked(account, r.dataset_handle);
-
+                DatasetDependency::Resolved(hdl) => {
+                    let account = Account::from_handle(hdl.account.clone());
+                    let dataset = Dataset::new_access_checked(account, hdl);
                     DatasetAccessResult::accessible(dataset)
                 }
                 DatasetDependency::Unresolved(id) => DatasetAccessResult::not_accessible(id),
@@ -199,10 +198,9 @@ impl<'a> DatasetMetadata<'a> {
             .int_err()?
             .into_iter()
             .map(|dependency| match dependency {
-                DatasetDependency::Resolved(r) => {
-                    let account = Account::new(r.owner_id.into(), r.owner_name.into());
-                    let dataset = Dataset::new_access_checked(account, r.dataset_handle);
-
+                DatasetDependency::Resolved(hdl) => {
+                    let account = Account::from_handle(hdl.account.clone());
+                    let dataset = Dataset::new_access_checked(account, hdl);
                     DatasetAccessResult::accessible(dataset)
                 }
                 DatasetDependency::Unresolved(id) => DatasetAccessResult::not_accessible(id),
@@ -349,9 +347,7 @@ impl<'a> DatasetMetadata<'a> {
         event_types: Vec<MetadataProjectionEventType>,
         head: Option<Multihash<'_>>,
     ) -> Result<Vec<MetadataBlockExtended>> {
-        let account = Account::from_dataset_alias(ctx, self.readable_state.dataset_alias())
-            .await?
-            .expect("Account must exist");
+        let account = Account::from_handle(self.readable_state.dataset_handle().account.clone());
         let dataset_kind = self.readable_state.dataset_kind();
 
         let mut attachments_visitor = event_types

@@ -95,7 +95,7 @@ async fn test_multi_datasets_matrix() {
             .clone()
             .into_iter()
             .fold(HashMap::new(), |mut acc, h| {
-                acc.insert(h.id, h.alias);
+                acc.insert(h.id.clone(), h.alias());
                 acc
             });
 

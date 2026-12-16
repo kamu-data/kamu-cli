@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use kamu::domain::utils::metadata_chain_comparator::CompareChainsResult;
-use kamu::domain::{PushStatus, RemoteStatusService};
+use kamu::domain::{PushStatus, RemoteStatusService, TenancyConfig};
 
 use crate::{CLIError, Interact};
 
@@ -19,14 +19,20 @@ use crate::{CLIError, Interact};
 pub struct ConfirmDeleteService {
     push_status_service: Arc<dyn RemoteStatusService>,
     interact: Arc<Interact>,
+    tenancy_config: TenancyConfig,
 }
 
 #[dill::component(pub)]
 impl ConfirmDeleteService {
-    pub fn new(push_status_service: Arc<dyn RemoteStatusService>, interact: Arc<Interact>) -> Self {
+    pub fn new(
+        push_status_service: Arc<dyn RemoteStatusService>,
+        interact: Arc<Interact>,
+        tenancy_config: TenancyConfig,
+    ) -> Self {
         Self {
             push_status_service,
             interact,
+            tenancy_config,
         }
     }
 
@@ -73,7 +79,7 @@ impl ConfirmDeleteService {
             if !all_synced {
                 eprintln!(
                     "{} dataset is out of sync with remote(s):",
-                    console::style(&hdl.alias).bold()
+                    console::style(self.tenancy_config.display_alias(hdl)).bold()
                 );
                 for (remote, status_desc) in out_of_sync {
                     eprintln!(
@@ -97,7 +103,12 @@ impl ConfirmDeleteService {
         self.interact.require_confirmation(format!(
             "{}\n  {}\n{}",
             console::style("You are about to delete following dataset(s):").yellow(),
-            itertools::join(dataset_handles.iter().map(|h| &h.alias), "\n  "),
+            itertools::join(
+                dataset_handles
+                    .iter()
+                    .map(|h| self.tenancy_config.display_alias(h)),
+                "\n  "
+            ),
             console::style("This operation is irreversible!").yellow(),
         ))?;
         Ok(())

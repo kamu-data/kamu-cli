@@ -139,7 +139,7 @@ impl MessageConsumerT<AccountLifecycleMessage> for DatasetAliasUpdateHandler {
                         target.as_ref(),
                         &odf::DatasetAlias::new(
                             Some(updated_message.new_account_name.clone()),
-                            dataset_handle.alias.dataset_name,
+                            dataset_handle.name.clone(),
                         ),
                     )
                     .await?;

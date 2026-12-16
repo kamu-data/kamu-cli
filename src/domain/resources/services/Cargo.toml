@@ -28,6 +28,7 @@ testing = [
     "dep:kamu-resources-inmem",
     "dep:kamu-wakeup-listener-inmem",
     "messaging-outbox/testing",
+    "odf/testing",
 ]
 
 [dependencies]
@@ -100,7 +101,9 @@ messaging-outbox = { workspace = true, features = [
 ] }
 
 mockall = { version = "0.15", default-features = false }
-odf = { workspace = true }
+odf = { workspace = true, features = [
+    "testing",
+] }
 oop = "0.0.2"
 pretty_assertions = { version = "1", default-features = false, features = [
     "std",

@@ -14,8 +14,8 @@ use crate::{
     CreateDatasetError,
     CreateDatasetResult,
     CreateDatasetUseCaseOptions,
+    DatasetEntryNameCollisionError,
     DatasetReferenceCASError,
-    NameCollisionError,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -50,7 +50,7 @@ pub enum CreateDatasetFromSnapshotError {
     InvalidBlock(#[from] InvalidBlockError),
 
     #[error(transparent)]
-    NameCollision(#[from] NameCollisionError),
+    NameCollision(#[from] DatasetEntryNameCollisionError),
 
     #[error(transparent)]
     RefCollision(#[from] odf::dataset::RefCollisionError),

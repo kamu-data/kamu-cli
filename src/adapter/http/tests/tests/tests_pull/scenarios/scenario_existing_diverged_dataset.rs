@@ -64,20 +64,19 @@ impl<TServerHarness: ServerSideHarness> SmartPullExistingDivergedDatasetScenario
             commit_result = Some(
                 commit_add_data_event(
                     server_harness.cli_dataset_registry().as_ref(),
-                    &server_create_result.dataset_handle,
+                    &server_create_result.handle,
                     commit_result.map(|r| r.new_head),
                 )
                 .await,
             );
         }
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&server_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.id);
 
         // Hard folder synchronization
         dataset_fixture
             .download_dataset_to(
-                &server_create_result.dataset_handle,
+                &server_create_result.handle,
                 &client_dataset_layout,
                 DatasetTransferScope::Full,
             )
@@ -93,20 +92,14 @@ impl<TServerHarness: ServerSideHarness> SmartPullExistingDivergedDatasetScenario
 
         client_harness
             .dataset_entry_writer()
-            .create_entry(
-                &server_create_result.dataset_handle.id,
-                &client_harness.client_account_id(),
-                &client_harness.client_account_name(),
-                &server_create_result.dataset_handle.alias.dataset_name,
-                odf::DatasetKind::Root,
-            )
+            .create_entry(&client_harness.client_dataset_handle(&server_create_result.handle))
             .await
             .unwrap();
 
         client_harness
             .dataset_reference_service()
             .set_reference(
-                &server_create_result.dataset_handle.id,
+                &server_create_result.handle.id,
                 &odf::BlockRef::Head,
                 None,
                 &commit_result.as_ref().unwrap().new_head,
@@ -116,7 +109,7 @@ impl<TServerHarness: ServerSideHarness> SmartPullExistingDivergedDatasetScenario
 
         let server_dataset = server_harness
             .cli_dataset_registry()
-            .get_dataset_by_handle(&server_create_result.dataset_handle)
+            .get_dataset_by_handle(&server_create_result.handle)
             .await;
 
         let compaction_planner = server_harness.cli_compaction_planner();
@@ -162,7 +155,7 @@ impl<TServerHarness: ServerSideHarness> SmartPullExistingDivergedDatasetScenario
             client_harness,
             server_harness,
             client_dataset_layout,
-            server_dataset_handle: server_create_result.dataset_handle,
+            server_dataset_handle: server_create_result.handle,
             server_dataset_ref,
             server_precompaction_result: commit_result.unwrap(),
             server_compaction_result,

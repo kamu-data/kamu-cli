@@ -30,6 +30,7 @@ pub use odf_metadata::{
     DataSlice,
     DatasetAlias,
     DatasetAliasRemote,
+    DatasetAliasResolved,
     DatasetHandle,
     DatasetID,
     DatasetKind,

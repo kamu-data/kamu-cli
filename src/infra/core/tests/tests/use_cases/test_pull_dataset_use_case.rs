@@ -17,6 +17,7 @@ use container_runtime::{ContainerRuntime, ContainerRuntimeConfig};
 use internal_error::{ErrorIntoInternal, InternalError};
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::engine::TransformResponseExt;
 use kamu_core::testing::{MockIngestIteration, ReportedHeads};
 use kamu_core::*;
@@ -45,7 +46,6 @@ use kamu_datasets_services::{
     MockDatasetEntryWriter,
 };
 use messaging_outbox::MockOutbox;
-use odf::dataset::testing::create_test_dataset_from_snapshot;
 use odf::dataset::{DatasetFactoryImpl, IpfsGateway};
 use odf::metadata::AsTypedBlock as _;
 use odf::metadata::testing::MetadataFactory;
@@ -65,11 +65,12 @@ async fn test_pull_ingest_up_to_date_keeps_pull_aliases() {
             MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
                 DatasetPermission::Write,
                 CHECKED_BY_PLAN_AND_JOB,
-                HashSet::from_iter([alias_foo.clone()]),
+                HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
             ),
         )
         .with_polling_ingest_mock(
-            MockPollingIngestService::new().make_expect_ingest(alias_foo.clone()),
+            MockPollingIngestService::new()
+                .make_expect_ingest(alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         );
 
     let harness = PullUseCaseHarness::new(mocks);
@@ -92,7 +93,7 @@ async fn test_pull_ingest_up_to_date_keeps_pull_aliases() {
             maybe_remote_ref: None,
             result: Ok(PullResult::UpToDate(_)),
         } if a_pull_request == pull_request &&
-        a_local_ref == foo.dataset_handle.as_local_ref()
+        a_local_ref == foo.handle.as_local_ref()
     );
 
     let aliases = harness.get_remote_aliases(&foo).await;
@@ -112,26 +113,28 @@ async fn test_pull_transform_up_to_date_keeps_pull_aliases() {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     CHECKED_BY_PLAN_AND_JOB,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     1,
-                    HashSet::from_iter([alias_foo.clone()]),
+                    HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
         )
         .with_transform_elaboration_mock(
-            MockTransformPlanner::new().make_expect_elaborate_transform(alias_bar.clone()),
+            MockTransformPlanner::new()
+                .make_expect_elaborate_transform(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         )
         .with_transform_execution_mock(
-            MockTransformExecutor::new().make_expect_transform(alias_bar.clone()),
+            MockTransformExecutor::new()
+                .make_expect_transform(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         );
 
     let harness = PullUseCaseHarness::new(mocks);
 
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let aliases = harness.get_remote_aliases(&bar).await;
@@ -151,7 +154,7 @@ async fn test_pull_transform_up_to_date_keeps_pull_aliases() {
             maybe_remote_ref: None,
             result: Ok(PullResult::UpToDate(_)),
         } if a_pull_request == pull_request &&
-        a_local_ref == bar.dataset_handle.as_local_ref()
+        a_local_ref == bar.handle.as_local_ref()
     );
 
     let aliases = harness.get_remote_aliases(&bar).await;
@@ -167,8 +170,9 @@ async fn test_pull_transform_rechecks_inputs_changed_after_planning() {
     let alias_baz = BaseRepoHarness::alias("baz");
 
     let baz_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"baz"),
-        alias_baz.clone(),
+        alias_baz.dataset_name.clone(),
         odf::DatasetKind::Root,
     );
 
@@ -181,17 +185,17 @@ async fn test_pull_transform_rechecks_inputs_changed_after_planning() {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     2,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     2,
-                    HashSet::from_iter([alias_foo.clone()]),
+                    HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
         )
         .with_transform_elaboration_mock(
             MockTransformPlanner::new().make_expect_elaborate_transform_reading(
-                alias_bar.clone(),
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
                 vec![baz_handle.clone()],
             ),
         );
@@ -200,7 +204,7 @@ async fn test_pull_transform_rechecks_inputs_changed_after_planning() {
 
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let (pull_response, events) = harness.pull_local_recording(&alias_bar).await;
@@ -211,7 +215,7 @@ async fn test_pull_transform_rechecks_inputs_changed_after_planning() {
             maybe_local_ref: Some(a_local_ref),
             result: Err(PullError::NotFound(e)),
             ..
-        } if a_local_ref == bar.dataset_handle.as_local_ref()
+        } if a_local_ref == bar.handle.as_local_ref()
             && e.dataset_ref == baz_handle.as_local_ref()
     );
     assert_eq!(events, vec!["error"]);
@@ -231,12 +235,12 @@ async fn test_pull_transform_with_real_planner_and_executor_commits_head() {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     CHECKED_BY_PLAN_AND_JOB,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     CHECKED_BY_PLAN_AND_JOB,
-                    HashSet::from_iter([alias_foo.clone()]),
+                    HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
         )
         .with_real_transform(watermark);
@@ -247,7 +251,7 @@ async fn test_pull_transform_with_real_planner_and_executor_commits_head() {
         .append_schema_and_watermark(&foo, Utc.with_ymd_and_hms(2050, 1, 1, 0, 0, 0).unwrap())
         .await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let (pull_response, events) = harness.pull_local_recording(&alias_bar).await;
@@ -458,7 +462,7 @@ async fn test_pull_ingest_unparsable_source_fails_unrecoverably() {
                 MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     CHECKED_BY_PLAN_AND_JOB,
-                    HashSet::from_iter([alias_foo.clone()]),
+                    HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
             )
             .with_real_ingest(),
@@ -664,22 +668,27 @@ async fn test_pull_transform_failing_after_reset_reports_reset_heads() {
         PullUseCaseHarnessMocks::for_transform_resetting(&alias_foo, &alias_bar, true, 2)
             .with_transform_elaboration_mock(
                 MockTransformPlanner::new()
-                    .make_expect_elaborate_transform_diverged(alias_bar.clone())
-                    .make_expect_elaborate_transform(alias_bar.clone()),
+                    .make_expect_elaborate_transform_diverged(
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    )
+                    .make_expect_elaborate_transform(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
             )
             .with_compaction_executor_mock(
-                MockCompactionExecutor::new()
-                    .make_expect_compaction_success(alias_bar.clone(), reset_heads.clone()),
+                MockCompactionExecutor::new().make_expect_compaction_success(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reset_heads.clone(),
+                ),
             )
             .with_transform_execution_mock(
-                MockTransformExecutor::new().make_expect_transform_error(alias_bar.clone(), || {
-                    TransformExecuteError::Internal("Engine crashed".int_err())
-                }),
+                MockTransformExecutor::new().make_expect_transform_error(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    || TransformExecuteError::Internal("Engine crashed".int_err()),
+                ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     let reset_head = harness.append_unreferenced_block(&bar, "reset").await;
     reset_heads.set(&bar.head, &reset_head);
@@ -715,12 +724,14 @@ async fn test_pull_transform_diverged_input_fails_without_reset() {
             CHECKED_BY_PLAN_AND_JOB,
         )
         .with_transform_elaboration_mock(
-            MockTransformPlanner::new().make_expect_elaborate_transform_diverged(alias_bar.clone()),
+            MockTransformPlanner::new().make_expect_elaborate_transform_diverged(
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            ),
         ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let (pull_response, events) = harness.pull_local_recording(&alias_bar).await;
@@ -745,13 +756,14 @@ async fn test_pull_transform_diverged_input_without_maintain_right_is_not_reset(
     let harness = PullUseCaseHarness::new(
         PullUseCaseHarnessMocks::for_transform_resetting(&alias_foo, &alias_bar, false, 1)
             .with_transform_elaboration_mock(
-                MockTransformPlanner::new()
-                    .make_expect_elaborate_transform_diverged(alias_bar.clone()),
+                MockTransformPlanner::new().make_expect_elaborate_transform_diverged(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let pull_response = harness
@@ -775,21 +787,27 @@ async fn test_pull_transform_diverged_input_resets_and_retransforms() {
         PullUseCaseHarnessMocks::for_transform_resetting(&alias_foo, &alias_bar, true, 2)
             .with_transform_elaboration_mock(
                 MockTransformPlanner::new()
-                    .make_expect_elaborate_transform_diverged(alias_bar.clone())
-                    .make_expect_elaborate_transform(alias_bar.clone()),
+                    .make_expect_elaborate_transform_diverged(
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    )
+                    .make_expect_elaborate_transform(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
             )
             .with_compaction_executor_mock(
-                MockCompactionExecutor::new()
-                    .make_expect_compaction_success(alias_bar.clone(), reset_heads.clone()),
+                MockCompactionExecutor::new().make_expect_compaction_success(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reset_heads.clone(),
+                ),
             )
             .with_transform_execution_mock(
-                MockTransformExecutor::new()
-                    .make_expect_transform_updated(alias_bar.clone(), transform_heads.clone()),
+                MockTransformExecutor::new().make_expect_transform_updated(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    transform_heads.clone(),
+                ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     let reset_head = harness.append_unreferenced_block(&bar, "reset").await;
     let transformed_head = harness.append_unreferenced_block(&bar, "transformed").await;
@@ -820,17 +838,23 @@ async fn test_pull_transform_reset_then_up_to_date_reports_updated() {
         PullUseCaseHarnessMocks::for_transform_resetting(&alias_foo, &alias_bar, true, 2)
             .with_transform_elaboration_mock(
                 MockTransformPlanner::new()
-                    .make_expect_elaborate_transform_diverged(alias_bar.clone())
-                    .make_expect_elaborate_transform_up_to_date(alias_bar.clone()),
+                    .make_expect_elaborate_transform_diverged(
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    )
+                    .make_expect_elaborate_transform_up_to_date(
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    ),
             )
             .with_compaction_executor_mock(
-                MockCompactionExecutor::new()
-                    .make_expect_compaction_success(alias_bar.clone(), reset_heads.clone()),
+                MockCompactionExecutor::new().make_expect_compaction_success(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reset_heads.clone(),
+                ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     let reset_head = harness.append_unreferenced_block(&bar, "reset").await;
     reset_heads.set(&bar.head, &reset_head);
@@ -854,8 +878,9 @@ async fn test_pull_transform_input_not_pulled() {
     let alias_foo = BaseRepoHarness::alias("foo");
     let alias_bar = BaseRepoHarness::alias("bar");
     let foo_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"foo"),
-        alias_foo.clone(),
+        alias_foo.dataset_name.clone(),
         odf::DatasetKind::Root,
     );
 
@@ -867,7 +892,7 @@ async fn test_pull_transform_input_not_pulled() {
         )
         .with_transform_elaboration_mock(
             MockTransformPlanner::new().make_expect_elaborate_transform_error(
-                alias_bar.clone(),
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
                 move || {
                     InputNotPulledError {
                         dataset_handle: foo_handle.clone(),
@@ -879,7 +904,7 @@ async fn test_pull_transform_input_not_pulled() {
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let pull_response = harness.pull_local(&alias_bar).await;
@@ -889,7 +914,7 @@ async fn test_pull_transform_input_not_pulled() {
         Err(PullError::TransformError(TransformError::Elaborate(
             TransformElaborateError::InputNotPulled(e)
         )))
-        if e.dataset_handle.alias == alias_foo
+        if e.dataset_handle.name == alias_foo.dataset_name
     );
     assert_eq!(harness.get_head(&bar).await, bar.head);
 }
@@ -904,8 +929,9 @@ async fn test_pull_transform_input_not_pulled_hides_unreadable_input() {
     let alias_bar = BaseRepoHarness::alias("bar");
     let alias_baz = BaseRepoHarness::alias("baz");
     let baz_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"baz"),
-        alias_baz.clone(),
+        alias_baz.dataset_name.clone(),
         odf::DatasetKind::Root,
     );
 
@@ -917,7 +943,7 @@ async fn test_pull_transform_input_not_pulled_hides_unreadable_input() {
         )
         .with_transform_elaboration_mock(
             MockTransformPlanner::new().make_expect_elaborate_transform_error(
-                alias_bar.clone(),
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
                 move || {
                     InputNotPulledError {
                         dataset_handle: baz_handle.clone(),
@@ -929,7 +955,7 @@ async fn test_pull_transform_input_not_pulled_hides_unreadable_input() {
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let pull_response = harness.pull_local(&alias_bar).await;
@@ -958,7 +984,7 @@ async fn test_pull_sync_into_existing_commits_from_its_head_and_keeps_pull_alias
     let harness = PullUseCaseHarness::new(mocks);
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .copy_dataset_to_remote_repo(&foo.dataset_handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
         .await;
     let synced_head = harness.append_unreferenced_block(&foo, "synced").await;
     synced_heads.set(&foo.head, &synced_head);
@@ -978,7 +1004,7 @@ async fn test_pull_sync_into_existing_commits_from_its_head_and_keeps_pull_alias
             maybe_remote_ref: Some(a_remote_ref),
             result: Ok(PullResult::Updated { old_head: Some(old_head), new_head, .. }),
         } if a_pull_request == pull_request &&
-        a_local_ref == foo.dataset_handle.as_local_ref() &&
+        a_local_ref == foo.handle.as_local_ref() &&
         a_remote_ref == remote_ref &&
         old_head == foo.head &&
         new_head == synced_head,
@@ -1010,7 +1036,7 @@ async fn test_pull_sync_ref_moved_is_a_conflict() {
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     harness
-        .copy_dataset_to_remote_repo(&foo.dataset_handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
         .await;
     let synced_head = harness.append_unreferenced_block(&foo, "synced").await;
     synced_heads.set(&foo.head, &synced_head);
@@ -1047,7 +1073,7 @@ async fn test_pull_sync_ref_moved_without_block_hashes_stays_a_sync_error() {
     let harness = PullUseCaseHarness::new(mocks);
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .copy_dataset_to_remote_repo(&foo.dataset_handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
         .await;
 
     let (pull_response, events) = harness.pull_remote_recording(&alias_foo, &remote_ref).await;
@@ -1074,11 +1100,11 @@ async fn test_pull_sync_transfer_failure_is_reported_and_commits_nothing() {
             MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
                 DatasetPermission::Write,
                 CHECKED_BY_PLAN_AND_JOB,
-                HashSet::from_iter([alias_foo.clone()]),
+                HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
             ),
         )
         .with_sync_mock(MockSyncService::new().make_expect_transfer_error(
-            alias_foo.clone(),
+            alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
             || {
                 DatasetsDivergedError {
                     src_head: odf::Multihash::from_digest_sha3_256(b"remote"),
@@ -1094,7 +1120,7 @@ async fn test_pull_sync_transfer_failure_is_reported_and_commits_nothing() {
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     harness
-        .copy_dataset_to_remote_repo(&foo.dataset_handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
         .await;
 
     let pull_response = harness
@@ -1132,29 +1158,34 @@ async fn test_pull_multi_recursive() {
                     // One batch for the plan, then one check per job
                     1 + 4,
                     HashSet::from_iter([
-                        alias_foo.clone(),
-                        alias_bar.clone(),
-                        alias_baz.clone(),
-                        alias_foo_bar.clone(),
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_foo_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
                     ]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     1,
-                    HashSet::from_iter([alias_foo.clone(), alias_bar.clone()]),
+                    HashSet::from_iter([
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    ]),
                 ),
         )
         .with_polling_ingest_mock(
             MockPollingIngestService::new()
-                .make_expect_ingest(alias_foo.clone())
-                .make_expect_ingest(alias_bar.clone())
-                .make_expect_ingest(alias_baz.clone()),
+                .make_expect_ingest(alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME))
+                .make_expect_ingest(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME))
+                .make_expect_ingest(alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         )
         .with_transform_elaboration_mock(
-            MockTransformPlanner::new().make_expect_elaborate_transform(alias_foo_bar.clone()),
+            MockTransformPlanner::new()
+                .make_expect_elaborate_transform(alias_foo_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         )
         .with_transform_execution_mock(
-            MockTransformExecutor::new().make_expect_transform(alias_foo_bar.clone()),
+            MockTransformExecutor::new()
+                .make_expect_transform(alias_foo_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         );
     let harness = PullUseCaseHarness::new(mocks);
 
@@ -1165,10 +1196,7 @@ async fn test_pull_multi_recursive() {
     let foo_bar = harness
         .create_derived_dataset(
             &alias_foo_bar,
-            vec![
-                foo.dataset_handle.as_local_ref(),
-                bar.dataset_handle.as_local_ref(),
-            ],
+            vec![foo.handle.as_local_ref(), bar.handle.as_local_ref()],
         )
         .await;
 
@@ -1178,8 +1206,8 @@ async fn test_pull_multi_recursive() {
         .use_case
         .execute_multi(
             vec![
-                PullRequest::Local(baz.dataset_handle.as_local_ref()),
-                PullRequest::Local(foo_bar.dataset_handle.as_local_ref()),
+                PullRequest::Local(baz.handle.as_local_ref()),
+                PullRequest::Local(foo_bar.handle.as_local_ref()),
             ],
             PullOptions {
                 recursive: true,
@@ -1217,7 +1245,7 @@ async fn test_pull_multi_recursive() {
             result: Ok(PullResult::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false }
             )))
-        } if *a_local_ref == foo.dataset_handle.as_local_ref()
+        } if *a_local_ref == foo.handle.as_local_ref()
     );
 
     assert_matches!(
@@ -1229,7 +1257,7 @@ async fn test_pull_multi_recursive() {
             result: Ok(PullResult::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false }
             )))
-        } if *a_local_ref == bar.dataset_handle.as_local_ref()
+        } if *a_local_ref == bar.handle.as_local_ref()
     );
 
     assert_matches!(
@@ -1241,7 +1269,7 @@ async fn test_pull_multi_recursive() {
             result: Ok(PullResult::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false }
             )))
-        } if *a_local_ref == baz.dataset_handle.as_local_ref()
+        } if *a_local_ref == baz.handle.as_local_ref()
     );
 
     assert_matches!(
@@ -1251,7 +1279,7 @@ async fn test_pull_multi_recursive() {
             maybe_local_ref: Some(a_local_ref),
             maybe_remote_ref: None,
             result: Ok(PullResult::UpToDate(PullResultUpToDate::Transform))
-        } if *a_local_ref == foo_bar.dataset_handle.as_local_ref()
+        } if *a_local_ref == foo_bar.handle.as_local_ref()
     );
 }
 
@@ -1280,40 +1308,44 @@ async fn test_pull_all_owned() {
                     // One batch for the plan, then one check per job
                     1 + 5,
                     HashSet::from_iter([
-                        alias_foo.clone(),
-                        alias_bar.clone(),
-                        alias_baz.clone(),
-                        alias_foo_bar.clone(),
-                        alias_foo_baz.clone(),
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_foo_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_foo_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
                     ]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     1,
-                    HashSet::from_iter([alias_foo.clone(), alias_bar.clone(), alias_baz.clone()]),
+                    HashSet::from_iter([
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    ]),
                 ),
         )
         .with_polling_ingest_mock(
             MockPollingIngestService::new()
-                .make_expect_ingest(alias_foo.clone())
-                .make_expect_ingest(alias_bar.clone()),
+                .make_expect_ingest(alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME))
+                .make_expect_ingest(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         )
         .with_sync_mock(
             MockSyncService::new().make_expect_transfer_from_remote_into_existing_local(
-                alias_baz.clone(),
+                alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
                 baz_ref_remote.clone(),
                 None,
             ),
         )
         .with_transform_elaboration_mock(
             MockTransformPlanner::new()
-                .make_expect_elaborate_transform(alias_foo_bar.clone())
-                .make_expect_elaborate_transform(alias_foo_baz.clone()),
+                .make_expect_elaborate_transform(alias_foo_bar.as_resolved(&DEFAULT_ACCOUNT_NAME))
+                .make_expect_elaborate_transform(alias_foo_baz.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         )
         .with_transform_execution_mock(
             MockTransformExecutor::new()
-                .make_expect_transform(alias_foo_bar.clone())
-                .make_expect_transform(alias_foo_baz.clone()),
+                .make_expect_transform(alias_foo_bar.as_resolved(&DEFAULT_ACCOUNT_NAME))
+                .make_expect_transform(alias_foo_baz.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         );
     let harness = PullUseCaseHarness::new(mocks);
 
@@ -1322,7 +1354,7 @@ async fn test_pull_all_owned() {
     let baz = harness.create_root_dataset(&alias_baz).await;
 
     harness
-        .copy_dataset_to_remote_repo(&baz.dataset_handle.id, &alias_baz.dataset_name)
+        .copy_dataset_to_remote_repo(&baz.handle.id, &alias_baz.dataset_name)
         .await;
     harness
         .get_remote_aliases(&baz)
@@ -1334,19 +1366,13 @@ async fn test_pull_all_owned() {
     let foo_bar = harness
         .create_derived_dataset(
             &alias_foo_bar,
-            vec![
-                foo.dataset_handle.as_local_ref(),
-                bar.dataset_handle.as_local_ref(),
-            ],
+            vec![foo.handle.as_local_ref(), bar.handle.as_local_ref()],
         )
         .await;
     let foo_baz = harness
         .create_derived_dataset(
             &alias_foo_baz,
-            vec![
-                foo.dataset_handle.as_local_ref(),
-                baz.dataset_handle.as_local_ref(),
-            ],
+            vec![foo.handle.as_local_ref(), baz.handle.as_local_ref()],
         )
         .await;
 
@@ -1385,7 +1411,7 @@ async fn test_pull_all_owned() {
             result: Ok(PullResult::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false }
             )))
-        } if *a_local_ref == foo.dataset_handle.as_local_ref()
+        } if *a_local_ref == foo.handle.as_local_ref()
     );
 
     assert_matches!(
@@ -1397,7 +1423,7 @@ async fn test_pull_all_owned() {
             result: Ok(PullResult::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false }
             )))
-        } if *a_local_ref == bar.dataset_handle.as_local_ref()
+        } if *a_local_ref == bar.handle.as_local_ref()
     );
 
     assert_matches!(
@@ -1407,7 +1433,7 @@ async fn test_pull_all_owned() {
             maybe_local_ref: Some(a_local_ref),
             maybe_remote_ref: Some(a_remote_ref),
             result: Ok(PullResult::UpToDate(PullResultUpToDate::Sync))
-        } if *a_local_ref == baz.dataset_handle.as_local_ref() && *a_remote_ref == baz_ref_remote
+        } if *a_local_ref == baz.handle.as_local_ref() && *a_remote_ref == baz_ref_remote
     );
 
     assert_matches!(
@@ -1417,7 +1443,7 @@ async fn test_pull_all_owned() {
             maybe_local_ref: Some(a_local_ref),
             maybe_remote_ref: None,
             result: Ok(PullResult::UpToDate(PullResultUpToDate::Transform))
-        } if *a_local_ref == foo_bar.dataset_handle.as_local_ref()
+        } if *a_local_ref == foo_bar.handle.as_local_ref()
     );
 
     assert_matches!(
@@ -1427,7 +1453,7 @@ async fn test_pull_all_owned() {
             maybe_local_ref: Some(a_local_ref),
             maybe_remote_ref: None,
             result: Ok(PullResult::UpToDate(PullResultUpToDate::Transform))
-        } if *a_local_ref == foo_baz.dataset_handle.as_local_ref()
+        } if *a_local_ref == foo_baz.handle.as_local_ref()
     );
 }
 
@@ -1445,12 +1471,15 @@ async fn test_pull_authorization_denial_pulls_nothing() {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     1,
-                    HashSet::from_iter([alias_foo.clone(), alias_baz.clone()]),
+                    HashSet::from_iter([
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    ]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     1,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
         )
         // No ingest is expected: a denial is reported before any job runs
@@ -1482,7 +1511,7 @@ async fn test_pull_authorization_denial_pulls_nothing() {
             maybe_local_ref: Some(denied_ref),
             result: Err(PullError::Access(_)),
             ..
-        }] if *denied_ref == bar.dataset_handle.as_local_ref()
+        }] if *denied_ref == bar.handle.as_local_ref()
     );
 }
 
@@ -1502,24 +1531,27 @@ async fn test_pull_recursive_stops_after_depth_with_failed_job() {
                         DatasetPermission::Write,
                         // The plan, then the job of `foo` only
                         CHECKED_BY_PLAN_AND_JOB,
-                        HashSet::from_iter([alias_foo.clone(), alias_bar.clone()]),
+                        HashSet::from_iter([
+                            alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                            alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        ]),
                     )
                     .make_expect_classify_datasets_by_allowance(
                         DatasetPermission::Read,
                         1,
-                        HashSet::from_iter([alias_foo.clone()]),
+                        HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                     ),
             )
             .with_polling_ingest_mock(
                 MockPollingIngestService::new().make_expect_ingest_iterations(
-                    &alias_foo,
+                    &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
                     vec![MockIngestIteration::Unreachable],
                 ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     harness.index_dataset_dependencies().await;
 
@@ -1531,7 +1563,7 @@ async fn test_pull_recursive_stops_after_depth_with_failed_job() {
             maybe_local_ref: Some(a_local_ref),
             result: Err(PullError::PollingIngestError(PollingIngestError::Unreachable { .. })),
             ..
-        }] if *a_local_ref == foo.dataset_handle.as_local_ref()
+        }] if *a_local_ref == foo.handle.as_local_ref()
     );
 }
 
@@ -1554,7 +1586,7 @@ async fn test_pull_recursive_skips_denied_dependency() {
             maybe_local_ref: Some(a_local_ref),
             result: Ok(PullResult::Updated { new_head, .. }),
             ..
-        }] if *a_local_ref == bar.dataset_handle.as_local_ref() && *new_head == transformed_head
+        }] if *a_local_ref == bar.handle.as_local_ref() && *new_head == transformed_head
     );
 }
 
@@ -1572,18 +1604,21 @@ async fn test_pull_recursive_with_denied_named_dependency_runs_no_job() {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     1,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     1,
-                    HashSet::from_iter([alias_foo.clone(), alias_bar.clone()]),
+                    HashSet::from_iter([
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    ]),
                 ),
         ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     harness.index_dataset_dependencies().await;
 
@@ -1597,7 +1632,7 @@ async fn test_pull_recursive_with_denied_named_dependency_runs_no_job() {
             maybe_local_ref: Some(a_local_ref),
             result: Err(PullError::Access(_)),
             ..
-        }] if *a_local_ref == foo.dataset_handle.as_local_ref()
+        }] if *a_local_ref == foo.handle.as_local_ref()
     );
 }
 
@@ -1624,7 +1659,7 @@ async fn test_pull_planning_error_runs_no_job() {
                 TransformPlanError::TransformNotDefined(_)
             ))),
             ..
-        }] if *a_local_ref == d.dataset_handle.as_local_ref()
+        }] if *a_local_ref == d.handle.as_local_ref()
     );
 }
 
@@ -1717,17 +1752,19 @@ async fn test_pull_transform_reset_with_nothing_to_compact_keeps_diverged_error(
     let harness = PullUseCaseHarness::new(
         PullUseCaseHarnessMocks::for_transform_resetting(&alias_foo, &alias_bar, true, 1)
             .with_transform_elaboration_mock(
-                MockTransformPlanner::new()
-                    .make_expect_elaborate_transform_diverged(alias_bar.clone()),
+                MockTransformPlanner::new().make_expect_elaborate_transform_diverged(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                ),
             )
             .with_compaction_executor_mock(
-                MockCompactionExecutor::new()
-                    .make_expect_compaction_nothing_to_do(alias_bar.clone()),
+                MockCompactionExecutor::new().make_expect_compaction_nothing_to_do(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let pull_response = harness
@@ -1755,17 +1792,20 @@ async fn test_pull_transform_reset_ref_moved_concurrently() {
     let harness = PullUseCaseHarness::new(
         PullUseCaseHarnessMocks::for_transform_resetting(&alias_foo, &alias_bar, true, 1)
             .with_transform_elaboration_mock(
-                MockTransformPlanner::new()
-                    .make_expect_elaborate_transform_diverged(alias_bar.clone()),
+                MockTransformPlanner::new().make_expect_elaborate_transform_diverged(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                ),
             )
             .with_compaction_executor_mock(
-                MockCompactionExecutor::new()
-                    .make_expect_compaction_success(alias_bar.clone(), reset_heads.clone()),
+                MockCompactionExecutor::new().make_expect_compaction_success(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reset_heads.clone(),
+                ),
             ),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     let reset_head = harness.append_unreferenced_block(&bar, "reset").await;
     reset_heads.set(&bar.head, &reset_head);
@@ -1855,8 +1895,9 @@ async fn test_pull_transform_with_allowed_input_added_after_planning_commits() {
     let reported_heads = ReportedHeads::default();
 
     let baz_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"baz"),
-        alias_baz.clone(),
+        alias_baz.dataset_name.clone(),
         odf::DatasetKind::Root,
     );
 
@@ -1867,28 +1908,33 @@ async fn test_pull_transform_with_allowed_input_added_after_planning_commits() {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     2,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     2,
-                    HashSet::from_iter([alias_foo.clone(), alias_baz]),
+                    HashSet::from_iter([
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    ]),
                 ),
         )
         .with_transform_elaboration_mock(
-            MockTransformPlanner::new()
-                .make_expect_elaborate_transform_reading(alias_bar.clone(), vec![baz_handle]),
+            MockTransformPlanner::new().make_expect_elaborate_transform_reading(
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                vec![baz_handle],
+            ),
         )
-        .with_transform_execution_mock(
-            MockTransformExecutor::new()
-                .make_expect_transform_updated(alias_bar.clone(), reported_heads.clone()),
-        );
+        .with_transform_execution_mock(MockTransformExecutor::new().make_expect_transform_updated(
+            alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            reported_heads.clone(),
+        ));
 
     let harness = PullUseCaseHarness::new(mocks);
 
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     let transformed_head = harness.append_unreferenced_block(&bar, "transformed").await;
     reported_heads.set(&bar.head, &transformed_head);
@@ -2018,7 +2064,7 @@ impl PullUseCaseHarness {
             mock_dataset_entry_writer
                 .expect_create_entry()
                 .times(1)
-                .returning(|_, _, _, _, _| Ok(()));
+                .returning(|_| Ok(()));
             b.add::<CreateDatasetUseCaseImpl>()
                 .add::<CreateDatasetUseCaseHelper>()
                 .add_value(mock_dataset_entry_writer)
@@ -2090,7 +2136,7 @@ impl PullUseCaseHarness {
         ));
         let input = harness.create_root_dataset(input).await;
         let created = harness
-            .create_derived_dataset(derivative, vec![input.dataset_handle.as_local_ref()])
+            .create_derived_dataset(derivative, vec![input.handle.as_local_ref()])
             .await;
         let transformed_head = harness
             .append_unreferenced_block(&created, "transformed")
@@ -2297,20 +2343,13 @@ impl PullUseCaseHarness {
         &self,
         alias: &odf::DatasetAlias,
     ) -> CreateDatasetResult {
-        let store_result = create_test_dataset_from_snapshot(
-            self.dataset_registry(),
-            self.dataset_storage_unit_writer(),
+        self.create_dataset_from_snapshot(
             MetadataFactory::dataset_snapshot()
                 .name(alias.clone())
                 .kind(odf::DatasetKind::Derivative)
                 .build(),
-            odf::DatasetID::new_generated_ed25519().1,
-            Utc::now(),
         )
         .await
-        .unwrap();
-
-        CreateDatasetResult::from_stored(store_result, alias.clone())
     }
 
     async fn copy_dataset_to_remote_repo(
@@ -2470,7 +2509,8 @@ impl PullUseCaseHarnessMocks {
         mock_polling_ingest_service
             .expect_ingest()
             .withf(move |target, _, _, env_vars, _, _| {
-                target.get_alias() == &alias && env_vars.as_map().contains_key(env_var_key)
+                target.get_alias() == alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
+                    && env_vars.as_map().contains_key(env_var_key)
             })
             .times(1)
             .returning(|_, _, _, _, _, _| Ok(PollingIngestResult::UpToDate { uncacheable: false }));
@@ -2559,12 +2599,14 @@ impl PullUseCaseHarnessMocks {
                 MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     checks_of_foo,
-                    HashSet::from_iter([alias_foo.clone()]),
+                    HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
             )
             .with_polling_ingest_mock(
-                MockPollingIngestService::new()
-                    .make_expect_ingest_iterations(alias_foo, iterations),
+                MockPollingIngestService::new().make_expect_ingest_iterations(
+                    &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    iterations,
+                ),
             )
     }
 
@@ -2575,13 +2617,13 @@ impl PullUseCaseHarnessMocks {
                 MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     CHECKED_BY_PLAN_AND_JOB,
-                    HashSet::from_iter([alias_foo.clone()]),
+                    HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 ),
             )
-            .with_polling_ingest_mock(
-                MockPollingIngestService::new()
-                    .make_expect_ingest_updated(alias_foo.clone(), reported_heads.clone()),
-            )
+            .with_polling_ingest_mock(MockPollingIngestService::new().make_expect_ingest_updated(
+                alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                reported_heads.clone(),
+            ))
     }
 
     /// Expects one transform of `bar` from `foo` that reports
@@ -2593,11 +2635,14 @@ impl PullUseCaseHarnessMocks {
     ) -> Self {
         Self::for_transform(alias_foo, alias_bar)
             .with_transform_elaboration_mock(
-                MockTransformPlanner::new().make_expect_elaborate_transform(alias_bar.clone()),
+                MockTransformPlanner::new()
+                    .make_expect_elaborate_transform(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
             )
             .with_transform_execution_mock(
-                MockTransformExecutor::new()
-                    .make_expect_transform_updated(alias_bar.clone(), reported_heads.clone()),
+                MockTransformExecutor::new().make_expect_transform_updated(
+                    alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reported_heads.clone(),
+                ),
             )
     }
 
@@ -2621,14 +2666,14 @@ impl PullUseCaseHarnessMocks {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     CHECKED_BY_PLAN_AND_JOB,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     input_checks,
                     HashSet::from_iter([
-                        alias_foo.clone(),
-                        MockTransformPlanner::diverged_input().alias,
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        MockTransformPlanner::diverged_input().alias(),
                     ]),
                 ),
         )
@@ -2644,7 +2689,7 @@ impl PullUseCaseHarnessMocks {
         transform_runs: usize,
     ) -> Self {
         let maintainable = if maintain_granted {
-            HashSet::from_iter([alias_bar.clone()])
+            HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)])
         } else {
             HashSet::new()
         };
@@ -2656,15 +2701,15 @@ impl PullUseCaseHarnessMocks {
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Write,
                     1 + transform_runs,
-                    HashSet::from_iter([alias_bar.clone()]),
+                    HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
                 )
                 .make_expect_classify_datasets_by_allowance(
                     DatasetPermission::Read,
                     read_checks,
                     HashSet::from_iter([
-                        alias_foo.clone(),
-                        alias_bar.clone(),
-                        MockTransformPlanner::diverged_input().alias,
+                        alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                        MockTransformPlanner::diverged_input().alias(),
                     ]),
                 )
                 .make_expect_classify_datasets_by_allowance(
@@ -2718,7 +2763,9 @@ impl PullUseCaseHarnessMocks {
         let heads = reported_heads.clone();
         mock_polling_ingest_service
             .expect_ingest()
-            .withf(move |target, _, _, _, _, _| target.get_alias() == &alias)
+            .withf(move |target, _, _, _, _, _| {
+                target.get_alias() == alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
+            })
             .times(1)
             .returning(move |target, plan, _, _, _, _| {
                 std::fs::remove_dir_all(target.get_storage_internal_url().to_file_path().unwrap())
@@ -2823,7 +2870,7 @@ impl PullUseCaseHarnessMocks {
     ) -> Self {
         self.with_write_permission_on(alias_foo).with_sync_mock(
             MockSyncService::new().make_expect_transfer_from_remote_into_existing_local(
-                alias_foo.clone(),
+                alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
                 remote_ref.clone(),
                 Some(synced_heads.clone()),
             ),
@@ -2849,7 +2896,7 @@ impl PullUseCaseHarnessMocks {
                 request.src == src
                     && matches!(
                         &request.dst,
-                        SyncFromTarget::Existing { dataset, .. } if dataset.get_alias() == &alias
+                        SyncFromTarget::Existing { dataset, .. } if dataset.get_alias() == alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
                     )
             })
             .times(1)
@@ -2886,7 +2933,10 @@ impl PullUseCaseHarnessMocks {
         make_error: impl Fn() -> SyncError + Send + 'static,
     ) -> Self {
         self.with_write_permission_on(alias_foo).with_sync_mock(
-            MockSyncService::new().make_expect_transfer_error(alias_foo.clone(), make_error),
+            MockSyncService::new().make_expect_transfer_error(
+                alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                make_error,
+            ),
         )
     }
 
@@ -2895,7 +2945,7 @@ impl PullUseCaseHarnessMocks {
             MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
                 DatasetPermission::Write,
                 CHECKED_BY_PLAN_AND_JOB,
-                HashSet::from_iter([alias_foo.clone()]),
+                HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
             ),
         )
     }

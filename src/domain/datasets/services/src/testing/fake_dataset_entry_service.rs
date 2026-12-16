@@ -51,10 +51,10 @@ impl FakeDatasetEntryService {
         let mut guard = self.state.lock().unwrap();
         guard
             .all_entries_by_id
-            .insert(entry.id.clone(), entry.clone());
+            .insert(entry.handle.id.clone(), entry.clone());
         guard
             .entries_by_owner
-            .entry(entry.owner_id.clone())
+            .entry(entry.handle.account.did.clone())
             .and_modify(|entries| entries.push(entry.clone()))
             .or_insert_with(|| vec![entry]);
     }
@@ -141,7 +141,7 @@ impl DatasetEntryService for FakeDatasetEntryService {
                 guard
                     .entries_by_owner
                     .get(owner_id)
-                    .and_then(|entries| entries.iter().find(|e| &e.name == dataset_name))
+                    .and_then(|entries| entries.iter().find(|e| &e.handle.name == dataset_name))
                     .cloned()
             })
             .collect::<Vec<_>>();
@@ -153,7 +153,7 @@ impl DatasetEntryService for FakeDatasetEntryService {
                 found_ids_fn: |entries| {
                     entries
                         .iter()
-                        .map(|entry| (entry.owner_id.clone(), entry.name.clone()))
+                        .map(|entry| (entry.handle.account.did.clone(), entry.handle.name.clone()))
                         .collect()
                 },
                 not_found_err_fn: |(owner_id, dataset_name)| {
@@ -166,8 +166,8 @@ impl DatasetEntryService for FakeDatasetEntryService {
                 maybe_found_items_comparator: Some(|a: &DatasetEntry, b: &DatasetEntry| {
                     use std::cmp::Ordering;
 
-                    match a.owner_name.cmp(&b.owner_name) {
-                        Ordering::Equal => a.name.cmp(&b.name),
+                    match a.handle.account.name.cmp(&b.handle.account.name) {
+                        Ordering::Equal => a.handle.name.cmp(&b.handle.name),
                         owner_id_cmp_res @ (Ordering::Greater | Ordering::Less) => owner_id_cmp_res,
                     }
                 }),

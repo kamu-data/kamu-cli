@@ -265,13 +265,12 @@ pub fn matches_local_ref_pattern(
             unreachable!()
         }
         odf::DatasetRefAnyPattern::PatternLocal(dataset_name_pattern) => {
-            dataset_name_pattern.matches(&dataset_handle.alias.dataset_name)
+            dataset_name_pattern.matches(&dataset_handle.name)
         }
         odf::DatasetRefAnyPattern::PatternAmbiguous(account_name, dataset_name_pattern) => {
             let account_name = odf::AccountName::new_unchecked(&account_name.pattern);
-            (dataset_handle.alias.account_name.is_some()
-                && &account_name == dataset_handle.alias.account_name.as_ref().unwrap())
-                && dataset_name_pattern.matches(&dataset_handle.alias.dataset_name)
+            account_name == dataset_handle.account.name
+                && dataset_name_pattern.matches(&dataset_handle.name)
         }
     }
 }

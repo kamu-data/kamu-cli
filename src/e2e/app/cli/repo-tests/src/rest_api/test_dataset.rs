@@ -51,7 +51,7 @@ pub async fn test_datasets_by_id(mut kamu_api_server_client: KamuApiServerClient
 
         DatasetOwnerInfo {
             account_name,
-            account_id: Some(id),
+            account_id: id,
         }
     };
 
@@ -63,7 +63,7 @@ pub async fn test_datasets_by_id(mut kamu_api_server_client: KamuApiServerClient
             dataset_name
         })
             if id == dataset_id
-                && owner == Some(expected_owner)
+                && owner == expected_owner
                 && dataset_name == odf::DatasetName::new_unchecked("player-scores")
     );
 }

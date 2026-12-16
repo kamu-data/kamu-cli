@@ -44,7 +44,7 @@ async fn test_verify_success() {
         VerificationResult {
             dataset_handle: Some(dataset_handle),
             outcome: Ok(()),
-        } if dataset_handle == foo.dataset_handle
+        } if dataset_handle == foo.handle
     );
 }
 
@@ -66,7 +66,7 @@ async fn test_verify_replay_with_unreadable_input_replays_nothing() {
 
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     harness.append_execute_transform(&bar, &foo).await;
 
@@ -77,8 +77,8 @@ async fn test_verify_replay_with_unreadable_input_replays_nothing() {
         VerificationResult {
             dataset_handle: Some(dataset_handle),
             outcome: Err(VerificationError::DatasetNotFound(e)),
-        } if dataset_handle == bar.dataset_handle
-            && e.dataset_ref == foo.dataset_handle.as_local_ref()
+        } if dataset_handle == bar.handle
+            && e.dataset_ref == foo.handle.as_local_ref()
     );
 }
 
@@ -105,7 +105,7 @@ async fn test_verify_replay_of_invalid_range_reports_integrity_error() {
 
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     let tail_of_another_chain = harness.get_head(&foo).await;
 
@@ -119,7 +119,7 @@ async fn test_verify_replay_of_invalid_range_reports_integrity_error() {
         VerificationResult {
             dataset_handle: Some(dataset_handle),
             outcome: Err(VerificationError::InvalidInterval(_)),
-        } if dataset_handle == bar.dataset_handle
+        } if dataset_handle == bar.handle
     );
 }
 
@@ -146,7 +146,7 @@ async fn test_verify_unreadable_is_not_found() {
         VerificationResult {
             dataset_handle: Some(dataset_handle),
             outcome: Err(VerificationError::DatasetNotFound(_)),
-        } if dataset_handle == foo.dataset_handle
+        } if dataset_handle == foo.handle
     );
 }
 
@@ -192,7 +192,7 @@ async fn test_verify_covers_head_of_the_job_transaction() {
         VerificationResult {
             dataset_handle: Some(dataset_handle),
             outcome: Ok(()),
-        } if dataset_handle == foo.dataset_handle
+        } if dataset_handle == foo.handle
     );
     assert_eq!(harness.get_head(&foo).await, broken_head);
 }
@@ -277,7 +277,7 @@ impl VerifyJobHarness {
         self.job
             .run(
                 VerificationRequest::<odf::DatasetHandle> {
-                    target: created.dataset_handle.clone(),
+                    target: created.handle.clone(),
                     block_range: (None, None),
                     options: VerificationOptions::default(),
                 },
@@ -353,7 +353,7 @@ impl VerifyJobHarness {
             .append(
                 MetadataFactory::metadata_block(
                     MetadataFactory::execute_transform()
-                        .empty_query_inputs_from_particular_ids([input.dataset_handle.id.clone()])
+                        .empty_query_inputs_from_particular_ids([input.handle.id.clone()])
                         .build(),
                 )
                 .prev(&head, head_block.sequence_number)

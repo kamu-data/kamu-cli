@@ -51,7 +51,7 @@ async fn test_reset_success() {
 
     let reset_result = harness
         .job
-        .run(&foo.dataset_handle, Some(&foo.head), None)
+        .run(&foo.handle, Some(&foo.head), None)
         .await
         .unwrap();
 
@@ -109,10 +109,7 @@ async fn test_reset_dataset_unauthorized() {
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     assert_matches!(
-        harness
-            .job
-            .run(&foo.dataset_handle, Some(&foo.head), None)
-            .await,
+        harness.job.run(&foo.handle, Some(&foo.head), None).await,
         Err(ResetError::Access(_))
     );
 }

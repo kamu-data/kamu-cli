@@ -50,10 +50,7 @@ async fn test_versioned_file_create_in_band() {
 
     // Create versioned file dataset
     let did = harness
-        .create_versioned_file(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("x"),
-        ))
+        .create_versioned_file(&odf::DatasetAlias::try_from("x").unwrap())
         .await;
 
     // Check no versions
@@ -860,10 +857,7 @@ async fn test_versioned_file_extra_data_without_versions() {
         .await;
 
     let did = harness
-        .create_versioned_file(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("empty-file"),
-        ))
+        .create_versioned_file(&odf::DatasetAlias::try_from("empty-file").unwrap())
         .await;
 
     let update_result = harness.try_update_extra_data(&did, json!({})).await;
@@ -891,10 +885,7 @@ async fn test_versioned_file_quota_exceeded() {
         .await;
 
     let did = harness
-        .create_versioned_file(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("quota-file"),
-        ))
+        .create_versioned_file(&odf::DatasetAlias::try_from("quota-file").unwrap())
         .await;
     harness.set_own_storage_quota(3000).await;
 
@@ -940,10 +931,7 @@ async fn test_versioned_file_quota_ignored_for_admin() {
         .await;
 
     let did = harness
-        .create_versioned_file(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("quota-file"),
-        ))
+        .create_versioned_file(&odf::DatasetAlias::try_from("quota-file").unwrap())
         .await;
     harness.set_own_storage_quota(3000).await;
 
@@ -977,10 +965,7 @@ async fn test_versioned_file_content_too_large() {
         .await;
 
     let did = harness
-        .create_versioned_file(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("x"),
-        ))
+        .create_versioned_file(&odf::DatasetAlias::try_from("x").unwrap())
         .await;
 
     // One byte over the harness limit of 8 bytes
@@ -1027,10 +1012,7 @@ async fn test_versioned_file_content_url_served_by_node() {
         .await;
 
     let did = harness
-        .create_versioned_file(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::new_unchecked("x"),
-        ))
+        .create_versioned_file(&odf::DatasetAlias::try_from("x").unwrap())
         .await;
 
     harness

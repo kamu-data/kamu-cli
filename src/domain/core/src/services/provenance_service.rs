@@ -11,6 +11,8 @@ use internal_error::InternalError;
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
+use crate::TenancyConfig;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[async_trait::async_trait]
@@ -38,9 +40,7 @@ pub trait LineageVisitor: Send {
 #[derive(Debug, Clone)]
 pub enum NodeInfo<'a> {
     Local {
-        id: odf::DatasetID,
-        alias: odf::DatasetAlias,
-        kind: odf::DatasetKind,
+        handle: odf::DatasetHandle,
         dependencies: &'a [ResolvedTransformInput],
     },
     Remote {
@@ -52,13 +52,23 @@ pub enum NodeInfo<'a> {
 impl NodeInfo<'_> {
     pub fn id(&self) -> &odf::DatasetID {
         match self {
-            NodeInfo::Local { id, .. } | NodeInfo::Remote { id, .. } => id,
+            NodeInfo::Local { handle, .. } => &handle.id,
+            NodeInfo::Remote { id, .. } => id,
         }
     }
 
-    pub fn alias(&self) -> &odf::DatasetAlias {
+    pub fn alias(&self) -> odf::DatasetAlias {
         match self {
-            NodeInfo::Local { alias, .. } | NodeInfo::Remote { alias, .. } => alias,
+            NodeInfo::Local { handle, .. } => handle.alias().into(),
+            NodeInfo::Remote { alias, .. } => alias.clone(),
+        }
+    }
+
+    /// Alias as shown to users, see [`TenancyConfig::display_alias`]
+    pub fn display_alias(&self, tenancy_config: TenancyConfig) -> odf::DatasetAlias {
+        match self {
+            NodeInfo::Local { handle, .. } => tenancy_config.display_alias(handle),
+            NodeInfo::Remote { alias, .. } => alias.clone(),
         }
     }
 }

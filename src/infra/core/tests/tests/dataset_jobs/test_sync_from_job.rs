@@ -39,7 +39,7 @@ async fn test_sync_into_dataset_created_since_planning_unauthorized() {
 
     assert_matches!(
         harness
-            .pull_into(PullLocalTarget::to_create(foo.alias))
+            .pull_into(PullLocalTarget::to_create(foo.alias().into()))
             .await,
         Err(SyncFromJobError::Sync(SyncError::Access(_)))
     );
@@ -89,9 +89,7 @@ impl SyncFromJobHarness {
     }
 
     async fn create_foo(&self) -> odf::DatasetHandle {
-        self.create_root_dataset(&self.alias_foo)
-            .await
-            .dataset_handle
+        self.create_root_dataset(&self.alias_foo).await.handle
     }
 
     async fn pull_into(&self, target: PullLocalTarget) -> Result<SyncResult, SyncFromJobError> {

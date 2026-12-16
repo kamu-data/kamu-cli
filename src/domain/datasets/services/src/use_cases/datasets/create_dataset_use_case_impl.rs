@@ -54,25 +54,27 @@ impl CreateDatasetUseCase for CreateDatasetUseCaseImpl {
             CreateDatasetUseCaseHelper::principal_owner_account(&self.principal)?;
 
         // Resolve target account and full alias of the dataset
-        let (canonical_alias, target_account_id) = self
+        let account_handle = self
             .create_helper
-            .resolve_alias_target(dataset_alias, principal_account)?;
+            .resolve_target_account(dataset_alias, principal_account)?;
+
+        let dataset_handle = odf::DatasetHandle::new(
+            account_handle,
+            seed_block.event.dataset_id.clone(),
+            dataset_alias.dataset_name.clone(),
+            seed_block.event.dataset_kind,
+        );
 
         // Dataset entry goes first, this guarantees name collision check
         self.create_helper
-            .create_dataset_entry(
-                &seed_block.event.dataset_id,
-                &target_account_id,
-                canonical_alias.as_ref(),
-                seed_block.event.dataset_kind,
-            )
+            .create_dataset_entry(&dataset_handle)
             .await?;
 
         // Make storage level dataset (no HEAD yet)
         let store_result = self
             .create_helper
             .store_dataset(
-                canonical_alias.as_ref(),
+                &dataset_handle.alias(),
                 seed_block,
                 odf::dataset::StoreDatasetOpts {
                     seed_block_bytes: options.seed_block_bytes,
@@ -83,10 +85,10 @@ impl CreateDatasetUseCase for CreateDatasetUseCaseImpl {
         // Set initial dataset HEAD
         let initial_head = options
             .initial_head
-            .unwrap_or_else(|| store_result.seed.clone());
+            .unwrap_or_else(|| store_result.last_block_hash.clone());
         self.create_helper
             .set_created_head(
-                ResolvedDataset::from_stored(&store_result, canonical_alias.as_ref()),
+                ResolvedDataset::new(store_result.dataset.clone(), dataset_handle.clone()),
                 &initial_head,
             )
             .await?;
@@ -96,7 +98,7 @@ impl CreateDatasetUseCase for CreateDatasetUseCaseImpl {
         // into organization-level permissions.
         //
         // See: https://github.com/kamu-data/kamu-node/issues/233
-        if target_account_id != principal_account.did {
+        if dataset_handle.account.did != principal_account.did {
             let _ = self
                 .rebac_svc
                 .get()
@@ -104,7 +106,7 @@ impl CreateDatasetUseCase for CreateDatasetUseCaseImpl {
                 .set_account_dataset_relation(
                     &principal_account.did,
                     kamu_auth_rebac::AccountToDatasetRelation::Maintainer,
-                    &store_result.dataset_id,
+                    &store_result.did,
                 )
                 .await
                 .int_err()?;
@@ -112,17 +114,13 @@ impl CreateDatasetUseCase for CreateDatasetUseCaseImpl {
 
         // Notify interested parties the dataset was created
         self.create_helper
-            .notify_dataset_created(
-                &store_result.dataset_id,
-                canonical_alias.dataset_name(),
-                &target_account_id,
-                options.dataset_visibility,
-            )
+            .notify_dataset_created(&dataset_handle, options.dataset_visibility)
             .await?;
 
         Ok(CreateDatasetResult {
+            handle: dataset_handle,
+            dataset: store_result.dataset,
             head: initial_head,
-            ..CreateDatasetResult::from_stored(store_result, canonical_alias.into_inner())
         })
     }
 }

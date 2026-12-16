@@ -313,7 +313,7 @@ impl ConfigurationResourceLifecycleConsumerHarness {
 
         Self {
             catalog: b.build(),
-            account_handle: odf::ResourceOwnerHandle::new_test("test-owner"),
+            account_handle: odf::ResourceOwnerHandle::new_user_seeded("test-owner"),
         }
     }
 

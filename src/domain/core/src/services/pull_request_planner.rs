@@ -168,10 +168,10 @@ impl PullLocalTarget {
         Self::ToCreate(alias)
     }
 
-    pub fn alias(&self) -> &odf::DatasetAlias {
+    pub fn alias(&self) -> odf::DatasetAlias {
         match self {
-            Self::Existing(hdl) => &hdl.alias,
-            Self::ToCreate(alias) => alias,
+            Self::Existing(hdl) => hdl.alias().into(),
+            Self::ToCreate(alias) => alias.clone(),
         }
     }
 

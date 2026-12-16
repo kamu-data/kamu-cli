@@ -89,14 +89,16 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 DatasetEntryRowModel,
                 r#"
                 SELECT
-                    dataset_id   as "id: _",
-                    owner_id     as "owner_id: _",
-                    owner_name   as owner_name,
-                    dataset_name as name,
-                    created_at   as "created_at: _",
-                    kind         as "kind: _"
-                FROM dataset_entries
-                ORDER BY owner_name, dataset_name
+                    d.dataset_id   as "did: _",
+                    COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                    d.owner_id     as "owner_did: _",
+                    COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                    d.dataset_name as "name: _",
+                    d.created_at   as "created_at: _",
+                    d.kind         as "kind: _"
+                FROM dataset_entries d
+                LEFT JOIN accounts a ON d.owner_id = a.id
+                ORDER BY a.account_name, d.dataset_name
                 LIMIT $1 OFFSET $2
                 "#,
                 limit,
@@ -125,14 +127,17 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         let maybe_dataset_entry_row = sqlx::query_as!(
             DatasetEntryRowModel,
             r#"
-            SELECT dataset_id   as "id: _",
-                   owner_id     as "owner_id: _",
-                   owner_name,
-                   dataset_name as name,
-                   created_at   as "created_at: _",
-                   kind         as "kind: _"
-            FROM dataset_entries
-            WHERE dataset_id = $1
+            SELECT
+                d.dataset_id   as "did: _",
+                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                d.owner_id     as "owner_did: _",
+                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                d.dataset_name as "name: _",
+                d.created_at   as "created_at: _",
+                d.kind         as "kind: _"
+            FROM dataset_entries d
+            LEFT JOIN accounts a ON d.owner_id = a.id
+            WHERE d.dataset_id = $1
             "#,
             stack_dataset_id.as_str(),
         )
@@ -163,15 +168,18 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         let resolved_entries = sqlx::query_as!(
             DatasetEntryRowModel,
             r#"
-            SELECT dataset_id   as "id: _",
-                   owner_id     as "owner_id: _",
-                   owner_name,
-                   dataset_name as name,
-                   created_at   as "created_at: _",
-                   kind         as "kind: _"
-            FROM dataset_entries
-            WHERE dataset_id = ANY($1)
-            ORDER BY owner_name, dataset_name
+            SELECT
+                d.dataset_id   as "did: _",
+                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                d.owner_id     as "owner_did: _",
+                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                d.dataset_name as "name: _",
+                d.created_at   as "created_at: _",
+                d.kind         as "kind: _"
+            FROM dataset_entries d
+            LEFT JOIN accounts a ON d.owner_id = a.id
+            WHERE d.dataset_id = ANY($1)
+            ORDER BY a.account_name, d.dataset_name
             "#,
             &dataset_ids_search,
         )
@@ -182,7 +190,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         let resolved_dataset_ids: HashSet<_> = resolved_entries
             .iter()
-            .map(|entry: &DatasetEntry| &entry.id)
+            .map(|entry: &DatasetEntry| &entry.handle.id)
             .cloned()
             .collect();
 
@@ -214,15 +222,18 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         let maybe_dataset_entry_row = sqlx::query_as!(
             DatasetEntryRowModel,
             r#"
-            SELECT dataset_id   as "id: _",
-                   owner_id     as "owner_id: _",
-                   owner_name,
-                   dataset_name as name,
-                   created_at   as "created_at: _",
-                   kind         as "kind: _"
-            FROM dataset_entries
-            WHERE owner_id = $1
-              AND lower(dataset_name) = lower($2)
+            SELECT
+                d.dataset_id   as "did: _",
+                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                d.owner_id     as "owner_did: _",
+                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                d.dataset_name as "name: _",
+                d.created_at   as "created_at: _",
+                d.kind         as "kind: _"
+            FROM dataset_entries d
+            LEFT JOIN accounts a ON d.owner_id = a.id
+            WHERE d.owner_id = $1
+                AND lower(d.dataset_name) = lower($2)
             "#,
             stack_owner_id.as_str(),
             name.as_str()
@@ -261,18 +272,20 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         let row_models = sqlx::query_as!(
             DatasetEntryRowModel,
             r#"
-            SELECT dataset_id   AS "id: _",
-                   owner_id     AS "owner_id: _",
-                   owner_name,
-                   dataset_name AS name,
-                   created_at   AS "created_at: _",
-                   kind         AS "kind: _"
-            FROM dataset_entries
-            WHERE (owner_id, lower(dataset_name)) IN (SELECT input_owner_id,
-                                                             lower(input_dataset_name)
-                                                      FROM unnest($1::TEXT[],
-                                                                  $2::TEXT[]) as t(input_owner_id, input_dataset_name))
-            ORDER BY owner_name, dataset_name
+            SELECT
+                d.dataset_id   as "did: _",
+                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                d.owner_id     as "owner_did: _",
+                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                d.dataset_name as "name: _",
+                d.created_at   as "created_at: _",
+                d.kind         as "kind: _"
+            FROM dataset_entries d
+            LEFT JOIN accounts a ON d.owner_id = a.id
+            WHERE (d.owner_id, lower(d.dataset_name)) IN (
+                SELECT input_owner_id, lower(input_dataset_name)
+                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))
+            ORDER BY d.owner_name, d.dataset_name
             "#,
             &owner_ids,
             &dataset_names as &[&str],
@@ -303,15 +316,18 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
             let mut query_stream = sqlx::query_as!(
                 DatasetEntryRowModel,
                 r#"
-                SELECT dataset_id   as "id: _",
-                    owner_id     as "owner_id: _",
-                    owner_name,
-                    dataset_name as name,
-                    created_at   as "created_at: _",
-                    kind         as "kind: _"
-                FROM dataset_entries
-                WHERE owner_id = $1
-                ORDER BY dataset_name
+                SELECT
+                    d.dataset_id   as "did: _",
+                    COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                    d.owner_id     as "owner_did: _",
+                    COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                    d.dataset_name as "name: _",
+                    d.created_at   as "created_at: _",
+                    d.kind         as "kind: _"
+                FROM dataset_entries d
+                LEFT JOIN accounts a ON d.owner_id = a.id
+                WHERE d.owner_id = $1
+                ORDER BY d.dataset_name
                 LIMIT $2 OFFSET $3
                 "#,
                 stack_owner_id.as_str(),
@@ -335,8 +351,8 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         use odf::metadata::AsStackString;
 
-        let stack_dataset_id = dataset_entry.id.as_did_str().to_stack_string();
-        let stack_owner_id = dataset_entry.owner_id.as_stack_string();
+        let stack_dataset_id = dataset_entry.handle.id.as_did_str().to_stack_string();
+        let stack_owner_id = dataset_entry.handle.account.did.as_stack_string();
 
         // Do not provoke conflict of unique violation at Postgres level, if we can
         // avoid it. Note: any unique violation immediately marks the entire
@@ -353,18 +369,20 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 LIMIT 1
                 "#,
                 stack_owner_id.as_str(),
-                dataset_entry.name.as_str(),
+                dataset_entry.handle.name.as_str(),
             )
             .fetch_optional(connection_mut)
             .await
             .int_err()?;
 
             if conflict_result.is_some() {
-                return Err(DatasetEntryNameCollisionError::new(dataset_entry.name.clone()).into());
+                return Err(DatasetEntryNameCollisionError::new(
+                    dataset_entry.handle.account.clone(),
+                    dataset_entry.handle.name.clone(),
+                )
+                .into());
             }
         }
-
-        let dataset_entry_kind: DatasetEntryKindRowModel = dataset_entry.kind.into();
 
         let connection_mut = tr.connection_mut().await?;
 
@@ -375,10 +393,10 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
             "#,
             stack_dataset_id.as_str(),
             stack_owner_id.as_str(),
-            dataset_entry.owner_name.as_str(),
-            dataset_entry.name.as_str(),
+            dataset_entry.handle.account.name.as_str(),
+            dataset_entry.handle.name.as_str(),
             dataset_entry.created_at,
-            dataset_entry_kind.to_string(),
+            dataset_entry.handle.kind as odf::DatasetKind,
         )
         .execute(connection_mut)
         .await
@@ -392,9 +410,12 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 tracing::error!(postgres_error_message);
 
                 if postgres_error_message.contains("idx_dataset_entries_owner_id_dataset_name") {
-                    DatasetEntryNameCollisionError::new(dataset_entry.name.clone()).into()
+                    DatasetEntryNameCollisionError::new(
+                        dataset_entry.handle.account.clone(),
+                        dataset_entry.handle.name.clone(),
+                    ).into()
                 } else {
-                    SaveDatasetEntryErrorDuplicate::new(dataset_entry.id.clone()).into()
+                    SaveDatasetEntryErrorDuplicate::new(dataset_entry.handle.id.clone()).into()
                 }
             } else {
                 SaveDatasetEntryError::Internal(e.int_err())
@@ -406,14 +427,14 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
     async fn update_dataset_entry_name(
         &self,
-        dataset_id: &odf::DatasetID,
+        dataset_handle: &odf::DatasetHandle,
         new_name: &odf::DatasetName,
     ) -> Result<(), UpdateDatasetEntryNameError> {
         let mut tr = self.transaction.lock().await;
 
         let connection_mut = tr.connection_mut().await?;
 
-        let stack_dataset_id = dataset_id.as_did_str().to_stack_string();
+        let stack_dataset_id = dataset_handle.id.as_did_str().to_stack_string();
 
         let update_result = sqlx::query!(
             r#"
@@ -427,17 +448,23 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         .execute(&mut *connection_mut)
         .await
         .map_err(|e| {
+            // TODO: Unique violation will trigger cancellation of the entire transaction. We should
+            // consider doing a pre-check query in the same way `save_dataset_entry` does
             if let Some(db_err) = e.as_database_error()
                 && db_err.is_unique_violation()
             {
-                DatasetEntryNameCollisionError::new(new_name.clone()).into()
+                DatasetEntryNameCollisionError::new(
+                    dataset_handle.account.clone(),
+                    new_name.clone(),
+                )
+                .into()
             } else {
                 UpdateDatasetEntryNameError::Internal(e.int_err())
             }
         })?;
 
         if update_result.rows_affected() == 0 {
-            return Err(DatasetEntryNotFoundError::new(dataset_id.clone()).into());
+            return Err(DatasetEntryNotFoundError::new(dataset_handle.id.clone()).into());
         }
 
         Ok(())

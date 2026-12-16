@@ -20,7 +20,7 @@ use file_utils::OwnedFile;
 use futures::TryStreamExt;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu::domain::engine::normalize_logs;
-use kamu::domain::{VerificationOptions, VerifyJob};
+use kamu::domain::{TenancyConfig, VerificationOptions, VerifyJob};
 use kamu::utils::docker_images::BUSYBOX;
 use kamu_datasets::DatasetRegistry;
 use random_strings::get_random_name;
@@ -44,6 +44,7 @@ pub struct SystemDiagnoseCommand {
     verify_job: Arc<dyn VerifyJob>,
     container_runtime: Arc<ContainerRuntime>,
     workspace_svc: Arc<WorkspaceService>,
+    tenancy_config: TenancyConfig,
 }
 
 impl SystemDiagnoseCommand {
@@ -82,6 +83,7 @@ impl Command for SystemDiagnoseCommand {
             diagnostic_checks.push(Box::new(CheckWorkspaceConsistent {
                 catalog: self.catalog.clone(),
                 verify_job: self.verify_job.clone(),
+                tenancy_config: self.tenancy_config,
             }));
         }
         let mut is_err = false;
@@ -324,6 +326,7 @@ impl DiagnosticCheck for CheckContainerRuntimeVolumeMount {
 struct CheckWorkspaceConsistent {
     catalog: dill::Catalog,
     verify_job: Arc<dyn VerifyJob>,
+    tenancy_config: TenancyConfig,
 }
 
 #[async_trait::async_trait]
@@ -337,7 +340,7 @@ impl DiagnosticCheck for CheckWorkspaceConsistent {
     }
 
     async fn run(&self) -> Result<(), DiagnosticCheckError> {
-        let progress = Arc::new(VerificationMultiProgress::new());
+        let progress = Arc::new(VerificationMultiProgress::new(self.tenancy_config));
 
         let progress_cloned = progress.clone();
         let draw_thread = std::thread::spawn(move || {

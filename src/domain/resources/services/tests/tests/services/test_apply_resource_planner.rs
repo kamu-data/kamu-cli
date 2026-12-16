@@ -203,7 +203,7 @@ impl ApplyResourcePlannerHarness {
             base,
             typed_query_svc,
             event_store,
-            account_handle: odf::ResourceOwnerHandle::new_test("test"),
+            account_handle: odf::ResourceOwnerHandle::new_user_seeded("test"),
         }
     }
 

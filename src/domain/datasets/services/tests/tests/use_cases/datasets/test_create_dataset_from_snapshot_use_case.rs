@@ -12,7 +12,12 @@ use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
 use kamu::testing::BaseRepoHarness;
-use kamu_accounts::{DidEntity, DidSecretKeyRepository, SAMPLE_DID_SECRET_KEY_ENCRYPTION_KEY};
+use kamu_accounts::{
+    DEFAULT_ACCOUNT_NAME,
+    DidEntity,
+    DidSecretKeyRepository,
+    SAMPLE_DID_SECRET_KEY_ENCRYPTION_KEY,
+};
 use kamu_core::MockDidGenerator;
 use kamu_datasets::CreateDatasetFromSnapshotUseCase;
 use kamu_datasets_services::CreateDatasetFromSnapshotUseCaseImpl;
@@ -30,7 +35,10 @@ use super::dataset_base_use_case_harness::{
 
 #[tokio::test]
 async fn test_create_root_dataset_from_snapshot() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let predefined_foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
 
     let mock_did_generator =
@@ -103,8 +111,14 @@ async fn test_create_root_dataset_from_snapshot() {
 
 #[tokio::test]
 async fn test_create_derived_dataset_from_snapshot() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
     let predefined_foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
     let predefined_bar_id = odf::DatasetID::new_seeded_ed25519(b"bar");
 
@@ -239,7 +253,10 @@ async fn test_create_derived_dataset_from_snapshot() {
 
 #[tokio::test]
 async fn test_create_dataset_from_snapshot_creates_did_secret_key() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
 
     let harness = CreateFromSnapshotUseCaseHarness::new(None).await;
 
@@ -260,9 +277,7 @@ async fn test_create_dataset_from_snapshot_creates_did_secret_key() {
 
     let did_secret_key = harness
         .did_secret_key_repo
-        .get_did_secret_key(&DidEntity::new_dataset(
-            foo_created.dataset_handle.id.to_string(),
-        ))
+        .get_did_secret_key(&DidEntity::new_dataset(foo_created.handle.id.to_string()))
         .await
         .unwrap();
 
@@ -275,7 +290,7 @@ async fn test_create_dataset_from_snapshot_creates_did_secret_key() {
 
     // Compare original account_id from db and id generated from a stored private
     // key
-    assert_eq!(foo_created.dataset_handle.id.as_did(), &did_odf);
+    assert_eq!(foo_created.handle.id.as_did(), &did_odf);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

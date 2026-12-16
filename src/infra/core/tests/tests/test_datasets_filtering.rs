@@ -30,39 +30,33 @@ fn test_matches_local_ref_pattern() {
     let pattern = odf::DatasetRefAnyPattern::from_str(expression).unwrap();
 
     let dataset_name = "net.example.com";
-    let dataset_handle = odf::DatasetHandle {
-        id: default_dataset_id.clone(),
-        alias: odf::DatasetAlias {
-            account_name: None,
-            dataset_name: odf::DatasetName::new_unchecked(dataset_name),
-        },
-        kind: odf::DatasetKind::Root,
-    };
+    let dataset_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+        default_dataset_id.clone(),
+        odf::DatasetName::new_unchecked(dataset_name),
+        odf::DatasetKind::Root,
+    );
 
     assert!(!matches_local_ref_pattern(&pattern, &dataset_handle));
 
     let dataset_name = "net.example.odf";
-    let dataset_handle = odf::DatasetHandle {
-        id: default_dataset_id.clone(),
-        alias: odf::DatasetAlias {
-            account_name: None,
-            dataset_name: odf::DatasetName::from_str(dataset_name).unwrap(),
-        },
-        kind: odf::DatasetKind::Root,
-    };
+    let dataset_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+        default_dataset_id.clone(),
+        odf::DatasetName::from_str(dataset_name).unwrap(),
+        odf::DatasetKind::Root,
+    );
 
     assert!(matches_local_ref_pattern(&pattern, &dataset_handle));
 
     let dataset_name = "net.example.odf";
     let dataset_account = "account1";
-    let dataset_handle = odf::DatasetHandle {
-        id: default_dataset_id.clone(),
-        alias: odf::DatasetAlias {
-            account_name: Some(odf::AccountName::from_str(dataset_account).unwrap()),
-            dataset_name: odf::DatasetName::from_str(dataset_name).unwrap(),
-        },
-        kind: odf::DatasetKind::Root,
-    };
+    let dataset_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded(dataset_account),
+        default_dataset_id.clone(),
+        odf::DatasetName::from_str(dataset_name).unwrap(),
+        odf::DatasetKind::Root,
+    );
 
     assert!(matches_local_ref_pattern(&pattern, &dataset_handle));
 
@@ -72,26 +66,22 @@ fn test_matches_local_ref_pattern() {
 
     let expression = format!("{dataset_account}/{dataset_name_pattern}");
     let pattern = odf::DatasetRefAnyPattern::from_str(expression.as_str()).unwrap();
-    let dataset_handle = odf::DatasetHandle {
-        id: default_dataset_id.clone(),
-        alias: odf::DatasetAlias {
-            account_name: Some(odf::AccountName::from_str(dataset_account).unwrap()),
-            dataset_name: odf::DatasetName::from_str(dataset_name).unwrap(),
-        },
-        kind: odf::DatasetKind::Root,
-    };
+    let dataset_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded(dataset_account),
+        default_dataset_id.clone(),
+        odf::DatasetName::from_str(dataset_name).unwrap(),
+        odf::DatasetKind::Root,
+    );
 
     assert!(matches_local_ref_pattern(&pattern, &dataset_handle));
 
     let dataset_account = "account2";
-    let dataset_handle = odf::DatasetHandle {
-        id: default_dataset_id.clone(),
-        alias: odf::DatasetAlias {
-            account_name: Some(odf::AccountName::from_str(dataset_account).unwrap()),
-            dataset_name: odf::DatasetName::from_str(dataset_name).unwrap(),
-        },
-        kind: odf::DatasetKind::Root,
-    };
+    let dataset_handle = odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded(dataset_account),
+        default_dataset_id.clone(),
+        odf::DatasetName::from_str(dataset_name).unwrap(),
+        odf::DatasetKind::Root,
+    );
 
     assert!(!matches_local_ref_pattern(&pattern, &dataset_handle));
 }
@@ -162,7 +152,7 @@ async fn test_get_local_datasets_stream_single_tenant() {
     .await
     .unwrap();
 
-    assert_eq!(res, vec![foo.dataset_handle.as_any_ref()]);
+    assert_eq!(res, vec![foo.handle.as_any_ref()]);
 
     let pattern = odf::DatasetRefAnyPattern::from_str("b%").unwrap();
     let mut res: Vec<_> = get_local_datasets_stream(
@@ -175,13 +165,7 @@ async fn test_get_local_datasets_stream_single_tenant() {
     .unwrap();
     DatasetFilteringHarness::sort_datasets_by_dataset_name(&mut res);
 
-    assert_eq!(
-        res,
-        vec![
-            bar.dataset_handle.as_any_ref(),
-            baz.dataset_handle.as_any_ref()
-        ]
-    );
+    assert_eq!(res, vec![bar.handle.as_any_ref(), baz.handle.as_any_ref()]);
 
     let pattern = odf::DatasetRefAnyPattern::from_str("s%").unwrap();
     let res: Vec<_> = get_local_datasets_stream(
@@ -229,7 +213,7 @@ async fn test_get_local_datasets_stream_multi_tenant() {
             .await
             .unwrap();
 
-    assert_eq!(res, vec![foo.dataset_handle.as_any_ref()]);
+    assert_eq!(res, vec![foo.handle.as_any_ref()]);
 
     let pattern = odf::DatasetRefAnyPattern::from_str("account2/b%").unwrap();
     let res: Vec<_> =
@@ -238,7 +222,7 @@ async fn test_get_local_datasets_stream_multi_tenant() {
             .await
             .unwrap();
 
-    assert_eq!(res, vec![bar.dataset_handle.as_any_ref()]);
+    assert_eq!(res, vec![bar.handle.as_any_ref()]);
 
     let pattern = odf::DatasetRefAnyPattern::from_str("account1/b%").unwrap();
     let res: Vec<_> =
@@ -247,7 +231,7 @@ async fn test_get_local_datasets_stream_multi_tenant() {
             .await
             .unwrap();
 
-    assert_eq!(res, vec![baz.dataset_handle.as_any_ref()]);
+    assert_eq!(res, vec![baz.handle.as_any_ref()]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

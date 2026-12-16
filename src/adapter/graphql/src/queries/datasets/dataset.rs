@@ -117,7 +117,7 @@ impl Dataset {
 
     /// Returns dataset alias (user + name)
     async fn alias(&self) -> DatasetAlias<'_> {
-        self.dataset_request_state.dataset_alias().into()
+        self.dataset_request_state.dataset_alias().as_input().into()
     }
 
     /// Returns the kind of dataset (Root or Derivative)

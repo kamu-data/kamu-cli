@@ -288,7 +288,7 @@ impl ResourceServiceLayerTestHarness {
         &self,
         names: [&str; N],
     ) -> [ResourceID; N] {
-        let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+        let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
         let ids = self.apply_all(&account_handle, &names).await;
         self.request_resources_deletion(account_handle.did, ids.clone())
             .await;

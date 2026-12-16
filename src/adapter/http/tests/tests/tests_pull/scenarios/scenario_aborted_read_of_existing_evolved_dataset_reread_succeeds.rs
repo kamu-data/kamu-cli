@@ -62,13 +62,12 @@ impl<TServerHarness: ServerSideHarness>
             .await
             .unwrap();
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&server_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.id);
 
         // Hard folder synchronization
         dataset_fixture
             .download_dataset_to(
-                &server_create_result.dataset_handle,
+                &server_create_result.handle,
                 &client_dataset_layout,
                 DatasetTransferScope::Full,
             )
@@ -84,20 +83,14 @@ impl<TServerHarness: ServerSideHarness>
 
         client_harness
             .dataset_entry_writer()
-            .create_entry(
-                &server_create_result.dataset_handle.id,
-                &client_harness.client_account_id(),
-                &client_harness.client_account_name(),
-                &server_create_result.dataset_handle.alias.dataset_name,
-                odf::DatasetKind::Root,
-            )
+            .create_entry(&client_harness.client_dataset_handle(&server_create_result.handle))
             .await
             .unwrap();
 
         client_harness
             .dataset_reference_service()
             .set_reference(
-                &server_create_result.dataset_handle.id,
+                &server_create_result.handle.id,
                 &odf::BlockRef::Head,
                 None,
                 &server_create_result.head,
@@ -136,7 +129,7 @@ impl<TServerHarness: ServerSideHarness>
         // containing a data block
         dataset_fixture
             .download_dataset_to(
-                &server_create_result.dataset_handle,
+                &server_create_result.handle,
                 &client_dataset_layout,
                 DatasetTransferScope::DataOnly,
             )

@@ -24,6 +24,7 @@ use kamu_datasets::{
     JOB_KAMU_DATASETS_DATASET_ENTRY_INDEXER,
 };
 use messaging_outbox::JOB_MESSAGING_OUTBOX_STARTUP;
+use odf::DatasetHandle;
 use time_source::SystemTimeSource;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -94,22 +95,25 @@ impl DatasetEntryIndexer {
     async fn index_datasets(&self) -> Result<(), InternalError> {
         use futures::TryStreamExt;
 
-        let dataset_ids: Vec<_> = self
+        let dataset_dids: Vec<_> = self
             .dataset_storage_unit
             .stored_dataset_ids()
             .try_collect()
             .await?;
 
-        let mut dataset_handles = Vec::with_capacity(dataset_ids.len());
-        for dataset_id in dataset_ids {
+        let mut storage_entries = Vec::with_capacity(dataset_dids.len());
+        for dataset_id in dataset_dids {
             let dataset = self
                 .dataset_storage_unit
                 .get_stored_dataset_by_id(&dataset_id)
                 .await
                 .int_err()?;
-            let dataset_alias = odf::dataset::read_dataset_alias(dataset.as_ref())
+
+            // NOTE: Using default account for datasets without an account name in aliases
+            let alias = odf::dataset::read_dataset_alias(dataset.as_ref())
                 .await
-                .int_err()?;
+                .int_err()?
+                .as_resolved(&DEFAULT_ACCOUNT_NAME);
 
             let head = dataset
                 .as_metadata_chain()
@@ -118,6 +122,7 @@ impl DatasetEntryIndexer {
                 .await
                 .int_err()?;
 
+            // TODO: PERF: Avoid full metadata scan
             let mut seed_visitor = odf::dataset::SearchSeedVisitor::new();
             use odf::dataset::MetadataChainExt;
             dataset
@@ -130,36 +135,32 @@ impl DatasetEntryIndexer {
                 .into_event()
                 .unwrap_or_else(|| panic!("No Seed event in the dataset {dataset_id}"));
 
-            dataset_handles.push(odf::DatasetHandle::new(
-                dataset_id,
-                dataset_alias,
-                seed.dataset_kind,
-            ));
+            storage_entries.push(StorageEntry {
+                did: dataset_id,
+                alias,
+                kind: seed.dataset_kind,
+            });
         }
 
-        let account_name_id_mapping = self.build_account_name_id_mapping(&dataset_handles).await?;
+        let account_handles = self.build_account_handles_mapping(&storage_entries).await?;
 
-        for dataset_handle in dataset_handles {
-            let Some(owner_account_id) = account_name_id_mapping
-                .get(&dataset_handle.alias.account_name)
+        for storage_entry in storage_entries {
+            let Some(owner_handle) = account_handles
+                .get(&storage_entry.alias.account_name)
                 .cloned()
             else {
-                tracing::warn!(dataset_handle=%dataset_handle, "Skipped indexing dataset due to unresolved owner");
+                tracing::warn!(dataset_did=%storage_entry.did, "Skipped indexing dataset due to unresolved owner");
                 continue;
             };
 
             let dataset_entry = DatasetEntry::new(
-                dataset_handle.id,
-                owner_account_id,
-                dataset_handle
-                    .alias
-                    .account_name
-                    .as_ref()
-                    .unwrap_or(&DEFAULT_ACCOUNT_NAME)
-                    .clone(),
-                dataset_handle.alias.dataset_name,
+                DatasetHandle::new(
+                    owner_handle,
+                    storage_entry.did,
+                    storage_entry.alias.dataset_name,
+                    storage_entry.kind,
+                ),
                 self.time_source.now(),
-                dataset_handle.kind,
             );
 
             use tracing::Instrument;
@@ -170,7 +171,7 @@ impl DatasetEntryIndexer {
                 .instrument(tracing::debug_span!(
                     "Saving indexed dataset entry",
                     dataset_entry = ?dataset_entry,
-                    owner_account_name = ?dataset_handle.alias.account_name,
+                    owner_account_name = %dataset_entry.handle.account.name,
                 ))
                 .await
                 .int_err()?;
@@ -179,26 +180,27 @@ impl DatasetEntryIndexer {
         Ok(())
     }
 
-    async fn build_account_name_id_mapping(
+    async fn build_account_handles_mapping(
         &self,
-        dataset_handles: &[odf::DatasetHandle],
-    ) -> Result<HashMap<Option<odf::AccountName>, odf::AccountID>, InternalError> {
+        storage_entries: &[StorageEntry],
+    ) -> Result<HashMap<odf::AccountName, odf::meta::auth::ResourceOwnerHandle>, InternalError>
+    {
         let mut map = HashMap::new();
 
-        for dataset_handle in dataset_handles {
-            let maybe_owner_name = &dataset_handle.alias.account_name;
+        for entry in storage_entries {
+            let owner_name = &entry.alias.account_name;
 
-            if map.contains_key(maybe_owner_name) {
+            if map.contains_key(owner_name) {
                 continue;
             }
 
-            match self.get_dataset_owner_id(maybe_owner_name.as_ref()).await {
-                Ok(owner_account_id) => {
-                    map.insert(maybe_owner_name.clone(), owner_account_id);
+            match self.get_dataset_owner(owner_name).await {
+                Ok(owner_handle) => {
+                    map.insert(owner_name.clone(), owner_handle);
                 }
                 Err(e) => {
                     // Log error, but don't crash
-                    tracing::error!(error=?e, account_name = ?maybe_owner_name, "Account unresolved by dataset indexing job");
+                    tracing::error!(error=?e, account_name = %owner_name, "Account unresolved by dataset indexing job");
                 }
             }
         }
@@ -206,31 +208,28 @@ impl DatasetEntryIndexer {
         Ok(map)
     }
 
-    async fn get_dataset_owner_id(
+    async fn get_dataset_owner(
         &self,
-        maybe_owner_name: Option<&odf::AccountName>,
-    ) -> Result<odf::AccountID, GetAccountByNameError> {
-        match &maybe_owner_name {
-            Some(account_name) => {
-                let account = self
-                    .account_service
-                    .get_account_by_name(account_name)
-                    .await?;
+        account_name: &odf::AccountName,
+    ) -> Result<odf::meta::auth::ResourceOwnerHandle, GetAccountByNameError> {
+        let account = self
+            .account_service
+            .get_account_by_name(account_name)
+            .await?;
 
-                tracing::debug!(account_id=%account.id, account_name=%account_name, "Account resolved by dataset indexing job");
-                Ok(account.id)
-            }
-            None => {
-                // NOTE: This is a single-tenant scenario
-                let account = self
-                    .account_service
-                    .get_account_by_name(&DEFAULT_ACCOUNT_NAME)
-                    .await?;
-
-                Ok(account.id)
-            }
-        }
+        tracing::debug!(account_id=%account.id, account_name=%account_name, "Account resolved by dataset indexing job");
+        Ok(account.into())
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Helper that contains dataset identity information in storage before we can construct a handle
+#[derive(Debug)]
+struct StorageEntry {
+    did: odf::meta::datasets::DatasetDid,
+    alias: odf::DatasetAliasResolved,
+    kind: odf::meta::datasets::DatasetKind,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -14,6 +14,8 @@ use kamu::testing::*;
 use kamu::utils::simple_transfer_protocol::SimpleTransferProtocol;
 use kamu::*;
 use kamu_accounts::CurrentAccountSubject;
+use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_accounts_services::AccountServiceImpl;
 use kamu_datasets::{AlwaysHappyDatasetPermissionChecker, DatasetRegistry};
 use kamu_datasets_services::{
     AppendDatasetMetadataBatchUseCaseImpl,
@@ -32,7 +34,7 @@ use url::Url;
 
 // Create repo/bar dataset in a repo and check it appears in searches
 async fn do_test_search(tmp_workspace_dir: &Path, repo_url: Url) {
-    let dataset_local_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let dataset_local_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let repo_name = odf::RepoName::new_unchecked("repo");
     let dataset_remote_alias = odf::DatasetAliasRemote::try_from("repo/bar").unwrap();
     let datasets_dir = tmp_workspace_dir.join("datasets");
@@ -40,7 +42,9 @@ async fn do_test_search(tmp_workspace_dir: &Path, repo_url: Url) {
 
     let mut b = dill::CatalogBuilder::new();
     b.add::<DidGeneratorDefault>()
-        .add::<SystemTimeSourceDefault>();
+        .add::<SystemTimeSourceDefault>()
+        .add::<AccountServiceImpl>()
+        .add::<InMemoryAccountRepository>();
     CurrentAccountSubject::new_test().register(&mut b);
     b.add_value(TenancyConfig::SingleTenant)
         .add_builder(odf::dataset::DatasetStorageUnitLocalFs::builder(

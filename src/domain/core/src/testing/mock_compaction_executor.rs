@@ -17,11 +17,11 @@ impl MockCompactionExecutor {
     /// test sets before it runs; moves no reference.
     pub fn make_expect_compaction_success(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         heads: ReportedHeads,
     ) -> Self {
         self.expect_execute()
-            .withf(move |target, _, _| target.get_alias() == &target_alias)
+            .withf(move |target, _, _| target.get_alias() == target_alias)
             .times(1)
             .returning(move |_, _, _| {
                 let (old_head, new_head) = heads.get();
@@ -36,9 +36,12 @@ impl MockCompactionExecutor {
     }
 
     /// Expects one compaction that finds nothing to compact
-    pub fn make_expect_compaction_nothing_to_do(mut self, target_alias: odf::DatasetAlias) -> Self {
+    pub fn make_expect_compaction_nothing_to_do(
+        mut self,
+        target_alias: odf::DatasetAliasResolved,
+    ) -> Self {
         self.expect_execute()
-            .withf(move |target, _, _| target.get_alias() == &target_alias)
+            .withf(move |target, _, _| target.get_alias() == target_alias)
             .times(1)
             .returning(|_, _, _| Ok(CompactionResult::NothingToDo));
         self

@@ -625,7 +625,9 @@ impl DatasetApi<'_> {
     /// Used for Simple Transfer Protocol
     pub fn get_endpoint(&self, dataset_alias: &odf::DatasetAlias) -> Url {
         let node_url = self.client.get_base_url();
-        let url = node_url.join(format!("{dataset_alias}").as_str()).unwrap();
+        let url = node_url
+            .join(&self.client.dataset_path(dataset_alias))
+            .unwrap();
         pretty_assertions::assert_eq!("http", url.scheme());
         url
     }
@@ -633,7 +635,9 @@ impl DatasetApi<'_> {
     /// Used for Smart Transfer Protocol
     pub fn get_odf_endpoint(&self, dataset_alias: &odf::DatasetAlias) -> Url {
         let node_url = self.client.get_odf_node_url();
-        let url = node_url.join(format!("{dataset_alias}").as_str()).unwrap();
+        let url = node_url
+            .join(&self.client.dataset_path(dataset_alias))
+            .unwrap();
         pretty_assertions::assert_eq!("odf+http", url.scheme());
         url
     }
@@ -990,7 +994,7 @@ impl DatasetApi<'_> {
     }
 
     pub async fn ingest_data(&self, dataset_alias: &odf::DatasetAlias, data: RequestBody) {
-        let endpoint = format!("{dataset_alias}/ingest");
+        let endpoint = format!("{}/ingest", self.client.dataset_path(dataset_alias));
 
         self.client
             .rest_api_call_assert(
@@ -2469,7 +2473,10 @@ impl OdfTransferApi<'_> {
             .client
             .rest_api_call(
                 Method::GET,
-                &format!("{dataset_alias}/refs/{block_ref}"),
+                &format!(
+                    "{}/refs/{block_ref}",
+                    self.client.dataset_path(dataset_alias)
+                ),
                 None,
             )
             .await;
@@ -2663,7 +2670,10 @@ impl OdfQuery<'_> {
             .client
             .rest_api_call(
                 Method::GET,
-                &format!("{dataset_alias}/metadata?include={include_query_param_value}"),
+                &format!(
+                    "{}/metadata?include={include_query_param_value}",
+                    self.client.dataset_path(dataset_alias)
+                ),
                 None,
             )
             .await;
@@ -2680,7 +2690,11 @@ impl OdfQuery<'_> {
     pub async fn tail(&self, dataset_alias: &odf::DatasetAlias) -> serde_json::Value {
         let response = self
             .client
-            .rest_api_call(Method::GET, &format!("{dataset_alias}/tail"), None)
+            .rest_api_call(
+                Method::GET,
+                &format!("{}/tail", self.client.dataset_path(dataset_alias)),
+                None,
+            )
             .await;
 
         match response.status() {

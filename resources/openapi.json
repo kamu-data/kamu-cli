@@ -3,7 +3,7 @@
     "schemas": {
       "AccountDid": {
         "examples": [
-          "did:odf:fed01989de31f27202c3b989de31f27202c3b103636f656e746078ac3c053218d8e6b",
+          "did:odf:fed01ed6f503b46a00ef306beceab5c8c59e0e0191322683f5ab1bfde3a384e600442",
           "did:pkh:eip155:1:0xb9c5714089478a327f09197987f16f9e5d936e8a"
         ],
         "type": "string"
@@ -109,6 +109,7 @@
           }
         },
         "required": [
+          "owner",
           "id",
           "datasetName"
         ],
@@ -157,7 +158,8 @@
           }
         },
         "required": [
-          "accountName"
+          "accountName",
+          "accountId"
         ],
         "type": "object"
       },

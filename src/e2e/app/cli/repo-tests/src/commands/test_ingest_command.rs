@@ -76,7 +76,7 @@ pub async fn test_push_ingest_from_file_ledger(kamu: KamuCliPuppet) {
     .success();
 
     kamu.assert_last_data_slice(
-        &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("population")),
+        &odf::DatasetAlias::try_from("population").unwrap(),
         indoc!(
             r#"
             message arrow_schema {
@@ -163,7 +163,7 @@ pub async fn test_push_ingest_from_file_snapshot_with_event_time(kamu: KamuCliPu
     .success();
 
     kamu.assert_last_data_slice(
-        &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("population")),
+        &odf::DatasetAlias::try_from("population").unwrap(),
         indoc!(
             r#"
             message arrow_schema {

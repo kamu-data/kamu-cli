@@ -51,8 +51,8 @@ async fn do_test_sync(
     ipfs: Option<(odf::dataset::IpfsGateway, IpfsClient)>,
 ) {
     // Tests sync between "foo" -> remote -> "bar"
-    let dataset_alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let dataset_alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let dataset_alias_foo: odf::DatasetAlias = "foo".parse().unwrap();
+    let dataset_alias_bar: odf::DatasetAlias = "bar".parse().unwrap();
     let not_ipfs = ipfs.is_none();
 
     let (ipfs_gateway, ipfs_client) = ipfs.unwrap_or_default();
@@ -65,7 +65,7 @@ async fn do_test_sync(
     mock_dataset_entry_writer_bar
         .expect_create_entry()
         .times(1)
-        .returning(|_, _, _, _, _| Ok(()));
+        .returning(|_| Ok(()));
 
     let catalog_bar = SyncWorkspaceCatalog::new(tmp_workspace_dir_bar)
         .with_ipfs(ipfs_gateway, ipfs_client)
@@ -123,7 +123,7 @@ async fn do_test_sync(
     )
     .await
     .unwrap();
-    let b1 = stored_foo.seed;
+    let b1 = stored_foo.last_block_hash;
 
     // Initial sync ///////////////////////////////////////////////////////////
     assert_matches!(
@@ -172,7 +172,7 @@ async fn do_test_sync(
         } if new_head == b1
     );
 
-    assert_in_sync(&storage_unit_foo, &storage_unit_bar, &stored_foo.dataset_id);
+    assert_in_sync(&storage_unit_foo, &storage_unit_bar, &stored_foo.did);
 
     // Subsequent sync ////////////////////////////////////////////////////////
     let _b2 = DatasetTestHelper::append_random_data(
@@ -252,7 +252,7 @@ async fn do_test_sync(
         } if old_head.as_ref() == Some(&b1) && new_head == b3
     );
 
-    assert_in_sync(&storage_unit_foo, &storage_unit_bar, &stored_foo.dataset_id);
+    assert_in_sync(&storage_unit_foo, &storage_unit_bar, &stored_foo.did);
 
     // Up to date /////////////////////////////////////////////////////////////
     let sync_result = sync_svc_foo
@@ -281,7 +281,7 @@ async fn do_test_sync(
         .unwrap();
     assert_matches!(sync_result, SyncResult::UpToDate);
 
-    assert_in_sync(&storage_unit_foo, &storage_unit_bar, &stored_foo.dataset_id);
+    assert_in_sync(&storage_unit_foo, &storage_unit_bar, &stored_foo.did);
 
     // Datasets out-of-sync on push //////////////////////////////////////////////
 
@@ -475,7 +475,7 @@ async fn do_test_sync(
 
     // Datasets with different IDs //////////////////////////////////////////////
 
-    let dataset_alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
+    let dataset_alias_baz: odf::DatasetAlias = "baz".parse().unwrap();
     let stored_baz = create_test_dataset_from_snapshot(
         dataset_registry_foo.as_ref(),
         storage_unit_foo.as_ref(),
@@ -512,7 +512,7 @@ async fn do_test_sync(
                 src_dataset_id,
                 dst_dataset_id,
             })
-            if src_dataset_id == stored_baz.dataset_id && dst_dataset_id == stored_foo.dataset_id
+            if src_dataset_id == stored_baz.did && dst_dataset_id == stored_foo.did
         );
 
         let sync_err = LocalSyncHelper::new(&catalog_foo)
@@ -534,7 +534,7 @@ async fn do_test_sync(
                 src_dataset_id,
                 dst_dataset_id,
             })
-            if src_dataset_id == stored_foo.dataset_id && dst_dataset_id == stored_baz.dataset_id
+            if src_dataset_id == stored_foo.did && dst_dataset_id == stored_baz.did
         );
     }
 
@@ -549,7 +549,7 @@ async fn do_test_sync(
 
         let dir_files = std::fs::read_dir(tmp_workspace_dir_foo.join(format!(
             "datasets/{}/checkpoints",
-            stored_foo.dataset_id.as_multibase().to_stack_string(),
+            stored_foo.did.as_multibase().to_stack_string(),
         )))
         .unwrap();
         for file_info in dir_files {

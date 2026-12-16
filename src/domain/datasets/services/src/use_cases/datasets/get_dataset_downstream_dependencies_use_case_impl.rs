@@ -13,7 +13,6 @@ use std::sync::Arc;
 use dill::{component, interface};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
-use kamu_core::TenancyConfig;
 use kamu_datasets::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -21,11 +20,10 @@ use kamu_datasets::*;
 #[component]
 #[interface(dyn GetDatasetDownstreamDependenciesUseCase)]
 pub struct GetDatasetDownstreamDependenciesUseCaseImpl {
-    tenancy_config: Arc<TenancyConfig>,
     dependency_graph_service: Arc<dyn DependencyGraphService>,
     dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
-    principal: Arc<Principal>,
     dataset_entry_service: Arc<dyn DatasetEntryService>,
+    principal: Arc<Principal>,
 }
 
 #[async_trait::async_trait]
@@ -53,8 +51,6 @@ impl GetDatasetDownstreamDependenciesUseCase for GetDatasetDownstreamDependencie
             return Ok(Vec::new());
         }
 
-        let mut downstream_dependencies = Vec::with_capacity(downstream_dependency_ids.len());
-
         // NOTE: Borrow-checker can't digest the upfront transformation during stream
         //       data collection. So we need to make an additional vector.
         let downstream_dependency_ids = downstream_dependency_ids
@@ -81,21 +77,11 @@ impl GetDatasetDownstreamDependenciesUseCase for GetDatasetDownstreamDependencie
             .await
             .int_err()?;
 
-        for dataset_entry in dataset_entries_resolution.resolved_entries {
-            let dataset_alias = self
-                .tenancy_config
-                .make_alias(dataset_entry.owner_name.clone(), dataset_entry.name);
-            let dataset_handle =
-                odf::DatasetHandle::new(dataset_entry.id, dataset_alias, dataset_entry.kind);
-
-            downstream_dependencies.push(DatasetDependency::resolved(
-                dataset_handle,
-                dataset_entry.owner_id,
-                dataset_entry.owner_name,
-            ));
-        }
-
-        Ok(downstream_dependencies)
+        Ok(dataset_entries_resolution
+            .resolved_entries
+            .into_iter()
+            .map(|e| DatasetDependency::Resolved(e.handle))
+            .collect())
     }
 
     #[tracing::instrument(

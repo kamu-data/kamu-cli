@@ -149,7 +149,7 @@ impl DatasetEnvVarMutationAdapter for DatasetEnvVarMutationAdapterImpl {
         // Resolved once and threaded down: every lookup below is scoped to the
         // dataset owner, and re-fetching the entry per lookup would query the
         // same row up to three times in one call.
-        let owner_id = self.get_dataset_entry(dataset_id).await?.owner_id;
+        let owner_id = self.get_dataset_entry(dataset_id).await?.handle.account.did;
 
         // Try deleting as a variable
         let was_variable = self
@@ -253,22 +253,22 @@ impl DatasetEnvVarMutationAdapterImpl {
         match value {
             DatasetEnvVarValue::Regular(plaintext) => {
                 self.upsert_variable(
-                    &dataset_entry.id,
+                    &dataset_entry.handle.id,
                     key,
                     plaintext,
-                    &dataset_entry.owner_id,
-                    &dataset_entry.owner_name,
+                    &dataset_entry.handle.account.did,
+                    &dataset_entry.handle.account.name,
                     mode,
                 )
                 .await
             }
             DatasetEnvVarValue::Secret(secret) => {
                 self.upsert_secret(
-                    &dataset_entry.id,
+                    &dataset_entry.handle.id,
                     key,
                     secret.expose_secret(),
-                    &dataset_entry.owner_id,
-                    &dataset_entry.owner_name,
+                    &dataset_entry.handle.account.did,
+                    &dataset_entry.handle.account.name,
                     mode,
                 )
                 .await

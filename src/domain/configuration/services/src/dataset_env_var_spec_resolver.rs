@@ -89,7 +89,7 @@ impl DatasetEnvVarSpecResolverImpl {
             .get_dataset_entry(dataset_id)
             .await
         {
-            Ok(entry) => Ok(Some(entry.owner_id)),
+            Ok(entry) => Ok(Some(entry.handle.account.did)),
             Err(GetDatasetEntryError::NotFound(_)) => Ok(None),
             Err(GetDatasetEntryError::Internal(e)) => Err(e),
         }

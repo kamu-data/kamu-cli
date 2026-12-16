@@ -36,6 +36,7 @@ use crate::resources::{ANY_SELECTOR, DATASET_TARGET, DATASETS_TARGET, ResourceTy
 pub struct CompleteCommand {
     config_service: Arc<ConfigService>,
     workspace_service: Arc<WorkspaceService>,
+    tenancy_config: TenancyConfig,
 
     dataset_registry: Option<Arc<dyn DatasetRegistry>>,
     remote_repo_reg: Option<Arc<dyn RemoteRepositoryRegistry>>,
@@ -82,8 +83,13 @@ impl CompleteCommand {
         if let Some(registry) = self.dataset_registry.as_ref() {
             let mut datasets = registry.all_dataset_handles();
             while let Some(dataset_handle) = datasets.try_next().await.int_err()? {
-                if dataset_handle.alias.dataset_name.starts_with(prefix) {
-                    writeln!(output, "{}", dataset_handle.alias).int_err()?;
+                if dataset_handle.name.starts_with(prefix) {
+                    writeln!(
+                        output,
+                        "{}",
+                        self.tenancy_config.display_alias(&dataset_handle)
+                    )
+                    .int_err()?;
                 }
             }
         }

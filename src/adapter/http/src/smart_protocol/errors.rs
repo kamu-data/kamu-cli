@@ -8,8 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::{BoxedError, ErrorIntoInternal, InternalError};
-use kamu_core::{OverwriteSeedBlockError, SyncError, SyncRefMovedError};
-use kamu_datasets::NameCollisionError;
+use kamu_core::{NameCollisionError, OverwriteSeedBlockError, SyncError, SyncRefMovedError};
 use reqwest::StatusCode;
 use thiserror::Error;
 
@@ -119,7 +118,7 @@ pub enum PushServerError {
     RefCollision(odf::dataset::RefCollisionError),
 
     #[error(transparent)]
-    NameCollision(NameCollisionError),
+    NameCollision(kamu_datasets::DatasetEntryNameCollisionError),
 
     /// `HEAD` differs from the one the client planned the push from; nothing
     /// was transferred
@@ -172,7 +171,7 @@ pub enum PushClientError {
     RefCollision(odf::dataset::RefCollisionError),
 
     #[error(transparent)]
-    NameCollision(NameCollisionError),
+    NameCollision(kamu_core::NameCollisionError),
 
     #[error(transparent)]
     UpdatedConcurrently(DestinationUpdatedConcurrentlyError),

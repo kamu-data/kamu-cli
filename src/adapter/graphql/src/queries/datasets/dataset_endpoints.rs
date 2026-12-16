@@ -185,18 +185,15 @@ impl<'a> DatasetEndpoints<'a> {
         let collection_url = format!("{url}/{}", self.dataset_request_state.dataset_alias());
 
         let service_url = {
-            // Optional for single-tenant workspaces
-            let maybe_account_url_segment = self
+            let account_url_segment = self
                 .dataset_request_state
-                .dataset_alias()
-                .account_name
-                .as_ref()
-                .map(odf::AccountName::as_str);
-            if let Some(account_url_segment) = maybe_account_url_segment {
-                url.push('/');
-                url.push_str(account_url_segment);
-            }
+                .dataset_handle()
+                .account
+                .name
+                .as_str();
 
+            url.push('/');
+            url.push_str(account_url_segment);
             url
         };
 

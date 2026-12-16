@@ -111,7 +111,7 @@ impl ResourceLifecycleHarness {
 
     pub fn headers_input(env_label: Option<&str>) -> ResourceHeadersInput {
         let mut headers = BaseResourceServiceHarness::make_headers_input(
-            odf::ResourceOwnerHandle::new_test("test"),
+            odf::ResourceOwnerHandle::new_user_seeded("test"),
             "res",
         );
         if let Some(env) = env_label {

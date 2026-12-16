@@ -79,7 +79,7 @@ pub(crate) async fn test_smart_pull_new_empty_dataset<TServerHarness: ServerSide
 
         dataset_fixture
             .assert_dataset_in_sync(
-                &scenario.server_create_result.dataset_handle,
+                &scenario.server_create_result.handle,
                 &scenario.client_dataset_layout,
             )
             .await
@@ -150,7 +150,7 @@ pub(crate) async fn test_smart_pull_existing_evolved_dataset<TServerHarness: Ser
 
         dataset_fixture
             .assert_dataset_in_sync(
-                &scenario.server_create_result.dataset_handle,
+                &scenario.server_create_result.handle,
                 &scenario.client_dataset_layout,
             )
             .await
@@ -386,7 +386,7 @@ pub(crate) async fn test_smart_pull_aborted_read_of_existing_evolved_dataset_rer
 
         dataset_fixture
             .assert_dataset_in_sync(
-                &scenario.server_create_result.dataset_handle,
+                &scenario.server_create_result.handle,
                 &scenario.client_dataset_layout,
             )
             .await

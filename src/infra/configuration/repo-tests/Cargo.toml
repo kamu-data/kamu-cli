@@ -24,7 +24,9 @@ doctest = false
 [dependencies]
 kamu-configuration = { workspace = true }
 kamu-resources = { workspace = true }
-odf = { workspace = true }
+odf = { workspace = true, features = [
+    "testing",
+] }
 
 chrono = { version = "0.4", default-features = false }
 dill = { version = "0.18", default-features = false }

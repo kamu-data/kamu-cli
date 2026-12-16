@@ -302,12 +302,9 @@ impl WebhookFlowRunsHarness {
             .await;
 
         let foo_id = base_gql_flow_runs_harness
-            .create_root_dataset(odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("foo"),
-            ))
+            .create_root_dataset(odf::DatasetAlias::try_from("foo").unwrap())
             .await
-            .dataset_handle
+            .handle
             .id;
 
         Self {

@@ -63,7 +63,7 @@ impl VersionedFileBaseUseCaseHarness {
         &self,
         extra_columns: Vec<odf::schema::DataField>,
     ) -> ResolvedDataset {
-        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("file"));
+        let alias: odf::DatasetAlias = "file".parse().unwrap();
         self.create_dataset(
             DatasetSnapshots::versioned_file(alias, extra_columns, Vec::new()).unwrap(),
         )

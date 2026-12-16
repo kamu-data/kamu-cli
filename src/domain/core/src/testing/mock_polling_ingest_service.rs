@@ -13,9 +13,9 @@ use crate::{MockPollingIngestService, PollingIngestError, PollingIngestResult};
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl MockPollingIngestService {
-    pub fn make_expect_ingest(mut self, dataset_alias: odf::DatasetAlias) -> Self {
+    pub fn make_expect_ingest(mut self, dataset_alias: odf::DatasetAliasResolved) -> Self {
         self.expect_ingest()
-            .withf(move |target, _, _, _, _, _| target.get_alias() == &dataset_alias)
+            .withf(move |target, _, _, _, _, _| target.get_alias() == dataset_alias)
             .times(1)
             .returning(|_, _, _, _, _, _| Ok(PollingIngestResult::UpToDate { uncacheable: false }));
         self
@@ -25,11 +25,11 @@ impl MockPollingIngestService {
     /// test sets before it runs; moves no reference.
     pub fn make_expect_ingest_updated(
         mut self,
-        dataset_alias: odf::DatasetAlias,
+        dataset_alias: odf::DatasetAliasResolved,
         heads: ReportedHeads,
     ) -> Self {
         self.expect_ingest()
-            .withf(move |target, _, _, _, _, _| target.get_alias() == &dataset_alias)
+            .withf(move |target, _, _, _, _, _| target.get_alias() == dataset_alias)
             .times(1)
             .returning(move |_, plan, _, _, _, _| {
                 let (old_head, new_head) = heads.get();
@@ -54,14 +54,14 @@ impl MockPollingIngestService {
     /// up to date with `uncacheable`
     pub fn make_expect_ingest_up_to_date(
         mut self,
-        dataset_alias: &odf::DatasetAlias,
+        dataset_alias: &odf::DatasetAliasResolved,
         fetch_uncacheable: bool,
         uncacheable: bool,
     ) -> Self {
         let dataset_alias = dataset_alias.clone();
         self.expect_ingest()
             .withf(move |target, _, options, _, _, _| {
-                target.get_alias() == &dataset_alias
+                target.get_alias() == dataset_alias
                     && options.fetch_uncacheable == fetch_uncacheable
             })
             .times(1)
@@ -72,14 +72,14 @@ impl MockPollingIngestService {
     /// Reports `iterations` in order, one per call
     pub fn make_expect_ingest_iterations(
         mut self,
-        dataset_alias: &odf::DatasetAlias,
+        dataset_alias: &odf::DatasetAliasResolved,
         iterations: Vec<MockIngestIteration>,
     ) -> Self {
         let mut seq = mockall::Sequence::new();
         for iteration in iterations {
             let dataset_alias = dataset_alias.clone();
             self.expect_ingest()
-                .withf(move |target, _, _, _, _, _| target.get_alias() == &dataset_alias)
+                .withf(move |target, _, _, _, _, _| target.get_alias() == dataset_alias)
                 .times(1)
                 .in_sequence(&mut seq)
                 .returning(move |_, plan, _, _, _, _| match &iteration {

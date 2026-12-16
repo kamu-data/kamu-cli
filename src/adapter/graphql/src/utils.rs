@@ -123,7 +123,7 @@ async fn check_dataset_access(
 
 pub(crate) fn make_dataset_access_error(dataset_handle: &odf::DatasetHandle) -> GqlError {
     GqlError::gql_extended("Dataset access error", |eev| {
-        eev.set("alias", dataset_handle.alias.to_string());
+        eev.set("alias", dataset_handle.alias().to_string());
     })
 }
 

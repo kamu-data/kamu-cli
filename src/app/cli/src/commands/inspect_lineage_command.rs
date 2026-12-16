@@ -39,6 +39,7 @@ pub struct InspectLineageCommand {
     dataset_registry: Arc<dyn DatasetRegistry>,
     provenance_svc: Arc<dyn ProvenanceService>,
     workspace_layout: Arc<WorkspaceLayout>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     dataset_refs: Vec<odf::DatasetRef>,
@@ -58,22 +59,25 @@ impl InspectLineageCommand {
                     if self.browse {
                         Box::new(HtmlBrowseVisitor::new(
                             self.workspace_layout.run_info_dir.join("lineage.html"),
+                            self.tenancy_config,
                         ))
                     } else {
-                        Box::new(ShellVisitor::new())
+                        Box::new(ShellVisitor::new(self.tenancy_config))
                     }
                 } else {
-                    Box::new(CsvVisitor::new())
+                    Box::new(CsvVisitor::new(self.tenancy_config))
                 }
             }
-            Some(LineageOutputFormat::Shell) => Box::new(ShellVisitor::new()),
-            Some(LineageOutputFormat::Dot) => {
-                Box::new(DotVisitor::new(WriteAdapter(std::io::stdout())))
-            }
-            Some(LineageOutputFormat::Csv) => Box::new(CsvVisitor::new()),
-            Some(LineageOutputFormat::Html) => {
-                Box::new(HtmlVisitor::new(WriteAdapter(std::io::stdout())))
-            }
+            Some(LineageOutputFormat::Shell) => Box::new(ShellVisitor::new(self.tenancy_config)),
+            Some(LineageOutputFormat::Dot) => Box::new(DotVisitor::new(
+                WriteAdapter(std::io::stdout()),
+                self.tenancy_config,
+            )),
+            Some(LineageOutputFormat::Csv) => Box::new(CsvVisitor::new(self.tenancy_config)),
+            Some(LineageOutputFormat::Html) => Box::new(HtmlVisitor::new(
+                WriteAdapter(std::io::stdout()),
+                self.tenancy_config,
+            )),
         }
     }
 }
@@ -96,7 +100,7 @@ impl Command for InspectLineageCommand {
                 .map_err(CLIError::failure)?
         };
 
-        dataset_handles.sort_by(|a, b| a.alias.cmp(&b.alias));
+        dataset_handles.sort_by(odf::DatasetHandle::cmp_by_alias);
 
         let mut visitor = self.get_visitor();
         visitor.begin();
@@ -120,11 +124,15 @@ impl Command for InspectLineageCommand {
 
 struct ShellVisitor {
     buffer: Vec<String>,
+    tenancy_config: TenancyConfig,
 }
 
 impl ShellVisitor {
-    fn new() -> Self {
-        Self { buffer: Vec::new() }
+    fn new(tenancy_config: TenancyConfig) -> Self {
+        Self {
+            buffer: Vec::new(),
+            tenancy_config,
+        }
     }
 }
 
@@ -133,15 +141,15 @@ impl LineageVisitor for ShellVisitor {
 
     fn enter(&mut self, dataset: &NodeInfo<'_>) -> bool {
         let fmt = match dataset {
-            NodeInfo::Local { alias, kind, .. } => match kind {
+            NodeInfo::Local { handle, .. } => match handle.kind {
                 odf::DatasetKind::Root => format!(
                     "{}{}",
-                    console::style(alias).bold(),
+                    console::style(self.tenancy_config.display_alias(handle)).bold(),
                     console::style(": Root").dim(),
                 ),
                 odf::DatasetKind::Derivative => format!(
                     "{}{}",
-                    console::style(alias).bold(),
+                    console::style(self.tenancy_config.display_alias(handle)).bold(),
                     console::style(": Derivative").dim(),
                 ),
             },
@@ -203,12 +211,14 @@ impl LineageVisitor for ShellVisitor {
 
 struct CsvVisitor {
     visited: HashSet<odf::DatasetAlias>,
+    tenancy_config: TenancyConfig,
 }
 
 impl CsvVisitor {
-    fn new() -> Self {
+    fn new(tenancy_config: TenancyConfig) -> Self {
         Self {
             visited: HashSet::new(),
+            tenancy_config,
         }
     }
 }
@@ -219,18 +229,19 @@ impl LineageVisitor for CsvVisitor {
     }
 
     fn enter(&mut self, dataset: &NodeInfo<'_>) -> bool {
-        if !self.visited.insert(dataset.alias().clone()) {
+        let alias = dataset.display_alias(self.tenancy_config);
+        if !self.visited.insert(alias.clone()) {
             return false;
         }
 
         match dataset {
             NodeInfo::Local { dependencies, .. } => {
                 for dep in *dependencies {
-                    println!("\"{}\",\"true\",\"{}\"", dataset.alias(), dep.name);
+                    println!("\"{alias}\",\"true\",\"{}\"", dep.name);
                 }
             }
             NodeInfo::Remote { .. } => {
-                println!("\"{}\",\"false\",\"\"", dataset.alias());
+                println!("\"{alias}\",\"false\",\"\"");
             }
         }
 
@@ -251,13 +262,15 @@ impl LineageVisitor for CsvVisitor {
 struct HtmlVisitor<W: Write> {
     dot_visitor: DotVisitor<String, HtmlStyle>,
     writer: W,
+    tenancy_config: TenancyConfig,
 }
 
 impl<W: Write> HtmlVisitor<W> {
-    fn new(writer: W) -> Self {
+    fn new(writer: W, tenancy_config: TenancyConfig) -> Self {
         Self {
-            dot_visitor: DotVisitor::new_with_style(String::new()),
+            dot_visitor: DotVisitor::new_with_style(String::new(), tenancy_config),
             writer,
+            tenancy_config,
         }
     }
 
@@ -283,7 +296,7 @@ impl<W: Write + Send> LineageVisitor for HtmlVisitor<W> {
 
     fn done(&mut self) -> Result<(), InternalError> {
         self.dot_visitor.done()?;
-        let mut visitor = DotVisitor::new_with_style(String::new());
+        let mut visitor = DotVisitor::new_with_style(String::new(), self.tenancy_config);
         std::mem::swap(&mut visitor, &mut self.dot_visitor);
         let dot = visitor.unwrap();
         let dot_encoded = urlencoding::encode(&dot);
@@ -316,13 +329,15 @@ impl DotStyle for HtmlStyle {
 struct HtmlBrowseVisitor {
     html_visitor: HtmlVisitor<String>,
     temp_path: PathBuf,
+    tenancy_config: TenancyConfig,
 }
 
 impl HtmlBrowseVisitor {
-    fn new<P: Into<PathBuf>>(temp_path: P) -> Self {
+    fn new<P: Into<PathBuf>>(temp_path: P, tenancy_config: TenancyConfig) -> Self {
         Self {
-            html_visitor: HtmlVisitor::new(String::new()),
+            html_visitor: HtmlVisitor::new(String::new(), tenancy_config),
             temp_path: temp_path.into(),
+            tenancy_config,
         }
     }
 }
@@ -343,7 +358,7 @@ impl LineageVisitor for HtmlBrowseVisitor {
     fn done(&mut self) -> Result<(), InternalError> {
         self.html_visitor.done()?;
 
-        let mut visitor = HtmlVisitor::new(String::new());
+        let mut visitor = HtmlVisitor::new(String::new(), self.tenancy_config);
         std::mem::swap(&mut visitor, &mut self.html_visitor);
 
         std::fs::write(&self.temp_path, visitor.unwrap()).int_err()?;

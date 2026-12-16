@@ -498,9 +498,13 @@ impl LocalPullHarness {
         let mut dataset_entry_writer = MockDatasetEntryWriter::new();
         dataset_entry_writer
             .expect_create_entry()
-            .returning(move |_, _, _, dataset_name, _| {
+            .returning(move |handle| {
                 if alias_taken {
-                    Err(DatasetEntryNameCollisionError::new(dataset_name.clone()).into())
+                    Err(DatasetEntryNameCollisionError::new(
+                        handle.account.clone(),
+                        handle.name.clone(),
+                    )
+                    .into())
                 } else {
                     Ok(())
                 }
@@ -905,9 +909,10 @@ impl LocalPullHarness {
             .await
             .unwrap();
         let handle = odf::DatasetHandle::new(
-            stored.dataset_id,
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
-            stored.dataset_kind,
+            odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+            stored.did,
+            odf::DatasetName::new_unchecked(dataset_name),
+            stored.kind,
         );
 
         self.destination_catalog

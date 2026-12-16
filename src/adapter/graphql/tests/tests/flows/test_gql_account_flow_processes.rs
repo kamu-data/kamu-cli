@@ -624,12 +624,11 @@ impl AccountFlowProcessesHarness {
     async fn create_shared_test_case(&self, schema: &kamu_adapter_graphql::Schema) {
         // Create hierarchy of 5 datasets (one will remain unconfigured)
 
-        let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-        let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
-        let baz_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
-        let baz_daily_alias =
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz.daily"));
-        let qux_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("qux"));
+        let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
+        let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
+        let baz_alias: odf::DatasetAlias = "baz".parse().unwrap();
+        let baz_daily_alias: odf::DatasetAlias = "baz.daily".parse().unwrap();
+        let qux_alias: odf::DatasetAlias = "qux".parse().unwrap();
 
         let foo = self.create_root_dataset(foo_alias.clone()).await;
         let bar = self.create_root_dataset(bar_alias.clone()).await;
@@ -645,21 +644,21 @@ impl AccountFlowProcessesHarness {
 
         // Each should have a webhook subscription
         let subscription_id_foo = self
-            .create_webhook_for_dataset_updates(&foo.dataset_handle.id, "foo_updates")
+            .create_webhook_for_dataset_updates(&foo.handle.id, "foo_updates")
             .await;
         let subscription_id_bar = self
-            .create_webhook_for_dataset_updates(&bar.dataset_handle.id, "bar_updates")
+            .create_webhook_for_dataset_updates(&bar.handle.id, "bar_updates")
             .await;
         let subscription_id_baz = self
-            .create_webhook_for_dataset_updates(&baz.dataset_handle.id, "baz_updates")
+            .create_webhook_for_dataset_updates(&baz.handle.id, "baz_updates")
             .await;
         let _subscription_id_baz_daily = self
-            .create_webhook_for_dataset_updates(&baz_daily.dataset_handle.id, "baz_daily_updates")
+            .create_webhook_for_dataset_updates(&baz_daily.handle.id, "baz_daily_updates")
             .await;
 
         // Flow 0: foo ingest - will become failing
         self.set_time_delta_trigger(
-            &foo.dataset_handle.id,
+            &foo.handle.id,
             "INGEST",
             (1, "DAYS"),
             Some(value!(
@@ -675,7 +674,7 @@ impl AccountFlowProcessesHarness {
 
         // Flow 1: bar ingest - will become stopped
         self.set_time_delta_trigger(
-            &bar.dataset_handle.id,
+            &bar.handle.id,
             "INGEST",
             (1, "DAYS"),
             Some(value!(
@@ -689,12 +688,12 @@ impl AccountFlowProcessesHarness {
         .execute(schema, &self.catalog_authorized)
         .await;
 
-        self.set_reactive_trigger_immediate(&baz.dataset_handle.id, "EXECUTE_TRANSFORM", false)
+        self.set_reactive_trigger_immediate(&baz.handle.id, "EXECUTE_TRANSFORM", false)
             .execute(schema, &self.catalog_authorized)
             .await;
 
         self.set_reactive_trigger_buffering(
-            &baz_daily.dataset_handle.id,
+            &baz_daily.handle.id,
             "EXECUTE_TRANSFORM",
             1000,
             (1, "HOURS"),
@@ -711,18 +710,18 @@ impl AccountFlowProcessesHarness {
         )
         .await;
 
-        self.pause_flow_trigger(&baz.dataset_handle.id, "EXECUTE_TRANSFORM")
+        self.pause_flow_trigger(&baz.handle.id, "EXECUTE_TRANSFORM")
             .execute(schema, &self.catalog_authorized)
             .await;
 
         self.mimic_webhook_flow_failure(
-            &foo.dataset_handle.id,
+            &foo.handle.id,
             subscription_id_foo,
             TaskError::empty_recoverable(),
         )
         .await;
         self.mimic_webhook_flow_failure(
-            &bar.dataset_handle.id,
+            &bar.handle.id,
             subscription_id_bar,
             TaskError::empty_unrecoverable(),
         )
@@ -733,7 +732,7 @@ impl AccountFlowProcessesHarness {
         // NOTE: qux has NO trigger set - manually run the flow to create an
         // UNCONFIGURED       INGEST process state
         self.manually_trigger_flow(
-            &qux.dataset_handle.id,
+            &qux.handle.id,
             "INGEST",
             TaskOutcome::Success(TaskResult::empty()),
         )

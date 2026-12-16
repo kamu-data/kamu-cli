@@ -27,7 +27,9 @@ database-common = { workspace = true, features = [
 ] }
 kamu-datasets = { workspace = true }
 kamu-webhooks = { workspace = true }
-odf = { workspace = true }
+odf = { workspace = true, features = [
+    "testing",
+] }
 
 chrono = { version = "0.4", default-features = false }
 dill = { version = "0.18", default-features = false }

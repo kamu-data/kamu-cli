@@ -28,7 +28,7 @@ async fn test_list_account_flows() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -49,7 +49,7 @@ async fn test_list_account_flows() {
                                 "nodes": [
                                     {
                                         "flowId": "0",
-                                        "datasetId": create_result.dataset_handle.id.to_string(),
+                                        "datasetId": create_result.handle.id.to_string(),
                                         "description": {
                                             "__typename": "FlowDescriptionDatasetPollingIngest",
                                             "ingestResult": null,
@@ -103,11 +103,11 @@ async fn test_list_datasets_with_flow() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     harness
-        .trigger_ingest_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_ingest_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
     harness
-        .trigger_compaction_flow_mutation(&create_result.dataset_handle.id)
+        .trigger_compaction_flow_mutation(&create_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -153,7 +153,7 @@ async fn test_list_datasets_with_flow() {
                             "listDatasetsWithFlow": {
                                 "nodes": [
                                     {
-                                        "id": create_result.dataset_handle.id,
+                                        "id": create_result.handle.id,
                                     },
                                 ],
                                 "pageInfo": {
@@ -219,7 +219,7 @@ impl AccountFlowRunsHarness {
             odf::DatasetName::new_unchecked(dataset_name),
         ))
         .await
-        .dataset_handle
+        .handle
         .id
     }
 

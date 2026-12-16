@@ -26,15 +26,14 @@ use crate::utils::{
 async fn test_crud_time_delta_root_dataset() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
     for flow_type in ["INGEST", "HARD_COMPACTION"] {
-        let res =
-            FlowTriggerHarness::query_flow_trigger(&create_result.dataset_handle.id, flow_type)
-                .execute(&schema, &harness.catalog_authorized)
-                .await;
+        let res = FlowTriggerHarness::query_flow_trigger(&create_result.handle.id, flow_type)
+            .execute(&schema, &harness.catalog_authorized)
+            .await;
 
         assert_eq!(
             res.data,
@@ -52,12 +51,7 @@ async fn test_crud_time_delta_root_dataset() {
         );
 
         let response = harness
-            .set_time_delta_trigger(
-                &create_result.dataset_handle.id,
-                flow_type,
-                (1, "DAYS"),
-                None,
-            )
+            .set_time_delta_trigger(&create_result.handle.id, flow_type, (1, "DAYS"), None)
             .execute(&schema, &harness.catalog_authorized)
             .await;
 
@@ -94,12 +88,7 @@ async fn test_crud_time_delta_root_dataset() {
         );
 
         let response = harness
-            .set_time_delta_trigger(
-                &create_result.dataset_handle.id,
-                flow_type,
-                (2, "HOURS"),
-                None,
-            )
+            .set_time_delta_trigger(&create_result.handle.id, flow_type, (2, "HOURS"), None)
             .execute(&schema, &harness.catalog_authorized)
             .await;
 
@@ -143,7 +132,7 @@ async fn test_crud_time_delta_root_dataset() {
 async fn test_time_delta_validation() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
@@ -158,7 +147,7 @@ async fn test_time_delta_validation() {
     ] {
         let response = harness
             .set_time_delta_trigger(
-                &create_result.dataset_handle.id,
+                &create_result.handle.id,
                 "INGEST",
                 (test_case.0, test_case.1),
                 None,
@@ -181,7 +170,7 @@ async fn test_time_delta_validation() {
     ] {
         let response = harness
             .set_time_delta_trigger(
-                &create_result.dataset_handle.id,
+                &create_result.handle.id,
                 "INGEST",
                 (test_case.0, test_case.1),
                 None,
@@ -203,15 +192,14 @@ async fn test_time_delta_validation() {
 async fn test_crud_cron_root_dataset() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
     for flow_type in ["INGEST", "HARD_COMPACTION"] {
-        let res =
-            FlowTriggerHarness::query_flow_trigger(&create_result.dataset_handle.id, flow_type)
-                .execute(&schema, &harness.catalog_authorized)
-                .await;
+        let res = FlowTriggerHarness::query_flow_trigger(&create_result.handle.id, flow_type)
+            .execute(&schema, &harness.catalog_authorized)
+            .await;
 
         assert_eq!(
             res.data,
@@ -229,12 +217,7 @@ async fn test_crud_cron_root_dataset() {
         );
 
         let response = harness
-            .set_cron_trigger(
-                &create_result.dataset_handle.id,
-                flow_type,
-                "*/2 * * * *",
-                None,
-            )
+            .set_cron_trigger(&create_result.handle.id, flow_type, "*/2 * * * *", None)
             .execute(&schema, &harness.catalog_authorized)
             .await;
 
@@ -270,12 +253,7 @@ async fn test_crud_cron_root_dataset() {
         );
 
         let response = harness
-            .set_cron_trigger(
-                &create_result.dataset_handle.id,
-                flow_type,
-                "0 */1 * * *",
-                None,
-            )
+            .set_cron_trigger(&create_result.handle.id, flow_type, "0 */1 * * *", None)
             .execute(&schema, &harness.catalog_authorized)
             .await;
 
@@ -316,7 +294,7 @@ async fn test_crud_cron_root_dataset() {
 
     let response = harness
         .set_cron_trigger(
-            &create_result.dataset_handle.id,
+            &create_result.handle.id,
             "INGEST",
             invalid_cron_expression,
             None,
@@ -346,7 +324,7 @@ async fn test_crud_cron_root_dataset() {
     let past_cron_expression = "0 0 1 JAN ? 2024";
     let response = harness
         .set_cron_trigger(
-            &create_result.dataset_handle.id,
+            &create_result.handle.id,
             "INGEST",
             past_cron_expression,
             None,
@@ -379,17 +357,17 @@ async fn test_crud_cron_root_dataset() {
 async fn test_crud_reactive_buffering_derived_dataset() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
     let res = FlowTriggerHarness::query_flow_trigger(
-        &create_derived_result.dataset_handle.id,
+        &create_derived_result.handle.id,
         "EXECUTE_TRANSFORM",
     )
     .execute(&schema, &harness.catalog_authorized)
@@ -412,7 +390,7 @@ async fn test_crud_reactive_buffering_derived_dataset() {
 
     let response = harness
         .set_reactive_trigger_buffering(
-            &create_derived_result.dataset_handle.id,
+            &create_derived_result.handle.id,
             "EXECUTE_TRANSFORM",
             1,
             (30, "MINUTES"),
@@ -463,17 +441,17 @@ async fn test_crud_reactive_buffering_derived_dataset() {
 async fn test_crud_reactive_immediate_derived_dataset() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
     let res = FlowTriggerHarness::query_flow_trigger(
-        &create_derived_result.dataset_handle.id,
+        &create_derived_result.handle.id,
         "EXECUTE_TRANSFORM",
     )
     .execute(&schema, &harness.catalog_authorized)
@@ -496,7 +474,7 @@ async fn test_crud_reactive_immediate_derived_dataset() {
 
     let response = harness
         .set_reactive_trigger_immediate(
-            &create_derived_result.dataset_handle.id,
+            &create_derived_result.handle.id,
             "EXECUTE_TRANSFORM",
             false,
         )
@@ -540,10 +518,10 @@ async fn test_crud_reactive_immediate_derived_dataset() {
 async fn test_reactive_buffering_trigger_validation() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
@@ -572,7 +550,7 @@ async fn test_reactive_buffering_trigger_validation() {
     ] {
         let response = harness
             .set_reactive_trigger_buffering(
-                &create_derived_result.dataset_handle.id,
+                &create_derived_result.handle.id,
                 "EXECUTE_TRANSFORM",
                 test_case.0,
                 (test_case.1, test_case.2),
@@ -639,10 +617,10 @@ async fn test_pause_resume_dataset_flows() {
 
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
@@ -650,18 +628,13 @@ async fn test_pause_resume_dataset_flows() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     harness
-        .set_time_delta_trigger(
-            &create_root_result.dataset_handle.id,
-            "INGEST",
-            (1, "DAYS"),
-            None,
-        )
+        .set_time_delta_trigger(&create_root_result.handle.id, "INGEST", (1, "DAYS"), None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     harness
         .set_time_delta_trigger(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             "HARD_COMPACTION",
             (1, "DAYS"),
             None,
@@ -671,7 +644,7 @@ async fn test_pause_resume_dataset_flows() {
 
     harness
         .set_reactive_trigger_buffering(
-            &create_derived_result.dataset_handle.id,
+            &create_derived_result.handle.id,
             "EXECUTE_TRANSFORM",
             1,
             (30, "MINUTES"),
@@ -681,12 +654,9 @@ async fn test_pause_resume_dataset_flows() {
         .await;
 
     let flow_cases = [
-        (&create_root_result.dataset_handle.id, "INGEST"),
-        (&create_root_result.dataset_handle.id, "HARD_COMPACTION"),
-        (
-            &create_derived_result.dataset_handle.id,
-            "EXECUTE_TRANSFORM",
-        ),
+        (&create_root_result.handle.id, "INGEST"),
+        (&create_root_result.handle.id, "HARD_COMPACTION"),
+        (&create_derived_result.handle.id, "EXECUTE_TRANSFORM"),
     ];
 
     // Ensure all flow configs are not paused
@@ -704,10 +674,7 @@ async fn test_pause_resume_dataset_flows() {
     }
 
     let _response = harness
-        .pause_flow_trigger(
-            &create_derived_result.dataset_handle.id,
-            "EXECUTE_TRANSFORM",
-        )
+        .pause_flow_trigger(&create_derived_result.handle.id, "EXECUTE_TRANSFORM")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -728,7 +695,7 @@ async fn test_pause_resume_dataset_flows() {
 
     // Pause all the root
     let _response = harness
-        .pause_all_flow_triggers(&create_root_result.dataset_handle.id)
+        .pause_all_flow_triggers(&create_root_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -748,7 +715,7 @@ async fn test_pause_resume_dataset_flows() {
 
     // Resume ingestion
     let _response = harness
-        .resume_flow_trigger(&create_root_result.dataset_handle.id, "INGEST")
+        .resume_flow_trigger(&create_root_result.handle.id, "INGEST")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -768,10 +735,7 @@ async fn test_pause_resume_dataset_flows() {
 
     // Pause derived transform
     let _response = harness
-        .pause_flow_trigger(
-            &create_derived_result.dataset_handle.id,
-            "EXECUTE_TRANSFORM",
-        )
+        .pause_flow_trigger(&create_derived_result.handle.id, "EXECUTE_TRANSFORM")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -791,7 +755,7 @@ async fn test_pause_resume_dataset_flows() {
 
     // Resume all derived
     let _response = harness
-        .resume_all_flow_triggers(&create_derived_result.dataset_handle.id)
+        .resume_all_flow_triggers(&create_derived_result.handle.id)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -811,7 +775,7 @@ async fn test_pause_resume_dataset_flows() {
 
     // Resume root compaction after testing generic resume for derived datasets
     let _response = harness
-        .resume_flow_trigger(&create_root_result.dataset_handle.id, "HARD_COMPACTION")
+        .resume_flow_trigger(&create_root_result.handle.id, "HARD_COMPACTION")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -835,10 +799,10 @@ async fn test_pause_resume_dataset_flows() {
 async fn test_conditions_not_met_for_flows() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset_no_source(foo_alias).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness.create_derived_dataset_no_transform(bar_alias).await;
 
     ////
@@ -847,7 +811,7 @@ async fn test_conditions_not_met_for_flows() {
 
     let response = harness
         .set_reactive_trigger_buffering(
-            &create_derived_result.dataset_handle.id,
+            &create_derived_result.handle.id,
             "EXECUTE_TRANSFORM",
             1,
             (30, "MINUTES"),
@@ -877,12 +841,7 @@ async fn test_conditions_not_met_for_flows() {
     ////
 
     let response = harness
-        .set_cron_trigger(
-            &create_root_result.dataset_handle.id,
-            "INGEST",
-            "0 */2 * * *",
-            None,
-        )
+        .set_cron_trigger(&create_root_result.handle.id, "INGEST", "0 */2 * * *", None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -911,7 +870,7 @@ async fn test_conditions_not_met_for_flows() {
 async fn test_stop_policies() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
@@ -920,7 +879,7 @@ async fn test_stop_policies() {
 
     let response = harness
         .set_time_delta_trigger(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             "INGEST",
             (1, "DAYS"),
             Some(value!(
@@ -969,7 +928,7 @@ async fn test_stop_policies() {
     // Set another stop policy - never
     let response = harness
         .set_time_delta_trigger(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             "INGEST",
             (1, "DAYS"),
             Some(value!( {
@@ -1017,7 +976,7 @@ async fn test_stop_policies() {
 async fn test_stop_policies_validation() {
     let harness = FlowTriggerHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     //// Set ingest trigger stop policy with incorrect consecutive failures
@@ -1026,7 +985,7 @@ async fn test_stop_policies_validation() {
 
     let response = harness
         .set_time_delta_trigger(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             "INGEST",
             (1, "DAYS"),
             Some(value!(
@@ -1067,12 +1026,12 @@ async fn test_anonymous_setters_fail() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let response = harness
         .set_time_delta_trigger(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             "INGEST",
             (5, "MINUTES"),
             None,

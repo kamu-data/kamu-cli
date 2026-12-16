@@ -890,7 +890,7 @@ pub(crate) fn validate_dataset_ref_with_workspace(
 ) -> Result<odf::DatasetRef, CLIError> {
     if let odf::DatasetRef::Alias(ref alias) = dataset_ref
         && !workspace_svc.is_multi_tenant_workspace()
-        && alias.is_multi_tenant()
+        && alias.account_name.is_some()
     {
         return Err(MultiTenantRefUnexpectedError {
             dataset_ref_pattern: odf::DatasetRefPattern::Ref(dataset_ref),

@@ -164,29 +164,29 @@ impl DatasetStorageUnitWriter for DatasetStorageUnitS3 {
     ) -> Result<StoreDatasetResult, StoreDatasetError> {
         ensure_no_stored_head(self, &seed_block.event.dataset_id).await?;
 
-        let dataset_id = seed_block.event.dataset_id.clone();
-        let dataset_kind = seed_block.event.dataset_kind;
-        let dataset = self.get_dataset_impl(&dataset_id);
+        let did = seed_block.event.dataset_id.clone();
+        let kind = seed_block.event.dataset_kind;
+        let dataset = self.get_dataset_impl(&did);
 
-        let seed = append_seed(dataset.as_metadata_chain(), seed_block, &opts).await?;
+        let last_block_hash = append_seed(dataset.as_metadata_chain(), seed_block, &opts).await?;
 
         // Update cache if enabled
         if let Some(cache) = &self.registry_cache {
             let mut cache = cache.state.write().await;
-            cache.dataset_ids.insert(dataset_id.clone());
+            cache.dataset_ids.insert(did.cheap_clone());
         }
 
         tracing::info!(
-            id = %dataset_id,
-            %seed,
+            %did,
+            %last_block_hash,
             "Created new dataset",
         );
 
         Ok(StoreDatasetResult {
-            dataset_id,
-            dataset_kind,
+            did,
+            kind,
             dataset,
-            seed,
+            last_block_hash,
         })
     }
 

@@ -345,7 +345,7 @@ pub async fn test_get_total_statistics(catalog: &Catalog) {
 /// the one that commits last wins, as with an upsert
 pub async fn test_set_statistics_in_concurrent_transactions(catalog: &Catalog) {
     let (_, entries) = init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let dataset_id = entries[0].id.clone();
+    let dataset_id = entries[0].handle.id.clone();
     let second_dataset_id = dataset_id.clone();
 
     let first_statistics = DatasetStatistics {
@@ -375,7 +375,7 @@ pub async fn test_set_statistics_in_concurrent_transactions(catalog: &Catalog) {
         catalog
             .get_one::<dyn DatasetStatisticsRepository>()
             .unwrap()
-            .get_dataset_statistics(&entries[0].id, &odf::BlockRef::Head)
+            .get_dataset_statistics(&entries[0].handle.id, &odf::BlockRef::Head)
             .await
             .unwrap()
     })

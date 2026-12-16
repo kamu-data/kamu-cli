@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kamu_accounts::{AccountConfig, PredefinedAccountsConfig};
+use kamu_accounts::{AccountConfig, DEFAULT_ACCOUNT_NAME, PredefinedAccountsConfig};
 use kamu_core::TenancyConfig;
 use kamu_datasets::ResolvedDataset;
 use kamu_search_elasticsearch::testing::ElasticsearchTestContext;
@@ -49,11 +49,14 @@ async fn test_find_dataset_by_full_name_match(ctx: Arc<ElasticsearchTestContext>
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("alpha").await;
@@ -88,11 +91,14 @@ async fn test_find_datasets_by_full_name_different_case(ctx: Arc<ElasticsearchTe
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("ALPHA").await;
@@ -120,10 +126,13 @@ async fn test_find_dataset_by_name_prefix(ctx: Arc<ElasticsearchTestContext>) {
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("alph").await;
@@ -167,10 +176,13 @@ async fn test_find_dataset_by_name_substring(ctx: Arc<ElasticsearchTestContext>)
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("lph").await;
@@ -245,10 +257,13 @@ async fn test_find_dataset_by_name_part_or_part_prefix(ctx: Arc<ElasticsearchTes
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("alpha").await;
@@ -328,7 +343,10 @@ async fn test_find_dataset_by_description_word(ctx: Arc<ElasticsearchTestContext
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
         harness
@@ -340,7 +358,7 @@ async fn test_find_dataset_by_description_word(ctx: Arc<ElasticsearchTestContext
                 )],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("first").await;
@@ -424,7 +442,10 @@ async fn test_find_dataset_by_attachment_content(ctx: Arc<ElasticsearchTestConte
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
         harness
@@ -445,7 +466,7 @@ async fn test_find_dataset_by_attachment_content(ctx: Arc<ElasticsearchTestConte
                 )],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     let res = harness.search_dataset("essential").await;
@@ -522,7 +543,10 @@ async fn test_find_dataset_by_schema_field_name(ctx: Arc<ElasticsearchTestContex
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
@@ -558,7 +582,7 @@ async fn test_find_dataset_by_schema_field_name(ctx: Arc<ElasticsearchTestContex
                 )],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     // Full match
@@ -656,7 +680,10 @@ async fn test_find_dataset_by_keyword(ctx: Arc<ElasticsearchTestContext>) {
         let res = harness
             .create_root_dataset(
                 harness.system_user_catalog(),
-                &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(dataset_name)),
+                &odf::DatasetAliasResolved::new(
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                ),
             )
             .await;
 
@@ -672,7 +699,7 @@ async fn test_find_dataset_by_keyword(ctx: Arc<ElasticsearchTestContext>) {
                 vec![odf::MetadataEvent::SetInfo(set_info_builder.build())],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.dataset_handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
     }
 
     // Exact match

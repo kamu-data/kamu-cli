@@ -42,7 +42,7 @@ pub async fn create_test_dataset_from_snapshot(
     let append_result = match append_snapshot_metadata_to_dataset(
         snapshot.metadata,
         store_dataset_result.dataset.as_ref(),
-        &store_dataset_result.seed,
+        &store_dataset_result.last_block_hash,
         system_time,
     )
     .await
@@ -51,7 +51,7 @@ pub async fn create_test_dataset_from_snapshot(
         Err(e) => {
             // Attempt to clean up dataset
             let _ = storage_unit_writer
-                .delete_dataset(&store_dataset_result.dataset_id)
+                .delete_dataset(&store_dataset_result.did)
                 .await;
             Err(e)
         }
@@ -77,7 +77,7 @@ pub async fn create_test_dataset_from_snapshot(
         .unwrap();
 
     Ok(StoreDatasetResult {
-        seed: append_result.proposed_head,
+        last_block_hash: append_result.proposed_head,
         ..store_dataset_result
     })
 }

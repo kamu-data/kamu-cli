@@ -15,8 +15,8 @@ use file_utils::MediaType;
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_accounts::{Account, AccountRepository, QuotaError};
-use kamu_accounts_inmem::{InMemoryAccountQuotaEventStore, InMemoryAccountRepository};
-use kamu_accounts_services::{AccountQuotaServiceImpl, AccountServiceImpl};
+use kamu_accounts_inmem::InMemoryAccountQuotaEventStore;
+use kamu_accounts_services::AccountQuotaServiceImpl;
 use kamu_auth_rebac_inmem::InMemoryRebacRepository;
 use kamu_auth_rebac_services::{
     DefaultAccountProperties,
@@ -784,8 +784,6 @@ impl PushIngestDataUseCaseHarness {
             .add::<DataFormatRegistryImpl>()
             .add::<ObjectStoreRegistryImpl>()
             .add::<ObjectStoreBuilderLocalFs>()
-            .add::<AccountServiceImpl>()
-            .add::<InMemoryAccountRepository>()
             .add::<InMemoryAccountQuotaEventStore>()
             .add::<AccountQuotaServiceImpl>()
             .add::<DatasetStatisticsServiceImpl>()

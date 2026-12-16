@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::testing::ReportedHeads;
 use kamu_core::*;
 use kamu_datasets::{
@@ -179,8 +180,10 @@ impl CompactionJobHarness {
                 true,
             ),
             MockDidGenerator::predefined_dataset_ids(vec![dataset_id]),
-            MockCompactionExecutor::new()
-                .make_expect_compaction_success(alias.clone(), reported_heads.clone()),
+            MockCompactionExecutor::new().make_expect_compaction_success(
+                alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                reported_heads.clone(),
+            ),
         );
         let created = harness.create_root_dataset(alias).await;
         let compacted_head = harness

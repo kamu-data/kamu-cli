@@ -200,16 +200,13 @@ async fn test_set_watermark_rejects_on_derivative() {
     let harness = WatermarkTestHarness::new(TenancyConfig::MultiTenant);
 
     let root = harness
-        .create_root_dataset(&odf::DatasetAlias::new(
-            None,
-            odf::DatasetName::try_from("foo").unwrap(),
-        ))
+        .create_root_dataset(&odf::DatasetAlias::try_from("kamu/foo").unwrap())
         .await;
 
     let derived = harness
         .create_derived_dataset(
-            &odf::DatasetAlias::new(None, odf::DatasetName::try_from("bar").unwrap()),
-            vec![root.dataset_handle.as_local_ref()],
+            &odf::DatasetAlias::try_from("kamu/bar").unwrap(),
+            vec![root.handle.as_local_ref()],
         )
         .await;
 
@@ -253,7 +250,7 @@ async fn test_set_watermark_rejects_on_dataset_pulled_from_remote() {
         .await;
     harness
         .add_remote_alias(
-            &foo.dataset_handle,
+            &foo.handle,
             "odf+http://example.com/foo",
             RemoteAliasKind::Pull,
         )

@@ -18,7 +18,7 @@ use indoc::indoc;
 use kamu::domain::engine::*;
 use kamu::domain::*;
 use kamu::*;
-use kamu_accounts::CurrentAccountSubject;
+use kamu_accounts::{CurrentAccountSubject, DEFAULT_ACCOUNT_NAME};
 use kamu_accounts_inmem::{InMemoryAccountQuotaEventStore, InMemoryAccountRepository};
 use kamu_accounts_services::{AccountQuotaServiceImpl, AccountServiceImpl};
 use kamu_auth_rebac_inmem::InMemoryRebacRepository;
@@ -178,8 +178,6 @@ impl TransformTestHarness {
             .push_event(MetadataFactory::set_data_schema().build())
             .build();
 
-        let alias = snapshot.name.clone();
-
         let stored = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),
             self.dataset_storage_unit_writer.as_ref(),
@@ -190,7 +188,10 @@ impl TransformTestHarness {
         .await
         .unwrap();
 
-        ResolvedDataset::from_stored(&stored, &alias)
+        self.dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap()
     }
 
     async fn new_root_with_push_source(&self, alias: &odf::DatasetAlias) -> ResolvedDataset {
@@ -227,7 +228,10 @@ impl TransformTestHarness {
         .await
         .unwrap();
 
-        ResolvedDataset::from_stored(&stored, alias)
+        self.dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap()
     }
 
     async fn new_deriv(
@@ -259,8 +263,6 @@ impl TransformTestHarness {
         }
         let snapshot = snapshot.build();
 
-        let dataset_alias = snapshot.name.clone();
-
         let stored = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),
             self.dataset_storage_unit_writer.as_ref(),
@@ -271,7 +273,11 @@ impl TransformTestHarness {
         .await
         .unwrap();
 
-        let target = ResolvedDataset::from_stored(&stored, &dataset_alias);
+        let target = self
+            .dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap();
 
         (target, transform)
     }
@@ -406,7 +412,7 @@ impl TransformTestHarness {
         &self,
         root_batches: &[&str],
     ) -> (ResolvedDataset, ResolvedDataset) {
-        let root_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+        let root_alias: odf::DatasetAlias = "foo".parse().unwrap();
         let root_target = self.new_root_with_push_source(&root_alias).await;
         for batch in root_batches {
             self.ingest_data((*batch).to_string(), root_target.clone())
@@ -564,7 +570,7 @@ async fn test_get_next_operation() {
     let (bar_target, bar_source) = harness
         .new_deriv(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
         )
         .await;
@@ -586,7 +592,7 @@ async fn test_get_next_operation() {
         if transform == bar_source.transform &&
         inputs == vec![TransformRequestInputExt {
             dataset_handle: foo_target.get_handle().clone(),
-            alias: foo_target.get_alias().dataset_name.to_string(),
+            alias: foo_target.get_handle().name.to_string(),
             vocab: odf::metadata::DatasetVocabulary::default(),
             prev_block_hash: None,
             new_block_hash: Some(foo_head),
@@ -621,7 +627,11 @@ async fn test_get_verification_plan_one_to_one() {
 
     // Create derivative
     let (deriv_target, _) = harness
-        .new_deriv("bar", &[root_target.get_alias().clone()], t0)
+        .new_deriv(
+            "bar",
+            &[root_target.get_handle().name.as_unqualified_alias()],
+            t0,
+        )
         .await;
 
     let deriv_head_schema = deriv_target
@@ -904,7 +914,7 @@ async fn test_transform_elaboration_reports_input_not_pulled() {
 
     assert_matches!(
         elaboration,
-        Err(TransformElaborateError::InputNotPulled(e)) if e.dataset_handle.alias == foo_alias
+        Err(TransformElaborateError::InputNotPulled(e)) if e.dataset_handle.alias() == foo_alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
     );
 }
 
@@ -914,7 +924,7 @@ async fn test_transform_elaboration_reports_input_not_pulled() {
 async fn test_transform_fails_on_diverged_input() {
     let harness =
         TransformTestHarness::new_custom(MockEngineProvisioner::new().always_provision_engine());
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_target = harness.new_root_with_push_source(&foo_alias).await;
 
     let data_str = indoc!(
@@ -1092,7 +1102,11 @@ async fn test_transform_status() {
 
     // Create derivative
     let (deriv_target, _) = harness
-        .new_deriv("bar", &[root_target.get_alias().clone()], t0)
+        .new_deriv(
+            "bar",
+            &[root_target.get_handle().name.as_unqualified_alias()],
+            t0,
+        )
         .await;
 
     let deriv_head_schema = deriv_target
@@ -1480,7 +1494,7 @@ async fn test_transform_status_input_first_record_at_offset_zero() {
     let (bar_target, _) = harness
         .new_deriv(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
         )
         .await;
@@ -1507,7 +1521,7 @@ async fn test_transform_status_input_watermark_only_advance() {
     let (bar_target, _) = harness
         .new_deriv(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
         )
         .await;
@@ -1644,7 +1658,7 @@ async fn test_transform_describe() {
     let (bar_target, bar_source) = harness
         .new_deriv(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
         )
         .await;
@@ -1682,7 +1696,7 @@ async fn test_transform_producing_nothing_is_up_to_date() {
     let (bar_target, _) = harness
         .new_deriv_with_schema(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
             false,
         )
@@ -1708,7 +1722,7 @@ async fn test_transform_failed_commit_keeps_engine_run_dir() {
     let (bar_target, _) = harness
         .new_deriv(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
         )
         .await;
@@ -1734,7 +1748,7 @@ async fn test_transform_successful_commit_removes_engine_run_dir() {
     let (bar_target, _) = harness
         .new_deriv(
             "bar",
-            &[foo_target.get_alias().clone()],
+            &[foo_target.get_handle().name.as_unqualified_alias()],
             harness.system_time_source.now(),
         )
         .await;

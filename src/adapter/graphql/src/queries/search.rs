@@ -66,7 +66,7 @@ impl Search {
         query.make_ascii_lowercase();
         let filtered_all_dataset_handles_stream =
             filter_dataset_handle_stream(dataset_registry.all_dataset_handles(), |hdl| {
-                let mut lowercase_alias = hdl.alias.to_string();
+                let mut lowercase_alias = hdl.alias().to_string();
                 lowercase_alias.make_ascii_lowercase();
 
                 if lowercase_alias.contains(&query) {
@@ -88,11 +88,11 @@ impl Search {
             .await?;
         // Sort first by dataset name and for stability after by account name
         readable_dataset_handles.sort_by(|a, b| {
-            let dataset_name_cmp = a.alias.dataset_name.cmp(&b.alias.dataset_name);
+            let dataset_name_cmp = a.name.cmp(&b.name);
             if dataset_name_cmp != std::cmp::Ordering::Equal {
                 return dataset_name_cmp;
             }
-            a.alias.account_name.cmp(&b.alias.account_name)
+            a.account.name.cmp(&b.account.name)
         });
 
         let total_count = readable_dataset_handles.len();
@@ -103,14 +103,10 @@ impl Search {
             .skip(page * per_page)
             .take(per_page)
         {
-            let maybe_account = Account::from_dataset_alias(ctx, &hdl.alias).await?;
-            if let Some(account) = maybe_account {
-                nodes.push(SearchResult::Dataset(Dataset::new_access_checked(
-                    account, hdl,
-                )));
-            } else {
-                tracing::warn!("Skipped dataset '{}' with unresolved account", hdl.alias);
-            }
+            let account = Account::from_handle(hdl.account.clone());
+            nodes.push(SearchResult::Dataset(Dataset::new_access_checked(
+                account, hdl,
+            )));
         }
 
         Ok(SearchResultConnection::new(
@@ -261,10 +257,7 @@ impl Search {
         for hit in search_results.hits {
             let hdl = hit.handle;
 
-            let Some(owner) = Account::from_dataset_alias(ctx, &hdl.alias).await? else {
-                tracing::warn!("Skipped dataset '{}' with unresolved account", hdl.alias);
-                continue;
-            };
+            let owner = Account::from_handle(hdl.account.clone());
 
             // Note: we assume search will encapsulate ReBAC filtering in nearest future
             nodes.push(SearchResultEx {
@@ -314,10 +307,7 @@ impl Search {
         for hit in search_results.hits {
             let hdl = hit.handle;
 
-            let Some(owner) = Account::from_dataset_alias(ctx, &hdl.alias).await? else {
-                tracing::warn!("Skipped dataset '{}' with unresolved account", hdl.alias);
-                continue;
-            };
+            let owner = Account::from_handle(hdl.account.clone());
 
             // Note: we assume search will encapsulate ReBAC filtering in nearest future
             nodes.push(SearchResultEx {

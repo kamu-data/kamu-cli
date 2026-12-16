@@ -14,43 +14,13 @@ use chrono::{DateTime, Utc};
 #[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetEntry {
-    pub id: odf::DatasetID,
-    pub owner_id: odf::AccountID,
-    pub owner_name: odf::AccountName,
-    pub name: odf::DatasetName,
+    pub handle: odf::DatasetHandle,
     pub created_at: DateTime<Utc>,
-    pub kind: odf::DatasetKind,
 }
 
 impl DatasetEntry {
-    pub fn new(
-        id: odf::DatasetID,
-        owner_id: odf::AccountID,
-        owner_name: odf::AccountName,
-        name: odf::DatasetName,
-        created_at: DateTime<Utc>,
-        kind: odf::DatasetKind,
-    ) -> Self {
-        Self {
-            id,
-            owner_id,
-            owner_name,
-            name,
-            created_at,
-            kind,
-        }
-    }
-
-    pub fn alias(&self) -> odf::DatasetAlias {
-        odf::DatasetAlias::new(Some(self.owner_name.clone()), self.name.clone())
-    }
-
-    pub fn handle(&self) -> odf::DatasetHandle {
-        odf::DatasetHandle {
-            id: self.id.clone(),
-            alias: self.alias(),
-            kind: self.kind,
-        }
+    pub fn new(handle: odf::DatasetHandle, created_at: DateTime<Utc>) -> Self {
+        Self { handle, created_at }
     }
 }
 
@@ -59,68 +29,42 @@ impl DatasetEntry {
 #[cfg(feature = "sqlx")]
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct DatasetEntryRowModel {
-    pub id: odf::DatasetID,
-    pub owner_id: odf::AccountID,
-    pub owner_name: String,
-    pub name: String,
+    pub owner_id: odf::meta::resources::ResourceID,
+    pub owner_did: odf::meta::auth::AccountDid,
+    pub owner_name: odf::AccountName,
+    // pub id: odf::meta::resources::ResourceID,
+    pub did: odf::meta::datasets::DatasetDid,
+    pub name: odf::DatasetName,
     pub created_at: DateTime<Utc>,
-    pub kind: DatasetEntryKindRowModel,
-}
-
-#[cfg_attr(
-    feature = "sqlx",
-    derive(sqlx::Type),
-    sqlx(type_name = "dataset_kind", rename_all = "lowercase")
-)]
-#[derive(Debug, Clone, Copy, strum::Display, strum::EnumString, strum::IntoStaticStr)]
-#[strum(serialize_all = "snake_case")]
-pub enum DatasetEntryKindRowModel {
-    Root,
-    Derivative,
-}
-
-#[cfg(feature = "sqlx")]
-impl From<odf::DatasetKind> for DatasetEntryKindRowModel {
-    fn from(value: odf::DatasetKind) -> Self {
-        match value {
-            odf::DatasetKind::Root => Self::Root,
-            odf::DatasetKind::Derivative => Self::Derivative,
-        }
-    }
-}
-
-#[cfg(feature = "sqlx")]
-impl From<DatasetEntryKindRowModel> for odf::DatasetKind {
-    fn from(value: DatasetEntryKindRowModel) -> Self {
-        match value {
-            DatasetEntryKindRowModel::Root => Self::Root,
-            DatasetEntryKindRowModel::Derivative => Self::Derivative,
-        }
-    }
+    pub kind: odf::DatasetKind,
 }
 
 #[cfg(feature = "sqlx")]
 impl From<DatasetEntryRowModel> for DatasetEntry {
     fn from(
         DatasetEntryRowModel {
-            id,
             owner_id,
+            owner_did,
             owner_name,
+            did,
             name,
             created_at,
             kind,
         }: DatasetEntryRowModel,
     ) -> Self {
         Self {
-            id,
-            owner_id,
-            owner_name: odf::AccountName::new_unchecked(&owner_name),
-            name: odf::DatasetName::new_unchecked(&name),
-            created_at,
-            kind: match kind {
-                DatasetEntryKindRowModel::Root => odf::DatasetKind::Root,
-                DatasetEntryKindRowModel::Derivative => odf::DatasetKind::Derivative,
+            handle: odf::DatasetHandle {
+                account: odf::ResourceOwnerHandle {
+                    r#type: odf::meta::auth::User::type_uri().cheap_clone(),
+                    id: owner_id,
+                    did: owner_did,
+                    name: owner_name,
+                },
+                id: did,
+                name,
+                kind,
             },
+            created_at,
         }
     }
 }

@@ -25,6 +25,14 @@ impl ResourceID {
         Self(uid)
     }
 
+    /// For testing purposes only. Derives a deterministic ID from the seed, the
+    /// same way as Kamu's `Account::seed_resource_id_from_name`, so seeded test
+    /// owners match seeded accounts.
+    #[cfg(any(feature = "testing", test))]
+    pub fn new_seeded(seed: &[u8]) -> Self {
+        Self(uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed))
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
     }

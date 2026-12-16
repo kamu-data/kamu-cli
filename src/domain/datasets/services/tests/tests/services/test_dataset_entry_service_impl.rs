@@ -107,7 +107,7 @@ async fn test_indexes_datasets_correctly(tenancy_config: TenancyConfig) {
             .set_ref(
                 &odf::BlockRef::Head,
                 None,
-                &stored.seed,
+                &stored.last_block_hash,
                 odf::dataset::SetRefOpts {
                     validate_block_present: true,
                 },
@@ -157,33 +157,48 @@ async fn test_indexes_datasets_correctly(tenancy_config: TenancyConfig) {
 
     let mut dataset_entries = dataset_entry_collector.read().unwrap().clone();
 
-    dataset_entries.sort_by(|l, r| l.name.cmp(&r.name));
+    dataset_entries.sort_by(|l, r| l.handle.name.cmp(&r.handle.name));
 
     assert_eq!(
         [
             DatasetEntry {
-                id: dataset_id_1,
-                owner_id: owner_account_id_1.clone(),
-                owner_name: odf::AccountName::new_unchecked("user1"),
-                name: odf::DatasetName::new_unchecked(dataset_name_1),
+                handle: odf::DatasetHandle::new(
+                    odf::ResourceOwnerHandle::new_user(
+                        Account::seed_resource_id_from_name("user1"),
+                        owner_account_id_1.clone(),
+                        odf::AccountName::new_unchecked("user1")
+                    ),
+                    dataset_id_1,
+                    odf::DatasetName::new_unchecked(dataset_name_1),
+                    odf::DatasetKind::Root,
+                ),
                 created_at: frozen_time_point(),
-                kind: odf::DatasetKind::Root,
             },
             DatasetEntry {
-                id: dataset_id_2,
-                owner_id: owner_account_id_1,
-                owner_name: odf::AccountName::new_unchecked("user1"),
-                name: odf::DatasetName::new_unchecked(dataset_name_2),
+                handle: odf::DatasetHandle::new(
+                    odf::ResourceOwnerHandle::new_user(
+                        Account::seed_resource_id_from_name("user1"),
+                        owner_account_id_1.clone(),
+                        odf::AccountName::new_unchecked("user1")
+                    ),
+                    dataset_id_2,
+                    odf::DatasetName::new_unchecked(dataset_name_2),
+                    odf::DatasetKind::Root,
+                ),
                 created_at: frozen_time_point(),
-                kind: odf::DatasetKind::Root,
             },
             DatasetEntry {
-                id: dataset_id_3,
-                owner_id: owner_account_id_2,
-                owner_name: odf::AccountName::new_unchecked("user2"),
-                name: odf::DatasetName::new_unchecked(dataset_name_3),
+                handle: odf::DatasetHandle::new(
+                    odf::ResourceOwnerHandle::new_user(
+                        Account::seed_resource_id_from_name("user2"),
+                        owner_account_id_2.clone(),
+                        odf::AccountName::new_unchecked("user2")
+                    ),
+                    dataset_id_3,
+                    odf::DatasetName::new_unchecked(dataset_name_3),
+                    odf::DatasetKind::Root,
+                ),
                 created_at: frozen_time_point(),
-                kind: odf::DatasetKind::Root,
             }
         ],
         *dataset_entries,
@@ -309,29 +324,23 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
         (&account_4_not_created, "dataset-6-not-created"),
     ]
     .map(|(account, dataset_name)| {
-        let dataset_id = odf::DatasetID::new_seeded_ed25519(dataset_name.as_bytes());
-        let dataset_alias = tenancy_config.make_alias(
-            account.account_name.clone(),
+        odf::DatasetHandle::new(
+            account.clone().into(),
+            odf::DatasetID::new_seeded_ed25519(dataset_name.as_bytes()),
             odf::DatasetName::new_unchecked(dataset_name),
-        );
-        odf::DatasetHandle::new(dataset_id, dataset_alias, odf::DatasetKind::Root)
+            odf::DatasetKind::Root,
+        )
     });
 
-    for (dataset_handle, account) in [
-        (&account_1_dataset_1_handle, &account_1),
-        (&account_1_dataset_2_handle, &account_1),
-        (&account_2_dataset_3_handle, &account_2),
-        (&account_3_subject_dataset_4_handle, &account_3_subject),
+    for dataset_handle in [
+        &account_1_dataset_1_handle,
+        &account_1_dataset_2_handle,
+        &account_2_dataset_3_handle,
+        &account_3_subject_dataset_4_handle,
     ] {
         harness
             .dataset_entry_writer
-            .create_entry(
-                &dataset_handle.id,
-                &account.id,
-                &account.account_name,
-                &dataset_handle.alias.dataset_name,
-                dataset_handle.kind,
-            )
+            .create_entry(dataset_handle)
             .await
             .unwrap();
     }
@@ -355,57 +364,45 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
             .await
             .unwrap();
 
-        match tenancy_config {
-            TenancyConfig::SingleTenant => {
-                assert_eq!(
-                    indoc::indoc!(
-                        r#"
-                        resolved_handles:
-                        - did:odf:fed01961b8b13a41f25e7971e0b0ca41f25e76218461736772ad7648e896ab6cad925: dataset-1
-                        - did:odf:fed01961b8b13a41f25e7a81e8b0ca41f25e782184617369728d7648e6f26b6cdd525: dataset-2
-                        - did:odf:fed01961b8b13a41f25e7b91e0b0da41f25e7a218461736b726d7648e4de2b5ccd125: dataset-3
-                        - did:odf:fed01961b8b13a41f25e7c21e8b09a41f25e74218461736d734d7648e23beb7c7dd25: dataset-4
+        assert_eq!(
+            indoc::indoc!(
+                r#"
+                resolved_handles:
+                - did:odf:fed01961b8b13a41f25e7971e0b0ca41f25e76218461736772ad7648e896ab6cad925: account-1/dataset-1
+                - did:odf:fed01961b8b13a41f25e7a81e8b0ca41f25e782184617369728d7648e6f26b6cdd525: account-1/dataset-2
+                - did:odf:fed01961b8b13a41f25e7b91e0b0da41f25e7a218461736b726d7648e4de2b5ccd125: account-2/dataset-3
+                - did:odf:fed01961b8b13a41f25e7c21e8b09a41f25e74218461736d734d7648e23beb7c7dd25: kamu/dataset-4
 
-                        unresolved_refs:
-                        - did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47: Dataset not found: did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47
-                        - did:odf:fed01961b8b13a41f25e75dabac2d742cd18898cd47318f9ebf848d88b2e2173a2547: Dataset not found: did:odf:fed01961b8b13a41f25e75dabac2d742cd18898cd47318f9ebf848d88b2e2173a2547
-                        "#
-                    ),
-                    resolution_report(resolution)
-                );
-            }
-            TenancyConfig::MultiTenant => {
-                assert_eq!(
-                    indoc::indoc!(
-                        r#"
-                        resolved_handles:
-                        - did:odf:fed01961b8b13a41f25e7971e0b0ca41f25e76218461736772ad7648e896ab6cad925: account-1/dataset-1
-                        - did:odf:fed01961b8b13a41f25e7a81e8b0ca41f25e782184617369728d7648e6f26b6cdd525: account-1/dataset-2
-                        - did:odf:fed01961b8b13a41f25e7b91e0b0da41f25e7a218461736b726d7648e4de2b5ccd125: account-2/dataset-3
-                        - did:odf:fed01961b8b13a41f25e7c21e8b09a41f25e74218461736d734d7648e23beb7c7dd25: kamu/dataset-4
-
-                        unresolved_refs:
-                        - did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47: Dataset not found: did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47
-                        - did:odf:fed01961b8b13a41f25e75dabac2d742cd18898cd47318f9ebf848d88b2e2173a2547: Dataset not found: did:odf:fed01961b8b13a41f25e75dabac2d742cd18898cd47318f9ebf848d88b2e2173a2547
-                        "#
-                    ),
-                    resolution_report(resolution)
-                );
-            }
-        }
+                unresolved_refs:
+                - did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47: Dataset not found: did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47
+                - did:odf:fed01961b8b13a41f25e75dabac2d742cd18898cd47318f9ebf848d88b2e2173a2547: Dataset not found: did:odf:fed01961b8b13a41f25e75dabac2d742cd18898cd47318f9ebf848d88b2e2173a2547
+                "#
+            ),
+            resolution_report(resolution)
+        );
     }
 
     // Aliases
     {
         let refs = [
-            &account_1_dataset_1_handle.alias.as_local_ref(),
-            &account_1_dataset_2_handle.alias.as_local_ref(),
-            &account_2_dataset_3_handle.alias.as_local_ref(),
-            &account_3_subject_dataset_4_handle.alias.as_local_ref(),
-            &account_3_subject_dataset_5_not_created_handle
-                .alias
+            &tenancy_config
+                .display_alias(&account_1_dataset_1_handle)
                 .as_local_ref(),
-            &account_4_dataset_6_not_created_handle.alias.as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_1_dataset_2_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_2_dataset_3_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_3_subject_dataset_4_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_3_subject_dataset_5_not_created_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_4_dataset_6_not_created_handle)
+                .as_local_ref(),
         ];
 
         let resolution = harness
@@ -420,7 +417,7 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
                     indoc::indoc!(
                         r#"
                         resolved_handles:
-                        - dataset-4: dataset-4
+                        - kamu/dataset-4: kamu/dataset-4
 
                         unresolved_refs:
                         - dataset-1: Dataset not found: dataset-1
@@ -471,44 +468,22 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
             .await
             .unwrap();
 
-        match tenancy_config {
-            TenancyConfig::SingleTenant => {
-                assert_eq!(
-                    indoc::indoc!(
-                        r#"
-                        resolved_handles:
-                        - dataset-1: dataset-1
-                        - dataset-2: dataset-2
-                        - dataset-3: dataset-3
-                        - dataset-4: dataset-4
-                        - dataset-5-not-created: dataset-5-not-created
-                        - dataset-6-not-created: dataset-6-not-created
+        assert_eq!(
+            indoc::indoc!(
+                r#"
+                resolved_handles:
+                - account-1/dataset-1: account-1/dataset-1
+                - account-1/dataset-2: account-1/dataset-2
+                - account-2/dataset-3: account-2/dataset-3
+                - account-4/dataset-6-not-created: account-4/dataset-6-not-created
+                - kamu/dataset-4: kamu/dataset-4
+                - kamu/dataset-5-not-created: kamu/dataset-5-not-created
 
-                        unresolved_refs:
-                        "#
-                    ),
-                    resolution_report(resolution)
-                );
-            }
-            TenancyConfig::MultiTenant => {
-                assert_eq!(
-                    indoc::indoc!(
-                        r#"
-                        resolved_handles:
-                        - account-1/dataset-1: account-1/dataset-1
-                        - account-1/dataset-2: account-1/dataset-2
-                        - account-2/dataset-3: account-2/dataset-3
-                        - account-4/dataset-6-not-created: account-4/dataset-6-not-created
-                        - kamu/dataset-4: kamu/dataset-4
-                        - kamu/dataset-5-not-created: kamu/dataset-5-not-created
-
-                        unresolved_refs:
-                        "#
-                    ),
-                    resolution_report(resolution)
-                );
-            }
-        }
+                unresolved_refs:
+                "#
+            ),
+            resolution_report(resolution)
+        );
     }
 
     // Mixed
@@ -524,14 +499,24 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
                 .as_local_ref(),
             &account_4_dataset_6_not_created_handle.id.as_local_ref(),
             // Aliases
-            &account_1_dataset_1_handle.alias.as_local_ref(),
-            &account_1_dataset_2_handle.alias.as_local_ref(),
-            &account_2_dataset_3_handle.alias.as_local_ref(),
-            &account_3_subject_dataset_4_handle.alias.as_local_ref(),
-            &account_3_subject_dataset_5_not_created_handle
-                .alias
+            &tenancy_config
+                .display_alias(&account_1_dataset_1_handle)
                 .as_local_ref(),
-            &account_4_dataset_6_not_created_handle.alias.as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_1_dataset_2_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_2_dataset_3_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_3_subject_dataset_4_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_3_subject_dataset_5_not_created_handle)
+                .as_local_ref(),
+            &tenancy_config
+                .display_alias(&account_4_dataset_6_not_created_handle)
+                .as_local_ref(),
             // Handles
             &account_1_dataset_1_handle.as_local_ref(),
             &account_1_dataset_2_handle.as_local_ref(),
@@ -553,17 +538,17 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
                     indoc::indoc!(
                         r#"
                         resolved_handles:
-                        - did:odf:fed01961b8b13a41f25e7971e0b0ca41f25e76218461736772ad7648e896ab6cad925: dataset-1
-                        - did:odf:fed01961b8b13a41f25e7a81e8b0ca41f25e782184617369728d7648e6f26b6cdd525: dataset-2
-                        - did:odf:fed01961b8b13a41f25e7b91e0b0da41f25e7a218461736b726d7648e4de2b5ccd125: dataset-3
-                        - did:odf:fed01961b8b13a41f25e7c21e8b09a41f25e74218461736d734d7648e23beb7c7dd25: dataset-4
-                        - dataset-1: dataset-1
-                        - dataset-2: dataset-2
-                        - dataset-3: dataset-3
-                        - dataset-4: dataset-4
-                        - dataset-4: dataset-4
-                        - dataset-5-not-created: dataset-5-not-created
-                        - dataset-6-not-created: dataset-6-not-created
+                        - did:odf:fed01961b8b13a41f25e7971e0b0ca41f25e76218461736772ad7648e896ab6cad925: account-1/dataset-1
+                        - did:odf:fed01961b8b13a41f25e7a81e8b0ca41f25e782184617369728d7648e6f26b6cdd525: account-1/dataset-2
+                        - did:odf:fed01961b8b13a41f25e7b91e0b0da41f25e7a218461736b726d7648e4de2b5ccd125: account-2/dataset-3
+                        - did:odf:fed01961b8b13a41f25e7c21e8b09a41f25e74218461736d734d7648e23beb7c7dd25: kamu/dataset-4
+                        - account-1/dataset-1: account-1/dataset-1
+                        - account-1/dataset-2: account-1/dataset-2
+                        - account-2/dataset-3: account-2/dataset-3
+                        - account-4/dataset-6-not-created: account-4/dataset-6-not-created
+                        - kamu/dataset-4: kamu/dataset-4
+                        - kamu/dataset-4: kamu/dataset-4
+                        - kamu/dataset-5-not-created: kamu/dataset-5-not-created
 
                         unresolved_refs:
                         - did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47: Dataset not found: did:odf:fed01961b8b13a41f25e74cab2c2d742cd18878cd47318f7ec5848d888c9e17371d47
@@ -617,25 +602,21 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
         TenancyConfig::MultiTenant => {
             let refs = [
                 // w/ account names
-                &account_1_dataset_1_handle.alias.as_local_ref(),
-                &account_1_dataset_2_handle.alias.as_local_ref(),
-                &account_2_dataset_3_handle.alias.as_local_ref(),
+                &tenancy_config
+                    .display_alias(&account_1_dataset_1_handle)
+                    .as_local_ref(),
+                &tenancy_config
+                    .display_alias(&account_1_dataset_2_handle)
+                    .as_local_ref(),
+                &tenancy_config
+                    .display_alias(&account_2_dataset_3_handle)
+                    .as_local_ref(),
                 // w/o account names
-                &{
-                    let mut alias = account_3_subject_dataset_4_handle.alias.clone();
-                    alias.account_name = None;
-                    alias.as_local_ref()
-                },
-                &{
-                    let mut alias = account_3_subject_dataset_5_not_created_handle.alias.clone();
-                    alias.account_name = None;
-                    alias.as_local_ref()
-                },
-                &{
-                    let mut alias = account_4_dataset_6_not_created_handle.alias.clone();
-                    alias.account_name = None;
-                    alias.as_local_ref()
-                },
+                &account_3_subject_dataset_4_handle.name.as_local_ref(),
+                &account_3_subject_dataset_5_not_created_handle
+                    .name
+                    .as_local_ref(),
+                &account_4_dataset_6_not_created_handle.name.as_local_ref(),
             ];
 
             let resolution = harness
@@ -686,7 +667,6 @@ struct DatasetEntryServiceHarness {
     dataset_registry: Arc<dyn DatasetRegistry>,
     dataset_storage_unit_writer: Arc<dyn odf::DatasetStorageUnitWriter>,
     dataset_entry_writer: Arc<dyn kamu_datasets_services::DatasetEntryWriter>,
-    tenancy_config: TenancyConfig,
 }
 
 impl DatasetEntryServiceHarness {
@@ -767,7 +747,6 @@ impl DatasetEntryServiceHarness {
             dataset_registry: catalog.get_one().unwrap(),
             dataset_storage_unit_writer: catalog.get_one().unwrap(),
             dataset_entry_writer: catalog.get_one().unwrap(),
-            tenancy_config,
         }
     }
 
@@ -785,21 +764,13 @@ impl DatasetEntryServiceHarness {
         self.account_repo.save_account(&account).await.unwrap();
 
         let dataset_handle = odf::DatasetHandle::new(
+            account.into(),
             odf::DatasetID::new_seeded_ed25519(dataset_name.as_bytes()),
-            self.tenancy_config.make_alias(
-                account.account_name.clone(),
-                odf::DatasetName::new_unchecked(dataset_name),
-            ),
+            odf::DatasetName::new_unchecked(dataset_name),
             odf::DatasetKind::Root,
         );
         self.dataset_entry_writer
-            .create_entry(
-                &dataset_handle.id,
-                &account.id,
-                &account.account_name,
-                &dataset_handle.alias.dataset_name,
-                dataset_handle.kind,
-            )
+            .create_entry(&dataset_handle)
             .await
             .unwrap();
 

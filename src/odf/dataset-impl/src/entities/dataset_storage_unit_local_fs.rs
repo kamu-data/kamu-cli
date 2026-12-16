@@ -123,29 +123,27 @@ impl DatasetStorageUnitWriter for DatasetStorageUnitLocalFs {
     ) -> Result<StoreDatasetResult, StoreDatasetError> {
         ensure_no_stored_head(self, &seed_block.event.dataset_id).await?;
 
-        let dataset_id = seed_block.event.dataset_id.clone();
-        let dataset_kind = seed_block.event.dataset_kind;
+        let did = seed_block.event.dataset_id.clone();
+        let kind = seed_block.event.dataset_kind;
 
         // Create dataset
-        let dataset_path = self.get_dataset_path(&dataset_id);
+        let dataset_path = self.get_dataset_path(&did);
         let layout = DatasetLayout::create(&dataset_path).int_err()?;
-        let dataset = self
-            .dataset_lfs_builder
-            .build_lfs_dataset(&dataset_id, layout);
+        let dataset = self.dataset_lfs_builder.build_lfs_dataset(&did, layout);
 
-        let seed = append_seed(dataset.as_metadata_chain(), seed_block, &opts).await?;
+        let last_block_hash = append_seed(dataset.as_metadata_chain(), seed_block, &opts).await?;
 
         tracing::info!(
-            id = %dataset_id,
-            %seed,
+            %did,
+            %last_block_hash,
             "Created new dataset",
         );
 
         Ok(StoreDatasetResult {
-            dataset_id,
-            dataset_kind,
+            did,
+            kind,
             dataset,
-            seed,
+            last_block_hash,
         })
     }
 

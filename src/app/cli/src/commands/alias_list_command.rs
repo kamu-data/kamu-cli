@@ -25,6 +25,7 @@ pub struct AliasListCommand {
     dataset_registry: Arc<dyn DatasetRegistry>,
     remote_alias_reg: Arc<dyn RemoteAliasesRegistry>,
     output_config: Arc<OutputConfig>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     maybe_dataset_ref: Option<odf::DatasetRef>,
@@ -54,13 +55,13 @@ impl AliasListCommand {
             push_aliases.sort();
 
             for alias in pull_aliases {
-                col_dataset.push(hdl.alias.to_string());
+                col_dataset.push(self.tenancy_config.display_alias(hdl).to_string());
                 col_kind.push("Pull");
                 col_alias.push(alias);
             }
 
             for alias in push_aliases {
-                col_dataset.push(hdl.alias.to_string());
+                col_dataset.push(self.tenancy_config.display_alias(hdl).to_string());
                 col_kind.push("Push");
                 col_alias.push(alias);
             }
@@ -92,7 +93,7 @@ impl Command for AliasListCommand {
                 .await?
         };
 
-        datasets.sort_by(|a, b| a.alias.cmp(&b.alias));
+        datasets.sort_by(odf::DatasetHandle::cmp_by_alias);
 
         let mut writer = self
             .output_config

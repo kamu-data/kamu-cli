@@ -18,6 +18,7 @@ use kamu::{
     EngineConfigDatafusionEmbeddedCompaction,
     ObjectStoreRegistryImpl,
 };
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_adapter_task_dataset::{
     CompactionDatasetTaskRunner,
     DatasetRefMovedError,
@@ -99,7 +100,7 @@ async fn test_hard_compact_ref_moved_concurrently_fails_recoverably() {
     assert_eq!(
         TaskOutcome::Failed(
             TaskErrorDatasetCommit::RefMoved(DatasetRefMovedError {
-                dataset_id: foo.dataset_handle.id.clone(),
+                dataset_id: foo.handle.id.clone(),
                 block_ref: odf::BlockRef::Head,
                 expected_block_hash: Some(foo.head.clone()),
                 actual_block_hash: Some(concurrent_head.clone()),
@@ -177,7 +178,7 @@ async fn test_hard_compact_of_derived_dataset_fails_unrecoverably() {
     let harness = CompactionTaskRunnersHarness::new(MockCompactionExecutor::new());
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let outcome = harness.run_hard_compact(&bar).await;
@@ -196,7 +197,8 @@ async fn test_hard_compact_with_nothing_to_do_succeeds_without_moving_head() {
     let alias_foo = BaseRepoHarness::alias("foo");
 
     let harness = CompactionTaskRunnersHarness::new(
-        MockCompactionExecutor::new().make_expect_compaction_nothing_to_do(alias_foo.clone()),
+        MockCompactionExecutor::new()
+            .make_expect_compaction_nothing_to_do(alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)),
     );
     let foo = harness.create_root_dataset(&alias_foo).await;
 
@@ -261,8 +263,10 @@ impl CompactionTaskRunnersHarness {
     ) -> (Self, CreateDatasetResult, odf::Multihash) {
         let reported_heads = ReportedHeads::default();
         let harness = Self::new(
-            MockCompactionExecutor::new()
-                .make_expect_compaction_success(alias.clone(), reported_heads.clone()),
+            MockCompactionExecutor::new().make_expect_compaction_success(
+                alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                reported_heads.clone(),
+            ),
         );
         let created = harness.create_root_dataset(alias).await;
         let compacted_head = harness
@@ -278,7 +282,9 @@ impl CompactionTaskRunnersHarness {
         let mut mock_compaction_executor = MockCompactionExecutor::new();
         mock_compaction_executor
             .expect_execute()
-            .withf(move |target, _, _| target.get_alias() == &alias)
+            .withf(move |target, _, _| {
+                target.get_alias() == alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
+            })
             .times(1)
             .returning(|_, _, _| Err("Cannot write the compacted slice".int_err().into()));
         mock_compaction_executor
@@ -296,7 +302,9 @@ impl CompactionTaskRunnersHarness {
         let mut mock_compaction_executor = MockCompactionExecutor::new();
         mock_compaction_executor
             .expect_execute()
-            .withf(move |target, _, _| target.get_alias() == &alias)
+            .withf(move |target, _, _| {
+                target.get_alias() == alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
+            })
             .times(1)
             .returning(move |target, _, _| {
                 std::fs::remove_dir_all(target.get_storage_internal_url().to_file_path().unwrap())
@@ -336,7 +344,7 @@ impl CompactionTaskRunnersHarness {
 
     /// Runs a compaction task of `task_type` over `created`
     async fn run(&self, task_type: &str, created: &CreateDatasetResult) -> TaskOutcome {
-        let target = created.dataset_handle.clone();
+        let target = created.handle.clone();
         let task_definition = match task_type {
             TaskDefinitionDatasetHardCompact::TASK_TYPE => {
                 TaskDefinition::new(TaskDefinitionDatasetHardCompact {

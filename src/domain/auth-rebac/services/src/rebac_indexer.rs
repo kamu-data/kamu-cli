@@ -73,7 +73,7 @@ impl RebacIndexer {
 
         while let Some(dataset_entry) = dataset_entry_stream.try_next().await? {
             let is_public_dataset =
-                if let Some(visibility) = visibility_map.get(&dataset_entry.owner_id) {
+                if let Some(visibility) = visibility_map.get(&dataset_entry.handle.account.did) {
                     visibility.is_public()
                 } else {
                     false
@@ -85,7 +85,7 @@ impl RebacIndexer {
             };
 
             self.set_dataset_properties_uc
-                .execute(&dataset_entry.id, dataset_properties)
+                .execute(&dataset_entry.handle.id, dataset_properties)
                 .await
                 .int_err()?;
         }

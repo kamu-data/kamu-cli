@@ -49,7 +49,7 @@ async fn test_apply_end_to_end_create_and_retrieve() {
     // Smoke test: verifies planner → executor → persistence wiring is correct.
     // No sanitizer; just confirms the resource is created and retrievable.
     let harness = ResourceServiceLayerTestHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let decision = harness
         .apply_test_uc()
@@ -85,7 +85,7 @@ async fn test_sanitizer_modifies_spec_on_create() {
             sanitizer: SanitizerKind::Appending,
             ..Default::default()
         });
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let decision = harness
         .apply_test_uc()
@@ -113,7 +113,7 @@ async fn test_sanitizer_receives_current_spec_on_update() {
             sanitizer: SanitizerKind::Appending,
             ..Default::default()
         });
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let (id, initial_snapshot) = harness
         .apply_and_assert_snapshot(&account_handle, "res-a")
@@ -154,7 +154,7 @@ async fn test_sanitizer_modifies_spec_in_plan() {
             sanitizer: SanitizerKind::Appending,
             ..Default::default()
         });
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let decision = harness
         .apply_test_uc()
@@ -175,7 +175,7 @@ async fn test_sanitizer_modifies_spec_in_plan() {
 #[test_log::test(tokio::test)]
 async fn test_no_sanitizer_passes_spec_unchanged() {
     let harness = ResourceServiceLayerTestHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let decision = harness
         .apply_test_uc()
@@ -201,7 +201,7 @@ async fn test_apply_rejected_when_sanitized_spec_fails_validation() {
             ..Default::default()
         });
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let decision = harness
         .apply_test_uc()
@@ -229,7 +229,7 @@ async fn test_apply_create_initial_status_is_pending() {
             },
             ..Default::default()
         });
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let result = harness
         .apply_test_uc()
@@ -265,7 +265,7 @@ async fn test_apply_update_resets_status_to_pending() {
             },
             ..Default::default()
         });
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     // Create + reconcile → gen=1, observed_gen=1, phase=Ready
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
@@ -298,7 +298,7 @@ async fn test_apply_update_resets_status_to_pending() {
 #[test_log::test(tokio::test)]
 async fn test_apply_with_precondition() {
     let harness = ResourceServiceLayerTestHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let apply_uc = harness.apply_test_uc();
 
     // `Absent` creates a missing resource, and refuses once it exists

@@ -47,7 +47,7 @@ async fn test_reconcile_success_transitions_resource_to_ready() {
     let harness =
         ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Stub);
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.process(&id).await.unwrap();
@@ -77,7 +77,7 @@ async fn test_non_transient_failure_transitions_resource_to_failed_and_is_done()
     let harness =
         ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Rejecting);
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     // Retrying does not help, so the controller waits for the resource to
@@ -104,7 +104,7 @@ async fn test_transient_failure_is_recorded_and_returned_as_an_error() {
     let harness =
         ResourceServiceLayerTestHarness::dispatching(TestResourceReconcilerProvider::Failing);
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     // An error, so that the next start retries it
@@ -127,7 +127,7 @@ async fn test_transient_failure_is_retried_by_the_startup_scan() {
         TestResourceReconcilerProvider::FailingReconcileOnce,
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.settle().await;
@@ -152,7 +152,7 @@ async fn test_controller_reconciles_once_despite_its_own_status_messages() {
         TestResourceReconcilerProvider::Counting(counter.clone()),
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     // `Applied`, then `StatusUpdated` for the start and for the outcome
@@ -170,7 +170,7 @@ async fn test_non_transient_failure_is_not_retried() {
         TestResourceReconcilerProvider::Rejecting,
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.settle().await;
@@ -198,7 +198,7 @@ async fn test_already_reconciled_is_no_op_and_reconciler_is_not_called() {
         TestResourceReconcilerProvider::Counting(counter.clone()),
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     // First process: Pending → reconciler called once → Ready
@@ -250,7 +250,7 @@ async fn test_reconcile_success_posts_status_updates_to_ready() {
         TestResourceReconcilerProvider::Stub,
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.process(&id).await.unwrap();
@@ -277,7 +277,7 @@ async fn test_non_transient_failure_posts_status_updates_to_failed() {
         TestResourceReconcilerProvider::Rejecting,
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.process(&id).await.unwrap();
@@ -298,7 +298,7 @@ async fn test_superseded_reconciliation_is_redone_for_the_new_generation() {
             value: "updated-concurrently",
         }),
     );
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
@@ -321,7 +321,7 @@ async fn test_status_write_during_reconciliation_does_not_strand_it() {
     let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::UpdateConditions),
     );
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
@@ -351,7 +351,7 @@ async fn test_reconciler_write_rolls_back_when_outcome_is_not_recorded() {
         TestResourceReconcilerProvider::InterferingReconcile { then_fails: false },
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     let result = harness.process(&id).await;
@@ -378,7 +378,7 @@ async fn test_failed_reconcile_is_recorded_after_its_writes_roll_back() {
         TestResourceReconcilerProvider::InterferingReconcile { then_fails: true },
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.process(&id).await.unwrap();
@@ -408,7 +408,7 @@ async fn test_overlapping_reconciliations_of_one_generation_record_one_outcome()
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::ReconcileAgain),
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness.process(&id).await.unwrap();
@@ -429,7 +429,7 @@ async fn test_process_of_resource_being_deleted_completes_its_deletion_without_r
         TestResourceReconcilerProvider::Counting(counter.clone()),
     );
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
     harness
@@ -450,7 +450,7 @@ async fn test_deletion_requested_during_reconciliation_is_completed_instead() {
     let harness = ResourceServiceLayerTestHarness::dispatching(
         TestResourceReconcilerProvider::ConcurrentWrite(TestConcurrentWrite::RequestDeletion),
     );
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 

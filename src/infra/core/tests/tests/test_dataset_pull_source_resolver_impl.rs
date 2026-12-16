@@ -270,7 +270,7 @@ impl PullSourceHarness {
                 odf::DatasetName::new_unchecked(name),
             ))
             .await
-            .dataset_handle
+            .handle
     }
 
     fn add_repository(&self, name: &str, url: &str) {

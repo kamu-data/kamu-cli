@@ -61,19 +61,21 @@ pub(crate) fn new_dataset_entry_with(
     dataset_name: &str,
     dataset_kind: odf::DatasetKind,
 ) -> DatasetEntry {
+    // A fresh ID per call: tests rely on two calls with the same name being distinct datasets
     let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
-    let owner_id = owner.id.clone();
-    let owner_name = owner.account_name.clone();
-    let dataset_alias = odf::DatasetName::new_unchecked(dataset_name);
-    let created_at = Utc::now().round_subsecs(6);
 
     DatasetEntry::new(
-        dataset_id,
-        owner_id,
-        owner_name,
-        dataset_alias,
-        created_at,
-        dataset_kind,
+        odf::DatasetHandle::new(
+            odf::ResourceOwnerHandle::new_user(
+                owner.resource_id,
+                owner.id.clone(),
+                owner.account_name.clone(),
+            ),
+            dataset_id,
+            odf::DatasetName::new_unchecked(dataset_name),
+            dataset_kind,
+        ),
+        Utc::now().round_subsecs(6),
     )
 }
 
@@ -109,12 +111,17 @@ pub(crate) async fn init_dataset_entry(
     let dataset_entry_repo = catalog.get_one::<dyn DatasetEntryRepository>().unwrap();
     dataset_entry_repo
         .save_dataset_entry(&DatasetEntry {
-            id: dataset_id.clone(),
-            owner_id: account_id.clone(),
-            owner_name: account_name.clone(),
-            name: dataset_name.clone(),
+            handle: odf::DatasetHandle::new(
+                odf::ResourceOwnerHandle::new_user(
+                    odf::ResourceID::new(uuid::Uuid::new_v4()),
+                    account_id.clone(),
+                    account_name.clone(),
+                ),
+                dataset_id.clone(),
+                dataset_name.clone(),
+                dataset_kind,
+            ),
             created_at: Utc::now(),
-            kind: dataset_kind,
         })
         .await
         .unwrap();
@@ -278,7 +285,7 @@ where
     ListFut: Future<Output = Vec<odf::Multihash>>,
 {
     let (_, entries) = init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let dataset_id = entries[0].id.clone();
+    let dataset_id = entries[0].handle.id.clone();
     let second_dataset_id = dataset_id.clone();
 
     let outcome = race_transactions(
@@ -290,7 +297,7 @@ where
     )
     .await;
 
-    let dataset_id = entries[0].id.clone();
+    let dataset_id = entries[0].handle.id.clone();
     let committed_hashes =
         in_committed_transaction(catalog, |catalog| committed_hashes(catalog, dataset_id)).await;
 

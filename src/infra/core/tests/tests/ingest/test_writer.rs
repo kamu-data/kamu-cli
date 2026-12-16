@@ -2696,7 +2696,7 @@ impl Harness {
             .get_one::<odf::dataset::DatasetStorageUnitLocalFs>()
             .unwrap();
 
-        let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+        let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
 
         use odf::dataset::DatasetStorageUnitWriter;
         let foo_stored = storage_unit
@@ -2717,7 +2717,7 @@ impl Harness {
             .set_ref(
                 &odf::BlockRef::Head,
                 None,
-                &foo_stored.seed,
+                &foo_stored.last_block_hash,
                 odf::dataset::SetRefOpts {
                     validate_block_present: true,
                 },
@@ -2739,7 +2739,13 @@ impl Harness {
                 .unwrap();
         }
 
-        let dataset = ResolvedDataset::from_stored(&foo_stored, &foo_alias);
+        let foo_handle = odf::DatasetHandle::new(
+            CurrentAccountSubject::new_test().account_handle().clone(),
+            foo_stored.did,
+            foo_alias.dataset_name,
+            foo_stored.kind,
+        );
+        let dataset = ResolvedDataset::new(foo_stored.dataset, foo_handle);
 
         let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(1));
 

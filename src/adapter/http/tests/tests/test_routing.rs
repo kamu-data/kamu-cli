@@ -238,7 +238,7 @@ async fn setup_client(dataset_url: url::Url, head_expected: odf::Multihash) {
 async fn test_routing_root() {
     let repo = RepoFixture::new().await;
 
-    let dataset_ref = repo.created_dataset.dataset_handle.as_local_ref();
+    let dataset_ref = repo.created_dataset.handle.as_local_ref();
 
     // Cannot reuse setup_server as we need to use `merge` instead of `nest` for
     // root-level
@@ -295,7 +295,7 @@ async fn test_routing_dataset_id() {
     let dataset_url = url::Url::parse(&format!(
         "http://{}/{}/",
         local_addr,
-        repo.created_dataset.dataset_handle.id.as_did_str()
+        repo.created_dataset.handle.id.as_did_str()
     ))
     .unwrap();
 
@@ -318,15 +318,13 @@ async fn test_routing_dataset_name() {
     let (server, local_addr) = setup_server(
         repo.catalog,
         "/{dataset_name}",
-        |Path(p): Path<DatasetByName>| {
-            odf::DatasetAlias::new(None, p.dataset_name).into_local_ref()
-        },
+        |Path(p): Path<DatasetByName>| p.dataset_name.into_local_ref(),
     )
     .await;
 
     let dataset_url = url::Url::parse(&format!(
         "http://{}/{}/",
-        local_addr, repo.created_dataset.dataset_handle.alias
+        local_addr, repo.created_dataset.handle.name
     ))
     .unwrap();
 
@@ -344,20 +342,14 @@ async fn test_routing_dataset_name_case_insensetive() {
     let (server, local_addr) = setup_server(
         repo.catalog,
         "/{dataset_name}",
-        |Path(p): Path<DatasetByName>| {
-            odf::DatasetAlias::new(None, p.dataset_name).into_local_ref()
-        },
+        |Path(p): Path<DatasetByName>| p.dataset_name.into_local_ref(),
     )
     .await;
 
     let dataset_url = url::Url::parse(&format!(
         "http://{}/{}/",
         local_addr,
-        repo.created_dataset
-            .dataset_handle
-            .alias
-            .dataset_name
-            .to_ascii_uppercase()
+        repo.created_dataset.handle.name.to_ascii_uppercase()
     ))
     .unwrap();
 
@@ -382,15 +374,13 @@ async fn test_routing_dataset_account_and_name() {
     let (server, local_addr) = setup_server(
         repo.catalog,
         "/{account_name}/{dataset_name}",
-        |Path(p): Path<DatasetByAccountAndName>| {
-            odf::DatasetAlias::new(None, p.dataset_name).into_local_ref()
-        },
+        |Path(p): Path<DatasetByAccountAndName>| p.dataset_name.into_local_ref(),
     )
     .await;
 
     let dataset_url = url::Url::parse(&format!(
         "http://{}/kamu/{}/",
-        local_addr, repo.created_dataset.dataset_handle.alias
+        local_addr, repo.created_dataset.handle.name
     ))
     .unwrap();
 
@@ -485,7 +475,7 @@ async fn test_routing_err_dataset_not_found() {
     let (server, local_addr) = setup_server(
         repo.catalog,
         "/{dataset_name}",
-        |Path(p): Path<DatasetByName>| odf::DatasetAlias::new(None, p.dataset_name).as_local_ref(),
+        |Path(p): Path<DatasetByName>| p.dataset_name.into_local_ref(),
     )
     .await;
 

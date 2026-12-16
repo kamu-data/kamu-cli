@@ -149,7 +149,11 @@ fn dataset_ref(name: &str) -> odf::DatasetRef {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 fn dataset_handle(name: &str) -> odf::DatasetHandle {
-    odf::metadata::testing::handle(&"user", &name, odf::DatasetKind::Root)
+    odf::DatasetHandle::new_seeded(
+        odf::ResourceOwnerHandle::new_user_seeded("user"),
+        name,
+        odf::DatasetKind::Root,
+    )
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

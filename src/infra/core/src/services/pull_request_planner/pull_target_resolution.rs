@@ -28,9 +28,9 @@ pub(super) enum PullTarget {
 }
 
 impl PullTarget {
-    pub(super) fn local_alias(&self) -> &odf::DatasetAlias {
+    pub(super) fn local_alias(&self) -> odf::DatasetAlias {
         match self {
-            Self::Local(handle) => &handle.alias,
+            Self::Local(handle) => handle.alias().into(),
             Self::Remote { local_target, .. } => local_target.alias(),
         }
     }
@@ -122,9 +122,13 @@ impl<'a> PullTargetResolver<'a> {
 
         // A dataset already pulled from this remote cannot be stored under another alias
         if let Some(local_alias) = &remote.maybe_local_alias
-            && handle.alias != *local_alias
+            && (handle.name != local_alias.dataset_name
+                || local_alias
+                    .account_name
+                    .as_ref()
+                    .is_some_and(|account_name| *account_name != handle.account.name))
         {
-            return Err(PullError::SaveUnderDifferentAlias(handle.alias.to_string()));
+            return Err(PullError::SaveUnderDifferentAlias(handle.to_string()));
         }
         Ok(Some(handle))
     }

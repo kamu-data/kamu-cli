@@ -246,14 +246,14 @@ impl MockDatasetPermissionChecker {
         mut self,
         permission: DatasetPermission,
         times: usize,
-        authorized: HashSet<odf::DatasetAlias>,
+        authorized: HashSet<odf::DatasetAliasResolved>,
     ) -> Self {
         self.expect_classify_dataset_handles_by_allowance()
             .with(always(), always(), eq(permission))
             .times(times)
             .returning(move |_, handles, permission| {
                 Ok(Self::classify_handles(handles, |handle| {
-                    (!authorized.contains(&handle.alias)).then(|| {
+                    (!authorized.contains(&handle.alias())).then(|| {
                         ClassifyByAllowanceDatasetPermissionError::not_enough_permissions(
                             handle.as_local_ref(),
                             permission,

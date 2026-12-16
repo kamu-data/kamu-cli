@@ -220,6 +220,15 @@ impl From<auth::ResourceOwnerRef> for resources::ResourceRef {
 // ResourceOwnerHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+impl std::hash::Hash for auth::ResourceOwnerHandle {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // self.r#type.hash(state);
+        self.id.hash(state);
+        // self.did.hash(state);
+        // self.name.hash(state);
+    }
+}
+
 impl cheap_clone::CheapClone for auth::ResourceOwnerHandle {
     fn cheap_clone(&self) -> Self {
         self.clone()
@@ -233,16 +242,42 @@ impl From<auth::ResourceOwnerHandle> for resources::ResourceRef {
 }
 
 impl auth::ResourceOwnerHandle {
-    pub fn new_test(account_name_str: &str) -> Self {
+    pub fn new(
+        r#type: resources::TypeUri,
+        id: resources::ResourceID,
+        did: auth::AccountDid,
+        name: auth::AccountName,
+    ) -> Self {
+        Self {
+            r#type,
+            id,
+            did,
+            name,
+        }
+    }
+
+    pub fn new_user(
+        id: resources::ResourceID,
+        did: auth::AccountDid,
+        name: auth::AccountName,
+    ) -> Self {
         Self {
             r#type: auth::User::type_uri().cheap_clone(),
-            id: crate::resources::ResourceID::new(uuid::Uuid::new_v5(
-                &uuid::Uuid::NAMESPACE_URL,
-                account_name_str.as_bytes(),
-            )),
-            did: AccountID::new_seeded_ed25519(account_name_str.as_bytes()),
-            name: AccountName::new_unchecked(account_name_str),
+            id,
+            did,
+            name,
         }
+    }
+
+    /// Deterministic owner for tests. IDs are derived from the name the same way as for
+    /// seeded test accounts and subjects, so the two compare equal.
+    #[cfg(feature = "testing")]
+    pub fn new_user_seeded(name: &str) -> Self {
+        Self::new_user(
+            crate::resources::ResourceID::new_seeded(name.as_bytes()),
+            AccountID::new_seeded_ed25519(name.as_bytes()),
+            AccountName::new_unchecked(name),
+        )
     }
 
     pub fn cheap_clone(&self) -> Self {

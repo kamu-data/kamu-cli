@@ -137,9 +137,7 @@ impl TaskFailureReason {
                             .await
                             .int_err()?;
 
-                        let account = Account::from_dataset_alias(ctx, &hdl.alias)
-                            .await?
-                            .expect("Account must exist");
+                        let account = Account::from_handle(hdl.account.clone());
 
                         let dataset = Dataset::new_access_checked(account, hdl);
                         TaskFailureReason::InputDatasetCompacted(

@@ -63,7 +63,7 @@ async fn test_remote_push_statuses() {
         }
         "#
     )
-    .replace("<id>", &create_result.dataset_handle.id.to_string());
+    .replace("<id>", &create_result.handle.id.to_string());
 
     let res = harness
         .execute_authorized_query(async_graphql::Request::new(request_code.clone()))

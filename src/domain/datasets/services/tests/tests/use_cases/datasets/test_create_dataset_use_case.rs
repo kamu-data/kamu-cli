@@ -11,6 +11,7 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{
     CreateDatasetError,
@@ -34,7 +35,11 @@ use super::dataset_base_use_case_harness::{
 
 #[tokio::test]
 async fn test_create_root_dataset() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_foo_no_account: odf::DatasetAlias = "foo".parse().unwrap();
     let predefined_foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
 
     let harness = CreateUseCaseHarness::new(predefined_foo_id.clone()).await;
@@ -42,7 +47,7 @@ async fn test_create_root_dataset() {
     let foo_created = harness
         .use_case
         .execute(
-            &alias_foo,
+            &alias_foo_no_account,
             MetadataFactory::metadata_block(
                 MetadataFactory::seed(odf::DatasetKind::Root)
                     .id(predefined_foo_id.clone())
@@ -232,7 +237,7 @@ impl CreateUseCaseHarness {
             .as_metadata_chain()
             .append(
                 MetadataFactory::metadata_block(MetadataFactory::set_data_schema().build())
-                    .prev(&stored.seed, 0)
+                    .prev(&stored.last_block_hash, 0)
                     .system_time(self.system_time_source().now())
                     .build(),
                 odf::dataset::AppendOpts {

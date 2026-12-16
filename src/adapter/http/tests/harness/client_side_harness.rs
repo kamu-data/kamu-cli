@@ -272,16 +272,6 @@ impl ClientSideHarness {
         }
     }
 
-    pub fn client_account_id(&self) -> odf::AccountID {
-        let subject = self.catalog.get_one::<CurrentAccountSubject>().unwrap();
-        subject.account_id().clone()
-    }
-
-    pub fn client_account_name(&self) -> odf::AccountName {
-        let subject = self.catalog.get_one::<CurrentAccountSubject>().unwrap();
-        subject.account_name().clone()
-    }
-
     pub fn operating_account_name(&self) -> Option<odf::AccountName> {
         if self.options.tenancy_config == TenancyConfig::MultiTenant
             && self.options.authenticated_remotely
@@ -289,6 +279,15 @@ impl ClientSideHarness {
             Some(odf::AccountName::new_unchecked(CLIENT_ACCOUNT_NAME))
         } else {
             None
+        }
+    }
+
+    /// Handle of a dataset copied from the server, owned by the client's account
+    pub fn client_dataset_handle(&self, server_handle: &odf::DatasetHandle) -> odf::DatasetHandle {
+        let subject = self.catalog.get_one::<CurrentAccountSubject>().unwrap();
+        odf::DatasetHandle {
+            account: subject.account_handle().clone(),
+            ..server_handle.clone()
         }
     }
 
@@ -357,11 +356,11 @@ impl ClientSideHarness {
     pub async fn create_headless_dataset(&self, dataset_name: &str) -> odf::DatasetHandle {
         HeadlessDatasets::new(self.catalog.get_one().unwrap())
             .create(
-                &self.client_account_id(),
-                &odf::DatasetAlias::new(
-                    self.operating_account_name(),
-                    odf::DatasetName::new_unchecked(dataset_name),
-                ),
+                self.catalog
+                    .get_one::<CurrentAccountSubject>()
+                    .unwrap()
+                    .account_handle(),
+                &odf::DatasetName::new_unchecked(dataset_name),
             )
             .await
     }
@@ -511,12 +510,7 @@ impl ClientSideHarness {
             )
             .await
             .unwrap();
-        commit_add_data_event(
-            self.dataset_registry().as_ref(),
-            &created.dataset_handle,
-            None,
-        )
-        .await;
+        commit_add_data_event(self.dataset_registry().as_ref(), &created.handle, None).await;
         alias.as_local_ref()
     }
 

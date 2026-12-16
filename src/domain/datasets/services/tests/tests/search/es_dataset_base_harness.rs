@@ -276,14 +276,14 @@ impl ElasticsearchDatasetBaseHarness {
                 b.build()
             };
 
-            let alias = odf::DatasetAlias::new(
-                Some(account_name.clone()),
+            let alias = odf::DatasetAliasResolved::new(
+                account_name.clone(),
                 odf::DatasetName::new_unchecked(dataset_name),
             );
             dataset_ids.push(
                 self.create_root_dataset(&user_specific_catalog, &alias)
                     .await
-                    .dataset_handle
+                    .handle
                     .id,
             );
         }

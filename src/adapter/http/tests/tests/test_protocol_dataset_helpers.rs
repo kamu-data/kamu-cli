@@ -533,7 +533,7 @@ async fn create_test_case(server_harness: &dyn ServerSideHarness) -> TestCase {
 
     let commit_result = commit_add_data_event(
         server_harness.cli_dataset_registry().as_ref(),
-        &create_result.dataset_handle,
+        &create_result.handle,
         None,
     )
     .await;
@@ -543,7 +543,7 @@ async fn create_test_case(server_harness: &dyn ServerSideHarness) -> TestCase {
             .unwrap(),
     );
 
-    let dataset_url = server_harness.dataset_url(&create_result.dataset_handle.alias);
+    let dataset_url = server_harness.dataset_url(&create_result.handle.alias().as_input());
     let object_file_references = collect_object_references_from_interval(
         create_result.dataset.as_ref(),
         &commit_result.new_head,
@@ -558,7 +558,7 @@ async fn create_test_case(server_harness: &dyn ServerSideHarness) -> TestCase {
 
     TestCase {
         dataset: create_result.dataset.clone(),
-        dataset_id: create_result.dataset_handle.id,
+        dataset_id: create_result.handle.id,
         dataset_url,
         bearer_header,
         object_file_references,

@@ -552,7 +552,7 @@ impl ServerHarness {
     }
 
     fn dataset_alias() -> odf::DatasetAlias {
-        odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("mydataset"))
+        odf::DatasetAlias::try_from("mydataset").unwrap()
     }
 
     fn dataset_id() -> odf::DatasetID {

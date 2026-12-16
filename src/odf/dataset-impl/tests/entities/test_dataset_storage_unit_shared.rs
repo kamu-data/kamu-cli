@@ -40,7 +40,7 @@ pub async fn test_store_dataset<
         .await
         .unwrap();
 
-    assert_eq!(store_result.dataset_id, seed_block.event.dataset_id);
+    assert_eq!(store_result.did, seed_block.event.dataset_id);
 
     // We should see the dataset
     assert!(
@@ -57,7 +57,7 @@ pub async fn test_store_dataset<
         .set_ref(
             &odf::BlockRef::Head,
             None,
-            &store_result.seed,
+            &store_result.last_block_hash,
             SetRefOpts {
                 validate_block_present: true,
             },
@@ -102,8 +102,8 @@ pub async fn test_store_dataset_takes_over_headless<
         .await
         .unwrap();
 
-    assert_eq!(second.dataset_id, seed_block.event.dataset_id);
-    assert_eq!(second.seed, first.seed);
+    assert_eq!(second.did, seed_block.event.dataset_id);
+    assert_eq!(second.last_block_hash, first.last_block_hash);
     assert_matches!(
         second
             .dataset
@@ -144,7 +144,7 @@ pub async fn test_delete_dataset<
 
     // Delete the dataset
     storage_unit
-        .delete_dataset(&store_result.dataset_id)
+        .delete_dataset(&store_result.did)
         .await
         .unwrap();
 
@@ -200,8 +200,8 @@ pub async fn test_iterate_datasets<
     actual_datasets.sort_by_key(DatasetID::to_string);
 
     let mut expected_datasets = vec![
-        store_result_1.dataset_id.clone(),
-        store_result_2.dataset_id.clone(),
+        store_result_1.did.cheap_clone(),
+        store_result_2.did.cheap_clone(),
     ];
     expected_datasets.sort_by_key(DatasetID::to_string);
 
@@ -218,7 +218,7 @@ async fn set_initial_head(stored: &odf::dataset::StoreDatasetResult) {
         .set_ref(
             &odf::BlockRef::Head,
             None,
-            &stored.seed,
+            &stored.last_block_hash,
             SetRefOpts {
                 validate_block_present: true,
             },

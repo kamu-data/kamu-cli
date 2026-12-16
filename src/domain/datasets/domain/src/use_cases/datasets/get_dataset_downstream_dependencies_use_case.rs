@@ -30,42 +30,17 @@ pub trait GetDatasetDownstreamDependenciesUseCase: Send + Sync {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct ResolvedDatasetDependency {
-    pub dataset_handle: odf::DatasetHandle,
-    pub owner_id: odf::AccountID,
-    pub owner_name: odf::AccountName,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum DatasetDependency {
-    Resolved(ResolvedDatasetDependency),
+    Resolved(odf::DatasetHandle),
     Unresolved(odf::DatasetID),
 }
 
 impl DatasetDependency {
     pub fn id(&self) -> &odf::DatasetID {
         match self {
-            DatasetDependency::Resolved(r) => &r.dataset_handle.id,
+            DatasetDependency::Resolved(r) => &r.id,
             DatasetDependency::Unresolved(id) => id,
         }
-    }
-}
-
-impl DatasetDependency {
-    pub fn resolved(
-        dataset_handle: odf::DatasetHandle,
-        owner_id: odf::AccountID,
-        owner_name: odf::AccountName,
-    ) -> Self {
-        Self::Resolved(ResolvedDatasetDependency {
-            dataset_handle,
-            owner_id,
-            owner_name,
-        })
-    }
-
-    pub fn unresolved(dataset_id: odf::DatasetID) -> Self {
-        Self::Unresolved(dataset_id)
     }
 }
 

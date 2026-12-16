@@ -349,7 +349,7 @@ async fn test_non_deleted_messages_are_no_ops() {
         .consume(&DatasetLifecycleMessage::renamed(
             Utc::now(),
             dataset_id.clone(),
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
+            odf::DatasetAlias::try_from("bar").unwrap(),
         ))
         .await
         .unwrap();

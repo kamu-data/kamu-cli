@@ -18,7 +18,7 @@ pub struct ClassifyByAllowanceIdsResponseTestHelper;
 impl ClassifyByAllowanceIdsResponseTestHelper {
     pub fn report(
         mut response: ClassifyByAllowanceIdsResponse,
-        dataset_handle_map: &HashMap<odf::DatasetID, odf::DatasetAlias>,
+        dataset_handle_map: &HashMap<odf::DatasetID, odf::DatasetAliasResolved>,
     ) -> String {
         use std::fmt::Write;
 

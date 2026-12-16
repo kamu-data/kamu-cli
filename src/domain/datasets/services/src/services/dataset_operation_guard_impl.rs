@@ -179,7 +179,7 @@ impl DatasetOperationGuardImpl {
             .ok_or_else(|| {
                 format!(
                     "Dataset '{}' was not classified for '{permission}'",
-                    handle.alias
+                    handle.alias()
                 )
                 .int_err()
             })

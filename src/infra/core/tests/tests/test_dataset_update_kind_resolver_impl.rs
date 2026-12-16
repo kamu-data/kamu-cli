@@ -123,7 +123,7 @@ impl UpdateKindHarness {
                 vec![BaseRepoHarness::alias(input_name).as_local_ref()],
             )
             .await
-            .dataset_handle
+            .handle
     }
 
     async fn resolve(

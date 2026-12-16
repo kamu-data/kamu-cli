@@ -511,14 +511,19 @@ impl TestWebhooksEventBridgeHarness {
     }
 
     fn register_dataset_entry(&self, dataset_id: &odf::DatasetID, dataset_name: &str) {
-        self.fake_dataset_entry_service.add_entry(DatasetEntry::new(
-            dataset_id.clone(),
-            TEST_ACCOUNT_ID.clone(),
-            DEFAULT_ACCOUNT_NAME.clone(),
-            odf::DatasetName::new_unchecked(dataset_name),
-            Utc::now(),
-            odf::DatasetKind::Root,
-        ));
+        self.fake_dataset_entry_service.add_entry(DatasetEntry {
+            handle: odf::DatasetHandle {
+                account: odf::ResourceOwnerHandle::new_user(
+                    odf::ResourceID::new(uuid::Uuid::new_v4()),
+                    TEST_ACCOUNT_ID.clone(),
+                    DEFAULT_ACCOUNT_NAME.clone(),
+                ),
+                id: dataset_id.clone(),
+                name: odf::DatasetName::new_unchecked(dataset_name),
+                kind: odf::DatasetKind::Root,
+            },
+            created_at: Utc::now(),
+        });
     }
 
     async fn create_subscription(

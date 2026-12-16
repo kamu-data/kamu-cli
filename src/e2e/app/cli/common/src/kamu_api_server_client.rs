@@ -55,18 +55,30 @@ pub struct KamuApiServerClient {
     http_client: reqwest::Client,
     server_base_url: Url,
     workspace_path: PathBuf,
+    is_multi_tenant: bool,
     pub(crate) state: KamuApiServerClientState,
 }
 
 impl KamuApiServerClient {
-    pub fn new(server_base_url: Url, workspace_path: PathBuf) -> Self {
+    pub fn new(server_base_url: Url, workspace_path: PathBuf, is_multi_tenant: bool) -> Self {
         let http_client = reqwest::Client::new();
 
         Self {
             http_client,
             workspace_path,
             server_base_url,
+            is_multi_tenant,
             state: KamuApiServerClientState::default(),
+        }
+    }
+
+    /// Dataset segment of REST and ODF URLs: single-tenant servers route
+    /// datasets by name only, so the account is left out there
+    pub fn dataset_path(&self, dataset_alias: &odf::DatasetAlias) -> String {
+        if self.is_multi_tenant {
+            dataset_alias.to_string()
+        } else {
+            dataset_alias.dataset_name.to_string()
         }
     }
 

@@ -12,7 +12,6 @@ use std::convert::TryFrom;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::Utc;
 use futures::TryStreamExt;
 use kamu::domain::*;
 use kamu::testing::{BaseRepoHarness, *};
@@ -20,7 +19,7 @@ use kamu::utils::ipfs_wrapper::IpfsClient;
 use kamu::utils::simple_transfer_protocol::SimpleTransferProtocol;
 use kamu::*;
 use kamu_accounts::{CurrentAccountSubject, Principal};
-use kamu_datasets::{DatasetReferenceMessage, DatasetRegistry};
+use kamu_datasets::DatasetReferenceMessage;
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::{
     AppendDatasetMetadataBatchUseCaseImpl,
@@ -32,7 +31,6 @@ use kamu_datasets_services::{
     MockDatasetEntryWriter,
 };
 use messaging_outbox::{ConsumerFilter, MessageDispatcherT, Outbox, OutboxImmediateImpl};
-use odf::dataset::testing::create_test_dataset_from_snapshot;
 use odf::metadata::testing::MetadataFactory;
 
 use crate::utils::LocalSyncHelper;
@@ -110,41 +108,6 @@ macro_rules! refs {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-async fn create_graph(
-    dataset_registry: &dyn DatasetRegistry,
-    dataset_storage_unit: &dyn odf::DatasetStorageUnitWriter,
-    datasets: Vec<(odf::DatasetAlias, Vec<odf::DatasetAlias>)>,
-) {
-    for (dataset_alias, deps) in datasets {
-        create_test_dataset_from_snapshot(
-            dataset_registry,
-            dataset_storage_unit,
-            MetadataFactory::dataset_snapshot()
-                .name(dataset_alias)
-                .kind(if deps.is_empty() {
-                    odf::DatasetKind::Root
-                } else {
-                    odf::DatasetKind::Derivative
-                })
-                .push_event::<odf::MetadataEvent>(if deps.is_empty() {
-                    MetadataFactory::set_polling_source().build().into()
-                } else {
-                    MetadataFactory::set_transform()
-                        .inputs_from_refs(deps)
-                        .build()
-                        .into()
-                })
-                .build(),
-            odf::DatasetID::new_generated_ed25519().1,
-            Utc::now(),
-        )
-        .await
-        .unwrap();
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 // Adding a remote dataset is a bit of a pain.
 // We cannot add a local dataset and then add a pull alias without adding all of
 // its dependencies too. So instead we're creating a repository based on temp
@@ -158,47 +121,29 @@ async fn create_graph_remote(
 ) -> tempfile::TempDir {
     // First, create a temporary managed repository, and fill it with datasets.
     // It will have a unified id-based structure
-    let tmp_registry_dir = tempfile::tempdir().unwrap();
+    let tmp_registry = BaseRepoHarness::builder()
+        .tenancy_config(TenancyConfig::SingleTenant)
+        .build();
 
-    let (tmp_dataset_registry, tmp_storage_unit) = {
-        let mut b = dill::CatalogBuilder::new();
-        b.add_builder(odf::dataset::DatasetStorageUnitLocalFs::builder(
-            tmp_registry_dir.path().to_owned(),
-        ))
-        .add::<odf::dataset::DatasetLfsBuilderDefault>()
-        .add::<DatasetRegistrySoloUnitBridge>();
-        CurrentAccountSubject::new_test().register(&mut b);
-        b.add_value(TenancyConfig::SingleTenant);
-        let catalog = b.build();
+    for (dataset_alias, deps) in datasets {
+        tmp_registry
+            .create_dataset_from_snapshot(PullTestHarness::graph_snapshot(dataset_alias, deps))
+            .await;
+    }
 
-        (
-            catalog.get_one::<dyn DatasetRegistry>().unwrap(),
-            catalog
-                .get_one::<dyn odf::DatasetStorageUnitWriter>()
-                .unwrap(),
-        )
-    };
-
-    create_graph(
-        tmp_dataset_registry.as_ref(),
-        tmp_storage_unit.as_ref(),
-        datasets,
-    )
-    .await;
+    let tmp_registry_dir = tmp_registry.datasets_dir();
 
     // Now, let's organize a simple local FS remote repo by copying those datasets.
     // Unlike unified structure, this one is single-tenant and name-based.
     let tmp_repo_dir = tempfile::tempdir().unwrap();
 
     {
-        let mut hdl_stream = tmp_dataset_registry.all_dataset_handles();
+        let mut hdl_stream = tmp_registry.dataset_registry().all_dataset_handles();
         while let Some(hdl) = hdl_stream.try_next().await.unwrap() {
-            let src_path = tmp_registry_dir
-                .path()
-                .join(hdl.id.as_multibase().to_stack_string());
+            let src_path = tmp_registry_dir.join(hdl.id.as_multibase().to_stack_string());
             let src_dataset_layout = odf::dataset::DatasetLayout::new(src_path);
 
-            let dst_path = tmp_repo_dir.path().join(hdl.alias.dataset_name);
+            let dst_path = tmp_repo_dir.path().join(hdl.name.as_str());
             let dst_dataset_layout = odf::dataset::DatasetLayout::new(dst_path);
 
             copy_dataset_files(&src_dataset_layout, &dst_dataset_layout).unwrap();
@@ -267,16 +212,13 @@ async fn test_pull_batching_chain() {
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, MockDatasetEntryWriter::new());
 
     // A - B - C
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![
+    harness
+        .create_graph(vec![
             (n!("a"), names![]),
             (n!("b"), names!["a"]),
             (n!("c"), names!["b"]),
-        ],
-    )
-    .await;
+        ])
+        .await;
 
     harness.index_dataset_dependencies().await;
 
@@ -285,7 +227,7 @@ async fn test_pull_batching_chain() {
             .pull(refs!["c"], PullOptions::default())
             .await
             .unwrap(),
-        vec![vec![PullJob::Transform(ar!["c"])]]
+        vec![vec![PullJob::Transform(ar!["kamu/c"])]]
     );
 
     assert_eq!(
@@ -294,8 +236,8 @@ async fn test_pull_batching_chain() {
             .await
             .unwrap(),
         vec![
-            vec![PullJob::Ingest(ar!["a"])],
-            vec![PullJob::Transform(ar!["c"])]
+            vec![PullJob::Ingest(ar!["kamu/a"])],
+            vec![PullJob::Transform(ar!["kamu/c"])]
         ],
     );
 
@@ -311,9 +253,9 @@ async fn test_pull_batching_chain() {
             .await
             .unwrap(),
         vec![
-            vec![PullJob::Ingest(ar!["a"])],
-            vec![PullJob::Transform(ar!["b"])],
-            vec![PullJob::Transform(ar!["c"])],
+            vec![PullJob::Ingest(ar!["kamu/a"])],
+            vec![PullJob::Transform(ar!["kamu/b"])],
+            vec![PullJob::Transform(ar!["kamu/c"])],
         ]
     );
 }
@@ -325,16 +267,13 @@ async fn test_pull_batching_chain_multi_tenant() {
     let harness = PullTestHarness::new(TenancyConfig::MultiTenant, MockDatasetEntryWriter::new());
 
     // XA - YB - ZC
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![
+    harness
+        .create_graph(vec![
             (mn!("x/a"), mnames![]),
             (mn!("y/b"), mnames!["x/a"]),
             (mn!("z/c"), mnames!["y/b"]),
-        ],
-    )
-    .await;
+        ])
+        .await;
 
     harness.index_dataset_dependencies().await;
 
@@ -387,18 +326,15 @@ async fn test_pull_batching_complex() {
     //    \ D / /
     //         /
     // B - - -/
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![
+    harness
+        .create_graph(vec![
             (n!("a"), names![]),
             (n!("b"), names![]),
             (n!("c"), names!["a"]),
             (n!("d"), names!["a"]),
             (n!("e"), names!["c", "d", "b"]),
-        ],
-    )
-    .await;
+        ])
+        .await;
 
     harness.index_dataset_dependencies().await;
 
@@ -407,7 +343,7 @@ async fn test_pull_batching_complex() {
             .pull(refs!["e"], PullOptions::default())
             .await
             .unwrap(),
-        vec![vec![PullJob::Transform(ar!["e"])]]
+        vec![vec![PullJob::Transform(ar!["kamu/e"])]]
     );
 
     assert_matches!(
@@ -434,9 +370,15 @@ async fn test_pull_batching_complex() {
             .await
             .unwrap(),
         vec![
-            vec![PullJob::Ingest(ar!["a"]), PullJob::Ingest(ar!["b"])],
-            vec![PullJob::Transform(ar!["c"]), PullJob::Transform(ar!["d"])],
-            vec![PullJob::Transform(ar!["e"])],
+            vec![
+                PullJob::Ingest(ar!["kamu/a"]),
+                PullJob::Ingest(ar!["kamu/b"])
+            ],
+            vec![
+                PullJob::Transform(ar!["kamu/c"]),
+                PullJob::Transform(ar!["kamu/d"])
+            ],
+            vec![PullJob::Transform(ar!["kamu/e"])],
         ]
     );
 }
@@ -449,7 +391,7 @@ async fn test_pull_batching_complex_with_remote() {
     mock_dataset_entry_writer
         .expect_create_entry()
         .times(1)
-        .returning(|_, _, _, _, _| Ok(()));
+        .returning(|_| Ok(()));
 
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, mock_dataset_entry_writer);
 
@@ -469,17 +411,14 @@ async fn test_pull_batching_complex_with_remote() {
     )
     .await;
 
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![
+    harness
+        .create_graph(vec![
             (n!("c"), names![]),
             (n!("d"), names![]),
             (n!("f"), names!["e", "c"]),
             (n!("g"), names!["f", "d"]),
-        ],
-    )
-    .await;
+        ])
+        .await;
 
     harness.index_dataset_dependencies().await;
 
@@ -508,7 +447,7 @@ async fn test_pull_batching_complex_with_remote() {
             .unwrap(),
         vec![vec![PullJob::Sync((
             rr!("kamu.dev/e").into(),
-            n!("e").into()
+            ar!("kamu/e")
         ))]],
     );
 
@@ -526,7 +465,7 @@ async fn test_pull_batching_complex_with_remote() {
             .unwrap(),
         vec![vec![PullJob::Sync((
             rr!("kamu.dev/e").into(),
-            n!("e").into()
+            ar!("kamu/e")
         ))]],
     );
 
@@ -544,12 +483,12 @@ async fn test_pull_batching_complex_with_remote() {
             .unwrap(),
         vec![
             vec![
-                PullJob::Sync((rr!("kamu.dev/e").into(), n!("e").into())),
-                PullJob::Ingest(ar!("c")),
-                PullJob::Ingest(ar!("d")),
+                PullJob::Sync((rr!("kamu.dev/e").into(), ar!("kamu/e"))),
+                PullJob::Ingest(ar!("kamu/c")),
+                PullJob::Ingest(ar!("kamu/d")),
             ],
-            vec![PullJob::Transform(ar!("f"))],
-            vec![PullJob::Transform(ar!("g"))],
+            vec![PullJob::Transform(ar!("kamu/f"))],
+            vec![PullJob::Transform(ar!("kamu/g"))],
         ],
     );
 
@@ -567,12 +506,12 @@ async fn test_pull_batching_complex_with_remote() {
             .unwrap(),
         vec![
             vec![
-                PullJob::Sync((rr!("kamu.dev/e").into(), n!("e").into())),
-                PullJob::Ingest(ar!("c")),
-                PullJob::Ingest(ar!("d"))
+                PullJob::Sync((rr!("kamu.dev/e").into(), ar!("kamu/e"))),
+                PullJob::Ingest(ar!("kamu/c")),
+                PullJob::Ingest(ar!("kamu/d"))
             ],
-            vec![PullJob::Transform(ar!("f"))],
-            vec![PullJob::Transform(ar!("g"))],
+            vec![PullJob::Transform(ar!("kamu/f"))],
+            vec![PullJob::Transform(ar!("kamu/g"))],
         ],
     );
 
@@ -590,12 +529,12 @@ async fn test_pull_batching_complex_with_remote() {
             .unwrap(),
         vec![
             vec![
-                PullJob::Sync((rr!("kamu.dev/e").into(), n!("e").into())),
-                PullJob::Ingest(ar!("c")),
-                PullJob::Ingest(ar!("d"))
+                PullJob::Sync((rr!("kamu.dev/e").into(), ar!("kamu/e"))),
+                PullJob::Ingest(ar!("kamu/c")),
+                PullJob::Ingest(ar!("kamu/d"))
             ],
-            vec![PullJob::Transform(ar!("f"))],
-            vec![PullJob::Transform(ar!("g"))],
+            vec![PullJob::Transform(ar!("kamu/f"))],
+            vec![PullJob::Transform(ar!("kamu/g"))],
         ],
     );
 }
@@ -850,12 +789,12 @@ async fn test_pull_all_owned_multi_tenant_by_principal() {
     for (principal, expected_ingested) in cases {
         let harness =
             PullTestHarness::with_principal(TenancyConfig::MultiTenant, principal.clone());
-        create_graph(
-            harness.dataset_registry(),
-            harness.dataset_storage_unit_writer(),
-            vec![(mn!("alice/foo"), mnames![]), (mn!("kamu/bar"), mnames![])],
-        )
-        .await;
+        harness
+            .create_graph(vec![
+                (mn!("alice/foo"), mnames![]),
+                (mn!("kamu/bar"), mnames![]),
+            ])
+            .await;
 
         let expected: Vec<Vec<PullJob>> = expected_ingested
             .into_iter()
@@ -873,7 +812,7 @@ async fn test_sync_from_url_same_id_different_aliases() {
     mock_dataset_entry_writer
         .expect_create_entry()
         .times(1)
-        .returning(|_, _, _, _, _| Ok(()));
+        .returning(|_| Ok(()));
 
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, mock_dataset_entry_writer);
 
@@ -900,7 +839,7 @@ async fn test_sync_from_url_same_id_different_aliases() {
     assert_matches!(
         responses.first().unwrap().result,
         Err(PullError::SaveUnderDifferentAlias(ref diff_alias))
-            if diff_alias.as_str() == "bar"
+            if diff_alias.as_str() == "kamu/bar"
     );
 }
 
@@ -912,7 +851,7 @@ async fn test_sync_from_same_url_different_accounts() {
     mock_dataset_entry_writer
         .expect_create_entry()
         .times(1)
-        .returning(|_, _, _, _, _| Ok(()));
+        .returning(|_| Ok(()));
 
     let harness = PullTestHarness::new(TenancyConfig::MultiTenant, mock_dataset_entry_writer);
 
@@ -949,12 +888,7 @@ async fn test_sync_from_same_url_different_accounts() {
 async fn test_pull_dataset_with_several_pull_aliases_is_ambiguous() {
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, MockDatasetEntryWriter::new());
 
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![(n!("a"), names![])],
-    )
-    .await;
+    harness.create_graph(vec![(n!("a"), names![])]).await;
 
     harness
         .add_pull_aliases(&rl!("a"), &["kamu.dev/a", "other.dev/a"])
@@ -976,16 +910,13 @@ async fn test_pull_without_recursion_skips_upstream_that_cannot_be_planned() {
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, MockDatasetEntryWriter::new());
 
     // A - B, C
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![
+    harness
+        .create_graph(vec![
             (n!("a"), names![]),
             (n!("b"), names!["a"]),
             (n!("c"), names![]),
-        ],
-    )
-    .await;
+        ])
+        .await;
     harness.index_dataset_dependencies().await;
     harness
         .add_pull_aliases(&rl!("a"), &["kamu.dev/a", "other.dev/a"])
@@ -1022,12 +953,9 @@ async fn test_pull_requested_upstream_is_planned_from_its_request_in_any_order()
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, MockDatasetEntryWriter::new());
 
     // A - B, where A has two pull aliases and is requested from one of them
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![(n!("a"), names![]), (n!("b"), names!["a"])],
-    )
-    .await;
+    harness
+        .create_graph(vec![(n!("a"), names![]), (n!("b"), names!["a"])])
+        .await;
     harness.index_dataset_dependencies().await;
     harness
         .add_pull_aliases(&rl!("a"), &["kamu.dev/a", "other.dev/a"])
@@ -1188,12 +1116,7 @@ async fn test_sync_into_missing_dataset_without_auto_create_fails_before_naming_
 async fn test_pull_derivative_without_transform_with_dependencies_fails_planning() {
     let harness = PullTestHarness::new(TenancyConfig::SingleTenant, MockDatasetEntryWriter::new());
 
-    create_graph(
-        harness.dataset_registry(),
-        harness.dataset_storage_unit_writer(),
-        vec![(n!("a"), names![])],
-    )
-    .await;
+    harness.create_graph(vec![(n!("a"), names![])]).await;
     harness.create_derivative_without_transform(&n!("d")).await;
 
     harness.index_dataset_dependencies().await;
@@ -1229,6 +1152,35 @@ struct PullTestHarness {
 }
 
 impl PullTestHarness {
+    fn graph_snapshot(
+        dataset_alias: odf::DatasetAlias,
+        deps: Vec<odf::DatasetAlias>,
+    ) -> odf::DatasetSnapshot {
+        MetadataFactory::dataset_snapshot()
+            .name(dataset_alias)
+            .kind(if deps.is_empty() {
+                odf::DatasetKind::Root
+            } else {
+                odf::DatasetKind::Derivative
+            })
+            .push_event::<odf::MetadataEvent>(if deps.is_empty() {
+                MetadataFactory::set_polling_source().build().into()
+            } else {
+                MetadataFactory::set_transform()
+                    .inputs_from_refs(deps)
+                    .build()
+                    .into()
+            })
+            .build()
+    }
+
+    async fn create_graph(&self, datasets: Vec<(odf::DatasetAlias, Vec<odf::DatasetAlias>)>) {
+        for (dataset_alias, deps) in datasets {
+            self.create_dataset_from_snapshot(Self::graph_snapshot(dataset_alias, deps))
+                .await;
+        }
+    }
+
     fn new(
         tenancy_config: TenancyConfig,
         mock_dataset_entry_writer: MockDatasetEntryWriter,
@@ -1420,18 +1372,13 @@ impl PullTestHarness {
     }
 
     async fn create_derivative_without_transform(&self, alias: &odf::DatasetAlias) {
-        create_test_dataset_from_snapshot(
-            self.dataset_registry(),
-            self.dataset_storage_unit_writer(),
+        self.create_dataset_from_snapshot(
             MetadataFactory::dataset_snapshot()
                 .name(alias.clone())
                 .kind(odf::DatasetKind::Derivative)
                 .build(),
-            odf::DatasetID::new_generated_ed25519().1,
-            Utc::now(),
         )
-        .await
-        .unwrap();
+        .await;
     }
 
     async fn index_dataset_dependencies(&self) {
@@ -1475,7 +1422,20 @@ impl PullJob {
             Option<&'a odf::DatasetName>,
         );
 
-        fn tuplify(v: &odf::DatasetRefAny) -> RefParts<'_> {
+        fn is_local(v: &odf::DatasetRefAny) -> bool {
+            match v {
+                odf::DatasetRefAny::LocalAlias(_, _) | odf::DatasetRefAny::LocalHandle(_) => true,
+                odf::DatasetRefAny::ID(_, _)
+                | odf::DatasetRefAny::Url(_)
+                | odf::DatasetRefAny::RemoteAlias(_, _, _)
+                | odf::DatasetRefAny::AmbiguousAlias(_, _)
+                | odf::DatasetRefAny::RemoteHandle(_) => false,
+            }
+        }
+
+        // `a/b` parses as ambiguous: `a` is read as an account when compared to a local
+        // ref, and as a repo otherwise
+        fn tuplify(v: &odf::DatasetRefAny, ambiguous_as_account: bool) -> RefParts<'_> {
             match v {
                 odf::DatasetRefAny::ID(_, id) => (Some(id), None, None, None, None),
                 odf::DatasetRefAny::Url(url) => (None, Some(url), None, None, None),
@@ -1490,14 +1450,18 @@ impl PullJob {
                     Some(n),
                 ),
                 odf::DatasetRefAny::AmbiguousAlias(ra, n) => {
-                    (None, None, Some(ra.as_ref()), None, Some(n))
+                    if ambiguous_as_account {
+                        (None, None, None, Some(ra.as_ref()), Some(n))
+                    } else {
+                        (None, None, Some(ra.as_ref()), None, Some(n))
+                    }
                 }
                 odf::DatasetRefAny::LocalHandle(h) => (
                     None,
                     None,
                     None,
-                    h.alias.account_name.as_ref().map(odf::AccountName::as_str),
-                    Some(&h.alias.dataset_name),
+                    Some(h.account.name.as_str()),
+                    Some(&h.name),
                 ),
                 odf::DatasetRefAny::RemoteHandle(h) => (
                     None,
@@ -1508,7 +1472,7 @@ impl PullJob {
                 ),
             }
         }
-        tuplify(lhs) == tuplify(rhs)
+        tuplify(lhs, is_local(rhs)) == tuplify(rhs, is_local(lhs))
     }
 }
 

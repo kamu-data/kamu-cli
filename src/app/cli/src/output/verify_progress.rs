@@ -19,13 +19,15 @@ use kamu::domain::*;
 pub struct VerificationMultiProgress {
     pub multi_progress: Arc<indicatif::MultiProgress>,
     pub finished: Arc<AtomicBool>,
+    pub tenancy_config: TenancyConfig,
 }
 
 impl VerificationMultiProgress {
-    pub fn new() -> Self {
+    pub fn new(tenancy_config: TenancyConfig) -> Self {
         Self {
             multi_progress: Arc::new(indicatif::MultiProgress::new()),
             finished: Arc::new(AtomicBool::new(false)),
+            tenancy_config,
         }
     }
 
@@ -50,6 +52,7 @@ impl VerificationMultiListener for VerificationMultiProgress {
     ) -> Option<Arc<dyn VerificationListener>> {
         Some(Arc::new(VerificationProgress::new(
             dataset_handle,
+            self.tenancy_config,
             self.multi_progress.clone(),
         )))
     }
@@ -59,6 +62,7 @@ impl VerificationMultiListener for VerificationMultiProgress {
 
 struct VerificationProgress {
     dataset_handle: odf::DatasetHandle,
+    tenancy_config: TenancyConfig,
     _multi_progress: Arc<indicatif::MultiProgress>,
     curr_progress: indicatif::ProgressBar,
     state: Mutex<VerificationState>,
@@ -74,10 +78,12 @@ struct VerificationState {
 impl VerificationProgress {
     fn new(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         multi_progress: Arc<indicatif::MultiProgress>,
     ) -> Self {
         Self {
             dataset_handle: dataset_handle.clone(),
+            tenancy_config,
             curr_progress: multi_progress.add(Self::new_spinner("Initializing")),
             _multi_progress: multi_progress,
             state: Mutex::new(VerificationState {
@@ -113,14 +119,11 @@ impl VerificationProgress {
             "[-/-]".to_string()
         };
 
+        let dataset_alias = self.tenancy_config.display_alias(&self.dataset_handle);
         let dataset = if let Some(block) = block {
-            format!(
-                "({} @ {})",
-                self.dataset_handle.alias,
-                block.as_multibase().short()
-            )
+            format!("({dataset_alias} @ {})", block.as_multibase().short())
         } else {
-            format!("({})", self.dataset_handle.alias)
+            format!("({dataset_alias})")
         };
 
         format!(

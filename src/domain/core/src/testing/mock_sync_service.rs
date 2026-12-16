@@ -25,7 +25,7 @@ impl MockSyncService {
     /// transfers up to their new head
     pub fn make_expect_transfer_from_remote_into_existing_local(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         src_remote_ref: odf::DatasetRefRemote,
         reported_heads: Option<ReportedHeads>,
     ) -> Self {
@@ -35,7 +35,7 @@ impl MockSyncService {
                     && matches!(
                         &(request.dst),
                         SyncFromTarget::Existing { dataset, .. }
-                        if dataset.get_alias() == &target_alias
+                        if dataset.get_alias() == target_alias
                     )
             })
             .times(1)
@@ -67,7 +67,7 @@ impl MockSyncService {
     /// with `make_error()`
     pub fn make_expect_transfer_error(
         mut self,
-        target_alias: odf::DatasetAlias,
+        target_alias: odf::DatasetAliasResolved,
         make_error: impl Fn() -> SyncError + Send + 'static,
     ) -> Self {
         self.expect_sync_from()
@@ -75,7 +75,7 @@ impl MockSyncService {
                 matches!(
                     &(request.dst),
                     SyncFromTarget::Existing { dataset, .. }
-                    if dataset.get_alias() == &target_alias
+                    if dataset.get_alias() == target_alias
                 )
             })
             .times(1)

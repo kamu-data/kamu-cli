@@ -49,10 +49,13 @@ impl AccountDid {
     }
 
     /// For testing purposes only. Use [`AccountDid::new_generated_ed25519`] for
-    /// cryptographically secure generation
+    /// cryptographically secure generation.
+    ///
+    /// Derives a real ed25519 key pair from the seed (padded or truncated to the
+    /// key length), so the private key can be recreated from the same seed.
     #[cfg(any(feature = "testing", test))]
     pub fn new_seeded_ed25519(seed: &[u8]) -> Self {
-        Self::Odf(DidOdf::new_seeded_ed25519(seed))
+        Self::from_signing_key(&PrivateKey::from_bytes_padded(seed))
     }
 
     pub fn from_signing_key(key: &PrivateKey) -> Self {

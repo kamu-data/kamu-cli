@@ -53,6 +53,8 @@ query-extensions-nested-functions = [
 ]
 testing = [
     # Deps: kamu
+    "dep:kamu-accounts-inmem",
+    "dep:kamu-accounts-services",
     "dep:kamu-auth-rebac-services",
     "dep:kamu-datasets-services",
     # Deps: 3-rd party
@@ -183,6 +185,8 @@ datafusion-ethers = { optional = true, version = "~55.0", features = [
     "eip712",
 ] }
 datafusion-functions-json = { optional = true, version = "0.55" }
+kamu-accounts-inmem = { optional = true, workspace = true, default-features = false }
+kamu-accounts-services = { optional = true, workspace = true, default-features = false }
 kamu-auth-rebac-services = { optional = true, workspace = true }
 kamu-datasets-services = { optional = true, workspace = true, default-features = false }
 mockall = { optional = true, version = "0.15", default-features = false }

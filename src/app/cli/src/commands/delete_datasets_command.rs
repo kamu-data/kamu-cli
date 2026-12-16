@@ -16,6 +16,7 @@ use kamu::domain::TenancyConfig;
 use kamu::utils::datasets_filtering::filter_datasets_by_local_pattern_with_unmatched_handler;
 use kamu_accounts::CurrentAccountSubject;
 use kamu_datasets::{
+    DanglingReferenceError,
     DatasetRegistry,
     DeleteDatasetError,
     DeleteDatasetPlan,
@@ -237,10 +238,28 @@ impl DeleteDatasetsCommand {
             for dataset_handle in &dangling_reference.children {
                 if seen_dataset_ids.insert(dataset_handle.id.clone()) {
                     summary.record_ignored();
-                    DeleteDatasetsPrinter::print_left_behind(dataset_handle, self.dry_run);
+                    DeleteDatasetsPrinter::print_left_behind(
+                        &self.tenancy_config.display_alias(dataset_handle),
+                        self.dry_run,
+                    );
                 }
             }
         }
+    }
+
+    // Same as the error's own message, but with aliases rendered for the current tenancy
+    fn dangling_reference_message(&self, error: &DanglingReferenceError) -> String {
+        let children = itertools::join(
+            error
+                .children
+                .iter()
+                .map(|h| self.tenancy_config.display_alias(h)),
+            ", ",
+        );
+        format!(
+            "Dataset {} is referenced by: {children}",
+            self.tenancy_config.display_alias(&error.dataset_handle)
+        )
     }
 
     fn ensure_plan_is_executable(
@@ -261,7 +280,9 @@ impl DeleteDatasetsCommand {
                     .map(|(dataset_handle, error)| {
                         (
                             std::io::Error::other(root_source_message(error)),
-                            dataset_handle.alias.to_string(),
+                            self.tenancy_config
+                                .display_alias(dataset_handle)
+                                .to_string(),
                         )
                     }),
             )
@@ -282,8 +303,11 @@ impl DeleteDatasetsCommand {
                     .iter()
                     .map(|error| {
                         (
-                            error.clone(),
-                            format!("Dataset {}", error.dataset_handle.alias),
+                            std::io::Error::other(self.dangling_reference_message(error)),
+                            format!(
+                                "Dataset {}",
+                                self.tenancy_config.display_alias(&error.dataset_handle)
+                            ),
                         )
                     }),
             )
@@ -311,7 +335,10 @@ impl DeleteDatasetsCommand {
         if self.dry_run {
             for target in &plan.authorized_targets {
                 summary.record_deleted();
-                DeleteDatasetsPrinter::print_success(&target.dataset_handle, true);
+                DeleteDatasetsPrinter::print_success(
+                    &self.tenancy_config.display_alias(&target.dataset_handle),
+                    true,
+                );
             }
             return Ok(());
         }
@@ -326,7 +353,10 @@ impl DeleteDatasetsCommand {
 
         for dataset_handle in &execution_summary.deleted_dataset_handles {
             summary.record_deleted();
-            DeleteDatasetsPrinter::print_success(dataset_handle, false);
+            DeleteDatasetsPrinter::print_success(
+                &self.tenancy_config.display_alias(dataset_handle),
+                false,
+            );
         }
 
         Ok(())
@@ -401,14 +431,14 @@ impl DeleteDatasetsSummary {
 struct DeleteDatasetsPrinter;
 
 impl DeleteDatasetsPrinter {
-    fn print_success(dataset_handle: &odf::DatasetHandle, dry_run: bool) {
+    fn print_success(dataset_alias: &odf::DatasetAlias, dry_run: bool) {
         let label = if dry_run {
             console::style("Deleted (dry-run)").cyan().bold()
         } else {
             console::style("Deleted").green().bold()
         };
 
-        eprintln!("{label}: {}", dataset_handle.alias);
+        eprintln!("{label}: {dataset_alias}");
     }
 
     fn print_inaccessible_downstream_count(count: usize, dry_run: bool) {
@@ -424,7 +454,7 @@ impl DeleteDatasetsPrinter {
         );
     }
 
-    fn print_left_behind(dataset_handle: &odf::DatasetHandle, dry_run: bool) {
+    fn print_left_behind(dataset_alias: &odf::DatasetAlias, dry_run: bool) {
         let label = if dry_run {
             "Left behind (dry-run)"
         } else {
@@ -434,7 +464,7 @@ impl DeleteDatasetsPrinter {
         eprintln!(
             "{}: {}",
             console::style(label).yellow().bold(),
-            dataset_handle.alias
+            dataset_alias
         );
     }
 

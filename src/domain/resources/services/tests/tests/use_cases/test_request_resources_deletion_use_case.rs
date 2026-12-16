@@ -22,7 +22,7 @@ use crate::tests::utils::{ResourceServiceLayerTestHarness, make_id};
 #[test_log::test(tokio::test)]
 async fn test_request_deletion_of_multiple_resources_in_one_call() {
     let harness = ResourceServiceLayerTestHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let ids = harness
         .apply_all(&account_handle, &["res-a", "res-b", "res-c"])
@@ -41,8 +41,8 @@ async fn test_request_deletion_of_multiple_resources_in_one_call() {
 #[test_log::test(tokio::test)]
 async fn test_request_deletion_of_resource_owned_by_other_account_fails() {
     let harness = ResourceServiceLayerTestHarness::new();
-    let account_handle_a = odf::ResourceOwnerHandle::new_test("test-owner-a");
-    let account_handle_b = odf::ResourceOwnerHandle::new_test("test-owner-b");
+    let account_handle_a = odf::ResourceOwnerHandle::new_user_seeded("test-owner-a");
+    let account_handle_b = odf::ResourceOwnerHandle::new_user_seeded("test-owner-b");
 
     let id = harness.apply_and_get_id(&account_handle_a, "res-a").await;
 
@@ -71,7 +71,7 @@ async fn test_request_deletion_of_multiple_emits_single_message_with_all_resourc
     BaseResourceServiceHarness::expect_deletion_requested_message(&mut mock_outbox, 3);
 
     let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let ids = harness
         .apply_all(&account_handle, &["res-a", "res-b", "res-c"])
@@ -94,7 +94,7 @@ async fn test_repeated_deletion_request_posts_message_again() {
     BaseResourceServiceHarness::expect_deletion_requested_message(&mut mock_outbox, 1);
 
     let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 
@@ -115,7 +115,7 @@ async fn test_request_deletion_no_op_emits_no_message() {
     mock_outbox.expect_post_message_as_json().times(0);
 
     let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     harness
         .request_resources_deletion(account_handle.did, vec![make_id()])
@@ -135,7 +135,7 @@ async fn test_deletion_requested_message_carries_correct_snapshot_data() {
     );
 
     let harness = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
 

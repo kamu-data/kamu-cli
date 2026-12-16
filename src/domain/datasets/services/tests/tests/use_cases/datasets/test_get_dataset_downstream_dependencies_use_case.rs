@@ -10,13 +10,8 @@
 use std::sync::Arc;
 
 use kamu::testing::{BaseUseCaseHarness, BaseUseCaseHarnessOptions};
-use kamu_accounts::{
-    AccountConfig,
-    DEFAULT_ACCOUNT_NAME_STR,
-    DidSecretEncryptionConfig,
-    PredefinedAccountsConfig,
-};
-use kamu_accounts_inmem::{InMemoryAccountRepository, InMemoryDidSecretKeyRepository};
+use kamu_accounts::{AccountConfig, DidSecretEncryptionConfig, PredefinedAccountsConfig};
+use kamu_accounts_inmem::InMemoryDidSecretKeyRepository;
 use kamu_accounts_services::{
     AccountServiceImpl,
     CreateAccountUseCaseImpl,
@@ -133,21 +128,9 @@ async fn test_all_downstream_dependencies_are_accessible() {
 
     pretty_assertions::assert_eq!(
         [
-            DatasetDependency::resolved(
-                alice_derived_4_dataset_handle,
-                odf::metadata::testing::account_id(&alice),
-                alice.clone(),
-            ),
-            DatasetDependency::resolved(
-                alice_derived_5_dataset_handle,
-                odf::metadata::testing::account_id(&alice),
-                alice,
-            ),
-            DatasetDependency::resolved(
-                bob_derived_6_dataset_handle,
-                odf::metadata::testing::account_id(&bob),
-                bob,
-            ),
+            DatasetDependency::Resolved(alice_derived_4_dataset_handle),
+            DatasetDependency::Resolved(alice_derived_5_dataset_handle),
+            DatasetDependency::Resolved(bob_derived_6_dataset_handle),
         ],
         *actual_res,
     );
@@ -248,10 +231,8 @@ async fn test_inaccessible_downstream_dependencies_excluded() {
     actual_res.sort();
 
     pretty_assertions::assert_eq!(
-        [DatasetDependency::resolved(
-            alice_public_derived_4_dataset_handle,
-            odf::metadata::testing::account_id(&alice),
-            alice.clone(),
+        [DatasetDependency::Resolved(
+            alice_public_derived_4_dataset_handle
         )],
         *actual_res,
     );
@@ -361,8 +342,7 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
             .add::<DependencyGraphServiceImpl>()
             .add::<AccountServiceImpl>()
             .add::<InMemoryDidSecretKeyRepository>()
-            .add_value(DidSecretEncryptionConfig::sample())
-            .add::<InMemoryAccountRepository>();
+            .add_value(DidSecretEncryptionConfig::sample());
 
         b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
         b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
@@ -392,22 +372,9 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
         &self,
         dataset_handle: odf::DatasetHandle,
     ) -> odf::DatasetHandle {
-        let owner_id = odf::metadata::testing::account_id_by_maybe_name(
-            &dataset_handle.alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
-        );
-        let owner_name = odf::metadata::testing::account_name_by_maybe_name(
-            &dataset_handle.alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
-        );
-
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
+            handle: dataset_handle.clone(),
             created_at: self.system_time_source.now(),
-            id: dataset_handle.id.clone(),
-            owner_id: owner_id.clone(),
-            owner_name,
-            name: dataset_handle.alias.dataset_name.clone(),
-            kind: odf::DatasetKind::Root,
         });
 
         self.outbox
@@ -416,9 +383,9 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
                 DatasetLifecycleMessage::created(
                     self.system_time_source.now(),
                     dataset_handle.id.clone(),
-                    owner_id,
+                    dataset_handle.account.did.clone(),
                     odf::DatasetVisibility::Public,
-                    dataset_handle.alias.dataset_name.clone(),
+                    dataset_handle.name.clone(),
                 ),
             )
             .await
@@ -432,22 +399,9 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
         dataset_handle: odf::DatasetHandle,
         input_ids: Vec<odf::DatasetID>,
     ) -> odf::DatasetHandle {
-        let owner_id = odf::metadata::testing::account_id_by_maybe_name(
-            &dataset_handle.alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
-        );
-        let owner_name = odf::metadata::testing::account_name_by_maybe_name(
-            &dataset_handle.alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
-        );
-
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
+            handle: dataset_handle.clone(),
             created_at: self.system_time_source.now(),
-            id: dataset_handle.id.clone(),
-            owner_id: owner_id.clone(),
-            owner_name,
-            name: dataset_handle.alias.dataset_name.clone(),
-            kind: odf::DatasetKind::Derivative,
         });
 
         self.outbox
@@ -456,9 +410,9 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
                 DatasetLifecycleMessage::created(
                     self.system_time_source.now(),
                     dataset_handle.id.clone(),
-                    owner_id,
+                    dataset_handle.account.did.clone(),
                     odf::DatasetVisibility::Public,
-                    dataset_handle.alias.dataset_name.clone(),
+                    dataset_handle.name.clone(),
                 ),
             )
             .await

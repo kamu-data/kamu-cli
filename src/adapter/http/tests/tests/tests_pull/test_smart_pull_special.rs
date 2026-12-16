@@ -247,7 +247,7 @@ async fn test_smart_pull_into_existing_reports_increment() {
     .await;
     let scenario =
         SmartPullExistingEvolvedDatasetScenario::prepare(client_harness, server_harness).await;
-    let dataset_handle = &scenario.server_create_result.dataset_handle;
+    let dataset_handle = &scenario.server_create_result.handle;
 
     let api_server_handle = scenario.server_harness.api_server_run();
 
@@ -301,7 +301,7 @@ async fn test_smart_pull_into_headless_dataset_of_another_id_fails() {
     let scenario = SmartPullNewDatasetScenario::prepare(client_harness, server_harness).await;
     let headless_dataset_handle = scenario
         .client_harness
-        .create_headless_dataset(scenario.server_dataset_handle.alias.dataset_name.as_str())
+        .create_headless_dataset(scenario.server_dataset_handle.alias().dataset_name.as_str())
         .await;
 
     let api_server_handle = scenario.server_harness.api_server_run();
@@ -355,7 +355,7 @@ async fn test_smart_pull_metadata_ends_at_planned_head() {
     .await;
     let scenario =
         SmartPullExistingEvolvedDatasetScenario::prepare(client_harness, server_harness).await;
-    let dataset_handle = &scenario.server_create_result.dataset_handle;
+    let dataset_handle = &scenario.server_create_result.handle;
     let server_commits = scenario.server_harness.server_commits();
     let stored_heads = scenario.server_harness.stored_heads();
 
@@ -427,7 +427,7 @@ impl RefMovedConcurrentlyCase {
         let api_server_handle = scenario.server_harness.api_server_run();
 
         let client_handle = async {
-            let dataset_handle = &scenario.server_create_result.dataset_handle;
+            let dataset_handle = &scenario.server_create_result.handle;
             let concurrent_head = scenario
                 .client_harness
                 .append_unreferenced_block(dataset_handle)

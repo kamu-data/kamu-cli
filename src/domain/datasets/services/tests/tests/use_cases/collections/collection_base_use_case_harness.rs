@@ -130,7 +130,7 @@ impl CollectionBaseUseCaseHarness {
         &self,
         extra_columns: Vec<odf::schema::DataField>,
     ) -> ResolvedDataset {
-        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("collection"));
+        let alias: odf::DatasetAlias = "collection".parse().unwrap();
         self.create_dataset(DatasetSnapshots::collection(alias, extra_columns, Vec::new()).unwrap())
             .await
     }

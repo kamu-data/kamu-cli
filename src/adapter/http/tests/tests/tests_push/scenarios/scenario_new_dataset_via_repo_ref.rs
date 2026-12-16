@@ -53,13 +53,12 @@ impl<TServerHarness: ServerSideHarness> SmartPushNewDatasetViaRepoRefScenario<TS
             .await
             .unwrap();
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&client_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.id);
 
         let client_dataset_ref = make_dataset_ref(client_account_name.as_ref(), "foo");
         let client_commit_result = commit_add_data_event(
             client_harness.dataset_registry().as_ref(),
-            &client_create_result.dataset_handle,
+            &client_create_result.handle,
             None,
         )
         .await;
@@ -77,7 +76,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushNewDatasetViaRepoRefScenario<TS
             client_harness,
             server_harness,
             client_dataset_layout,
-            client_dataset_handle: client_create_result.dataset_handle,
+            client_dataset_handle: client_create_result.handle,
             server_dataset_ref,
             client_dataset_ref,
             client_commit_result,

@@ -311,14 +311,14 @@ impl DownstreamLinksHarness {
         self.base_gql_flow_runs_harness
             .create_root_dataset(Self::alias(name))
             .await
-            .dataset_handle
+            .handle
     }
 
     async fn create_derived(&self, name: &str, input_name: &str) -> odf::DatasetHandle {
         self.base_gql_flow_runs_harness
             .create_derived_dataset(Self::alias(name), &[Self::alias(input_name)])
             .await
-            .dataset_handle
+            .handle
     }
 
     fn alias(name: &str) -> odf::DatasetAlias {

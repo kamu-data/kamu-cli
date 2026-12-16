@@ -11,19 +11,16 @@ use std::sync::Arc;
 
 use dill::component;
 use internal_error::*;
-use kamu_accounts::{AccountHandle, DEFAULT_ACCOUNT_NAME, Principal};
-use kamu_core::TenancyConfig;
+use kamu_accounts::{AccountHandle, Principal};
 use kamu_datasets::{
     CreateDatasetError,
     CreateDatasetFromSnapshotError,
     DatasetLifecycleMessage,
     DatasetReferenceCASError,
     MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-    NameCollisionError,
     ResolvedDataset,
 };
 use messaging_outbox::{Outbox, OutboxExt};
-use nutype::nutype;
 use thiserror::Error;
 use time_source::SystemTimeSource;
 
@@ -33,7 +30,6 @@ use crate::{CreateDatasetEntryError, DatasetEntryWriter};
 
 #[component(pub)]
 pub struct CreateDatasetUseCaseHelper {
-    tenancy_config: Arc<TenancyConfig>,
     dataset_entry_writer: Arc<dyn DatasetEntryWriter>,
     dataset_storage_unit_writer: Arc<dyn odf::DatasetStorageUnitWriter>,
     time_source: Arc<dyn SystemTimeSource>,
@@ -61,133 +57,39 @@ impl CreateDatasetUseCaseHelper {
     /// Given a raw alias under which user wants to create a dataset and user's
     /// credentials determine the target account under which dataset will be
     /// created and whether user has permissions to do so
-    pub fn resolve_alias_target(
+    pub fn resolve_target_account(
         &self,
         raw_alias: &odf::DatasetAlias,
         subject: &AccountHandle,
-    ) -> Result<(CanonicalDatasetAlias, odf::AccountID), CreateDatasetError> {
-        match self.tenancy_config.as_ref() {
-            TenancyConfig::SingleTenant => {
-                // Ignore the account name in the alias and use subject account
-                Ok((
-                    CanonicalDatasetAlias::new(odf::DatasetAlias::new(
-                        None,
-                        raw_alias.dataset_name.clone(),
-                    )),
-                    subject.did.clone(),
-                ))
-            }
-            TenancyConfig::MultiTenant => {
-                if let Some(account_name) = &raw_alias.account_name
-                    && *account_name != subject.name
-                {
-                    // Creating dataset for account different that the subject
-                    // TODO: check organization permissions
-                    //
-                    // See: https://github.com/kamu-data/kamu-node/issues/233
-                    Err(odf::AccessError::Unauthorized(
-                        format!("Cannot create a dataset in account {account_name}").into(),
-                    )
-                    .into())
-                } else {
-                    Ok((
-                        CanonicalDatasetAlias::new(odf::DatasetAlias::new(
-                            Some(subject.name.clone()),
-                            raw_alias.dataset_name.clone(),
-                        )),
-                        subject.did.clone(),
-                    ))
-                }
-            }
+    ) -> Result<odf::ResourceOwnerHandle, CreateDatasetError> {
+        if let Some(account_name) = &raw_alias.account_name
+            && *account_name != subject.name
+        {
+            // Creating dataset for account different that the subject
+            // TODO: check organization permissions
+            //
+            // See: https://github.com/kamu-data/kamu-node/issues/233
+            return Err(odf::AccessError::Unauthorized(
+                format!("Cannot create a dataset in account {account_name}").into(),
+            )
+            .into());
         }
-    }
-
-    pub fn canonical_dataset_alias(
-        &self,
-        raw_alias: &odf::DatasetAlias,
-        logged_account_name: &odf::AccountName,
-    ) -> CanonicalDatasetAlias {
-        match self.tenancy_config.as_ref() {
-            TenancyConfig::SingleTenant => {
-                // Ignore the account name in the alias
-                CanonicalDatasetAlias::new(odf::DatasetAlias::new(
-                    None,
-                    raw_alias.dataset_name.clone(),
-                ))
-            }
-            TenancyConfig::MultiTenant if raw_alias.account_name.is_some() => {
-                CanonicalDatasetAlias::new(raw_alias.clone())
-            }
-            TenancyConfig::MultiTenant => CanonicalDatasetAlias::new(odf::DatasetAlias::new(
-                Some(logged_account_name.clone()),
-                raw_alias.dataset_name.clone(),
-            )),
-        }
-    }
-
-    pub fn validate_canonical_dataset_alias_account_name(
-        &self,
-        canonical_alias: &CanonicalDatasetAlias,
-        logged_account_name: &odf::AccountName,
-    ) -> Result<(), ValidateCanonicalDatasetAliasAccountNameError> {
-        match self.tenancy_config.as_ref() {
-            TenancyConfig::SingleTenant => {
-                // No name, nothing to validate.
-                Ok(())
-            }
-            TenancyConfig::MultiTenant => {
-                // TODO: Organizations: verify access in more detail:
-                //       - Does the requested account exist (if different)?
-                //       - Does the current user have access to the requested account?
-                if canonical_alias.account_name() != logged_account_name {
-                    return Err(ValidateCanonicalDatasetAliasAccountNameError::Access(
-                        odf::AccessError::Unauthorized(
-                            format!(
-                                "No permission to create dataset for another user: {}",
-                                canonical_alias.account_name()
-                            )
-                            .into(),
-                        ),
-                    ));
-                }
-
-                Ok(())
-            }
-        }
+        Ok(subject.clone())
     }
 
     pub async fn create_dataset_entry(
         &self,
-        dataset_id: &odf::DatasetID,
-        owner_account_id: &odf::AccountID,
-        dataset_alias: &odf::DatasetAlias,
-        dataset_kind: odf::DatasetKind,
+        handle: &odf::DatasetHandle,
     ) -> Result<(), CreateDatasetError> {
         self.dataset_entry_writer
-            .create_entry(
-                dataset_id,
-                owner_account_id,
-                dataset_alias
-                    .account_name
-                    .as_ref()
-                    .unwrap_or(&DEFAULT_ACCOUNT_NAME),
-                &dataset_alias.dataset_name,
-                dataset_kind,
-            )
+            .create_entry(handle)
             .await
             .map_err(|e| match e {
                 CreateDatasetEntryError::Internal(e) => CreateDatasetError::Internal(e),
                 CreateDatasetEntryError::DuplicateId(e) => {
                     CreateDatasetError::Internal(e.int_err())
                 }
-                CreateDatasetEntryError::NameCollision(e) => {
-                    CreateDatasetError::NameCollision(NameCollisionError {
-                        alias: odf::DatasetAlias::new(
-                            dataset_alias.account_name.clone(),
-                            e.dataset_name,
-                        ),
-                    })
-                }
+                CreateDatasetEntryError::NameCollision(e) => CreateDatasetError::NameCollision(e),
             })?;
 
         Ok(())
@@ -195,7 +97,7 @@ impl CreateDatasetUseCaseHelper {
 
     pub async fn store_dataset(
         &self,
-        dataset_alias: &odf::DatasetAlias,
+        alias: &odf::DatasetAliasResolved,
         seed_block: odf::MetadataBlockTyped<odf::metadata::Seed>,
         opts: odf::dataset::StoreDatasetOpts,
     ) -> Result<odf::dataset::StoreDatasetResult, CreateDatasetError> {
@@ -212,16 +114,14 @@ impl CreateDatasetUseCaseHelper {
 
         // Write dataset alias file immediately. Even if creation transaction fails,
         // the dataset is still invisible without HEAD reference present in storage.
-        odf::dataset::write_dataset_alias(store_result.dataset.as_ref(), dataset_alias).await?;
+        odf::dataset::write_dataset_alias(store_result.dataset.as_ref(), &alias.as_input()).await?;
 
         Ok(store_result)
     }
 
     pub async fn notify_dataset_created(
         &self,
-        dataset_id: &odf::DatasetID,
-        dataset_name: &odf::DatasetName,
-        owner_account_id: &odf::AccountID,
+        handle: &odf::DatasetHandle,
         visibility: odf::DatasetVisibility,
     ) -> Result<(), InternalError> {
         self.outbox
@@ -229,10 +129,10 @@ impl CreateDatasetUseCaseHelper {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.time_source.now(),
-                    dataset_id.clone(),
-                    owner_account_id.clone(),
+                    handle.id.clone(),
+                    handle.account.did.clone(),
                     visibility,
-                    dataset_name.clone(),
+                    handle.name.clone(),
                 ),
             )
             .await
@@ -271,23 +171,6 @@ impl CreateDatasetUseCaseHelper {
                     CreateDatasetError::Internal(e.int_err())
                 }
             })
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// New type that guarantees a username for multi-tenant mode.
-#[nutype(derive(Debug, AsRef))]
-struct CanonicalDatasetAlias(odf::DatasetAlias);
-
-impl CanonicalDatasetAlias {
-    pub fn account_name(&self) -> &odf::AccountName {
-        // Safety: In a canonical alias, we are guaranteed to have a name
-        self.as_ref().account_name.as_ref().unwrap()
-    }
-
-    pub fn dataset_name(&self) -> &odf::DatasetName {
-        &self.as_ref().dataset_name
     }
 }
 

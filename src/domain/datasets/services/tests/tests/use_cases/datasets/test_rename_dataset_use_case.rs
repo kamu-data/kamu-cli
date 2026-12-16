@@ -11,6 +11,7 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{MockDatasetPermissionChecker, RenameDatasetError, RenameDatasetUseCase};
 use kamu_datasets_services::RenameDatasetUseCaseImpl;
@@ -25,8 +26,14 @@ use super::dataset_base_use_case_harness::{
 
 #[tokio::test]
 async fn test_rename_dataset_success_via_ref() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
     let (_, foo_id) = odf::DatasetID::new_generated_ed25519();
 
     let mock_permission_checker =
@@ -83,7 +90,10 @@ async fn test_rename_dataset_success_via_ref() {
 async fn test_rename_dataset_not_found() {
     let harness = RenameUseCaseHarness::new(MockDatasetPermissionChecker::new(), None).await;
 
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     assert_matches!(
         harness
             .use_case
@@ -102,7 +112,10 @@ async fn test_rename_dataset_not_found() {
 
 #[tokio::test]
 async fn test_rename_dataset_unauthorized() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
 
     let harness = RenameUseCaseHarness::new(

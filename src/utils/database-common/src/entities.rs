@@ -263,11 +263,13 @@ impl EntityPageStreamer {
                     yield entity;
                 }
 
-                // Next page
-                offset += loaded_entries_count;
-                if offset >= entities_page.total_count {
+                // A short page is the last one. The listing's `total_count` is not
+                // consulted: it is a separate query and can disagree with the pages.
+                if loaded_entries_count < limit {
                     break;
                 }
+
+                offset += loaded_entries_count;
             }
         })
     }

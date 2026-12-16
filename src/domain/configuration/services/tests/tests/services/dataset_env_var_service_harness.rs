@@ -40,6 +40,7 @@ use kamu_datasets::{
 };
 use kamu_resources::EventSourcedResource;
 use kamu_resources_services::testing::ResourcePersistenceService;
+use odf::{DatasetHandle, ResourceID, ResourceOwnerHandle};
 use secrecy::SecretString;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -112,12 +113,18 @@ impl DatasetEnvVarServiceHarness {
             .unwrap();
 
         repo.save_dataset_entry(&DatasetEntry::new(
-            dataset_id.clone(),
-            account_id.clone(),
-            odf::AccountName::new_unchecked("test-account"),
-            odf::DatasetName::new_unchecked("test-dataset"),
+            DatasetHandle::new(
+                ResourceOwnerHandle::new(
+                    odf::meta::auth::User::type_uri().clone(),
+                    ResourceID::new(uuid::Uuid::new_v4()),
+                    account_id.clone(),
+                    odf::AccountName::new_unchecked("test-account"),
+                ),
+                dataset_id.clone(),
+                odf::DatasetName::new_unchecked("test-dataset"),
+                odf::DatasetKind::Root,
+            ),
             Utc::now(),
-            odf::DatasetKind::Root,
         ))
         .await
         .unwrap();

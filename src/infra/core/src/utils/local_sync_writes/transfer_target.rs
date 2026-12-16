@@ -79,13 +79,13 @@ impl TransferTarget {
             }
         );
 
-        if stored.seed != seed_hash {
+        if stored.last_block_hash != seed_hash {
             return Err(CorruptedSourceError {
                 message: format!(
                     "Seed block hash declared by the source {seed_hash} didn't match the computed \
                      {} - this may be an indication of hashing algorithm mismatch or an attempt \
                      to tamper data",
-                    stored.seed
+                    stored.last_block_hash
                 ),
                 source: None,
             }

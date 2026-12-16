@@ -35,14 +35,53 @@ use crate::storage::RepoName;
 /// A resolved handle to the local dataset
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct DatasetHandle {
+    pub account: crate::auth::ResourceOwnerHandle,
     pub id: DatasetDid,
-    pub alias: DatasetAlias,
+    pub name: DatasetName,
     pub kind: DatasetKind,
 }
 
 impl DatasetHandle {
-    pub fn new(id: DatasetDid, alias: DatasetAlias, kind: DatasetKind) -> Self {
-        Self { id, alias, kind }
+    pub fn new(
+        account: crate::auth::ResourceOwnerHandle,
+        id: DatasetDid,
+        name: DatasetName,
+        kind: DatasetKind,
+    ) -> Self {
+        Self {
+            account,
+            id,
+            name,
+            kind,
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn new_seeded(
+        account: crate::auth::ResourceOwnerHandle,
+        name: impl AsRef<str>,
+        kind: DatasetKind,
+    ) -> Self {
+        let id = {
+            let mut seed = Vec::new();
+            seed.extend(account.name.as_bytes());
+            seed.extend(name.as_ref().as_bytes());
+            DatasetDid::new_seeded_ed25519(&seed)
+        };
+
+        Self {
+            account,
+            id,
+            name: DatasetName::new_unchecked(&name.as_ref()),
+            kind,
+        }
+    }
+
+    pub fn alias(&self) -> DatasetAliasResolved {
+        DatasetAliasResolved {
+            account_name: self.account.name.cheap_clone(),
+            dataset_name: self.name.cheap_clone(),
+        }
     }
 
     pub fn as_local_ref(&self) -> DatasetRef {
@@ -60,11 +99,21 @@ impl DatasetHandle {
     pub fn into_any_ref(self) -> DatasetRefAny {
         DatasetRefAny::from(self)
     }
+
+    // TODO: Create a by-ref version of alias
+    pub fn cmp_by_alias(&self, other: &Self) -> std::cmp::Ordering {
+        let ord = self.account.name.cmp(&other.account.name);
+        if !ord.is_eq() {
+            ord
+        } else {
+            self.name.cmp(&other.name)
+        }
+    }
 }
 
 impl fmt::Display for DatasetHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.alias)
+        write!(f, "{}/{}", self.account.name, self.name)
     }
 }
 
@@ -72,7 +121,7 @@ impl fmt::Debug for DatasetHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("DatasetHandle")
             .field(&self.id)
-            .field(&self.alias)
+            .field(&self.alias())
             .finish()
     }
 }
@@ -184,28 +233,27 @@ impl DatasetRef {
         }
     }
 
-    pub fn alias(&self) -> Option<&DatasetAlias> {
+    pub fn alias(&self) -> Option<DatasetAlias> {
         match self {
             Self::ID(_) => None,
-            Self::Alias(alias) | Self::Handle(DatasetHandle { alias, .. }) => Some(alias),
+            Self::Alias(alias) => Some(alias.clone()),
+            Self::Handle(hdl) => Some(hdl.alias().into()),
         }
     }
 
     pub fn account_name(&self) -> Option<&AccountName> {
         match self {
             Self::ID(_) => None,
-            Self::Alias(alias) | Self::Handle(DatasetHandle { alias, .. }) => {
-                alias.account_name.as_ref()
-            }
+            Self::Alias(alias) => alias.account_name.as_ref(),
+            Self::Handle(hdl) => Some(&hdl.account.name),
         }
     }
 
     pub fn dataset_name(&self) -> Option<&DatasetName> {
         match self {
             Self::ID(_) => None,
-            Self::Alias(alias) | Self::Handle(DatasetHandle { alias, .. }) => {
-                Some(&alias.dataset_name)
-            }
+            Self::Alias(alias) => Some(&alias.dataset_name),
+            Self::Handle(DatasetHandle { name, .. }) => Some(name),
         }
     }
 
@@ -262,13 +310,13 @@ impl From<&DatasetDid> for DatasetRef {
 
 impl From<DatasetName> for DatasetRef {
     fn from(v: DatasetName) -> Self {
-        Self::Alias(DatasetAlias::new(None, v))
+        Self::Alias(v.into_unqualified_alias())
     }
 }
 
 impl From<&DatasetName> for DatasetRef {
     fn from(v: &DatasetName) -> Self {
-        Self::Alias(DatasetAlias::new(None, v.clone()))
+        Self::Alias(v.as_unqualified_alias())
     }
 }
 
@@ -281,6 +329,18 @@ impl From<DatasetAlias> for DatasetRef {
 impl From<&DatasetAlias> for DatasetRef {
     fn from(v: &DatasetAlias) -> Self {
         Self::Alias(v.clone())
+    }
+}
+
+impl From<DatasetAliasResolved> for DatasetRef {
+    fn from(v: DatasetAliasResolved) -> Self {
+        Self::Alias(v.as_input())
+    }
+}
+
+impl From<&DatasetAliasResolved> for DatasetRef {
+    fn from(v: &DatasetAliasResolved) -> Self {
+        Self::Alias(v.as_input())
     }
 }
 
@@ -696,6 +756,18 @@ impl From<&DatasetAlias> for DatasetRefAny {
     }
 }
 
+impl From<DatasetAliasResolved> for DatasetRefAny {
+    fn from(v: DatasetAliasResolved) -> Self {
+        Self::LocalAlias(Some(v.account_name), v.dataset_name)
+    }
+}
+
+impl From<&DatasetAliasResolved> for DatasetRefAny {
+    fn from(v: &DatasetAliasResolved) -> Self {
+        Self::LocalAlias(Some(v.account_name.clone()), v.dataset_name.clone())
+    }
+}
+
 impl From<DatasetAliasRemote> for DatasetRefAny {
     fn from(v: DatasetAliasRemote) -> Self {
         Self::RemoteAlias(v.repo_name, v.account_name, v.dataset_name)
@@ -833,8 +905,8 @@ impl std::cmp::Ord for DatasetRefAny {
                 DatasetRefAny::Url(url) => (None, None, None, None, Some(url.as_ref())),
                 DatasetRefAny::LocalHandle(hdl) => (
                     None,
-                    hdl.alias.account_name.as_ref().map(AccountName::as_str),
-                    Some(&hdl.alias.dataset_name),
+                    Some(hdl.account.name.as_str()),
+                    Some(&hdl.name),
                     Some(&hdl.id),
                     None,
                 ),
@@ -874,7 +946,17 @@ impl DatasetRefPattern {
         match self {
             Self::Ref(dataset_ref) => match dataset_ref {
                 DatasetRef::ID(dataset_id) => *dataset_id == dataset_handle.id,
-                DatasetRef::Alias(dataset_alias) => *dataset_alias == dataset_handle.alias,
+                DatasetRef::Alias(DatasetAlias {
+                    account_name: Some(account_name),
+                    dataset_name,
+                }) => {
+                    *account_name == dataset_handle.account.name
+                        && *dataset_name == dataset_handle.name
+                }
+                DatasetRef::Alias(DatasetAlias {
+                    account_name: None,
+                    dataset_name,
+                }) => *dataset_name == dataset_handle.name,
                 DatasetRef::Handle(dataset_handle_res) => dataset_handle_res == dataset_handle,
             },
             Self::Pattern(dataset_pattern) => dataset_pattern.matches(dataset_handle),
@@ -1130,11 +1212,19 @@ impl DatasetName {
     pub const MAX_LEN: usize = 100;
 
     pub fn as_local_ref(&self) -> legacy::DatasetRef {
-        legacy::DatasetRef::Alias(DatasetAlias::new(None, self.clone()))
+        legacy::DatasetRef::Alias(self.as_unqualified_alias())
     }
 
     pub fn into_local_ref(self) -> DatasetRef {
-        legacy::DatasetRef::Alias(DatasetAlias::new(None, self))
+        legacy::DatasetRef::Alias(self.into_unqualified_alias())
+    }
+
+    pub fn as_unqualified_alias(&self) -> DatasetAlias {
+        DatasetAlias::new(None, self.clone())
+    }
+
+    pub fn into_unqualified_alias(self) -> DatasetAlias {
+        DatasetAlias::new(None, self)
     }
 }
 
@@ -1172,10 +1262,9 @@ impl DatasetAliasPattern {
     }
 
     pub fn matches(&self, dataset_handle: &DatasetHandle) -> bool {
-        (self.account_name.is_none() || self.account_name == dataset_handle.alias.account_name)
-            && self
-                .dataset_name_pattern
-                .matches(&dataset_handle.alias.dataset_name)
+        (self.account_name.is_none()
+            || self.account_name.as_ref() == Some(&dataset_handle.account.name))
+            && self.dataset_name_pattern.matches(&dataset_handle.name)
     }
 }
 
@@ -1208,6 +1297,71 @@ impl std::str::FromStr for DatasetAliasPattern {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DatasetAliasResolved {
+    pub account_name: AccountName,
+    pub dataset_name: DatasetName,
+}
+
+impl DatasetAliasResolved {
+    pub fn new(account_name: AccountName, dataset_name: DatasetName) -> Self {
+        Self {
+            account_name,
+            dataset_name,
+        }
+    }
+
+    pub fn as_input(&self) -> DatasetAlias {
+        DatasetAlias::new(Some(self.account_name.clone()), self.dataset_name.clone())
+    }
+
+    pub fn as_local_ref(&self) -> DatasetRef {
+        DatasetRef::Alias(self.clone().into())
+    }
+
+    pub fn into_local_ref(self) -> DatasetRef {
+        DatasetRef::Alias(self.into())
+    }
+
+    pub fn as_any_ref(&self) -> DatasetRefAny {
+        DatasetRefAny::from(self)
+    }
+
+    pub fn into_any_ref(self) -> DatasetRefAny {
+        DatasetRefAny::from(self)
+    }
+}
+
+impl std::str::FromStr for DatasetAliasResolved {
+    type Err = ParseError<Self>;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match Grammar::match_dataset_alias(s) {
+            Some((Some(acc), ds, "")) => Ok(Self::new(
+                AccountName::new_unchecked(acc),
+                DatasetName::new_unchecked(ds),
+            )),
+            _ => Err(ParseError::new(s)),
+        }
+    }
+}
+
+impl std::fmt::Display for DatasetAliasResolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.account_name, self.dataset_name)
+    }
+}
+
+impl_try_from_str!(DatasetAliasResolved);
+
+impl_parse_error!(DatasetAliasResolved);
+
+impl_serde!(DatasetAliasResolved);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Input type that supports two forms:
+/// - {dataset-name}
+/// - {account-name}/{dataset-name}
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DatasetAlias {
     pub account_name: Option<AccountName>,
     pub dataset_name: DatasetName,
@@ -1221,8 +1375,23 @@ impl DatasetAlias {
         }
     }
 
-    pub fn is_multi_tenant(&self) -> bool {
-        self.account_name.is_some()
+    pub fn as_resolved(&self, default_account_name: &AccountName) -> DatasetAliasResolved {
+        DatasetAliasResolved {
+            account_name: self
+                .account_name
+                .clone()
+                .unwrap_or_else(|| default_account_name.clone()),
+            dataset_name: self.dataset_name.clone(),
+        }
+    }
+
+    pub fn into_resolved(self, default_account_name: &AccountName) -> DatasetAliasResolved {
+        DatasetAliasResolved {
+            account_name: self
+                .account_name
+                .unwrap_or_else(|| default_account_name.clone()),
+            dataset_name: self.dataset_name,
+        }
     }
 
     pub fn as_local_ref(&self) -> DatasetRef {
@@ -1251,6 +1420,20 @@ impl DatasetAlias {
 
     pub fn into_any_ref(self) -> DatasetRefAny {
         DatasetRefAny::from(self)
+    }
+}
+
+impl From<DatasetAliasResolved> for DatasetAlias {
+    fn from(
+        DatasetAliasResolved {
+            account_name,
+            dataset_name,
+        }: DatasetAliasResolved,
+    ) -> Self {
+        Self {
+            account_name: Some(account_name),
+            dataset_name,
+        }
     }
 }
 

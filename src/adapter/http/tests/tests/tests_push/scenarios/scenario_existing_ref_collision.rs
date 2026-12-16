@@ -52,14 +52,14 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingRefCollisionScenarion<T
             .await
             .unwrap();
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&client_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.id);
 
         let foo_name = odf::DatasetName::new_unchecked("foo");
 
         let server_dataset_handle = odf::DatasetHandle::new(
-            client_create_result.dataset_handle.id.clone(),
-            odf::DatasetAlias::new(server_account_name.clone(), foo_name.clone()),
+            server_harness.server_account_handle(),
+            client_create_result.handle.id.clone(),
+            foo_name.clone(),
             odf::DatasetKind::Root,
         );
 
@@ -67,7 +67,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingRefCollisionScenarion<T
             make_dataset_ref(client_account_name.as_ref(), "foo");
         commit_add_data_event(
             client_harness.dataset_registry().as_ref(),
-            &client_create_result.dataset_handle,
+            &client_create_result.handle,
             None,
         )
         .await;

@@ -82,7 +82,7 @@ where
             .try_collect::<Vec<_>>()
             .await?
             .into_iter()
-            .map(|dataset_entry| dataset_entry.id)
+            .map(|dataset_entry| dataset_entry.handle.id)
             .collect::<Vec<_>>();
 
         Ok(owned_dataset_ids)
@@ -90,11 +90,11 @@ where
 
     async fn is_dataset_owned_by(
         &self,
-        dataset_id: &odf::DatasetID,
-        account_id: &odf::AccountID,
+        dataset_did: &odf::meta::datasets::DatasetDid,
+        account_did: &odf::meta::auth::AccountDid,
     ) -> Result<bool, IsDatasetOwnedByError> {
-        match self.get_entry(dataset_id).await {
-            Ok(entry) => Ok(entry.owner_id == *account_id),
+        match self.get_entry(dataset_did).await {
+            Ok(entry) => Ok(entry.handle.account.did == *account_did),
             Err(err) => match err {
                 GetDatasetEntryError::NotFound(_) => Ok(false),
                 unexpected_error @ GetDatasetEntryError::Internal(_) => {

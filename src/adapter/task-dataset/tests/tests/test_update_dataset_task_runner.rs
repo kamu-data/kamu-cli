@@ -33,6 +33,7 @@ use kamu::{
     TransformJobImpl,
     TransformPlannerImpl,
 };
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_adapter_task_dataset::{
     DatasetRefMovedError,
     DatasetUpdateJob,
@@ -68,7 +69,7 @@ async fn test_ingest_reports_increment_from_its_result() {
 
     let harness = UpdateDatasetTaskRunnerHarness::new(UpdateDatasetTaskRunnerMocks {
         mock_polling_ingest_service: MockPollingIngestService::new().make_expect_ingest_iterations(
-            &alias_foo,
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
             vec![MockIngestIteration::updated(&reported_heads, true, 7)],
         ),
         ..UpdateDatasetTaskRunnerMocks::default()
@@ -105,8 +106,11 @@ async fn test_ingest_of_uncacheable_source_succeeds_up_to_date_without_increment
     let alias_foo = BaseRepoHarness::alias("foo");
 
     let harness = UpdateDatasetTaskRunnerHarness::new(UpdateDatasetTaskRunnerMocks {
-        mock_polling_ingest_service: MockPollingIngestService::new()
-            .make_expect_ingest_up_to_date(&alias_foo, false, true),
+        mock_polling_ingest_service: MockPollingIngestService::new().make_expect_ingest_up_to_date(
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            false,
+            true,
+        ),
         ..UpdateDatasetTaskRunnerMocks::default()
     });
     let foo = harness.create_root_dataset(&alias_foo).await;
@@ -132,8 +136,11 @@ async fn test_ingest_passes_fetch_uncacheable_to_the_ingest() {
     let alias_foo = BaseRepoHarness::alias("foo");
 
     let harness = UpdateDatasetTaskRunnerHarness::new(UpdateDatasetTaskRunnerMocks {
-        mock_polling_ingest_service: MockPollingIngestService::new()
-            .make_expect_ingest_up_to_date(&alias_foo, true, false),
+        mock_polling_ingest_service: MockPollingIngestService::new().make_expect_ingest_up_to_date(
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            true,
+            false,
+        ),
         ..UpdateDatasetTaskRunnerMocks::default()
     });
     let foo = harness.create_root_dataset(&alias_foo).await;
@@ -167,8 +174,10 @@ async fn test_ingest_from_unreachable_source_fails_recoverably() {
     let alias_foo = BaseRepoHarness::alias("foo");
 
     let harness = UpdateDatasetTaskRunnerHarness::new(UpdateDatasetTaskRunnerMocks {
-        mock_polling_ingest_service: MockPollingIngestService::new()
-            .make_expect_ingest_iterations(&alias_foo, vec![MockIngestIteration::Unreachable]),
+        mock_polling_ingest_service: MockPollingIngestService::new().make_expect_ingest_iterations(
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            vec![MockIngestIteration::Unreachable],
+        ),
         ..UpdateDatasetTaskRunnerMocks::default()
     });
     let foo = harness.create_root_dataset(&alias_foo).await;
@@ -206,19 +215,25 @@ async fn test_transform_with_nothing_to_do_succeeds_as_up_to_date() {
     type Case = (&'static str, fn(odf::DatasetAlias) -> MockTransformPlanner);
     let cases: [Case; 2] = [
         ("input_not_pulled", |alias| {
-            MockTransformPlanner::new().make_expect_elaborate_transform_error(alias, || {
-                InputNotPulledError {
-                    dataset_handle: odf::DatasetHandle::new(
-                        odf::DatasetID::new_seeded_ed25519(b"foo"),
-                        BaseRepoHarness::alias("foo"),
-                        odf::DatasetKind::Root,
-                    ),
-                }
-                .into()
-            })
+            MockTransformPlanner::new().make_expect_elaborate_transform_error(
+                alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                || {
+                    InputNotPulledError {
+                        dataset_handle: odf::DatasetHandle::new(
+                            odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+                            odf::DatasetID::new_seeded_ed25519(b"foo"),
+                            odf::DatasetName::new_unchecked("foo"),
+                            odf::DatasetKind::Root,
+                        ),
+                    }
+                    .into()
+                },
+            )
         }),
         ("up_to_date", |alias| {
-            MockTransformPlanner::new().make_expect_elaborate_transform_up_to_date(alias)
+            MockTransformPlanner::new().make_expect_elaborate_transform_up_to_date(
+                alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            )
         }),
     ];
 
@@ -251,7 +266,7 @@ async fn test_transform_diverged_input_fails_as_input_compacted() {
 
     let harness = UpdateDatasetTaskRunnerHarness::new(UpdateDatasetTaskRunnerMocks {
         mock_transform_planner: MockTransformPlanner::new()
-            .make_expect_elaborate_transform_diverged(alias_bar.clone()),
+            .make_expect_elaborate_transform_diverged(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
         ..UpdateDatasetTaskRunnerMocks::default()
     });
     let bar = harness.create_derivative(&alias_bar).await;
@@ -370,7 +385,7 @@ async fn test_update_ref_moved_concurrently_fails_recoverably() {
         assert_eq!(
             TaskOutcome::Failed(
                 TaskErrorDatasetCommit::RefMoved(DatasetRefMovedError {
-                    dataset_id: target.dataset_handle.id.clone(),
+                    dataset_id: target.handle.id.clone(),
                     block_ref: odf::BlockRef::Head,
                     expected_block_hash: Some(target.head.clone()),
                     actual_block_hash: Some(concurrent_head.clone()),
@@ -439,7 +454,7 @@ async fn test_transform_with_real_planner_and_executor_commits_and_reports_incre
     let bar = harness
         .create_derived_dataset(
             &BaseRepoHarness::alias("bar"),
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
 
@@ -766,7 +781,7 @@ impl UpdateDatasetTaskRunnerHarness {
         Self::new(UpdateDatasetTaskRunnerMocks {
             mock_sync_service: MockSyncService::new()
                 .make_expect_transfer_from_remote_into_existing_local(
-                    alias.clone(),
+                    alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
                     Self::sync_remote_ref(alias),
                     heads.cloned(),
                 ),
@@ -785,9 +800,11 @@ impl UpdateDatasetTaskRunnerHarness {
     fn new_transforming(alias: &odf::DatasetAlias, heads: &ReportedHeads) -> Self {
         Self::new(UpdateDatasetTaskRunnerMocks {
             mock_transform_planner: MockTransformPlanner::new()
-                .make_expect_elaborate_transform(alias.clone()),
-            mock_transform_executor: MockTransformExecutor::new()
-                .make_expect_transform_updated(alias.clone(), heads.clone()),
+                .make_expect_elaborate_transform(alias.as_resolved(&DEFAULT_ACCOUNT_NAME)),
+            mock_transform_executor: MockTransformExecutor::new().make_expect_transform_updated(
+                alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                heads.clone(),
+            ),
             ..UpdateDatasetTaskRunnerMocks::default()
         })
     }
@@ -815,7 +832,7 @@ impl UpdateDatasetTaskRunnerHarness {
         let reported_heads = ReportedHeads::default();
         let harness = Self::new(UpdateDatasetTaskRunnerMocks {
             mock_transform_planner: MockTransformPlanner::new()
-                .make_expect_elaborate_transform(alias.clone()),
+                .make_expect_elaborate_transform(alias.as_resolved(&DEFAULT_ACCOUNT_NAME)),
             mock_transform_executor: Self::transform_deleting_target(alias, &reported_heads),
             ..UpdateDatasetTaskRunnerMocks::default()
         });
@@ -839,7 +856,9 @@ impl UpdateDatasetTaskRunnerHarness {
         let mut mock_transform_executor = MockTransformExecutor::new();
         mock_transform_executor
             .expect_execute_transform()
-            .withf(move |target, _, _, _| target.get_alias() == &alias)
+            .withf(move |target, _, _, _| {
+                target.get_alias() == alias.as_resolved(&DEFAULT_ACCOUNT_NAME)
+            })
             .times(1)
             .returning(move |target, _, _, _| {
                 std::fs::remove_dir_all(target.get_storage_internal_url().to_file_path().unwrap())
@@ -865,8 +884,10 @@ impl UpdateDatasetTaskRunnerHarness {
     ) -> TaskOutcome {
         let alias_foo = BaseRepoHarness::alias("foo");
         let harness = Self::new(UpdateDatasetTaskRunnerMocks {
-            mock_sync_service: MockSyncService::new()
-                .make_expect_transfer_error(alias_foo.clone(), make_error),
+            mock_sync_service: MockSyncService::new().make_expect_transfer_error(
+                alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                make_error,
+            ),
             ..UpdateDatasetTaskRunnerMocks::default()
         });
         let foo = harness.create_root_dataset(&alias_foo).await;
@@ -882,9 +903,11 @@ impl UpdateDatasetTaskRunnerHarness {
         let alias_bar = BaseRepoHarness::alias("bar");
         let harness = Self::new(UpdateDatasetTaskRunnerMocks {
             mock_transform_planner: MockTransformPlanner::new()
-                .make_expect_elaborate_transform(alias_bar.clone()),
-            mock_transform_executor: MockTransformExecutor::new()
-                .make_expect_transform_error(alias_bar.clone(), make_error),
+                .make_expect_elaborate_transform(alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)),
+            mock_transform_executor: MockTransformExecutor::new().make_expect_transform_error(
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                make_error,
+            ),
             ..UpdateDatasetTaskRunnerMocks::default()
         });
         let bar = harness.create_derivative(&alias_bar).await;
@@ -930,7 +953,10 @@ impl UpdateDatasetTaskRunnerHarness {
         let reported_heads = ReportedHeads::default();
         let harness = Self::new(UpdateDatasetTaskRunnerMocks {
             mock_polling_ingest_service: MockPollingIngestService::new()
-                .make_expect_ingest_updated(alias.clone(), reported_heads.clone()),
+                .make_expect_ingest_updated(
+                    alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reported_heads.clone(),
+                ),
             ..UpdateDatasetTaskRunnerMocks::default()
         });
         let created = harness.create_root_dataset(alias).await;
@@ -977,7 +1003,7 @@ impl UpdateDatasetTaskRunnerHarness {
         let input = self
             .create_root_dataset(&BaseRepoHarness::alias("input"))
             .await;
-        self.create_derived_dataset(alias, vec![input.dataset_handle.as_local_ref()])
+        self.create_derived_dataset(alias, vec![input.handle.as_local_ref()])
             .await
     }
 
@@ -1025,7 +1051,7 @@ impl UpdateDatasetTaskRunnerHarness {
     }
 
     async fn run_ingest_update(&self, created: &CreateDatasetResult) -> TaskOutcome {
-        self.run_update(DatasetUpdateJob::Ingest(created.dataset_handle.clone()))
+        self.run_update(DatasetUpdateJob::Ingest(created.handle.clone()))
             .await
     }
 
@@ -1034,7 +1060,7 @@ impl UpdateDatasetTaskRunnerHarness {
         created: &CreateDatasetResult,
     ) -> TaskOutcome {
         self.run_update_with(
-            DatasetUpdateJob::Ingest(created.dataset_handle.clone()),
+            DatasetUpdateJob::Ingest(created.handle.clone()),
             PollingIngestOptions {
                 fetch_uncacheable: true,
                 ..PollingIngestOptions::default()
@@ -1044,7 +1070,7 @@ impl UpdateDatasetTaskRunnerHarness {
     }
 
     async fn run_transform_update(&self, created: &CreateDatasetResult) -> TaskOutcome {
-        self.run_update(DatasetUpdateJob::Transform(created.dataset_handle.clone()))
+        self.run_update(DatasetUpdateJob::Transform(created.handle.clone()))
             .await
     }
 
@@ -1052,8 +1078,8 @@ impl UpdateDatasetTaskRunnerHarness {
     /// source
     async fn run_sync_update(&self, created: &CreateDatasetResult) -> TaskOutcome {
         self.run_update(DatasetUpdateJob::Sync {
-            target: created.dataset_handle.clone(),
-            remote_ref: Self::sync_remote_ref(&created.dataset_handle.alias),
+            target: created.handle.clone(),
+            remote_ref: Self::sync_remote_ref(&created.handle.name.as_unqualified_alias()),
         })
         .await
     }

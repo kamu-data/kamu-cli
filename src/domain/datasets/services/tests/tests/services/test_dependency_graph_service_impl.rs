@@ -14,8 +14,9 @@ use dill::*;
 use futures::{StreamExt, future};
 use internal_error::ResultIntoInternal;
 use kamu::DatasetRegistrySoloUnitBridge;
-use kamu_accounts::{CurrentAccountSubject, DidSecretEncryptionConfig};
-use kamu_accounts_inmem::InMemoryDidSecretKeyRepository;
+use kamu_accounts::{Account, AccountRepository, CurrentAccountSubject, DidSecretEncryptionConfig};
+use kamu_accounts_inmem::{InMemoryAccountRepository, InMemoryDidSecretKeyRepository};
+use kamu_accounts_services::AccountServiceImpl;
 use kamu_auth_rebac_services::RebacDatasetRegistryFacadeImpl;
 use kamu_core::*;
 use kamu_datasets::*;
@@ -176,8 +177,8 @@ async fn test_service_new_datasets() {
             None,
             "test-deriv",
             vec![
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo")),
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("test-root")),
+                odf::DatasetAlias::try_from("foo").unwrap(),
+                odf::DatasetAlias::try_from("test-root").unwrap(),
             ],
         )
         .await;
@@ -218,8 +219,8 @@ async fn test_service_derived_dataset_modifies_links() {
             None,
             "test-deriv",
             vec![
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz")),
+                odf::DatasetAlias::try_from("bar").unwrap(),
+                odf::DatasetAlias::try_from("baz").unwrap(),
             ],
         )
         .await;
@@ -242,10 +243,7 @@ async fn test_service_derived_dataset_modifies_links() {
         .modify_derived_dataset(
             None,
             "test-deriv",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("bar"),
-            )],
+            vec![odf::DatasetAlias::try_from("bar").unwrap()],
         )
         .await;
 
@@ -269,8 +267,8 @@ async fn test_service_derived_dataset_modifies_links() {
             None,
             "test-deriv",
             vec![
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz")),
+                odf::DatasetAlias::try_from("bar").unwrap(),
+                odf::DatasetAlias::try_from("baz").unwrap(),
             ],
         )
         .await;
@@ -317,7 +315,8 @@ async fn test_service_dataset_deleted() {
     let dataset_handle = harness
         .dataset_registry
         .resolve_dataset_handle_by_ref(
-            &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo-bar-foo-baz"))
+            &odf::DatasetAlias::try_from("foo-bar-foo-baz")
+                .unwrap()
                 .as_local_ref(),
         )
         .await
@@ -507,8 +506,8 @@ async fn test_get_recursive_downstream_dependencies() {
             None,
             "test-derive-multiple-bar-baz",
             vec![
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("test-root-bar")),
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("test-root-baz")),
+                odf::DatasetAlias::try_from("test-root-bar").unwrap(),
+                odf::DatasetAlias::try_from("test-root-baz").unwrap(),
             ],
         )
         .await;
@@ -660,6 +659,8 @@ struct DependencyGraphHarness {
     dataset_registry: Arc<dyn DatasetRegistry>,
     dependency_graph_service: Arc<dyn DependencyGraphService>,
     dataset_dependency_repo: Arc<dyn DatasetDependencyRepository>,
+    account_repo: Arc<dyn AccountRepository>,
+    tenancy_config: TenancyConfig,
 }
 
 impl DependencyGraphHarness {
@@ -690,6 +691,8 @@ impl DependencyGraphHarness {
         .add::<DependencyGraphServiceImpl>()
         .add::<InMemoryDidSecretKeyRepository>()
         .add_value(DidSecretEncryptionConfig::sample())
+        .add::<AccountServiceImpl>()
+        .add::<InMemoryAccountRepository>()
         .add::<DependencyGraphImmediateListener>()
         .add::<CreateDatasetFromSnapshotUseCaseImpl>()
         .add::<CommitDatasetEventUseCaseImpl>()
@@ -716,6 +719,8 @@ impl DependencyGraphHarness {
             dataset_registry: catalog.get_one().unwrap(),
             dependency_graph_service: catalog.get_one().unwrap(),
             dataset_dependency_repo: catalog.get_one().unwrap(),
+            account_repo: catalog.get_one().unwrap(),
+            tenancy_config,
             catalog_without_subject,
             catalog,
         }
@@ -752,8 +757,10 @@ impl DependencyGraphHarness {
                     .unwrap();
 
                 res.push((
-                    format!("{}", upstream_hdl.alias),
-                    format!("{}", downstream_hdl.alias),
+                    self.tenancy_config.display_alias(&upstream_hdl).to_string(),
+                    self.tenancy_config
+                        .display_alias(&downstream_hdl)
+                        .to_string(),
                 ));
             }
         }
@@ -930,7 +937,7 @@ impl DependencyGraphHarness {
             .resolve_dataset_handle_by_ref(&dataset_ref)
             .await
             .unwrap();
-        dataset_hdl.alias
+        self.tenancy_config.display_alias(&dataset_hdl)
     }
 
     async fn create_single_tenant_graph(&self) {
@@ -949,6 +956,10 @@ impl DependencyGraphHarness {
         dataset_accounts.insert("foo-bar", alice);
         dataset_accounts.insert("foo-baz", bob);
         dataset_accounts.insert("foo-bar-foo-baz", eve);
+
+        for account_name in dataset_accounts.values() {
+            self.create_account(account_name).await;
+        }
 
         self.create_graph(|dataset_name| dataset_accounts.get(dataset_name).cloned())
             .await;
@@ -1108,6 +1119,26 @@ impl DependencyGraphHarness {
             .unwrap();
     }
 
+    /// Accounts get the same seeded IDs as `CurrentAccountSubject::new_test_with`
+    async fn create_account(&self, account_name: &odf::AccountName) {
+        if self
+            .account_repo
+            .get_account_by_name(account_name)
+            .await
+            .is_ok()
+        {
+            return;
+        }
+
+        self.account_repo
+            .save_account(&Account::test(
+                odf::AccountID::new_seeded_ed25519(account_name.as_bytes()),
+                account_name,
+            ))
+            .await
+            .unwrap();
+    }
+
     fn authorized_catalog(&self, account_name: Option<&odf::AccountName>) -> Catalog {
         // If we have an account name, then we're in multi-tenant mode -- emulating
         // authorization.
@@ -1155,140 +1186,98 @@ async fn create_large_dataset_graph() -> DependencyGraphHarness {
         .create_derived_dataset(
             None,
             "test-derive-foo-foo",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-root-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-root-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-bar",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-root-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-root-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-baz",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-root-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-root-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-bar-bar",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-root-bar"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-root-bar").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-bar-baz",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-root-bar"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-root-bar").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-baz-baz",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-root-baz"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-root-baz").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-foo-foo",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-foo-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-foo-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-foo-bar",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-foo-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-foo-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-baz-baz-foo",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-baz-baz"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-baz-baz").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-foo-foo-bar",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-foo-foo-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-foo-foo-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-foo-foo-baz",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-foo-foo-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-foo-foo-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-baz-baz-foo-bar",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-baz-baz-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-baz-baz-foo").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-foo-foo-bar-foo",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-foo-foo-foo-bar"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-foo-foo-foo-bar").unwrap()],
         )
         .await;
     dependency_harness
         .create_derived_dataset(
             None,
             "test-derive-foo-foo-foo-bar-foo-bar",
-            vec![odf::DatasetAlias::new(
-                None,
-                odf::DatasetName::new_unchecked("test-derive-foo-foo-foo-bar-foo"),
-            )],
+            vec![odf::DatasetAlias::try_from("test-derive-foo-foo-foo-bar-foo").unwrap()],
         )
         .await;
 

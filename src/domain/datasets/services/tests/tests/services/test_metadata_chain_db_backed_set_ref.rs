@@ -10,6 +10,7 @@
 use std::assert_matches;
 
 use chrono::{TimeZone, Utc};
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{CreateDatasetResult, ResolvedDataset};
 use pretty_assertions::assert_eq;
@@ -53,7 +54,7 @@ async fn test_set_ref_advances_from_expected_head() {
               }
             "#
         )
-        .replace("<foo_id>", foo.dataset_handle.id.to_string().as_str())
+        .replace("<foo_id>", foo.handle.id.to_string().as_str())
         .replace("<old_head>", foo.head.to_string().as_str())
         .replace("<new_head>", new_head.to_string().as_str()),
         harness.collected_outbox_messages(),
@@ -176,7 +177,9 @@ impl DbBackedSetRefHarness {
     /// Creates the root dataset `foo`, with no outbox messages left collected.
     async fn create_foo(&self) -> CreateDatasetResult {
         let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-        let foo = self.create_root_dataset(&self.catalog, &alias_foo).await;
+        let foo = self
+            .create_root_dataset(&self.catalog, &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME))
+            .await;
         self.reset_collected_outbox_messages();
         foo
     }

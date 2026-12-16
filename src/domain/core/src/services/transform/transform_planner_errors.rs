@@ -303,9 +303,9 @@ mod tests {
 
     #[test]
     fn test_transform_elaborate_error_recoverability() {
-        let input = odf::DatasetHandle::new(
-            odf::DatasetID::new_seeded_ed25519(b"input"),
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("input")),
+        let input = odf::DatasetHandle::new_seeded(
+            odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+            "input",
             odf::DatasetKind::Root,
         );
         let cases = [

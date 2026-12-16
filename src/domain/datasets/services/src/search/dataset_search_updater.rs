@@ -107,7 +107,7 @@ impl DatasetSearchUpdater {
                 let partial_update = indexing_helper
                     .partial_update_for_new_interval(
                         dataset,
-                        &entry.owner_id,
+                        &entry.handle.account.did,
                         &updated_message.new_block_hash,
                         updated_message.maybe_prev_block_hash.as_ref(),
                         existing_document,
@@ -138,7 +138,11 @@ impl DatasetSearchUpdater {
 
         // Reindex from scratch
         let dataset_document = indexing_helper
-            .index_dataset_from_scratch(dataset, &entry.owner_id, &updated_message.new_block_hash)
+            .index_dataset_from_scratch(
+                dataset,
+                &entry.handle.account.did,
+                &updated_message.new_block_hash,
+            )
             .await?;
 
         // Send to search engine
@@ -215,11 +219,11 @@ impl DatasetSearchUpdater {
         for entry in entries {
             let new_alias = odf::DatasetAlias::new(
                 Some(updated_account_message.new_account_name.clone()),
-                entry.name.clone(),
+                entry.handle.name.clone(),
             );
             let partial_update = partial_update_for_rename(&new_alias);
             updates.push(SearchIndexUpdateOperation::Update {
-                id: entry.id.to_string(),
+                id: entry.handle.id.to_string(),
                 doc: partial_update,
             });
         }
@@ -286,7 +290,11 @@ impl DatasetSearchUpdater {
 
         // Prepare partial update to dataset search document
         let partial_update = indexing_helper
-            .partial_update_for_rebac_properties_change(dataset, &entry.owner_id, properties)
+            .partial_update_for_rebac_properties_change(
+                dataset,
+                &entry.handle.account.did,
+                properties,
+            )
             .await?;
 
         // Send to search engine
@@ -356,7 +364,7 @@ impl DatasetSearchUpdater {
         let partial_update = indexing_helper
             .partial_update_for_rebac_account_relations_change(
                 dataset,
-                &entry.owner_id,
+                &entry.handle.account.did,
                 authorized_accounts,
             )
             .await?;

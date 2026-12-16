@@ -31,6 +31,7 @@ pub struct SearchCommand {
     output_config: Arc<OutputConfig>,
     principal: Arc<Principal>,
     rebac_svc: Arc<dyn RebacService>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     query: Option<String>,
@@ -87,9 +88,9 @@ impl SearchCommand {
         let records = RecordBatch::try_new(
             schema.clone(),
             vec![
-                Arc::new(StringArray::from_iter_values(
-                    response.hits.iter().map(|h| h.handle.alias.to_string()),
-                )),
+                Arc::new(StringArray::from_iter_values(response.hits.iter().map(
+                    |h| self.tenancy_config.display_alias(&h.handle).to_string(),
+                ))),
                 Arc::new(
                     response
                         .hits

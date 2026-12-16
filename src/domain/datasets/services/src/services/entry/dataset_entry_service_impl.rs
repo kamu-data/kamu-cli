@@ -97,7 +97,7 @@ impl DatasetEntryServiceImpl {
             writable_cache
                 .datasets
                 .entries_by_id
-                .insert(entry.id.clone(), entry.clone());
+                .insert(entry.handle.id.clone(), entry.clone());
         }
     }
 
@@ -111,23 +111,6 @@ impl DatasetEntryServiceImpl {
             .account_name
             .as_ref()
             .or_else(|| self.tenancy_config.bare_alias_account_name(&self.principal))
-    }
-
-    fn entries_as_handles(&self, entries: &[DatasetEntry]) -> Vec<odf::DatasetHandle> {
-        // Convert the entries to handles
-        let mut handles = Vec::with_capacity(entries.len());
-        for entry in entries {
-            // Form DatasetHandle
-            handles.push(odf::DatasetHandle::new(
-                entry.id.clone(),
-                self.tenancy_config
-                    .make_alias(entry.owner_name.clone(), entry.name.clone()),
-                entry.kind,
-            ));
-        }
-
-        // Return converted list
-        handles
     }
 
     async fn resolve_account_id_by_name(
@@ -268,7 +251,11 @@ impl DatasetEntryServiceImpl {
 
         Ok(EntityPageListing {
             total_count: dataset_entry_listing.total_count,
-            list: self.entries_as_handles(&dataset_entry_listing.list),
+            list: dataset_entry_listing
+                .list
+                .into_iter()
+                .map(|e| e.handle)
+                .collect(),
         })
     }
 
@@ -310,16 +297,12 @@ impl DatasetEntryServiceImpl {
 
         Ok(EntityPageListing {
             total_count: dataset_entry_listing.total_count,
-            list: self.entries_as_handles(&dataset_entry_listing.list),
+            list: dataset_entry_listing
+                .list
+                .into_iter()
+                .map(|e| e.handle)
+                .collect(),
         })
-    }
-
-    fn make_dataset_handle(&self, entry: DatasetEntry) -> odf::DatasetHandle {
-        odf::DatasetHandle::new(
-            entry.id,
-            self.tenancy_config.make_alias(entry.owner_name, entry.name),
-            entry.kind,
-        )
     }
 
     async fn resolve_dataset_handles_by_dataset_ids<'a>(
@@ -334,7 +317,7 @@ impl DatasetEntryServiceImpl {
             Vec::with_capacity(entries_resolution_by_ids.unresolved_entries.len());
 
         for entry in entries_resolution_by_ids.resolved_entries {
-            resolved_handles.push((entry.id.as_local_ref(), self.make_dataset_handle(entry)));
+            resolved_handles.push((entry.handle.id.as_local_ref(), entry.handle));
         }
 
         for unresolved_dataset_id in entries_resolution_by_ids.unresolved_entries {
@@ -441,8 +424,8 @@ impl DatasetEntryServiceImpl {
         }
 
         for entry in entries_lookup.found {
-            let dataset_handle = self.make_dataset_handle(entry);
-            resolved_handles.push((dataset_handle.alias.as_local_ref(), dataset_handle));
+            let dataset_handle = entry.handle;
+            resolved_handles.push((dataset_handle.alias().as_local_ref(), dataset_handle));
         }
 
         Ok(odf::dataset::ResolveDatasetHandlesByRefsResponse {
@@ -566,7 +549,9 @@ impl DatasetEntryService for DatasetEntryServiceImpl {
         {
             let readable_cache = self.cache.read().unwrap();
             for cached_entry in readable_cache.datasets.entries_by_id.values() {
-                if pairs_index.contains(&(&cached_entry.owner_id, &cached_entry.name)) {
+                if pairs_index
+                    .contains(&(&cached_entry.handle.account.did, &cached_entry.handle.name))
+                {
                     found_in_cache.push(cached_entry.clone());
                 }
             }
@@ -604,7 +589,7 @@ impl DatasetEntryService for DatasetEntryServiceImpl {
                 found_ids_fn: |entries| {
                     entries
                         .iter()
-                        .map(|entry| (entry.owner_id.clone(), entry.name.clone()))
+                        .map(|entry| (entry.handle.account.did.clone(), entry.handle.name.clone()))
                         .collect()
                 },
                 not_found_err_fn: |(owner_id, dataset_name)| {
@@ -662,7 +647,7 @@ impl odf::dataset::DatasetHandleResolver for DatasetEntryServiceImpl {
                     Ok(entry) => {
                         self.update_entries_cache(std::iter::once(&entry));
 
-                        Ok(self.make_dataset_handle(entry))
+                        Ok(entry.handle)
                     }
                     Err(GetDatasetEntryByNameError::NotFound(_)) => Err(
                         odf::DatasetRefUnresolvedError::NotFound(odf::DatasetNotFoundError {
@@ -675,7 +660,7 @@ impl odf::dataset::DatasetHandleResolver for DatasetEntryServiceImpl {
                 }
             }
             odf::DatasetRef::ID(id) => match self.get_entry(id).await {
-                Ok(entry) => Ok(self.make_dataset_handle(entry)),
+                Ok(entry) => Ok(entry.handle),
                 Err(GetDatasetEntryError::NotFound(_)) => Err(
                     odf::DatasetRefUnresolvedError::NotFound(odf::DatasetNotFoundError {
                         dataset_ref: dataset_ref.clone(),
@@ -848,7 +833,11 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
     ) -> Result<DatasetHandlesResolution, GetMultipleDatasetsError> {
         let entries_resolution = self.get_multiple_entries(dataset_ids).await.int_err()?;
 
-        let resolved_handles = self.entries_as_handles(&entries_resolution.resolved_entries);
+        let resolved_handles = entries_resolution
+            .resolved_entries
+            .into_iter()
+            .map(|e| e.handle)
+            .collect();
 
         let unresolved_datasets = entries_resolution
             .unresolved_entries
@@ -909,13 +898,13 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
 impl DatasetEntryWriter for DatasetEntryServiceImpl {
     async fn create_entry(
         &self,
-        dataset_id: &odf::DatasetID,
-        owner_account_id: &odf::AccountID,
-        owner_account_name: &odf::AccountName,
-        dataset_name: &odf::DatasetName,
-        dataset_kind: odf::DatasetKind,
+        dataset_handle: &odf::DatasetHandle,
     ) -> Result<(), CreateDatasetEntryError> {
-        match self.dataset_entry_repo.get_dataset_entry(dataset_id).await {
+        match self
+            .dataset_entry_repo
+            .get_dataset_entry(&dataset_handle.id)
+            .await
+        {
             Ok(_) => return Ok(()), // idempotent handling of duplicates
             Err(GetDatasetEntryError::NotFound(_)) => { /* happy case, create record */ }
             Err(GetDatasetEntryError::Internal(e)) => {
@@ -923,14 +912,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
             }
         }
 
-        let entry = DatasetEntry::new(
-            dataset_id.clone(),
-            owner_account_id.clone(),
-            owner_account_name.clone(),
-            dataset_name.clone(),
-            self.time_source.now(),
-            dataset_kind,
-        );
+        let entry = DatasetEntry::new(dataset_handle.clone(), self.time_source.now());
 
         self.dataset_entry_repo
             .save_dataset_entry(&entry)
@@ -954,7 +936,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
         new_dataset_name: &odf::DatasetName,
     ) -> Result<(), RenameDatasetEntryError> {
         self.dataset_entry_repo
-            .update_dataset_entry_name(&dataset_handle.id, new_dataset_name)
+            .update_dataset_entry_name(dataset_handle, new_dataset_name)
             .await
             .map_err(|e| match e {
                 UpdateDatasetEntryNameError::Internal(e) => RenameDatasetEntryError::Internal(e),
@@ -975,7 +957,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
                 .entries_by_id
                 .get_mut(&dataset_handle.id)
             {
-                entry.name = new_dataset_name.clone();
+                entry.handle.name = new_dataset_name.clone();
             }
         }
 
@@ -1045,8 +1027,8 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
 
             // Entries
             for entry in writable_cache.datasets.entries_by_id.values_mut() {
-                if entry.owner_id == *owner_account_id {
-                    entry.owner_name = new_owner_account_name.clone();
+                if entry.handle.account.did == *owner_account_id {
+                    entry.handle.account.name = new_owner_account_name.clone();
                 }
             }
         }

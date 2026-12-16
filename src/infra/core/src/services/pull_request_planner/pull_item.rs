@@ -35,7 +35,7 @@ impl Ord for PullItem {
         self.depth
             .cmp(&other.depth)
             .then_with(|| other.job.is_sync().cmp(&self.job.is_sync()))
-            .then_with(|| self.job.local_alias().cmp(other.job.local_alias()))
+            .then_with(|| self.job.local_alias().cmp(&other.job.local_alias()))
     }
 }
 
@@ -54,9 +54,9 @@ pub(super) enum PullItemJob {
 }
 
 impl PullItemJob {
-    fn local_alias(&self) -> &odf::DatasetAlias {
+    fn local_alias(&self) -> odf::DatasetAlias {
         match self {
-            Self::Ingest(handle) | Self::Transform(handle) => &handle.alias,
+            Self::Ingest(handle) | Self::Transform(handle) => handle.alias().into(),
             Self::Sync { local_target, .. } => local_target.alias(),
         }
     }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
 use kamu::testing::BaseRepoHarness;
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{
     AppendDatasetMetadataBatchUseCase,
@@ -36,7 +37,10 @@ use super::dataset_base_use_case_harness::{
 
 #[tokio::test]
 async fn test_append_dataset_metadata_batch() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let predefined_foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
 
     let harness = AppendDatasetMetadataBatchUseCaseHarness::new(
@@ -127,9 +131,18 @@ async fn test_append_dataset_metadata_batch() {
 
 #[tokio::test]
 async fn test_append_dataset_metadata_batch_with_same_dependencies() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
-    let alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
+    let alias_baz = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("baz"),
+    );
 
     let harness = AppendDatasetMetadataBatchUseCaseHarness::new(
         MockDidGenerator::predefined_dataset_ids(vec![
@@ -149,10 +162,7 @@ async fn test_append_dataset_metadata_batch_with_same_dependencies() {
         .create_derived_dataset(
             &harness.catalog,
             &alias_baz,
-            vec![
-                foo.dataset_handle.as_local_ref(),
-                bar.dataset_handle.as_local_ref(),
-            ],
+            vec![foo.handle.as_local_ref(), bar.handle.as_local_ref()],
         )
         .await;
     harness.reset_collected_outbox_messages();
@@ -166,8 +176,8 @@ async fn test_append_dataset_metadata_batch_with_same_dependencies() {
         event: odf::MetadataEvent::SetTransform(
             MetadataFactory::set_transform()
                 .inputs_from_refs_and_aliases(vec![
-                    (foo.dataset_handle.id.clone(), alias_foo.to_string()),
-                    (bar.dataset_handle.id.clone(), alias_bar.to_string()),
+                    (foo.handle.id.clone(), alias_foo.to_string()),
+                    (bar.handle.id.clone(), alias_bar.to_string()),
                 ])
                 .build(),
         ),
@@ -213,8 +223,8 @@ async fn test_append_dataset_metadata_batch_with_same_dependencies() {
         )
         .replace("<old_head>", baz_old_head.to_string().as_str())
         .replace("<new_head>", set_transform_block_hash.to_string().as_str())
-        .replace("<baz_id>", baz.dataset_handle.id.to_string().as_str())
-        .replace("<baz_id>", baz.dataset_handle.id.to_string().as_str())
+        .replace("<baz_id>", baz.handle.id.to_string().as_str())
+        .replace("<baz_id>", baz.handle.id.to_string().as_str())
         .replace(
             "<foo_key_tail>",
             set_transform_block_hash.to_string().as_str()
@@ -231,9 +241,18 @@ async fn test_append_dataset_metadata_batch_with_same_dependencies() {
 
 #[tokio::test]
 async fn test_append_dataset_metadata_batch_with_new_dependencies() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
-    let alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
+    let alias_baz = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("baz"),
+    );
 
     let harness = AppendDatasetMetadataBatchUseCaseHarness::new(
         MockDidGenerator::predefined_dataset_ids(vec![
@@ -250,7 +269,7 @@ async fn test_append_dataset_metadata_batch_with_new_dependencies() {
         .create_derived_dataset(
             &harness.catalog,
             &alias_bar,
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
     let baz = harness
@@ -266,10 +285,7 @@ async fn test_append_dataset_metadata_batch_with_new_dependencies() {
         sequence_number: 2,
         event: odf::MetadataEvent::SetTransform(
             MetadataFactory::set_transform()
-                .inputs_from_refs_and_aliases(vec![(
-                    baz.dataset_handle.id.clone(),
-                    alias_baz.to_string(),
-                )])
+                .inputs_from_refs_and_aliases(vec![(baz.handle.id.clone(), alias_baz.to_string())])
                 .build(),
         ),
     };
@@ -319,10 +335,10 @@ async fn test_append_dataset_metadata_batch_with_new_dependencies() {
         )
         .replace("<old_head>", bar_old_head.to_string().as_str())
         .replace("<new_head>", set_transform_block_hash.to_string().as_str())
-        .replace("<foo_id>", foo.dataset_handle.id.to_string().as_str())
-        .replace("<bar_id>", bar.dataset_handle.id.to_string().as_str())
-        .replace("<baz_id>", baz.dataset_handle.id.to_string().as_str())
-        .replace("<bar_id>", bar.dataset_handle.id.to_string().as_str())
+        .replace("<foo_id>", foo.handle.id.to_string().as_str())
+        .replace("<bar_id>", bar.handle.id.to_string().as_str())
+        .replace("<baz_id>", baz.handle.id.to_string().as_str())
+        .replace("<bar_id>", bar.handle.id.to_string().as_str())
         .replace("<key_tail>", set_transform_block_hash.to_string().as_str())
         .replace("<key_head>", set_transform_block_hash.to_string().as_str()),
         harness.collected_outbox_messages(),
@@ -341,7 +357,10 @@ async fn test_append_dataset_metadata_batch_empty_is_noop() {
     )
     .await;
     let foo = harness
-        .create_root_dataset(&harness.catalog, &alias_foo)
+        .create_root_dataset(
+            &harness.catalog,
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+        )
         .await;
     harness.reset_collected_outbox_messages();
 
@@ -367,7 +386,10 @@ async fn test_append_dataset_metadata_batch_ref_moved_concurrently() {
     )
     .await;
     let foo = harness
-        .create_root_dataset(&harness.catalog, &alias_foo)
+        .create_root_dataset(
+            &harness.catalog,
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+        )
         .await;
 
     let (batch_head, batch) = harness.set_info_batch(&foo, "ours").await;
@@ -407,7 +429,10 @@ async fn test_append_dataset_metadata_batch_replaces_diverged_history_at_expecte
     )
     .await;
     let foo = harness
-        .create_root_dataset(&harness.catalog, &alias_foo)
+        .create_root_dataset(
+            &harness.catalog,
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+        )
         .await;
 
     let (batch_head, batch) = harness.set_info_batch(&foo, "ours").await;

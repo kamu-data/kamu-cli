@@ -219,8 +219,10 @@ impl SyncMultiListener for PrettyPushProgress {
         dst: &odf::DatasetRefAny,
     ) -> Option<Arc<dyn SyncListener>> {
         Some(Arc::new(PrettySyncProgress::new(
-            src.as_local_ref(|_| self.tenancy_config == TenancyConfig::SingleTenant)
-                .expect("Expected local ref"),
+            self.tenancy_config.display_ref(
+                &src.as_local_ref(|_| self.tenancy_config == TenancyConfig::SingleTenant)
+                    .expect("Expected local ref"),
+            ),
             dst.as_remote_ref(|_| true).expect("Expected remote ref"),
             self.multi_progress.clone(),
         )))

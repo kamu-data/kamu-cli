@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{CommitDatasetEventUseCase, DatasetPermission, MockDatasetPermissionChecker};
 use kamu_datasets_services::CommitDatasetEventUseCaseImpl;
@@ -28,7 +29,10 @@ use super::dataset_base_use_case_harness::{
 
 #[tokio::test]
 async fn test_commit_dataset_event() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
 
     let mock_permission_checker =
@@ -49,7 +53,7 @@ async fn test_commit_dataset_event() {
     let res = harness
         .use_case
         .execute(
-            &foo.dataset_handle,
+            &foo.handle,
             odf::MetadataEvent::SetInfo(MetadataFactory::set_info().description("test").build()),
         )
         .await;
@@ -89,7 +93,10 @@ async fn test_commit_dataset_event() {
 
 #[tokio::test]
 async fn test_commit_event_unauthorized() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
     let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
 
     let mock_permission_checker =
@@ -108,7 +115,7 @@ async fn test_commit_event_unauthorized() {
     let res = harness
         .use_case
         .execute(
-            &foo.dataset_handle,
+            &foo.handle,
             odf::MetadataEvent::SetInfo(MetadataFactory::set_info().description("test").build()),
         )
         .await;
@@ -121,8 +128,14 @@ async fn test_commit_event_unauthorized() {
 
 #[tokio::test]
 async fn test_commit_event_with_same_dependencies() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
     let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
     let (_, dataset_id_bar) = odf::DatasetID::new_generated_ed25519();
 
@@ -147,7 +160,7 @@ async fn test_commit_event_with_same_dependencies() {
         .create_derived_dataset(
             &harness.catalog,
             &alias_bar,
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
     harness.reset_collected_outbox_messages();
@@ -157,13 +170,10 @@ async fn test_commit_event_with_same_dependencies() {
     let res = harness
         .use_case
         .execute(
-            &bar.dataset_handle,
+            &bar.handle,
             odf::MetadataEvent::SetTransform(
                 MetadataFactory::set_transform()
-                    .inputs_from_refs_and_aliases(vec![(
-                        foo.dataset_handle.id,
-                        alias_foo.to_string(),
-                    )])
+                    .inputs_from_refs_and_aliases(vec![(foo.handle.id, alias_foo.to_string())])
                     .build(),
             ),
         )
@@ -204,9 +214,18 @@ async fn test_commit_event_with_same_dependencies() {
 
 #[tokio::test]
 async fn test_commit_event_with_new_dependencies() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
-    let alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
+    let alias_baz = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("baz"),
+    );
     let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
     let (_, dataset_id_bar) = odf::DatasetID::new_generated_ed25519();
     let (_, dataset_id_baz) = odf::DatasetID::new_generated_ed25519();
@@ -233,7 +252,7 @@ async fn test_commit_event_with_new_dependencies() {
         .create_derived_dataset(
             &harness.catalog,
             &alias_baz,
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
     harness.reset_collected_outbox_messages();
@@ -243,13 +262,10 @@ async fn test_commit_event_with_new_dependencies() {
     let res = harness
         .use_case
         .execute(
-            &baz.dataset_handle,
+            &baz.handle,
             odf::MetadataEvent::SetTransform(
                 MetadataFactory::set_transform()
-                    .inputs_from_refs_and_aliases(vec![(
-                        bar.dataset_handle.id,
-                        alias_bar.to_string(),
-                    )])
+                    .inputs_from_refs_and_aliases(vec![(bar.handle.id, alias_bar.to_string())])
                     .build(),
             ),
         )
@@ -311,7 +327,7 @@ async fn test_commit_event_with_inaccessible_input_is_rejected() {
         .make_expect_classify_datasets_by_allowance(
             DatasetPermission::Read,
             1,
-            HashSet::from([alias_foo.clone()]),
+            HashSet::from([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
         );
 
     let harness = CommitDatasetEventUseCaseHarness::new(
@@ -325,16 +341,22 @@ async fn test_commit_event_with_inaccessible_input_is_rejected() {
     .await;
 
     let foo = harness
-        .create_root_dataset(&harness.catalog, &alias_foo)
+        .create_root_dataset(
+            &harness.catalog,
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+        )
         .await;
     let bar = harness
-        .create_root_dataset(&harness.catalog, &alias_bar)
+        .create_root_dataset(
+            &harness.catalog,
+            &alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+        )
         .await;
     let baz = harness
         .create_derived_dataset(
             &harness.catalog,
-            &alias_baz,
-            vec![foo.dataset_handle.as_local_ref()],
+            &alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            vec![foo.handle.as_local_ref()],
         )
         .await;
     harness.reset_collected_outbox_messages();
@@ -343,12 +365,12 @@ async fn test_commit_event_with_inaccessible_input_is_rejected() {
         harness
             .use_case
             .execute(
-                &baz.dataset_handle,
+                &baz.handle,
                 odf::MetadataEvent::SetTransform(
                     MetadataFactory::set_transform()
                         .inputs_from_refs_and_aliases(vec![
-                            (foo.dataset_handle.id, alias_foo.to_string()),
-                            (bar.dataset_handle.id, alias_bar.to_string()),
+                            (foo.handle.id, alias_foo.to_string()),
+                            (bar.handle.id, alias_bar.to_string()),
                         ])
                         .build(),
                 ),
@@ -380,7 +402,10 @@ async fn test_commit_dataset_event_ref_moved_concurrently() {
     )
     .await;
     let foo = harness
-        .create_root_dataset(&harness.catalog, &alias_foo)
+        .create_root_dataset(
+            &harness.catalog,
+            &alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+        )
         .await;
 
     let concurrent_head = harness
@@ -393,7 +418,7 @@ async fn test_commit_dataset_event_ref_moved_concurrently() {
         harness
             .use_case
             .execute(
-                &foo.dataset_handle,
+                &foo.handle,
                 odf::MetadataEvent::SetInfo(
                     MetadataFactory::set_info().description("test").build()
                 ),

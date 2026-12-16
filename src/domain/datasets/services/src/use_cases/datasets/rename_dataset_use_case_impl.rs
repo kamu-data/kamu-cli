@@ -63,14 +63,7 @@ impl RenameDatasetUseCase for RenameDatasetUseCaseImpl {
             .await
             .map_err(|e| match e {
                 RenameDatasetEntryError::Internal(e) => RenameDatasetError::Internal(e),
-                RenameDatasetEntryError::NameCollision(e) => {
-                    RenameDatasetError::NameCollision(NameCollisionError {
-                        alias: odf::DatasetAlias::new(
-                            dataset_handle.alias.account_name.clone(),
-                            e.dataset_name,
-                        ),
-                    })
-                }
+                RenameDatasetEntryError::NameCollision(e) => RenameDatasetError::NameCollision(e),
             })?;
 
         // Issue outbox event
@@ -81,7 +74,7 @@ impl RenameDatasetUseCase for RenameDatasetUseCaseImpl {
                     self.time_source.now(),
                     dataset_handle.id.clone(),
                     odf::DatasetAlias::new(
-                        dataset_handle.alias.account_name.clone(),
+                        Some(dataset_handle.account.name.clone()),
                         new_name.clone(),
                     ),
                 ),

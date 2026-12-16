@@ -1905,11 +1905,12 @@ const HAS_MORE_TESTER_SCRIPT: &str = indoc! {r#"
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 fn mock_dataset_handle() -> odf::DatasetHandle {
-    odf::DatasetHandle {
-        id: odf::DatasetID::new_seeded_ed25519(b"foo"),
-        alias: "foo".try_into().unwrap(),
-        kind: odf::DatasetKind::Root,
-    }
+    odf::DatasetHandle::new(
+        odf::ResourceOwnerHandle::new_user_seeded("kamu"),
+        odf::DatasetID::new_seeded_ed25519(b"foo"),
+        odf::DatasetName::new_unchecked("foo"),
+        odf::DatasetKind::Root,
+    )
 }
 
 fn generate_unique_operation_id() -> String {

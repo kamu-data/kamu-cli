@@ -40,7 +40,7 @@ async fn test_reset_ref_moved_after_planning_fails_recoverably() {
     assert_eq!(
         TaskOutcome::Failed(
             TaskErrorDatasetCommit::RefMoved(DatasetRefMovedError {
-                dataset_id: foo.dataset_handle.id.clone(),
+                dataset_id: foo.handle.id.clone(),
                 block_ref: odf::BlockRef::Head,
                 expected_block_hash: Some(foo.head.clone()),
                 actual_block_hash: Some(concurrent_head.clone()),
@@ -170,7 +170,7 @@ impl ResetDatasetTaskRunnerHarness {
     ) -> TaskOutcome {
         self.runner
             .run_task(TaskDefinition::new(TaskDefinitionDatasetReset {
-                dataset_handle: created.dataset_handle.clone(),
+                dataset_handle: created.handle.clone(),
                 new_head_hash: None,
                 old_head_hash,
             }))

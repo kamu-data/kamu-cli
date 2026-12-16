@@ -203,7 +203,7 @@ async fn build_temp_dirs(rt: &tokio::runtime::Runtime) -> (odf::DatasetAlias, Ur
     let pull_repo_url = Url::from_str(&format!("http://{}/", server.local_addr())).unwrap();
     let push_repo_url = Url::from_directory_path(tmp_repo_dir.path()).unwrap();
 
-    let dataset_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let dataset_alias: odf::DatasetAlias = "foo".parse().unwrap();
     rt.spawn(server.run());
 
     (dataset_alias, pull_repo_url, push_repo_url)

@@ -526,7 +526,7 @@ impl TestHarness {
             .returning(move |_, handles, _| {
                 Ok(handles
                     .into_iter()
-                    .filter(|hdl| hdl.alias.dataset_name.as_str() == readable_dataset_name)
+                    .filter(|hdl| hdl.alias().dataset_name.as_str() == readable_dataset_name)
                     .collect())
             });
         checker

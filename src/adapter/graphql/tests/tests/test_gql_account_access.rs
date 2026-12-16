@@ -523,15 +523,10 @@ impl AccountAccessHarness {
                 odf::DatasetName::new_unchecked("private-dataset"),
             ))
             .await;
-        self.set_time_delta_trigger(
-            &private_dataset.dataset_handle.id,
-            "INGEST",
-            (1, "DAYS"),
-            None,
-        )
-        .execute(&schema, &self.catalog_authorized)
-        .await;
-        self.trigger_ingest_flow_mutation(&private_dataset.dataset_handle.id)
+        self.set_time_delta_trigger(&private_dataset.handle.id, "INGEST", (1, "DAYS"), None)
+            .execute(&schema, &self.catalog_authorized)
+            .await;
+        self.trigger_ingest_flow_mutation(&private_dataset.handle.id)
             .execute(&schema, &self.catalog_authorized)
             .await;
 

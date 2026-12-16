@@ -12,9 +12,9 @@ use axum::response::Json;
 use database_common_macros::transactional_handler;
 use dill::Catalog;
 use http_common::*;
-use internal_error::{ErrorIntoInternal, ResultIntoInternal};
+use internal_error::ErrorIntoInternal;
 use kamu_auth_rebac::{RebacDatasetRefUnresolvedError, RebacDatasetRegistryFacade};
-use kamu_datasets::{DatasetEntryService, DatasetPermission};
+use kamu_datasets::DatasetPermission;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -23,43 +23,27 @@ use kamu_datasets::{DatasetEntryService, DatasetPermission};
 pub struct DatasetOwnerInfo {
     pub account_name: odf::AccountName,
 
-    // TODO: This should not be optional
-    //
-    //       REST API: `GET /datasets/{id}`: make the `owner` field mandatory
-    //       https://github.com/kamu-data/kamu-cli/issues/1140
-    #[schema(value_type = String, required = false)]
-    pub account_id: Option<odf::AccountID>,
+    #[schema(value_type = String)]
+    pub account_id: odf::AccountID,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetInfoResponse {
+    pub owner: DatasetOwnerInfo,
     pub id: odf::DatasetID,
-
-    // TODO: This should not be optional
-    //
-    //       REST API: `GET /datasets/{id}`: make the `owner` field mandatory
-    //       https://github.com/kamu-data/kamu-cli/issues/1140
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = DatasetOwnerInfo, required = false)]
-    pub owner: Option<DatasetOwnerInfo>,
-
     pub dataset_name: odf::DatasetName,
 }
 
 impl DatasetInfoResponse {
-    fn into_response(
-        dataset_handle: odf::DatasetHandle,
-        account_id: odf::AccountID,
-        account_name: odf::AccountName,
-    ) -> Self {
+    fn into_response(dataset_handle: odf::DatasetHandle) -> Self {
         Self {
+            owner: DatasetOwnerInfo {
+                account_name: dataset_handle.account.name,
+                account_id: dataset_handle.account.did,
+            },
             id: dataset_handle.id,
-            owner: Some(DatasetOwnerInfo {
-                account_name,
-                account_id: Some(account_id),
-            }),
-            dataset_name: dataset_handle.alias.dataset_name,
+            dataset_name: dataset_handle.name,
         }
     }
 }
@@ -113,18 +97,7 @@ async fn get_dataset_by_id(
             }
         })?;
 
-    let dataset_entry_service = catalog.get_one::<dyn DatasetEntryService>().unwrap();
-
-    let dataset_entry = dataset_entry_service
-        .get_entry(dataset_id)
-        .await
-        .int_err()?;
-
-    Ok(Json(DatasetInfoResponse::into_response(
-        dataset_handle,
-        dataset_entry.owner_id,
-        dataset_entry.owner_name,
-    )))
+    Ok(Json(DatasetInfoResponse::into_response(dataset_handle)))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

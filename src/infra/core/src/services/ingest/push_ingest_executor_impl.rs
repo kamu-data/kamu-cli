@@ -14,7 +14,7 @@ use datafusion::arrow::array::RecordBatch;
 use datafusion::prelude::SessionContext;
 use file_utils::OwnedDir;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::{AccountQuotaStorageChecker, AccountService};
+use kamu_accounts::AccountQuotaStorageChecker;
 use kamu_core::ingest::*;
 use kamu_core::*;
 use kamu_datasets::ResolvedDataset;
@@ -35,8 +35,6 @@ pub struct PushIngestExecutorImpl {
     engine_provisioner: Arc<dyn EngineProvisioner>,
     ingest_config_datafusion: Arc<EngineConfigDatafusionEmbeddedIngest>,
     account_quota_storage_checker: Arc<dyn AccountQuotaStorageChecker>,
-    account_service: Arc<dyn AccountService>,
-    tenancy_config: TenancyConfig,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -48,25 +46,8 @@ impl PushIngestExecutorImpl {
         target: &ResolvedDataset,
         incoming_size: u64,
     ) -> Result<(), kamu_accounts::QuotaError> {
-        // In single-tenant mode aliases do not carry account names; skip quota check
-        // in that case
-        let Some(account_name) = target.get_alias().account_name.as_ref() else {
-            assert!(
-                self.tenancy_config != TenancyConfig::MultiTenant,
-                "Dataset alias is missing account name in multi-tenant mode: {}",
-                target.get_alias()
-            );
-            return Ok(());
-        };
-
-        let account = self
-            .account_service
-            .get_account_by_name(account_name)
-            .await
-            .int_err()?;
-
         self.account_quota_storage_checker
-            .ensure_within_quota(&account.id, incoming_size)
+            .ensure_within_quota(&target.get_handle().account.did, incoming_size)
             .await?;
 
         Ok(())

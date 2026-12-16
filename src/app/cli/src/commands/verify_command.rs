@@ -34,6 +34,7 @@ pub struct VerifyCommand {
     catalog: dill::Catalog,
     verify_job: Arc<dyn VerifyJob>,
     output_config: Arc<OutputConfig>,
+    tenancy_config: TenancyConfig,
 
     #[dill::component(explicit)]
     refs: Vec<odf::DatasetRefPattern>,
@@ -62,7 +63,7 @@ impl VerifyCommand {
         &self,
         options: VerificationOptions,
     ) -> GenericVerificationResult {
-        let progress = VerificationMultiProgress::new();
+        let progress = VerificationMultiProgress::new(self.tenancy_config);
         let listener = Arc::new(progress.clone());
 
         let draw_thread = std::thread::spawn(move || {
@@ -233,7 +234,7 @@ impl VerifyCommand {
             }
             if !current_missed_dependencies.is_empty() {
                 missed_dependencies.push(RemoteRefDependency {
-                    source_dataset: hdl.alias.to_string(),
+                    source_dataset: self.tenancy_config.display_alias(&hdl).to_string(),
                     dependencies: current_missed_dependencies,
                 });
             } else {
@@ -295,7 +296,10 @@ impl Command for VerifyCommand {
                     e,
                     match result.dataset_handle {
                         None => "Failed to initiate verification".to_string(),
-                        Some(hdl) => format!("Failed to verify {hdl}"),
+                        Some(hdl) => format!(
+                            "Failed to verify {}",
+                            self.tenancy_config.display_alias(&hdl)
+                        ),
                     },
                 )),
             })

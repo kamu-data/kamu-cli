@@ -21,6 +21,7 @@ use kamu::testing::{
 use kamu::utils::ipfs_wrapper::IpfsClient;
 use kamu::utils::simple_transfer_protocol::SimpleTransferProtocol;
 use kamu::*;
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::*;
 use kamu_datasets::{CreateDatasetResult, DatasetPermission, MockDatasetPermissionChecker};
 use kamu_datasets_services::{AppendDatasetMetadataBatchUseCaseImpl, DependencyGraphServiceImpl};
@@ -41,7 +42,7 @@ async fn test_push_success() {
             DatasetPermission::Read,
             // Two pushes, each checked by its plan and its job
             2 * (1 + 1),
-            HashSet::from_iter([alias_foo.clone()]),
+            HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
         );
 
     let harness = PushUseCaseHarness::new(mock_permission_checker);
@@ -59,7 +60,7 @@ async fn test_push_success() {
 
     let mut responses = harness
         .use_case
-        .execute_multi(vec![foo.dataset_handle.clone()], push_options.clone(), None)
+        .execute_multi(vec![foo.handle.clone()], push_options.clone(), None)
         .await
         .unwrap();
 
@@ -70,7 +71,7 @@ async fn test_push_success() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Ok(SyncResult::Updated { old_head, new_head: _, num_blocks, increment: _ }),
-        } if local_handle == foo.dataset_handle &&
+        } if local_handle == foo.handle &&
             repo_name == harness.remote_repo_name &&
             old_head.is_none() && num_blocks == 2
     );
@@ -86,7 +87,7 @@ async fn test_push_success() {
 
     let mut responses = harness
         .use_case
-        .execute_multi(vec![foo.dataset_handle.clone()], push_options, None)
+        .execute_multi(vec![foo.handle.clone()], push_options, None)
         .await
         .unwrap();
 
@@ -97,7 +98,7 @@ async fn test_push_success() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Ok(SyncResult::UpToDate),
-        } if local_handle == foo.dataset_handle &&
+        } if local_handle == foo.handle &&
             repo_name == harness.remote_repo_name
     );
 
@@ -122,7 +123,7 @@ async fn test_push_success_without_saving_alias() {
             DatasetPermission::Read,
             // The plan's check, then the job's
             1 + 1,
-            HashSet::from_iter([alias_foo.clone()]),
+            HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
         );
 
     let harness = PushUseCaseHarness::new(mock_permission_checker);
@@ -138,7 +139,7 @@ async fn test_push_success_without_saving_alias() {
 
     let mut responses = harness
         .use_case
-        .execute_multi(vec![foo.dataset_handle.clone()], push_options.clone(), None)
+        .execute_multi(vec![foo.handle.clone()], push_options.clone(), None)
         .await
         .unwrap();
 
@@ -149,7 +150,7 @@ async fn test_push_success_without_saving_alias() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Ok(SyncResult::Updated { old_head, new_head: _, num_blocks, increment: _ }),
-        } if local_handle == foo.dataset_handle &&
+        } if local_handle == foo.handle &&
             repo_name == harness.remote_repo_name &&
             old_head.is_none() && num_blocks == 2
     );
@@ -170,7 +171,10 @@ async fn test_push_multiple_success() {
             DatasetPermission::Read,
             // The plan's batch, then each pushed dataset's job
             1 + 2,
-            HashSet::from_iter([alias_foo.clone(), alias_bar.clone()]),
+            HashSet::from_iter([
+                alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            ]),
         );
 
     let harness = PushUseCaseHarness::new(mock_permission_checker);
@@ -187,7 +191,7 @@ async fn test_push_multiple_success() {
     let mut responses = harness
         .use_case
         .execute_multi(
-            vec![foo.dataset_handle.clone(), bar.dataset_handle.clone()],
+            vec![foo.handle.clone(), bar.handle.clone()],
             push_options.clone(),
             None,
         )
@@ -201,7 +205,7 @@ async fn test_push_multiple_success() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Ok(SyncResult::Updated { .. }),
-        } if local_handle == bar.dataset_handle &&
+        } if local_handle == bar.handle &&
             repo_name == harness.remote_repo_name
     );
     assert_matches!(
@@ -210,7 +214,7 @@ async fn test_push_multiple_success() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Ok(SyncResult::Updated { .. }),
-        } if local_handle == foo.dataset_handle &&
+        } if local_handle == foo.handle &&
             repo_name == harness.remote_repo_name
     );
 
@@ -246,7 +250,7 @@ async fn test_push_multiple_mixed_authorization_pushes_readable_datasets() {
             DatasetPermission::Read,
             // The plan's batch, then the job of `bar`, the only dataset pushed
             1 + 1,
-            HashSet::from_iter([alias_bar.clone()]), // 1 of 3 is authorized
+            HashSet::from_iter([alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME)]), // 1 of 3 is authorized
         );
 
     let harness = PushUseCaseHarness::new(mock_permission_checker);
@@ -264,11 +268,7 @@ async fn test_push_multiple_mixed_authorization_pushes_readable_datasets() {
     let mut responses = harness
         .use_case
         .execute_multi(
-            vec![
-                foo.dataset_handle.clone(),
-                bar.dataset_handle.clone(),
-                baz.dataset_handle.clone(),
-            ],
+            vec![foo.handle.clone(), bar.handle.clone(), baz.handle.clone()],
             push_options.clone(),
             None,
         )
@@ -282,7 +282,7 @@ async fn test_push_multiple_mixed_authorization_pushes_readable_datasets() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Ok(SyncResult::Updated { .. }),
-        } if local_handle == bar.dataset_handle &&
+        } if local_handle == bar.handle &&
             repo_name == harness.remote_repo_name
     );
     assert_matches!(
@@ -291,7 +291,7 @@ async fn test_push_multiple_mixed_authorization_pushes_readable_datasets() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Err(PushError::SyncError(SyncError::DatasetNotFound(_))),
-        } if local_handle == baz.dataset_handle &&
+        } if local_handle == baz.handle &&
             repo_name == harness.remote_repo_name
     );
     assert_matches!(
@@ -300,7 +300,7 @@ async fn test_push_multiple_mixed_authorization_pushes_readable_datasets() {
             local_handle: Some(local_handle),
             target: Some(odf::DatasetPushTarget::Repository(repo_name)),
             result: Err(PushError::SyncError(SyncError::DatasetNotFound(_))),
-        } if local_handle == foo.dataset_handle &&
+        } if local_handle == foo.handle &&
             repo_name == harness.remote_repo_name
     );
 
@@ -324,7 +324,11 @@ async fn test_push_multiple_mixed_target_failures_pushes_resolved_datasets() {
             DatasetPermission::Read,
             // The plan's batch, then the jobs of `foo` and `baz`; `bar` has no target
             1 + 2,
-            HashSet::from_iter([alias_foo.clone(), alias_bar.clone(), alias_baz.clone()]),
+            HashSet::from_iter([
+                alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME),
+            ]),
         );
 
     let harness = PushUseCaseHarness::new(mock_permission_checker);
@@ -343,11 +347,7 @@ async fn test_push_multiple_mixed_target_failures_pushes_resolved_datasets() {
     let responses = harness
         .use_case
         .execute_multi(
-            vec![
-                foo.dataset_handle.clone(),
-                bar.dataset_handle.clone(),
-                baz.dataset_handle.clone(),
-            ],
+            vec![foo.handle.clone(), bar.handle.clone(), baz.handle.clone()],
             PushMultiOptions::default(),
             None,
         )
@@ -380,7 +380,7 @@ async fn test_push_reports_unsaved_alias_as_the_dataset_error() {
             DatasetPermission::Read,
             // The plan's check, then the job's
             1 + 1,
-            HashSet::from_iter([alias_foo.clone()]),
+            HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
         );
 
     let harness = PushUseCaseHarness::with_failing_alias_registry(mock_permission_checker);
@@ -389,7 +389,7 @@ async fn test_push_reports_unsaved_alias_as_the_dataset_error() {
     let responses = harness
         .use_case
         .execute_multi(
-            vec![foo.dataset_handle.clone()],
+            vec![foo.handle.clone()],
             PushMultiOptions {
                 remote_target: Some(odf::DatasetPushTarget::Repository(
                     harness.remote_repo_name.clone(),
@@ -420,7 +420,7 @@ async fn test_push_reports_success_to_the_listener_once() {
             DatasetPermission::Read,
             // The plan's check, then the job's
             1 + 1,
-            HashSet::from_iter([alias_foo.clone()]),
+            HashSet::from_iter([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
         );
 
     let harness = PushUseCaseHarness::new(mock_permission_checker);
@@ -540,7 +540,7 @@ impl PushUseCaseHarness {
         let responses = self
             .use_case
             .execute_multi(
-                vec![created.dataset_handle.clone()],
+                vec![created.handle.clone()],
                 PushMultiOptions {
                     remote_target: Some(odf::DatasetPushTarget::Repository(
                         self.remote_repo_name.clone(),
@@ -580,7 +580,7 @@ impl PushUseCaseHarness {
     ) -> &'a PushResponse {
         responses
             .iter()
-            .find(|response| response.local_handle.as_ref() == Some(&created.dataset_handle))
+            .find(|response| response.local_handle.as_ref() == Some(&created.handle))
             .unwrap()
     }
 }

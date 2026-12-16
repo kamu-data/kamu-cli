@@ -97,7 +97,7 @@ impl ServiceContext for ODataServiceContext {
             let context: Arc<dyn CollectionContext> = Arc::new(ODataCollectionContext {
                 catalog: self.catalog.clone(),
                 addr: CollectionAddr {
-                    name: hdl.alias.dataset_name.to_string(),
+                    name: hdl.name.to_string(),
                     key: None,
                 },
                 readable_dataset,
@@ -165,7 +165,7 @@ impl CollectionContext for ODataCollectionContext {
     }
 
     fn collection_name(&self) -> Result<String, ODataError> {
-        Ok(self.readable_dataset.get_alias().dataset_name.to_string())
+        Ok(self.readable_dataset.get_handle().name.to_string())
     }
 
     async fn last_updated_time(&self) -> DateTime<Utc> {
@@ -226,7 +226,7 @@ impl CollectionContext for ODataCollectionContext {
 
         let Some(df) = res.df else {
             return Err(ODataError::CollectionNotFound(CollectionNotFound {
-                collection: self.readable_dataset.get_alias().to_string(),
+                collection: self.readable_dataset.get_handle().to_string(),
             }));
         };
 

@@ -155,7 +155,7 @@ impl DatasetBaseUseCaseHarness {
 
     pub async fn check_dataset_exists(
         &self,
-        alias: &odf::DatasetAlias,
+        alias: &odf::DatasetAliasResolved,
     ) -> Result<(), odf::DatasetRefUnresolvedError> {
         self.dataset_registry
             .get_dataset_by_ref(&alias.as_local_ref())
@@ -166,7 +166,7 @@ impl DatasetBaseUseCaseHarness {
     pub async fn create_root_dataset(
         &self,
         catalog: &dill::Catalog,
-        alias: &odf::DatasetAlias,
+        alias: &odf::DatasetAliasResolved,
     ) -> CreateDatasetResult {
         let use_case = match catalog.get_one::<dyn CreateDatasetFromSnapshotUseCase>() {
             Ok(use_case) => use_case,
@@ -198,7 +198,7 @@ impl DatasetBaseUseCaseHarness {
     pub async fn create_derived_dataset(
         &self,
         catalog: &dill::Catalog,
-        alias: &odf::DatasetAlias,
+        alias: &odf::DatasetAliasResolved,
         input_dataset_refs: Vec<odf::DatasetRef>,
     ) -> CreateDatasetResult {
         let use_case = match catalog.get_one::<dyn CreateDatasetFromSnapshotUseCase>() {
@@ -383,7 +383,7 @@ impl DatasetBaseUseCaseHarness {
     /// The `HEAD` the repository stores for the dataset
     pub async fn stored_head(&self, dataset: &CreateDatasetResult) -> odf::Multihash {
         self.dataset_ref_repo
-            .get_dataset_reference(&dataset.dataset_handle.id, &odf::BlockRef::Head)
+            .get_dataset_reference(&dataset.handle.id, &odf::BlockRef::Head)
             .await
             .unwrap()
     }

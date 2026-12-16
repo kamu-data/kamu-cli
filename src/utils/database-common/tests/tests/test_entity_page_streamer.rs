@@ -80,7 +80,8 @@ async fn test_pagination_fits_on_one_page() {
         total_entity_count: 5,
         start_offset: 0,
         page_limit: 5,
-        expected_entities_call_count: 1,
+        // A full page is followed by one more request, which comes back empty
+        expected_entities_call_count: 2,
         expected_entities: vec![
             TestEntity { id: 0 },
             TestEntity { id: 1 },
@@ -118,7 +119,8 @@ async fn test_pagination_fits_on_few_pages() {
         total_entity_count: 10,
         start_offset: 0,
         page_limit: 5,
-        expected_entities_call_count: 2,
+        // A full page is followed by one more request, which comes back empty
+        expected_entities_call_count: 3,
         expected_entities: vec![
             TestEntity { id: 0 },
             TestEntity { id: 1 },
@@ -347,6 +349,44 @@ async fn test_paged_page_processing_of_input_data_by_value() {
     );
 
     stream.try_collect::<Vec<_>>().await.unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_pagination_ignores_total_count() {
+    // The count reports more entities than the listing returns; paging must still end
+    let listed_entities_count = 7;
+    let reported_total_count = 10;
+
+    let stream = EntityPageStreamer::new(0, 5).into_stream(
+        || async { Ok(()) },
+        |(), pagination| async move {
+            Ok(EntityPageListing {
+                list: (0..listed_entities_count)
+                    .skip(pagination.offset)
+                    .take(pagination.limit)
+                    .map(|id| TestEntity { id })
+                    .collect(),
+                total_count: reported_total_count,
+            })
+        },
+    );
+
+    let actual_entities = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        stream.try_collect::<Vec<_>>(),
+    )
+    .await
+    .expect("Stream must terminate")
+    .unwrap();
+
+    pretty_assertions::assert_eq!(
+        (0..listed_entities_count)
+            .map(|id| TestEntity { id })
+            .collect::<Vec<_>>(),
+        actual_entities
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

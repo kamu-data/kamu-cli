@@ -12,7 +12,7 @@ use std::sync::Arc;
 use internal_error::InternalError;
 use thiserror::Error;
 
-use crate::DatasetReferenceCASError;
+use crate::{DatasetEntryNameCollisionError, DatasetReferenceCASError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -40,29 +40,21 @@ pub struct CreateDatasetUseCaseOptions {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct CreateDatasetResult {
-    pub dataset_handle: odf::DatasetHandle,
+    pub handle: odf::DatasetHandle,
     pub dataset: Arc<dyn odf::Dataset>,
     pub head: odf::Multihash,
 }
 
 impl CreateDatasetResult {
     pub fn new(
-        dataset_handle: odf::DatasetHandle,
+        handle: odf::DatasetHandle,
         dataset: Arc<dyn odf::Dataset>,
         head: odf::Multihash,
     ) -> Self {
         Self {
-            dataset_handle,
+            handle,
             dataset,
             head,
-        }
-    }
-
-    pub fn from_stored(stored: odf::dataset::StoreDatasetResult, alias: odf::DatasetAlias) -> Self {
-        Self {
-            dataset_handle: odf::DatasetHandle::new(stored.dataset_id, alias, stored.dataset_kind),
-            dataset: stored.dataset,
-            head: stored.seed,
         }
     }
 }
@@ -71,8 +63,8 @@ impl std::fmt::Debug for CreateDatasetResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "CreateDatasetResult(dataset_handle={:?}, head={:?}",
-            self.dataset_handle, self.head
+            "CreateDatasetResult(handle={:?}, head={:?}",
+            self.handle, self.head
         )?;
         Ok(())
     }
@@ -93,7 +85,7 @@ pub enum CreateDatasetError {
     ),
 
     #[error(transparent)]
-    NameCollision(#[from] NameCollisionError),
+    NameCollision(#[from] DatasetEntryNameCollisionError),
 
     #[error(transparent)]
     RefCollision(#[from] odf::dataset::RefCollisionError),
@@ -107,14 +99,6 @@ pub enum CreateDatasetError {
         #[backtrace]
         InternalError,
     ),
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Error, Clone, PartialEq, Eq, Debug)]
-#[error("Dataset with name {alias} already exists")]
-pub struct NameCollisionError {
-    pub alias: odf::DatasetAlias,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

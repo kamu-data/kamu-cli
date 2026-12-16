@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Duration;
-use kamu_accounts::DEFAULT_ACCOUNT_NAME_STR;
+use kamu_accounts::{DEFAULT_ACCOUNT_NAME, DEFAULT_ACCOUNT_NAME_STR};
 use kamu_adapter_flow_dataset::{FlowConfigRuleIngest, ingest_dataset_binding};
 use kamu_adapter_flow_webhook::{
     DatasetRefUpdatedWatermark,
@@ -1127,7 +1127,12 @@ impl WebhookFlowHarness {
 
     /// Known before the dataset is created, so mocks can be set up for it
     fn foo_alias_id() -> odf::DatasetID {
-        odf::DatasetID::new_seeded_ed25519(b"foo")
+        odf::DatasetHandle::new_seeded(
+            odf::ResourceOwnerHandle::new_user_seeded(&DEFAULT_ACCOUNT_NAME),
+            "foo",
+            odf::DatasetKind::Root,
+        )
+        .id
     }
 
     fn head(n: u8) -> odf::Multihash {

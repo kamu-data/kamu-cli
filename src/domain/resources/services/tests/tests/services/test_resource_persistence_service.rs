@@ -377,7 +377,7 @@ impl ResourcePersistenceServiceHarness {
     fn new() -> Self {
         Self {
             base: ResourceServiceLayerTestHarness::new(),
-            account_handle: odf::ResourceOwnerHandle::new_test("test"),
+            account_handle: odf::ResourceOwnerHandle::new_user_seeded("test"),
         }
     }
 

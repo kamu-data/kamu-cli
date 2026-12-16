@@ -16,7 +16,7 @@ use chrono::{DateTime, Duration, DurationRound, TimeZone, Utc};
 use database_common::{DatabaseTransactionRunner, NoOpDatabasePlugin};
 use dill::*;
 use internal_error::InternalError;
-use kamu_accounts::{DEFAULT_ACCOUNT_NAME_STR, TEST_ACCOUNT_ID};
+use kamu_accounts::{DEFAULT_ACCOUNT_NAME, TEST_ACCOUNT_ID};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::{DatasetRefUpdatedWatermarkProvider, FlowControllerWebhookDeliver};
 use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
@@ -216,23 +216,19 @@ impl FlowHarness {
     }
 
     pub async fn create_root_dataset(&self, dataset_alias: odf::DatasetAlias) -> odf::DatasetID {
-        let dataset_id = odf::DatasetID::new_seeded_ed25519(dataset_alias.dataset_name.as_bytes());
-        let owner_id = odf::metadata::testing::account_id_by_maybe_name(
-            &dataset_alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
-        );
-        let owner_name = odf::metadata::testing::account_name_by_maybe_name(
-            &dataset_alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
+        let owner_name = dataset_alias
+            .account_name
+            .unwrap_or(DEFAULT_ACCOUNT_NAME.clone());
+
+        let handle = odf::DatasetHandle::new_seeded(
+            odf::ResourceOwnerHandle::new_user_seeded(&owner_name),
+            dataset_alias.dataset_name,
+            odf::DatasetKind::Root,
         );
 
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
+            handle: handle.clone(),
             created_at: self.now(),
-            id: dataset_id.clone(),
-            owner_id: owner_id.clone(),
-            owner_name,
-            name: dataset_alias.dataset_name.clone(),
-            kind: odf::DatasetKind::Root,
         });
 
         self.outbox
@@ -240,16 +236,16 @@ impl FlowHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.now(),
-                    dataset_id.clone(),
-                    owner_id,
+                    handle.id.clone(),
+                    handle.account.did,
                     odf::DatasetVisibility::Public,
-                    dataset_alias.dataset_name,
+                    handle.name,
                 ),
             )
             .await
             .unwrap();
 
-        dataset_id
+        handle.id
     }
 
     pub async fn create_derived_dataset(
@@ -257,23 +253,19 @@ impl FlowHarness {
         dataset_alias: odf::DatasetAlias,
         input_ids: Vec<odf::DatasetID>,
     ) -> odf::DatasetID {
-        let dataset_id = odf::DatasetID::new_seeded_ed25519(dataset_alias.dataset_name.as_bytes());
-        let owner_id = odf::metadata::testing::account_id_by_maybe_name(
-            &dataset_alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
-        );
-        let owner_name = odf::metadata::testing::account_name_by_maybe_name(
-            &dataset_alias.account_name,
-            DEFAULT_ACCOUNT_NAME_STR,
+        let owner_name = dataset_alias
+            .account_name
+            .unwrap_or(DEFAULT_ACCOUNT_NAME.clone());
+
+        let handle = odf::DatasetHandle::new_seeded(
+            odf::ResourceOwnerHandle::new_user_seeded(&owner_name),
+            dataset_alias.dataset_name,
+            odf::DatasetKind::Derivative,
         );
 
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
+            handle: handle.clone(),
             created_at: self.now(),
-            id: dataset_id.clone(),
-            owner_id: owner_id.clone(),
-            owner_name,
-            name: dataset_alias.dataset_name.clone(),
-            kind: odf::DatasetKind::Derivative,
         });
 
         self.outbox
@@ -281,10 +273,10 @@ impl FlowHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.now(),
-                    dataset_id.clone(),
-                    owner_id,
+                    handle.id.clone(),
+                    handle.account.did,
                     odf::DatasetVisibility::Public,
-                    dataset_alias.dataset_name,
+                    handle.name,
                 ),
             )
             .await
@@ -293,12 +285,12 @@ impl FlowHarness {
         self.outbox
             .post_message(
                 MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-                DatasetDependenciesMessage::updated(&dataset_id, input_ids, vec![]),
+                DatasetDependenciesMessage::updated(&handle.id, input_ids, vec![]),
             )
             .await
             .unwrap();
 
-        dataset_id
+        handle.id
     }
 
     pub async fn issue_dataset_deleted(&self, dataset_id: &odf::DatasetID) {

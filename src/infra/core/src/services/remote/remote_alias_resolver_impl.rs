@@ -82,7 +82,7 @@ impl RemoteAliasResolverImpl {
         {
             remote_dataset_name
         } else {
-            dataset_handle.alias.dataset_name.clone()
+            dataset_handle.name.clone()
         };
         Ok(result)
     }

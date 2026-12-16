@@ -52,18 +52,14 @@ async fn test_planned_job_follows_dataset_kind_unless_pulled_from_remote() {
         let target = harness.create_target(kind).await;
         if let Some(pull_alias) = pull_alias {
             harness
-                .add_remote_alias(&target.dataset_handle, pull_alias, RemoteAliasKind::Pull)
+                .add_remote_alias(&target.handle, pull_alias, RemoteAliasKind::Pull)
                 .await;
         }
 
         let job = harness.plan_update(&target).await.unwrap();
 
         assert_eq!(
-            (
-                expected_job,
-                &target.dataset_handle,
-                pull_alias.map(str::to_string)
-            ),
+            (expected_job, &target.handle, pull_alias.map(str::to_string)),
             UpdateDatasetTaskPlannerHarness::job_parts(&job),
             "{kind:?} with pull alias {pull_alias:?}"
         );
@@ -93,14 +89,14 @@ async fn test_dataset_with_several_pull_aliases_fails_unrecoverably() {
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
         .add_remote_alias(
-            &foo.dataset_handle,
+            &foo.handle,
             "odf+http://example.com/foo",
             RemoteAliasKind::Pull,
         )
         .await;
     harness
         .add_remote_alias(
-            &foo.dataset_handle,
+            &foo.handle,
             "odf+http://example.org/foo",
             RemoteAliasKind::Pull,
         )
@@ -181,7 +177,7 @@ impl UpdateDatasetTaskPlannerHarness {
             odf::DatasetKind::Derivative => {
                 self.create_derived_dataset(
                     &BaseRepoHarness::alias("bar"),
-                    vec![foo.dataset_handle.as_local_ref()],
+                    vec![foo.handle.as_local_ref()],
                 )
                 .await
             }
@@ -218,7 +214,7 @@ impl UpdateDatasetTaskPlannerHarness {
         fetch_uncacheable: bool,
     ) -> Result<TaskDefinitionDatasetUpdate, TaskError> {
         let logical_plan = LogicalPlanDatasetUpdate {
-            dataset_id: created.dataset_handle.id.clone(),
+            dataset_id: created.handle.id.clone(),
             fetch_uncacheable,
         }
         .into_logical_plan();

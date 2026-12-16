@@ -1192,14 +1192,14 @@ async fn test_smart_push_all_smart_pull_all(
 
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, root_dataset_alias.dataset_name.clone()),
+                &root_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_schema,
                 expected_data,
             )
             .await;
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, derivative_dataset_alias.dataset_name.clone()),
+                &derivative_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_derivative_schema,
                 expected_derivative_data,
             )
@@ -1281,14 +1281,14 @@ async fn test_smart_push_all_smart_pull_all(
 
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, root_dataset_alias.dataset_name.clone()),
+                &root_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_schema,
                 expected_data,
             )
             .await;
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, derivative_dataset_alias.dataset_name.clone()),
+                &derivative_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_derivative_schema,
                 expected_derivative_data,
             )
@@ -1490,14 +1490,14 @@ async fn test_smart_push_recursive_smart_pull_recursive(
 
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, root_dataset_alias.dataset_name.clone()),
+                &root_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_schema,
                 expected_data,
             )
             .await;
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, derivative_dataset_alias.dataset_name.clone()),
+                &derivative_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_derivative_schema,
                 expected_derivative_data,
             )
@@ -1562,14 +1562,14 @@ async fn test_smart_push_recursive_smart_pull_recursive(
 
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, root_dataset_alias.dataset_name.clone()),
+                &root_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_schema,
                 expected_data,
             )
             .await;
         kamu_in_pull_workspace
             .assert_last_data_slice(
-                &odf::DatasetAlias::new(None, derivative_dataset_alias.dataset_name.clone()),
+                &derivative_dataset_alias.dataset_name.as_unqualified_alias(),
                 expected_derivative_schema,
                 expected_derivative_data,
             )
@@ -1680,7 +1680,7 @@ async fn test_simple_push_to_s3_smart_pull(
     kamu: KamuCliPuppet,
     is_pull_workspace_multi_tenant: bool,
 ) {
-    let dataset_alias = odf::DatasetAlias::new(None, DATASET_ROOT_PLAYER_NAME.clone());
+    let dataset_alias = DATASET_ROOT_PLAYER_NAME.as_unqualified_alias();
 
     kamu.execute_with_input(["add", "--stdin"], DATASET_ROOT_PLAYER_SCORES_SNAPSHOT_STR)
         .await

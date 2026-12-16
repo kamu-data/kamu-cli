@@ -260,9 +260,7 @@ impl DatasetsMut {
 
         let result = match create_from_snapshot.execute(snapshot, create_options).await {
             Ok(result) => {
-                let account = Account::from_dataset_alias(ctx, &result.dataset_handle.alias)
-                    .await?
-                    .expect("Account must exist");
+                let account = Account::from_handle(result.handle.account.clone());
                 let dataset = Dataset::from_resolved_authorized_dataset(
                     account,
                     &kamu_datasets::ResolvedDataset::from_created(&result),
@@ -274,8 +272,8 @@ impl DatasetsMut {
             }
             Err(CreateDatasetFromSnapshotError::NameCollision(e)) => {
                 CreateDatasetFromSnapshotResult::NameCollision(CreateDatasetResultNameCollision {
-                    account_name: e.alias.account_name.map(Into::into),
-                    dataset_name: e.alias.dataset_name.into(),
+                    account_name: e.account.name.into(),
+                    dataset_name: e.dataset_name.into(),
                 })
             }
             Err(CreateDatasetFromSnapshotError::RefCollision(e)) => return Err(e.int_err().into()),
@@ -489,7 +487,7 @@ impl CreateDatasetResultSuccess {
 #[graphql(complex)]
 pub struct CreateDatasetResultNameCollision<'a> {
     /// Owner account of the existing dataset, null in single-tenant mode
-    pub account_name: Option<AccountName<'a>>,
+    pub account_name: AccountName<'a>,
     /// Name that is already taken
     pub dataset_name: DatasetName<'a>,
 }

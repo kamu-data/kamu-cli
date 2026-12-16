@@ -7,12 +7,20 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bon::bon;
 use chrono::{DateTime, Utc};
-use kamu_accounts::{CurrentAccountSubject, Principal};
+use kamu_accounts::{
+    Account,
+    AccountRepository,
+    CurrentAccountSubject,
+    GetAccountByNameError,
+    Principal,
+};
+use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_accounts_services::AccountServiceImpl;
 use kamu_core::{
     DidGenerator,
     DidGeneratorDefault,
@@ -41,6 +49,8 @@ pub struct BaseRepoHarness {
     system_time_source: Arc<dyn SystemTimeSource>,
     dataset_registry: Arc<dyn DatasetRegistry>,
     dataset_storage_unit_writer: Arc<dyn odf::DatasetStorageUnitWriter>,
+    account_repo: Arc<dyn AccountRepository>,
+    subject: CurrentAccountSubject,
 }
 
 #[bon]
@@ -67,13 +77,17 @@ impl BaseRepoHarness {
         let run_info_dir = temp_dir.path().join("run");
         std::fs::create_dir(&run_info_dir).unwrap();
 
+        let subject = current_account_subject.unwrap_or_else(CurrentAccountSubject::new_test);
+
         let catalog = {
             let mut b = dill::CatalogBuilder::new();
 
             b.add_value(RunInfoDir::new(run_info_dir))
                 .add_value(tenancy_config)
                 .add_builder(DatasetStorageUnitLocalFs::builder(datasets_dir))
-                .add::<DatasetRegistrySoloUnitBridge>();
+                .add::<DatasetRegistrySoloUnitBridge>()
+                .add::<AccountServiceImpl>()
+                .add::<InMemoryAccountRepository>();
 
             if racing_references {
                 b.add_value(DatasetReferenceRace::default())
@@ -82,9 +96,7 @@ impl BaseRepoHarness {
                 b.add::<odf::dataset::DatasetLfsBuilderDefault>();
             }
 
-            current_account_subject
-                .unwrap_or_else(CurrentAccountSubject::new_test)
-                .register_acting_as(principal, &mut b);
+            subject.clone().register_acting_as(principal, &mut b);
 
             if let Some(mock_did_generator) = mock_did_generator {
                 b.add_value(mock_did_generator)
@@ -109,6 +121,8 @@ impl BaseRepoHarness {
             system_time_source: catalog.get_one().unwrap(),
             dataset_registry: catalog.get_one().unwrap(),
             dataset_storage_unit_writer: catalog.get_one().unwrap(),
+            account_repo: catalog.get_one().unwrap(),
+            subject,
             catalog,
         }
     }
@@ -119,6 +133,10 @@ impl BaseRepoHarness {
 
     pub fn temp_dir_path(&self) -> &Path {
         self.temp_dir.path()
+    }
+
+    pub fn datasets_dir(&self) -> PathBuf {
+        self.temp_dir.path().join("datasets")
     }
 
     pub fn dataset_registry(&self) -> &dyn DatasetRegistry {
@@ -148,15 +166,65 @@ impl BaseRepoHarness {
         odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name))
     }
 
+    async fn ensure_account_exists(&self, account_name: &odf::AccountName) {
+        // The registry resolves the subject's own account without a lookup
+        if let CurrentAccountSubject::Logged(account) = &self.subject
+            && account.name == *account_name
+        {
+            return;
+        }
+
+        match self.account_repo.get_account_by_name(account_name).await {
+            Ok(_) => {}
+            Err(GetAccountByNameError::NotFound(_)) => {
+                let account = Account::test(
+                    odf::AccountID::new_seeded_ed25519(account_name.as_bytes()),
+                    account_name,
+                );
+                self.account_repo.save_account(&account).await.unwrap();
+            }
+            Err(GetAccountByNameError::Internal(e)) => panic!("{e}"),
+        }
+    }
+
+    pub async fn create_dataset_from_snapshot(
+        &self,
+        snapshot: odf::DatasetSnapshot,
+    ) -> CreateDatasetResult {
+        if let Some(account_name) = &snapshot.name.account_name {
+            self.ensure_account_exists(account_name).await;
+        }
+
+        let store_result = create_test_dataset_from_snapshot(
+            self.dataset_registry.as_ref(),
+            self.dataset_storage_unit_writer.as_ref(),
+            snapshot,
+            self.did_generator.generate_dataset_id().0,
+            self.system_time_source.now(),
+        )
+        .await
+        .unwrap();
+
+        let resolved = self
+            .dataset_registry
+            .get_dataset_by_id(&store_result.did)
+            .await
+            .unwrap();
+
+        CreateDatasetResult {
+            handle: resolved.get_handle().clone(),
+            dataset: store_result.dataset,
+            head: store_result.last_block_hash,
+        }
+    }
+
     pub fn remote_ref(remote_ref: &str) -> odf::DatasetRefRemote {
         odf::DatasetRefRemote::try_from(remote_ref).unwrap()
     }
 
     /// A root dataset with a polling source, named without an account
     pub async fn create_root(&self, name: &str) -> odf::DatasetHandle {
-        self.create_root_dataset(&Self::alias(name))
-            .await
-            .dataset_handle
+        self.create_root_dataset(&Self::alias(name)).await.handle
     }
 
     pub async fn create_root_dataset(&self, alias: &odf::DatasetAlias) -> CreateDatasetResult {
@@ -228,17 +296,7 @@ impl BaseRepoHarness {
             )
             .build();
 
-        let store_result = create_test_dataset_from_snapshot(
-            self.dataset_registry.as_ref(),
-            self.dataset_storage_unit_writer.as_ref(),
-            snapshot,
-            self.did_generator.generate_dataset_id().0,
-            self.system_time_source.now(),
-        )
-        .await
-        .unwrap();
-
-        CreateDatasetResult::from_stored(store_result, alias.clone())
+        self.create_dataset_from_snapshot(snapshot).await
     }
 
     pub async fn create_derived_dataset(
@@ -246,25 +304,17 @@ impl BaseRepoHarness {
         alias: &odf::DatasetAlias,
         input_dataset_refs: Vec<odf::DatasetRef>,
     ) -> CreateDatasetResult {
-        let store_result = create_test_dataset_from_snapshot(
-            self.dataset_registry.as_ref(),
-            self.dataset_storage_unit_writer.as_ref(),
-            MetadataFactory::dataset_snapshot()
-                .name(alias.clone())
-                .kind(odf::DatasetKind::Derivative)
-                .push_event(
-                    MetadataFactory::set_transform()
-                        .inputs_from_refs(input_dataset_refs)
-                        .build(),
-                )
-                .build(),
-            self.did_generator.generate_dataset_id().0,
-            self.system_time_source.now(),
-        )
-        .await
-        .unwrap();
+        let snapshot = MetadataFactory::dataset_snapshot()
+            .name(alias.clone())
+            .kind(odf::DatasetKind::Derivative)
+            .push_event(
+                MetadataFactory::set_transform()
+                    .inputs_from_refs(input_dataset_refs)
+                    .build(),
+            )
+            .build();
 
-        CreateDatasetResult::from_stored(store_result, alias.clone())
+        self.create_dataset_from_snapshot(snapshot).await
     }
 
     /// Appends a `SetInfo` block after the current `HEAD` without moving any
@@ -425,7 +475,7 @@ impl BaseRepoHarness {
         &self,
         created: &CreateDatasetResult,
     ) -> Box<dyn RemoteAliases> {
-        self.remote_aliases_of(&created.dataset_handle).await
+        self.remote_aliases_of(&created.handle).await
     }
 
     /// The stored pull aliases of the dataset named `alias`
@@ -457,7 +507,7 @@ impl BaseRepoHarness {
     /// pull was planned
     pub async fn delete_dataset(&self, created: &CreateDatasetResult) {
         self.dataset_storage_unit_writer
-            .delete_dataset(&created.dataset_handle.id)
+            .delete_dataset(&created.handle.id)
             .await
             .unwrap();
     }

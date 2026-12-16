@@ -199,7 +199,7 @@ async fn test_data_query_handler_success() {
 
         let query = format!(
             "select offset, city, population from \"{}\" order by offset desc",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
 
         // 1: Defaults - output only
@@ -377,7 +377,7 @@ async fn test_data_query_handler_success() {
                 "query": query,
                 "datasets": [{
                     "id": odf::DatasetID::new_seeded_ed25519(b"does-not-exist"),
-                    "alias": harness.dataset_handle.alias,
+                    "alias": harness.dataset_handle.alias(),
                 }],
             }))
             .send()
@@ -393,7 +393,7 @@ async fn test_data_query_handler_success() {
                 "query": query,
                 "datasets": [{
                     "id": harness.dataset_handle.id,
-                    "alias": harness.dataset_handle.alias,
+                    "alias": harness.dataset_handle.alias(),
                     "blockHash": odf::Multihash::from_digest_sha3_256(b"does-not-exist"),
                 }],
             }))
@@ -430,7 +430,7 @@ async fn test_data_verify_handler() {
 
         let query = format!(
             "select offset, city, population from \"{}\" order by offset desc",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
 
         // Get response with proof
@@ -711,7 +711,7 @@ async fn test_data_query_handler_without_identity() {
 
         let query = format!(
             "select offset, city, population from \"{}\" order by offset desc",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
         let query_url = format!("{}query", harness.root_url);
 
@@ -822,7 +822,7 @@ async fn test_data_query_handler_error_sql_missing_column() {
     let client = async move {
         let cl = reqwest::Client::new();
 
-        let query = format!("select offzet from \"{}\"", harness.dataset_handle.alias);
+        let query = format!("select offzet from \"{}\"", harness.dataset_handle.alias());
 
         let query_url = format!("{}query", harness.root_url);
         let res = cl
@@ -870,7 +870,7 @@ async fn test_data_query_handler_error_sql_missing_function() {
 
         let query = format!(
             "select foobar(offset) from \"{}\"",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
 
         let query_url = format!("{}query", harness.root_url);
@@ -987,7 +987,7 @@ async fn test_data_query_handler_dataset_error_bad_alias() {
 
         let query = format!(
             "select offset, city, population from \"{}\"",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
 
         let query_url = format!("{}query", harness.root_url);
@@ -997,7 +997,7 @@ async fn test_data_query_handler_dataset_error_bad_alias() {
                 "query": query,
                 "datasets": [{
                     "id": odf::DatasetID::new_seeded_ed25519(b"does-not-exist"),
-                    "alias": harness.dataset_handle.alias,
+                    "alias": harness.dataset_handle.alias(),
                 }]
             }))
             .send()
@@ -1036,7 +1036,7 @@ async fn test_data_query_handler_ranges() {
 
         let query = format!(
             "select offset, city, population from \"{}\" order by offset desc",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
         let query_url = format!("{}query", harness.root_url);
 
@@ -1104,7 +1104,7 @@ async fn test_data_query_handler_data_formats() {
 
         let query = format!(
             "select offset, city, population from \"{}\" order by offset desc",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
         let query_url = format!("{}query", harness.root_url);
         let res = cl
@@ -1195,7 +1195,7 @@ async fn test_data_query_handler_schema_formats() {
 
         let query = format!(
             "select offset, city, population from \"{}\"",
-            harness.dataset_handle.alias
+            harness.dataset_handle.alias()
         );
         let query_url = format!("{}query", harness.root_url);
 
@@ -2019,14 +2019,14 @@ impl DataQueryHarness {
         )
         .unwrap();
 
-        let dataset_url =
-            server_harness.dataset_url_with_scheme(&create_result.dataset_handle.alias, "http");
+        let dataset_url = server_harness
+            .dataset_url_with_scheme(&create_result.handle.alias().as_input(), "http");
 
         Self {
             _run_info_dir: run_info_dir,
             server_harness,
             root_url,
-            dataset_handle: create_result.dataset_handle,
+            dataset_handle: create_result.handle,
             dataset_url,
             ed25519_private_key,
         }

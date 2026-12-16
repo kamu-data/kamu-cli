@@ -858,7 +858,7 @@ impl DatasetSnapshotBuilder {
         DatasetSnapshot {
             name: self
                 .name
-                .unwrap_or_else(|| legacy::DatasetAlias::new(None, IDFactory::dataset_name())),
+                .unwrap_or_else(|| IDFactory::dataset_name().into_unqualified_alias()),
             kind: self.kind,
             metadata: self.metadata,
         }

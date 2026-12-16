@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
+use odf_metadata::datasets::{DatasetDid, DatasetKind};
 use odf_metadata::*;
 use odf_storage::BlockNotFoundError;
 use thiserror::Error;
@@ -50,24 +51,24 @@ pub struct StoreDatasetOpts {
 
 #[derive(Clone)]
 pub struct StoreDatasetResult {
-    pub dataset_id: DatasetID,
-    pub dataset_kind: DatasetKind,
+    pub did: DatasetDid,
+    pub kind: DatasetKind,
     pub dataset: Arc<dyn Dataset>,
-    pub seed: Multihash,
+    pub last_block_hash: Multihash,
 }
 
 impl StoreDatasetResult {
     pub fn new(
-        dataset_id: DatasetID,
-        dataset_kind: DatasetKind,
+        did: DatasetID,
+        kind: DatasetKind,
         dataset: Arc<dyn Dataset>,
-        seed: Multihash,
+        last_block_hash: Multihash,
     ) -> Self {
         Self {
-            dataset_id,
-            dataset_kind,
+            did,
+            kind,
             dataset,
-            seed,
+            last_block_hash,
         }
     }
 }

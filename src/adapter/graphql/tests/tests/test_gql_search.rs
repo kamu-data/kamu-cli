@@ -409,7 +409,7 @@ async fn test_search_by_id() {
     let dataset_id = created_datasets
         .first()
         .unwrap()
-        .dataset_handle
+        .handle
         .id
         .as_did_str()
         .to_stack_string();

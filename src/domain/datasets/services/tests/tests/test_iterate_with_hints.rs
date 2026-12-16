@@ -26,7 +26,7 @@ use super::use_cases::datasets::dataset_base_use_case_harness::{
 async fn test_always_next() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -59,7 +59,7 @@ async fn test_always_next() {
 async fn test_always_stop() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -83,7 +83,7 @@ async fn test_always_stop() {
 async fn test_static_key_blocks() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -116,7 +116,7 @@ async fn test_static_key_blocks() {
 async fn test_dynamic_key_blocks() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -154,7 +154,7 @@ async fn test_dynamic_key_blocks() {
 async fn test_missing_key_block() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -184,7 +184,7 @@ async fn test_missing_key_block() {
 async fn test_partially_missing_key_blocks() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -216,7 +216,7 @@ async fn test_partially_missing_key_blocks() {
 async fn test_with_data() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order_1 = harness
@@ -272,7 +272,7 @@ async fn test_with_data() {
 async fn test_new_key_blocks_after_data() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // commit 2 more key blocks
@@ -330,7 +330,7 @@ async fn test_new_key_blocks_after_data() {
 async fn test_new_key_blocks_between_data_parts() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // commit 2 more key blocks
@@ -410,7 +410,7 @@ async fn test_new_key_blocks_between_data_parts() {
 async fn test_limited_tail_next() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -440,7 +440,7 @@ async fn test_limited_tail_next() {
 async fn test_limited_tail_flags_with_early_abort() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order_1 = harness
@@ -495,7 +495,7 @@ async fn test_limited_tail_flags_with_early_abort() {
 async fn test_limit_both_tail_and_head() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let head_block = foo_created
@@ -543,7 +543,7 @@ async fn test_limit_both_tail_and_head() {
 async fn test_data_blocks_only_iteration() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     let iteration_order = harness
@@ -577,7 +577,7 @@ async fn test_data_blocks_only_iteration() {
 async fn test_execute_transform_only_iteration() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("derivative"));
+    let alias: odf::DatasetAlias = "derivative".parse().unwrap();
     let derivative_created = harness.create_derivative_dataset(&alias).await;
 
     let iteration_order = harness
@@ -610,7 +610,7 @@ async fn test_execute_transform_only_iteration() {
 async fn test_transform_key_and_data_blocks_iteration() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("derivative"));
+    let alias: odf::DatasetAlias = "derivative".parse().unwrap();
     let derivative_created = harness.create_derivative_dataset(&alias).await;
 
     let iteration_order = harness
@@ -643,7 +643,7 @@ async fn test_transform_key_and_data_blocks_iteration() {
 async fn test_data_blocks_with_tail_limit() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // Test DATA_BLOCK iteration with tail limit at sequence 6
@@ -676,7 +676,7 @@ async fn test_data_blocks_with_tail_limit() {
 async fn test_page_boundary_stress_with_many_data_blocks() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("large"));
+    let alias: odf::DatasetAlias = "large".parse().unwrap();
     let large_created = harness.create_dataset_with_many_data_blocks(&alias).await;
 
     // Pure data
@@ -745,7 +745,7 @@ async fn test_page_boundary_stress_with_many_data_blocks() {
 async fn test_iter_blocks_interval_full_chain() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // Iterate through entire chain from head to genesis without any tail limit
@@ -775,7 +775,7 @@ async fn test_iter_blocks_interval_full_chain() {
 async fn test_iter_blocks_interval_with_tail_boundary() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // Get block 5's hash to use as tail boundary
@@ -809,7 +809,7 @@ async fn test_iter_blocks_interval_with_tail_boundary() {
 async fn test_iter_blocks_interval_single_block() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // Get head block to use as both head and tail (tail is exclusive)
@@ -874,7 +874,7 @@ async fn test_iter_blocks_interval_after_iterating_an_earlier_interval() {
 async fn test_iter_blocks_interval_page_caching_stress() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("large"));
+    let alias: odf::DatasetAlias = "large".parse().unwrap();
     let large_created = harness.create_dataset_with_many_data_blocks(&alias).await;
 
     // Test full chain iteration to see caching behavior with many blocks
@@ -914,7 +914,7 @@ async fn test_iter_blocks_interval_page_caching_stress() {
 async fn test_iter_blocks_interval_with_specific_range() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("large"));
+    let alias: odf::DatasetAlias = "large".parse().unwrap();
     let large_created = harness.create_dataset_with_many_data_blocks(&alias).await;
 
     // Get specific blocks to define a range
@@ -952,7 +952,7 @@ async fn test_iter_blocks_interval_with_specific_range() {
 async fn test_iter_blocks_interval_across_page_boundary() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("large"));
+    let alias: odf::DatasetAlias = "large".parse().unwrap();
     let large_created = harness.create_dataset_with_many_data_blocks(&alias).await;
 
     // Test iteration that crosses the 100-block page boundary
@@ -991,7 +991,7 @@ async fn test_iter_blocks_interval_across_page_boundary() {
 async fn test_iter_blocks_interval_mixed_block_types() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("derivative"));
+    let alias: odf::DatasetAlias = "derivative".parse().unwrap();
     let derivative_created = harness.create_derivative_dataset(&alias).await;
 
     // Iterate through entire derivative dataset chain
@@ -1028,7 +1028,7 @@ async fn test_iter_blocks_interval_mixed_block_types() {
 async fn test_iter_blocks_interval_reverse_interval_error() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("large"));
+    let alias: odf::DatasetAlias = "large".parse().unwrap();
     let large_created = harness.create_dataset_with_many_data_blocks(&alias).await;
 
     // Test reverse interval: from block 80 to block 120 (invalid - reverse order)
@@ -1062,7 +1062,7 @@ async fn test_iter_blocks_interval_reverse_interval_error() {
 async fn test_iter_blocks_interval_reverse_interval_ignore_missing_tail() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("large"));
+    let alias: odf::DatasetAlias = "large".parse().unwrap();
     let large_created = harness.create_dataset_with_many_data_blocks(&alias).await;
 
     // Test reverse interval: from block 80 to block 120 (invalid - reverse order)
@@ -1109,7 +1109,7 @@ async fn test_iter_blocks_interval_reverse_interval_ignore_missing_tail() {
 async fn test_iter_blocks_interval_nonexistent_tail_error() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // Create a fake hash that doesn't exist in the chain
@@ -1135,7 +1135,7 @@ async fn test_iter_blocks_interval_nonexistent_tail_error() {
 async fn test_iter_blocks_interval_nonexistent_tail_ignore() {
     let harness = IterateWithHintsHarness::new().await;
 
-    let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_created = harness.create_root_dataset(&alias).await;
 
     // Create a fake hash that doesn't exist in the chain
@@ -1279,14 +1279,14 @@ impl IterateWithHintsHarness {
 
         CreateDatasetResult {
             dataset: create_result.dataset,
-            dataset_handle: create_result.dataset_handle,
+            handle: create_result.handle,
             head: commit_result.new_head,
         }
     }
 
     async fn create_derivative_dataset(&self, alias: &odf::DatasetAlias) -> CreateDatasetResult {
         // First create a root dataset to use as input
-        let input_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("input"));
+        let input_alias: odf::DatasetAlias = "input".parse().unwrap();
         let input_created = self.create_root_dataset(&input_alias).await;
 
         use odf::metadata::testing::MetadataFactory;
@@ -1317,10 +1317,7 @@ impl IterateWithHintsHarness {
             .dataset
             .commit_event(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([input_created
-                        .dataset_handle
-                        .id
-                        .clone()])
+                    .empty_query_inputs_from_particular_ids([input_created.handle.id.clone()])
                     .some_new_data_with_offset(0, 9)
                     .new_checkpoint(Some(odf::Checkpoint {
                         physical_hash: odf::Multihash::from_digest_sha3_256(
@@ -1342,10 +1339,7 @@ impl IterateWithHintsHarness {
             .dataset
             .commit_event(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([input_created
-                        .dataset_handle
-                        .id
-                        .clone()])
+                    .empty_query_inputs_from_particular_ids([input_created.handle.id.clone()])
                     .some_new_data_with_offset(10, 19)
                     .prev_checkpoint(Some(odf::Multihash::from_digest_sha3_256(
                         b"transform-checkpoint-1",
@@ -1368,7 +1362,7 @@ impl IterateWithHintsHarness {
 
         CreateDatasetResult {
             dataset: create_result.dataset,
-            dataset_handle: create_result.dataset_handle,
+            handle: create_result.handle,
             head: commit_result.new_head,
         }
     }
@@ -1437,7 +1431,7 @@ impl IterateWithHintsHarness {
 
         CreateDatasetResult {
             dataset: create_result.dataset,
-            dataset_handle: create_result.dataset_handle,
+            handle: create_result.handle,
             head: last_head,
         }
     }

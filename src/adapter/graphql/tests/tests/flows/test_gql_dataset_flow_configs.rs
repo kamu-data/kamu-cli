@@ -26,12 +26,12 @@ use crate::utils::{
 async fn test_crud_ingest_root_dataset() {
     let harness = FlowConfigHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
     let res = harness
-        .query_flow_config(&create_result.dataset_handle.id, "INGEST")
+        .query_flow_config(&create_result.handle.id, "INGEST")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -52,7 +52,7 @@ async fn test_crud_ingest_root_dataset() {
     );
 
     let res = harness
-        .set_ingest_config(&create_result.dataset_handle.id, false, false, None)
+        .set_ingest_config(&create_result.handle.id, false, false, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -85,7 +85,7 @@ async fn test_crud_ingest_root_dataset() {
     );
 
     let res = harness
-        .set_ingest_config(&create_result.dataset_handle.id, true, true, None)
+        .set_ingest_config(&create_result.handle.id, true, true, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -124,12 +124,12 @@ async fn test_crud_ingest_root_dataset() {
 async fn test_crud_compaction_root_dataset() {
     let harness = FlowConfigHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
     let res = harness
-        .query_flow_config(&create_result.dataset_handle.id, "HARD_COMPACTION")
+        .query_flow_config(&create_result.handle.id, "HARD_COMPACTION")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -150,7 +150,7 @@ async fn test_crud_compaction_root_dataset() {
     );
 
     let res = harness
-        .set_compaction_config(&create_result.dataset_handle.id, 1_000_000, 10000, None)
+        .set_compaction_config(&create_result.handle.id, 1_000_000, 10000, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -188,7 +188,7 @@ async fn test_crud_compaction_root_dataset() {
 async fn test_compaction_config_validation() {
     let harness = FlowConfigHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
@@ -203,7 +203,7 @@ async fn test_compaction_config_validation() {
     ] {
         let response = harness
             .set_compaction_config(
-                &create_root_result.dataset_handle.id,
+                &create_root_result.handle.id,
                 test_case.0,
                 test_case.1,
                 None,
@@ -236,14 +236,14 @@ async fn test_compaction_config_validation() {
 async fn test_retry_policy_validation() {
     let harness = FlowConfigHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
     let response = harness
         .set_ingest_config(
-            &create_root_result.dataset_handle.id,
+            &create_root_result.handle.id,
             false,
             false,
             Some(value!({
@@ -279,10 +279,10 @@ async fn test_retry_policy_validation() {
 async fn test_incorrect_dataset_kinds_for_flow_type() {
     let harness = FlowConfigHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
 
-    let bar_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let bar_alias: odf::DatasetAlias = "bar".parse().unwrap();
     let create_derived_result = harness
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
@@ -292,7 +292,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     let res = harness
-        .set_ingest_config(&create_derived_result.dataset_handle.id, false, false, None)
+        .set_ingest_config(&create_derived_result.handle.id, false, false, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -318,7 +318,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     ////
 
     let res = harness
-        .set_compaction_config(&create_derived_result.dataset_handle.id, 1000, 1000, None)
+        .set_compaction_config(&create_derived_result.handle.id, 1000, 1000, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -348,13 +348,13 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
 async fn test_anonymous_setters_fail() {
     let harness = FlowConfigHarness::make().await;
 
-    let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
     let schema = kamu_adapter_graphql::schema_quiet();
 
     let res = harness
-        .set_ingest_config(&create_root_result.dataset_handle.id, false, false, None)
+        .set_ingest_config(&create_root_result.handle.id, false, false, None)
         .expect_error()
         .execute(&schema, &harness.catalog_anonymous)
         .await;

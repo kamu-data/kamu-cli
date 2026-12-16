@@ -26,7 +26,22 @@ impl TenancyConfig {
     ) -> odf::DatasetAlias {
         match *self {
             TenancyConfig::MultiTenant => odf::DatasetAlias::new(Some(owner_name), dataset_name),
-            TenancyConfig::SingleTenant => odf::DatasetAlias::new(None, dataset_name),
+            TenancyConfig::SingleTenant => dataset_name.into_unqualified_alias(),
+        }
+    }
+
+    /// Alias of a dataset as shown to users: single-tenant aliases omit the
+    /// account
+    pub fn display_alias(&self, handle: &odf::DatasetHandle) -> odf::DatasetAlias {
+        self.make_alias(handle.account.name.clone(), handle.name.clone())
+    }
+
+    /// Dataset reference as shown to users: a handle is shown as its
+    /// [`Self::display_alias`], IDs and aliases are shown as given
+    pub fn display_ref(&self, dataset_ref: &odf::DatasetRef) -> odf::DatasetRef {
+        match dataset_ref {
+            odf::DatasetRef::Handle(handle) => odf::DatasetRef::Alias(self.display_alias(handle)),
+            odf::DatasetRef::ID(_) | odf::DatasetRef::Alias(_) => dataset_ref.clone(),
         }
     }
 
@@ -47,7 +62,7 @@ impl TenancyConfig {
                         "Single-tenant tenancy requires dataset alias to not have an account name"
                     ),
                 }
-                odf::DatasetAlias::new(None, alias.dataset_name.clone())
+                alias.dataset_name.as_unqualified_alias()
             }
         }
     }
@@ -56,10 +71,7 @@ impl TenancyConfig {
         match dataset_ref {
             odf::DatasetRef::ID(id) => id.as_local_ref(),
             odf::DatasetRef::Alias(alias) => self.canonical_alias(alias).into_local_ref(),
-            odf::DatasetRef::Handle(hdl) => {
-                odf::DatasetHandle::new(hdl.id.clone(), self.canonical_alias(&hdl.alias), hdl.kind)
-                    .into_local_ref()
-            }
+            odf::DatasetRef::Handle(hdl) => hdl.as_local_ref(),
         }
     }
 
@@ -94,16 +106,10 @@ impl TenancyConfig {
 
 #[cfg(test)]
 mod tests {
-    use kamu_accounts::{Account, AccountHandle};
-
     use super::*;
 
     fn user(name: &str) -> Principal {
-        Principal::User(AccountHandle {
-            id: Account::seed_resource_id_from_name(name),
-            did: odf::metadata::testing::account_id(&name),
-            name: odf::AccountName::new_unchecked(name),
-        })
+        Principal::User(odf::ResourceOwnerHandle::new_user_seeded(name))
     }
 
     #[test]

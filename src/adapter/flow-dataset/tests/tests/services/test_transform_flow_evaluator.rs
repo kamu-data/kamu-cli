@@ -29,7 +29,7 @@ async fn test_transform_with_changed_inputs_is_up_to_date() {
     let foo = harness.create_root_dataset(&alias_foo).await;
     let baz = harness.create_root_dataset(&alias_baz).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     harness.transform_consuming(&bar, &foo).await;
     harness.change_inputs(&bar, &[&foo, &baz]).await;
@@ -81,7 +81,7 @@ impl TransformFlowEvaluatorHarness {
         created: &CreateDatasetResult,
     ) -> Result<TransformStatus, InternalError> {
         self.evaluator
-            .evaluate_transform_status(&created.dataset_handle.id)
+            .evaluate_transform_status(&created.handle.id)
             .await
     }
 
@@ -94,7 +94,7 @@ impl TransformFlowEvaluatorHarness {
         self.append_event(
             derived,
             MetadataFactory::execute_transform()
-                .empty_query_inputs_from_particular_ids([input.dataset_handle.id.clone()])
+                .empty_query_inputs_from_particular_ids([input.handle.id.clone()])
                 .some_new_watermark()
                 .build()
                 .into(),
@@ -107,12 +107,11 @@ impl TransformFlowEvaluatorHarness {
         self.append_event(
             derived,
             MetadataFactory::set_transform()
-                .inputs_from_refs_and_aliases(inputs.iter().map(|input| {
-                    (
-                        input.dataset_handle.id.clone(),
-                        input.dataset_handle.alias.to_string(),
-                    )
-                }))
+                .inputs_from_refs_and_aliases(
+                    inputs
+                        .iter()
+                        .map(|input| (input.handle.id.clone(), input.handle.alias().to_string())),
+                )
                 .build()
                 .into(),
         )

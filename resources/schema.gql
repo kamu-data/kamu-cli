@@ -1731,7 +1731,7 @@ type CreateDatasetResultNameCollision implements CreateDatasetResult & CreateDat
 	"""
 	Owner account of the existing dataset, null in single-tenant mode
 	"""
-	accountName: AccountName
+	accountName: AccountName!
 	"""
 	Name that is already taken
 	"""

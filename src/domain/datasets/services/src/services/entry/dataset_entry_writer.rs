@@ -18,11 +18,7 @@ use thiserror::Error;
 pub trait DatasetEntryWriter: Send + Sync {
     async fn create_entry(
         &self,
-        dataset_id: &odf::DatasetID,
-        owner_account_id: &odf::AccountID,
-        owner_account_name: &odf::AccountName,
-        dataset_name: &odf::DatasetName,
-        dataset_kind: odf::DatasetKind,
+        dataset_handle: &odf::DatasetHandle,
     ) -> Result<(), CreateDatasetEntryError>;
 
     async fn rename_entry(

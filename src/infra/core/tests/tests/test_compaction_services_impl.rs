@@ -1008,7 +1008,7 @@ async fn test_dataset_compaction_keep_all_non_data_blocks() {
 async fn test_dataset_compaction_derive_error() {
     let harness = CompactTestHarness::new();
 
-    let stored = harness
+    let target = harness
         .store_dataset(
             MetadataFactory::dataset_snapshot()
                 .name("derive.foo")
@@ -1017,11 +1017,6 @@ async fn test_dataset_compaction_derive_error() {
                 .build(),
         )
         .await;
-
-    let target = ResolvedDataset::from_stored(
-        &stored,
-        &odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("derive.foo")),
-    );
 
     assert_matches!(
         harness
@@ -2006,11 +2001,8 @@ impl CompactTestHarness {
             .unwrap()
     }
 
-    async fn store_dataset(
-        &self,
-        dataset_snapshot: odf::DatasetSnapshot,
-    ) -> odf::dataset::StoreDatasetResult {
-        create_test_dataset_from_snapshot(
+    async fn store_dataset(&self, dataset_snapshot: odf::DatasetSnapshot) -> ResolvedDataset {
+        let stored = create_test_dataset_from_snapshot(
             self.dataset_registry.as_ref(),
             self.dataset_storage_unit_writer.as_ref(),
             dataset_snapshot,
@@ -2018,76 +2010,70 @@ impl CompactTestHarness {
             self.current_date_time,
         )
         .await
-        .unwrap()
+        .unwrap();
+
+        self.dataset_registry
+            .get_dataset_by_id(&stored.did)
+            .await
+            .unwrap()
     }
 
     async fn create_test_root_dataset(&self) -> ResolvedDataset {
-        let dataset_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-
-        let store_result = self
-            .store_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .push_event(
-                        MetadataFactory::add_push_source()
-                            .read(odf::metadata::ReadStepCsv {
-                                header: Some(true),
-                                schema: Some(odf::schema::DataSchema::new(vec![
-                                    odf::schema::DataField::timestamp_millis_utc("date"),
-                                    odf::schema::DataField::string("city"),
-                                    odf::schema::DataField::i64("population"),
-                                ])),
-                                ..odf::metadata::ReadStepCsv::default()
-                            })
-                            .merge(odf::metadata::MergeStrategyLedger {
-                                primary_key: vec!["date".to_string(), "city".to_string()],
-                            })
-                            .build(),
-                    )
-                    .push_event(odf::metadata::SetVocab {
-                        event_time_column: Some("date".to_string()),
-                        ..Default::default()
-                    })
-                    .build(),
-            )
-            .await;
-
-        ResolvedDataset::from_stored(&store_result, &dataset_alias)
+        self.store_dataset(
+            MetadataFactory::dataset_snapshot()
+                .name("foo")
+                .kind(odf::DatasetKind::Root)
+                .push_event(
+                    MetadataFactory::add_push_source()
+                        .read(odf::metadata::ReadStepCsv {
+                            header: Some(true),
+                            schema: Some(odf::schema::DataSchema::new(vec![
+                                odf::schema::DataField::timestamp_millis_utc("date"),
+                                odf::schema::DataField::string("city"),
+                                odf::schema::DataField::i64("population"),
+                            ])),
+                            ..odf::metadata::ReadStepCsv::default()
+                        })
+                        .merge(odf::metadata::MergeStrategyLedger {
+                            primary_key: vec!["date".to_string(), "city".to_string()],
+                        })
+                        .build(),
+                )
+                .push_event(odf::metadata::SetVocab {
+                    event_time_column: Some("date".to_string()),
+                    ..Default::default()
+                })
+                .build(),
+        )
+        .await
     }
 
     async fn create_test_derived_dataset(&self) -> ResolvedDataset {
-        let dataset_alias =
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo-derivative"));
-
-        let store_result = self
-            .store_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo-derivative")
-                    .kind(odf::DatasetKind::Derivative)
-                    .push_event(
-                        MetadataFactory::set_transform()
-                            .inputs_from_refs(["foo"])
-                            .transform(
-                                MetadataFactory::transform()
-                                    .engine("datafusion")
-                                    .query(
-                                        "SELECT
+        self.store_dataset(
+            MetadataFactory::dataset_snapshot()
+                .name("foo-derivative")
+                .kind(odf::DatasetKind::Derivative)
+                .push_event(
+                    MetadataFactory::set_transform()
+                        .inputs_from_refs(["foo"])
+                        .transform(
+                            MetadataFactory::transform()
+                                .engine("datafusion")
+                                .query(
+                                    "SELECT
                                         op,
                                         event_time,
                                         city,
                                         cast(population * 10 as int) as population_x10
                                     FROM root",
-                                    )
-                                    .build(),
-                            )
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await;
-
-        ResolvedDataset::from_stored(&store_result, &dataset_alias)
+                                )
+                                .build(),
+                        )
+                        .build(),
+                )
+                .build(),
+        )
+        .await
     }
 
     async fn create_root_dataset_with_merge(
@@ -2095,28 +2081,23 @@ impl CompactTestHarness {
         merge: odf::metadata::MergeStrategy,
         fields: Vec<odf::schema::DataField>,
     ) -> ResolvedDataset {
-        let dataset_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-
-        let store_result = self
-            .store_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .push_event(
-                        MetadataFactory::add_push_source()
-                            .read(odf::metadata::ReadStepCsv {
-                                header: Some(true),
-                                schema: Some(odf::schema::DataSchema::new(fields)),
-                                ..odf::metadata::ReadStepCsv::default()
-                            })
-                            .merge(merge)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await;
-
-        ResolvedDataset::from_stored(&store_result, &dataset_alias)
+        self.store_dataset(
+            MetadataFactory::dataset_snapshot()
+                .name("foo")
+                .kind(odf::DatasetKind::Root)
+                .push_event(
+                    MetadataFactory::add_push_source()
+                        .read(odf::metadata::ReadStepCsv {
+                            header: Some(true),
+                            schema: Some(odf::schema::DataSchema::new(fields)),
+                            ..odf::metadata::ReadStepCsv::default()
+                        })
+                        .merge(merge)
+                        .build(),
+                )
+                .build(),
+        )
+        .await
     }
 
     /// Result of the query, formatted as a table
@@ -2309,7 +2290,6 @@ impl CompactTestHarness {
     /// A root dataset whose `census_hash` column links objects in its data
     /// repository
     async fn create_root_dataset_with_object_links(&self) -> ResolvedDataset {
-        let dataset_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
         let census_hash = || {
             odf::schema::DataField::string("census_hash").type_ext(
                 odf::schema::ext::DataTypeExt::object_link(
@@ -2318,46 +2298,43 @@ impl CompactTestHarness {
             )
         };
 
-        let store_result = self
-            .store_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .push_event(
-                        MetadataFactory::add_push_source()
-                            .read(odf::metadata::ReadStepCsv {
-                                header: Some(true),
-                                schema: Some(odf::schema::DataSchema::new(vec![
-                                    odf::schema::DataField::timestamp_millis_utc("date"),
-                                    odf::schema::DataField::string("city"),
-                                    odf::schema::DataField::i64("population"),
-                                    odf::schema::DataField::string("census_hash"),
-                                ])),
-                                ..odf::metadata::ReadStepCsv::default()
-                            })
-                            .merge(odf::metadata::MergeStrategyAppend {})
-                            .build(),
-                    )
-                    .push_event(odf::metadata::SetVocab {
-                        event_time_column: Some("date".to_string()),
-                        ..Default::default()
-                    })
-                    .push_event(odf::metadata::SetDataSchema::new(
-                        odf::schema::DataSchema::new(vec![
-                            odf::schema::DataField::i64("offset"),
-                            odf::schema::DataField::i32("op"),
-                            odf::schema::DataField::timestamp_millis_utc("system_time"),
-                            odf::schema::DataField::timestamp_millis_utc("date"),
-                            odf::schema::DataField::string("city"),
-                            odf::schema::DataField::i64("population"),
-                            census_hash(),
-                        ]),
-                    ))
-                    .build(),
-            )
-            .await;
-
-        ResolvedDataset::from_stored(&store_result, &dataset_alias)
+        self.store_dataset(
+            MetadataFactory::dataset_snapshot()
+                .name("foo")
+                .kind(odf::DatasetKind::Root)
+                .push_event(
+                    MetadataFactory::add_push_source()
+                        .read(odf::metadata::ReadStepCsv {
+                            header: Some(true),
+                            schema: Some(odf::schema::DataSchema::new(vec![
+                                odf::schema::DataField::timestamp_millis_utc("date"),
+                                odf::schema::DataField::string("city"),
+                                odf::schema::DataField::i64("population"),
+                                odf::schema::DataField::string("census_hash"),
+                            ])),
+                            ..odf::metadata::ReadStepCsv::default()
+                        })
+                        .merge(odf::metadata::MergeStrategyAppend {})
+                        .build(),
+                )
+                .push_event(odf::metadata::SetVocab {
+                    event_time_column: Some("date".to_string()),
+                    ..Default::default()
+                })
+                .push_event(odf::metadata::SetDataSchema::new(
+                    odf::schema::DataSchema::new(vec![
+                        odf::schema::DataField::i64("offset"),
+                        odf::schema::DataField::i32("op"),
+                        odf::schema::DataField::timestamp_millis_utc("system_time"),
+                        odf::schema::DataField::timestamp_millis_utc("date"),
+                        odf::schema::DataField::string("city"),
+                        odf::schema::DataField::i64("population"),
+                        census_hash(),
+                    ]),
+                ))
+                .build(),
+        )
+        .await
     }
 
     /// Ingests one record per city, each linking a new object that holds

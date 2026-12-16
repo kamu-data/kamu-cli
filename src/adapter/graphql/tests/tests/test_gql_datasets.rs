@@ -139,10 +139,7 @@ async fn test_dataset_by_id_private() {
                 }
                 "#
             )
-            .replace(
-                "<id>",
-                &foo_result.dataset_handle.id.as_did_str().to_stack_string(),
-            ),
+            .replace("<id>", &foo_result.handle.id.as_did_str().to_stack_string()),
         )
         .await;
 
@@ -170,10 +167,7 @@ async fn test_dataset_by_id_private() {
                 }
                 "#
             )
-            .replace(
-                "<id>",
-                &foo_result.dataset_handle.id.as_did_str().to_stack_string(),
-            ),
+            .replace("<id>", &foo_result.handle.id.as_did_str().to_stack_string()),
         )
         .await;
 
@@ -220,10 +214,7 @@ async fn test_dataset_by_id_public() {
                 }
                 "#
             )
-            .replace(
-                "<id>",
-                &foo_result.dataset_handle.id.as_did_str().to_stack_string(),
-            ),
+            .replace("<id>", &foo_result.handle.id.as_did_str().to_stack_string()),
         )
         .await;
 
@@ -367,7 +358,7 @@ async fn test_private_dataset_listings_check_request_principal() {
             odf::DatasetVisibility::Private,
         )
         .await;
-    let foo_id = &foo.dataset_handle.id;
+    let foo_id = &foo.handle.id;
     let none = Vec::<String>::new();
 
     for caller in [Caller::Anonymous, Caller::Stranger] {
@@ -618,7 +609,7 @@ async fn test_dataset_rename_success() {
         }
         "#
     )
-    .replace("<id>", &foo_result.dataset_handle.id.to_string())
+    .replace("<id>", &foo_result.handle.id.to_string())
     .replace("<newName>", "bar");
 
     expect_anonymous_access_error(harness.execute_anonymous_query(request_code.clone()).await);
@@ -679,7 +670,7 @@ async fn test_dataset_rename_no_changes() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.dataset_handle.id.to_string())
+            .replace("<id>", &foo_result.handle.id.to_string())
             .replace("<newName>", "foo"),
         )
         .await;
@@ -744,7 +735,7 @@ async fn test_dataset_rename_name_collision() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.dataset_handle.id.to_string())
+            .replace("<id>", &foo_result.handle.id.to_string())
             .replace("<newName>", "bar"),
         )
         .await;
@@ -756,8 +747,8 @@ async fn test_dataset_rename_name_collision() {
                 "byId": {
                     "rename": {
                         "__typename": "RenameResultNameCollision",
-                        "message": "Dataset 'bar' already exists",
-                        "collidingAlias": "bar"
+                        "message": "Dataset 'kamu/bar' already exists",
+                        "collidingAlias": "kamu/bar"
                     }
                 }
             }
@@ -800,7 +791,7 @@ async fn test_dataset_delete_success() {
         }
         "#
     )
-    .replace("<id>", &foo_result.dataset_handle.id.to_string());
+    .replace("<id>", &foo_result.handle.id.to_string());
 
     expect_anonymous_access_error(harness.execute_anonymous_query(request_code.clone()).await);
 
@@ -814,7 +805,7 @@ async fn test_dataset_delete_success() {
                     "delete": {
                         "__typename": "DeleteResultSuccess",
                         "message": "Success",
-                        "deletedDataset": "foo"
+                        "deletedDataset": "kamu/foo"
                     }
                 }
             }
@@ -840,10 +831,7 @@ async fn test_dataset_delete_dangling_ref() {
         )
         .await;
     let _bar_result = harness
-        .create_derived_dataset(
-            odf::DatasetName::new_unchecked("bar"),
-            &foo_result.dataset_handle,
-        )
+        .create_derived_dataset(odf::DatasetName::new_unchecked("bar"), &foo_result.handle)
         .await;
 
     let res = harness
@@ -866,7 +854,7 @@ async fn test_dataset_delete_dangling_ref() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.dataset_handle.id.to_string()),
+            .replace("<id>", &foo_result.handle.id.to_string()),
         )
         .await;
 
@@ -877,9 +865,9 @@ async fn test_dataset_delete_dangling_ref() {
                 "byId": {
                     "delete": {
                         "__typename": "DeleteResultDanglingReference",
-                        "message": "Dataset 'foo' has 1 dangling reference(s)",
-                        "notDeletedDataset": "foo",
-                        "danglingChildRefs": ["bar"]
+                        "message": "Dataset 'kamu/foo' has 1 dangling reference(s)",
+                        "notDeletedDataset": "kamu/foo",
+                        "danglingChildRefs": ["kamu/bar"]
                     }
                 }
             }
@@ -1034,7 +1022,8 @@ async fn test_dataset_view_permissions(
     expected_permission: async_graphql::Value,
 ) {
     let dataset_name = odf::DatasetName::new_unchecked("foo");
-    let dataset_alias = odf::DatasetAlias::new(None, dataset_name.clone());
+    let dataset_alias =
+        odf::DatasetAliasResolved::new(DEFAULT_ACCOUNT_NAME.clone(), dataset_name.clone());
 
     let harness = GraphQLDatasetsHarness::builder()
         .tenancy_config(TenancyConfig::SingleTenant)
@@ -1086,7 +1075,7 @@ async fn test_dataset_view_permissions(
         }
         "#
     )
-    .replace("<id>", &foo_result.dataset_handle.id.to_string());
+    .replace("<id>", &foo_result.handle.id.to_string());
 
     let res = harness.execute_authorized_query(request_code).await;
 
@@ -1191,11 +1180,11 @@ impl GraphQLDatasetsHarness {
         create_dataset
             .execute(
                 MetadataFactory::dataset_snapshot()
-                    .name(odf::DatasetAlias::new(None, name))
+                    .name(name.into_unqualified_alias())
                     .kind(odf::DatasetKind::Derivative)
                     .push_event(
                         MetadataFactory::set_transform()
-                            .inputs_from_refs(vec![input_dataset.alias.clone()])
+                            .inputs_from_refs(vec![input_dataset.alias()])
                             .build(),
                     )
                     .build(),

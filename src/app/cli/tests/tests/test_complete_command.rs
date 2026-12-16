@@ -12,6 +12,7 @@ use std::io::{ErrorKind, Write};
 use std::sync::Arc;
 
 use dill::Component;
+use kamu::domain::TenancyConfig;
 use kamu_cli::commands::*;
 use kamu_cli::config::ConfigService;
 use kamu_cli::{CLIError, WorkspaceLayout, WorkspaceService};
@@ -33,6 +34,7 @@ impl Write for FailingWriter {
 fn complete_command(input: &str, current: usize) -> Arc<CompleteCommand> {
     let catalog = dill::Catalog::builder()
         .add_value(WorkspaceLayout::new("."))
+        .add_value(TenancyConfig::SingleTenant)
         .add::<ConfigService>()
         .add_builder(WorkspaceService::builder().with_multi_tenant(false))
         .add_builder(CompleteCommand::builder(input.to_string(), current))

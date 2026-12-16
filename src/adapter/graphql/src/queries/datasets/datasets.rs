@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_accounts::{CurrentAccountSubject, Principal};
+use kamu_accounts::Principal;
 use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionCheckerExt};
 
 use crate::prelude::*;
@@ -38,10 +38,7 @@ impl Datasets {
             .map_err(data_loader_error_mapper)?;
 
         if let Some(handle) = maybe_handle {
-            let account = Account::from_dataset_alias(ctx, &handle.alias)
-                .await?
-                .expect("Account must exist");
-
+            let account = Account::from_handle(handle.account.clone());
             Ok(Some(Dataset::new_access_checked(account, handle)))
         } else {
             Ok(None)
@@ -56,11 +53,10 @@ impl Datasets {
     ) -> Result<Vec<Dataset>> {
         // TODO: PERF: GQL: DataLoader?
 
-        let (rebac_dataset_registry_facade, account_service, current_account_subject) = from_catalog_n!(
+        let (rebac_dataset_registry_facade, account_service) = from_catalog_n!(
             ctx,
             dyn kamu_auth_rebac::RebacDatasetRegistryFacade,
-            dyn kamu_accounts::AccountService,
-            CurrentAccountSubject
+            dyn kamu_accounts::AccountService
         );
 
         let dataset_refs_refs = dataset_refs.iter().collect::<Vec<_>>();
@@ -88,14 +84,11 @@ impl Datasets {
                 .collect()
         };
 
-        let owner_names = accessible_dataset_handles
+        let owner_ids: Vec<&odf::AccountID> = accessible_dataset_handles
             .iter()
-            .map(|h| current_account_subject.resolve_account_name_by_dataset_alias(&h.alias))
-            .collect::<Vec<_>>();
-        let owner_names_refs = owner_names.iter().collect::<Vec<_>>();
-        let owner_lookup = account_service
-            .get_accounts_by_names(&owner_names_refs)
-            .await?;
+            .map(|h| &h.account.did)
+            .collect();
+        let owner_lookup = account_service.get_accounts_by_ids(&owner_ids).await?;
 
         if !owner_lookup.not_found.is_empty() {
             return Err(GqlError::gql(format!(
@@ -104,23 +97,18 @@ impl Datasets {
             )));
         }
 
-        let owners_map: std::collections::BTreeMap<odf::AccountName, kamu_accounts::Account> =
+        let owners_map: std::collections::BTreeMap<odf::AccountID, kamu_accounts::Account> =
             owner_lookup
                 .found
                 .into_iter()
-                .map(|a| (a.account_name.clone(), a))
+                .map(|a| (a.id.clone(), a))
                 .collect();
 
         let datasets = accessible_dataset_handles
             .into_iter()
             .map(|dataset_handle| {
-                let owner_name = current_account_subject
-                    .resolve_account_name_by_dataset_alias(&dataset_handle.alias);
-
-                let owner = owners_map
-                    .get(&owner_name)
-                    .unwrap_or_else(|| unreachable!("{owner_name} not found in {owners_map:?}"))
-                    .clone();
+                // SAFETY: Code below returns an error if any account was unresolved
+                let owner = owners_map.get(&dataset_handle.account.did).unwrap().clone();
 
                 Dataset::new_access_checked(Account::from_account(owner), dataset_handle)
             })
@@ -243,7 +231,7 @@ impl Datasets {
 
         let total_count = accessible_datasets_handles.len();
 
-        accessible_datasets_handles.sort_by(|a, b| a.alias.cmp(&b.alias));
+        accessible_datasets_handles.sort_by(odf::DatasetHandle::cmp_by_alias);
 
         let nodes = accessible_datasets_handles
             .into_iter()

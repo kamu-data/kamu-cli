@@ -15,6 +15,8 @@ use kamu::utils::ipfs_wrapper::IpfsClient;
 use kamu::utils::simple_transfer_protocol::{SimpleTransferProtocol, SimpleTransferProtocolConfig};
 use kamu::*;
 use kamu_accounts::CurrentAccountSubject;
+use kamu_accounts_inmem::InMemoryAccountRepository;
+use kamu_accounts_services::AccountServiceImpl;
 use kamu_auth_rebac_inmem::InMemoryRebacRepository;
 use kamu_auth_rebac_services::{
     DefaultAccountProperties,
@@ -83,7 +85,9 @@ impl SyncWorkspaceCatalog {
         b.add::<DidGeneratorDefault>()
             .add::<SystemTimeSourceDefault>()
             .add_value(self.ipfs_gateway)
-            .add_value(self.ipfs_client);
+            .add_value(self.ipfs_client)
+            .add::<AccountServiceImpl>()
+            .add::<InMemoryAccountRepository>();
         CurrentAccountSubject::new_test().register(&mut b);
         b.add_value(TenancyConfig::SingleTenant)
             .add_builder(odf::dataset::DatasetStorageUnitLocalFs::builder(

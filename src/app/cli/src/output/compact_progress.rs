@@ -17,6 +17,7 @@ use kamu::domain::{
     CompactionMultiListener,
     CompactionPhase,
     CompactionResult,
+    TenancyConfig,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -25,13 +26,15 @@ use kamu::domain::{
 pub struct CompactionMultiProgress {
     pub multi_progress: Arc<indicatif::MultiProgress>,
     pub finished: Arc<AtomicBool>,
+    pub tenancy_config: TenancyConfig,
 }
 
 impl CompactionMultiProgress {
-    pub fn new() -> Self {
+    pub fn new(tenancy_config: TenancyConfig) -> Self {
         Self {
             multi_progress: Arc::new(indicatif::MultiProgress::new()),
             finished: Arc::new(AtomicBool::new(false)),
+            tenancy_config,
         }
     }
 
@@ -56,6 +59,7 @@ impl CompactionMultiListener for CompactionMultiProgress {
     ) -> Option<Arc<dyn CompactionListener>> {
         Some(Arc::new(CompactionProgress::new(
             dataset_handle,
+            self.tenancy_config,
             &self.multi_progress,
         )))
     }
@@ -63,6 +67,7 @@ impl CompactionMultiListener for CompactionMultiProgress {
 
 pub struct CompactionProgress {
     dataset_handle: odf::DatasetHandle,
+    tenancy_config: TenancyConfig,
     curr_progress: indicatif::ProgressBar,
 }
 
@@ -71,10 +76,12 @@ pub struct CompactionProgress {
 impl CompactionProgress {
     pub fn new(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         multi_progress: &Arc<indicatif::MultiProgress>,
     ) -> Self {
         Self {
             dataset_handle: dataset_handle.clone(),
+            tenancy_config,
             curr_progress: multi_progress.add(Self::new_spinner("Initializing")),
         }
     }
@@ -94,7 +101,7 @@ impl CompactionProgress {
         format!(
             "{} {}",
             msg,
-            console::style(self.dataset_handle.alias.clone()).dim(),
+            console::style(self.tenancy_config.display_alias(&self.dataset_handle)).dim(),
         )
     }
 }

@@ -177,12 +177,13 @@ impl<'a> ScenarioWriter<'a> {
             .get_one::<dyn DatasetEntryRepository>()
             .unwrap()
             .save_dataset_entry(&DatasetEntry::new(
-                dataset_id.clone(),
-                odf::AccountID::new_seeded_ed25519(b"owner"),
-                odf::AccountName::new_unchecked("owner"),
-                odf::DatasetName::new_unchecked(name),
+                odf::DatasetHandle::new(
+                    odf::ResourceOwnerHandle::new_user_seeded("owner"),
+                    dataset_id.clone(),
+                    odf::DatasetName::new_unchecked(name),
+                    odf::DatasetKind::Root,
+                ),
                 self.start_time,
-                odf::DatasetKind::Root,
             ))
             .await
             .unwrap();

@@ -43,7 +43,7 @@ async fn test_set_watermark_success() {
     let watermark = Utc::now() - TimeDelta::minutes(5);
     let result = harness
         .use_case
-        .execute(&foo.dataset_handle, watermark)
+        .execute(&foo.handle, watermark)
         .await
         .unwrap();
 
@@ -98,10 +98,7 @@ async fn test_set_watermark_unauthorized() {
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     assert_matches!(
-        harness
-            .use_case
-            .execute(&foo.dataset_handle, Utc::now())
-            .await,
+        harness.use_case.execute(&foo.handle, Utc::now()).await,
         Err(SetWatermarkError::Access(_))
     );
     assert_eq!(harness.current_watermark(&foo).await, None);

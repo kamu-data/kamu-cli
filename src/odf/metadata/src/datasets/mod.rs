@@ -13,6 +13,7 @@
 pub use crate::dtos::datasets::*;
 
 mod dataset_did;
+mod dataset_kind;
 mod dataset_selector;
 pub mod legacy;
 mod metadata_block_types;

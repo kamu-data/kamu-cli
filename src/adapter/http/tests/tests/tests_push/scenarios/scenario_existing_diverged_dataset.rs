@@ -58,8 +58,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingDivergedDatasetScenario
             .await
             .unwrap();
 
-        let client_dataset_layout =
-            client_harness.dataset_layout(&client_create_result.dataset_handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.id);
 
         let client_dataset_ref = make_dataset_ref(client_account_name.as_ref(), "foo");
 
@@ -69,7 +68,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingDivergedDatasetScenario
             commit_result = Some(
                 commit_add_data_event(
                     client_harness.dataset_registry().as_ref(),
-                    &client_create_result.dataset_handle,
+                    &client_create_result.handle,
                     commit_result.map(|r| r.new_head),
                 )
                 .await,
@@ -78,8 +77,9 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingDivergedDatasetScenario
         let foo_name = odf::DatasetName::new_unchecked("foo");
 
         let server_dataset_handle = odf::DatasetHandle::new(
-            client_create_result.dataset_handle.id.clone(),
-            odf::DatasetAlias::new(server_account_name.clone(), foo_name.clone()),
+            server_harness.server_account_handle(),
+            client_create_result.handle.id.clone(),
+            foo_name.clone(),
             odf::DatasetKind::Root,
         );
 
@@ -103,20 +103,14 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingDivergedDatasetScenario
 
         server_harness
             .cli_dataset_entry_writer()
-            .create_entry(
-                &client_create_result.dataset_handle.id,
-                &server_harness.server_account_id(),
-                &server_harness.server_account_name(),
-                &client_create_result.dataset_handle.alias.dataset_name,
-                odf::DatasetKind::Root,
-            )
+            .create_entry(&server_dataset_handle)
             .await
             .unwrap();
 
         server_harness
             .cli_dataset_reference_service()
             .set_reference(
-                &client_create_result.dataset_handle.id,
+                &client_create_result.handle.id,
                 &odf::BlockRef::Head,
                 None,
                 &commit_result.as_ref().unwrap().new_head,
@@ -126,7 +120,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingDivergedDatasetScenario
 
         let client_dataset = client_harness
             .dataset_registry()
-            .get_dataset_by_handle(&client_create_result.dataset_handle)
+            .get_dataset_by_handle(&client_create_result.handle)
             .await;
 
         // Compact at client side
@@ -173,7 +167,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingDivergedDatasetScenario
             client_harness,
             server_harness,
             client_dataset_layout,
-            client_dataset_handle: client_create_result.dataset_handle,
+            client_dataset_handle: client_create_result.handle,
             server_dataset_ref,
             client_dataset_ref,
             client_precompaction_result: commit_result.unwrap(),

@@ -28,21 +28,7 @@ impl ResolvedDataset {
     pub fn from_created(create_dataset_result: &CreateDatasetResult) -> Self {
         Self {
             dataset: create_dataset_result.dataset.clone(),
-            handle: create_dataset_result.dataset_handle.clone(),
-        }
-    }
-
-    pub fn from_stored(
-        store_dataset_result: &odf::dataset::StoreDatasetResult,
-        dataset_alias: &odf::DatasetAlias,
-    ) -> Self {
-        Self {
-            dataset: store_dataset_result.dataset.clone(),
-            handle: odf::DatasetHandle::new(
-                store_dataset_result.dataset_id.clone(),
-                dataset_alias.clone(),
-                store_dataset_result.dataset_kind,
-            ),
+            handle: create_dataset_result.handle.clone(),
         }
     }
 
@@ -61,9 +47,8 @@ impl ResolvedDataset {
         self.handle.kind
     }
 
-    #[inline]
-    pub fn get_alias(&self) -> &odf::DatasetAlias {
-        &self.handle.alias
+    pub fn get_alias(&self) -> odf::DatasetAliasResolved {
+        self.handle.alias()
     }
 
     #[inline]

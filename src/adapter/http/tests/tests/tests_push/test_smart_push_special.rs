@@ -282,7 +282,7 @@ async fn test_smart_push_rolled_back_when_change_message_fails() {
     let scenario =
         SmartPushExistingEvolvedDatasetScenario::prepare(client_harness, server_harness).await;
 
-    let dataset_id = scenario.client_create_result.dataset_handle.id.clone();
+    let dataset_id = scenario.client_create_result.handle.id.clone();
     let server_head = scenario.client_create_result.head.clone();
     let client_head = scenario.client_commit_result.new_head.clone();
     let dataset_change_listener = scenario.server_harness.dataset_change_listener();
@@ -353,7 +353,7 @@ async fn test_smart_push_from_stale_head_is_rejected_with_both_heads() {
         SmartPushExistingEvolvedDatasetScenario::prepare(client_harness, server_harness).await;
 
     // A pushed dataset keeps its ID on the server
-    let dataset_id = &scenario.client_create_result.dataset_handle.id;
+    let dataset_id = &scenario.client_create_result.handle.id;
     let stored_heads = scenario.server_harness.stored_heads();
     let server_head = stored_heads.get(dataset_id).await;
     let stale_head = odf::Multihash::from_digest_sha3_256(b"stale");
@@ -699,7 +699,7 @@ async fn test_smart_push_of_new_dataset_whose_alias_is_taken_after_upgrade_is_re
         scenario.server_harness.operating_account_name(),
         scenario.dataset_name.clone(),
     );
-    let server_account_id = scenario.server_harness.server_account_id();
+    let server_account_handle = scenario.server_harness.server_account_handle();
     let headless_datasets = scenario.server_harness.headless_datasets();
     let stored_heads = scenario.server_harness.stored_heads();
 
@@ -712,7 +712,7 @@ async fn test_smart_push_of_new_dataset_whose_alias_is_taken_after_upgrade_is_re
             .await;
         // The upgrade found no dataset under the alias, so the push creates one
         headless_datasets
-            .create(&server_account_id, &server_alias)
+            .create(&server_account_handle, &scenario.dataset_name)
             .await;
         session.send_metadata(push_request, metadata_request).await;
         session.assert_metadata_accepted().await;
@@ -895,7 +895,7 @@ impl PushRefMovedCase {
             (
                 scenario.client_harness,
                 scenario.server_harness,
-                scenario.client_create_result.dataset_handle,
+                scenario.client_create_result.handle,
                 scenario.client_dataset_ref,
                 scenario.server_dataset_ref,
             )

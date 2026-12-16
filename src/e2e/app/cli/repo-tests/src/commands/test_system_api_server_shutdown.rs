@@ -40,7 +40,7 @@ const EXIT_BOUND: Duration = Duration::from_secs(5);
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_api_server_exits_on_sigterm_during_a_transfer(kamu: KamuCliPuppet) {
-    let mut server = KamuApiServerProcess::start(&kamu).await;
+    let mut server = KamuApiServerProcess::start(&kamu, true).await;
     let _session = server
         .open_idle_push_session(&odf::DatasetAlias::new(
             Some(odf::AccountName::new_unchecked("e2e-user")),

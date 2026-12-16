@@ -45,13 +45,13 @@ pub async fn test_get_dataset_entry(catalog: &dill::Catalog) {
     let dataset_entry = new_dataset_entry(&account, odf::DatasetKind::Root);
     {
         let get_res = dataset_entry_repo
-            .get_dataset_entry(&dataset_entry.id)
+            .get_dataset_entry(&dataset_entry.handle.id)
             .await;
 
         assert_matches!(
             get_res,
             Err(GetDatasetEntryError::NotFound(DatasetEntryNotFoundError { dataset_id: actual_dataset_id }))
-                if actual_dataset_id == dataset_entry.id
+                if actual_dataset_id == dataset_entry.handle.id
         );
     }
     {
@@ -66,7 +66,7 @@ pub async fn test_get_dataset_entry(catalog: &dill::Catalog) {
     }
     {
         let get_res = dataset_entry_repo
-            .get_dataset_entry(&dataset_entry.id)
+            .get_dataset_entry(&dataset_entry.handle.id)
             .await;
 
         assert_matches!(
@@ -146,14 +146,14 @@ pub async fn test_stream_many_entries(catalog: &dill::Catalog) {
         assert!(get_res.is_ok());
 
         let mut actual_dataset_entries = get_res.unwrap();
-        actual_dataset_entries.sort_by(|e1, e2| e1.name.cmp(&e2.name));
+        actual_dataset_entries.sort_by(|e1, e2| e1.handle.name.cmp(&e2.handle.name));
 
         let mut expected_dataset_entries = vec![
             dataset_entry_acc_1_1,
             dataset_entry_acc_1_2,
             dataset_entry_acc_2_3,
         ];
-        expected_dataset_entries.sort_by(|e1, e2| e1.name.cmp(&e2.name));
+        expected_dataset_entries.sort_by(|e1, e2| e1.handle.name.cmp(&e2.handle.name));
 
         assert_eq!(actual_dataset_entries, expected_dataset_entries);
     }
@@ -211,19 +211,19 @@ pub async fn test_get_multiple_entries(catalog: &dill::Catalog) {
     {
         let mut get_multiple_res = dataset_entry_repo
             .get_multiple_dataset_entries(&[
-                Cow::Borrowed(&dataset_entry_acc_1.id),
-                Cow::Borrowed(&dataset_entry_acc_3.id),
+                Cow::Borrowed(&dataset_entry_acc_1.handle.id),
+                Cow::Borrowed(&dataset_entry_acc_3.handle.id),
             ])
             .await
             .unwrap();
 
         get_multiple_res
             .resolved_entries
-            .sort_by(|e1, e2| e1.id.cmp(&e2.id));
+            .sort_by(|e1, e2| e1.handle.id.cmp(&e2.handle.id));
 
         let mut expected_resolved_entries =
             vec![dataset_entry_acc_1.clone(), dataset_entry_acc_3.clone()];
-        expected_resolved_entries.sort_by(|e1, e2| e1.id.cmp(&e2.id));
+        expected_resolved_entries.sort_by(|e1, e2| e1.handle.id.cmp(&e2.handle.id));
 
         assert_eq!(
             get_multiple_res,
@@ -238,7 +238,7 @@ pub async fn test_get_multiple_entries(catalog: &dill::Catalog) {
         let wrong_id = odf::DatasetID::new_seeded_ed25519(b"wrong_id");
         let get_multiple_res = dataset_entry_repo
             .get_multiple_dataset_entries(&[
-                Cow::Borrowed(&dataset_entry_acc_2.id),
+                Cow::Borrowed(&dataset_entry_acc_2.handle.id),
                 Cow::Borrowed(&wrong_id),
             ])
             .await
@@ -284,14 +284,14 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
     // Not saved.
     assert_matches!(
         dataset_entry_repo
-            .get_dataset_entry_by_owner_and_name(&not_saved_dataset_entry.owner_id, &not_saved_dataset_entry.name)
+            .get_dataset_entry_by_owner_and_name(&not_saved_dataset_entry.handle.account.did, &not_saved_dataset_entry.handle.name)
             .await,
         Err(GetDatasetEntryByNameError::NotFound(DatasetEntryByNameNotFoundError {
             owner_id: actual_owner_id,
             dataset_name: actual_dataset_name
         }))
-            if actual_owner_id == not_saved_dataset_entry.owner_id
-                && actual_dataset_name == not_saved_dataset_entry.name
+            if actual_owner_id == not_saved_dataset_entry.handle.account.did
+                && actual_dataset_name == not_saved_dataset_entry.handle.name
     );
 
     let dataset_entry = not_saved_dataset_entry;
@@ -304,7 +304,7 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
     // Regular case.
     assert_matches!(
         dataset_entry_repo
-            .get_dataset_entry_by_owner_and_name(&dataset_entry.owner_id, &dataset_entry.name)
+            .get_dataset_entry_by_owner_and_name(&dataset_entry.handle.account.did, &dataset_entry.handle.name)
             .await,
         Ok(actual_dataset_entry)
             if actual_dataset_entry == dataset_entry
@@ -313,7 +313,7 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
     assert_matches!(
         dataset_entry_repo
             .get_dataset_entry_by_owner_and_name(
-                &dataset_entry.owner_id,
+                &dataset_entry.handle.account.did,
                 &odf::DatasetName::new_unchecked("dAtAsEt"),
             )
             .await,
@@ -370,15 +370,24 @@ pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog)
         // Regular case.
         let found_entries = dataset_entry_repo
             .get_dataset_entries_by_owner_and_name(&[
-                &(account_1.id.clone(), account_1_dataset_1.name.clone()),
-                &(account_1.id.clone(), account_1_dataset_2.name.clone()),
-                &(account_2.id.clone(), account_2_dataset_3.name.clone()),
+                &(
+                    account_1.id.clone(),
+                    account_1_dataset_1.handle.name.clone(),
+                ),
+                &(
+                    account_1.id.clone(),
+                    account_1_dataset_2.handle.name.clone(),
+                ),
+                &(
+                    account_2.id.clone(),
+                    account_2_dataset_3.handle.name.clone(),
+                ),
             ])
             .await
             .unwrap();
         let found_entries_for_eq = found_entries
             .iter()
-            .map(|e| (e.owner_name.as_str(), e.name.as_str()))
+            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
             .collect::<Vec<_>>();
 
         assert_eq!(
@@ -409,7 +418,7 @@ pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog)
             .unwrap();
         let found_entries_for_eq = found_entries
             .iter()
-            .map(|e| (e.owner_name.as_str(), e.name.as_str()))
+            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
             .collect::<Vec<_>>();
 
         assert_eq!(
@@ -430,15 +439,18 @@ pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog)
             .get_dataset_entries_by_owner_and_name(&[
                 &(
                     not_found_account_id.clone(),
-                    account_1_dataset_1.name.clone(),
+                    account_1_dataset_1.handle.name.clone(),
                 ),
-                &(account_1.id.clone(), account_1_dataset_2.name.clone()),
+                &(
+                    account_1.id.clone(),
+                    account_1_dataset_2.handle.name.clone(),
+                ),
             ])
             .await
             .unwrap();
         let found_entries_for_eq = found_entries
             .iter()
-            .map(|e| (e.owner_name.as_str(), e.name.as_str()))
+            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
             .collect::<Vec<_>>();
 
         assert_eq!([("account_1", "dataset2")], *found_entries_for_eq);
@@ -459,7 +471,7 @@ pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog)
             .unwrap();
         let found_entries_for_eq = found_entries
             .iter()
-            .map(|e| (e.owner_name.as_str(), e.name.as_str()))
+            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
             .collect::<Vec<_>>();
 
         assert_eq!([("account_1", "dataset2")], *found_entries_for_eq);
@@ -471,14 +483,17 @@ pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog)
         // Regular case.
         let found_entries = dataset_entry_repo
             .get_dataset_entries_by_owner_and_name(&[
-                &(account_1.id.clone(), account_1_dataset_1.name.clone()),
+                &(
+                    account_1.id.clone(),
+                    account_1_dataset_1.handle.name.clone(),
+                ),
                 &(account_1.id.clone(), not_found_dataset_name.clone()),
             ])
             .await
             .unwrap();
         let found_entries_for_eq = found_entries
             .iter()
-            .map(|e| (e.owner_name.as_str(), e.name.as_str()))
+            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
             .collect::<Vec<_>>();
 
         assert_eq!([("account_1", "dataset1")], *found_entries_for_eq);
@@ -496,7 +511,7 @@ pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog)
             .unwrap();
         let found_entries_for_eq = found_entries
             .iter()
-            .map(|e| (e.owner_name.as_str(), e.name.as_str()))
+            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
             .collect::<Vec<_>>();
 
         assert_eq!([("account_1", "dataset1")], *found_entries_for_eq);
@@ -656,14 +671,14 @@ pub async fn test_try_save_duplicate_dataset_entry(catalog: &dill::Catalog) {
     }
     {
         // We change the name to ensure we get a duplicate error and not a collision.
-        dataset_entry.name = odf::DatasetName::new_unchecked("another-name");
+        dataset_entry.handle.name = odf::DatasetName::new_unchecked("another-name");
 
         let save_res = dataset_entry_repo.save_dataset_entry(&dataset_entry).await;
 
         assert_matches!(
             save_res,
             Err(SaveDatasetEntryError::Duplicate(e))
-                if e.dataset_id == dataset_entry.id
+                if e.dataset_id == dataset_entry.handle.id
         );
     }
 }
@@ -685,7 +700,7 @@ pub async fn test_try_save_dataset_entry_with_name_collision(catalog: &dill::Cat
         assert_matches!(save_res, Ok(_));
     }
 
-    let same_dataset_name = dataset_entry_1.name.as_str();
+    let same_dataset_name = dataset_entry_1.handle.name.as_str();
     let dataset_entry_2 =
         new_dataset_entry_with(&account, same_dataset_name, odf::DatasetKind::Root);
     {
@@ -696,7 +711,7 @@ pub async fn test_try_save_dataset_entry_with_name_collision(catalog: &dill::Cat
         assert_matches!(
             save_res,
             Err(SaveDatasetEntryError::NameCollision(e))
-                if e.dataset_name == dataset_entry_2.name
+                if e.dataset_name == dataset_entry_2.handle.name
         );
     }
 }
@@ -720,10 +735,10 @@ pub async fn test_try_set_same_dataset_name_for_another_owned_dataset_entry(
         assert_matches!(save_res, Ok(_));
     }
 
-    let same_dataset_name_as_before = &dataset_entry_1.name;
+    let same_dataset_name_as_before = &dataset_entry_1.handle.name;
     {
         let update_res = dataset_entry_repo
-            .update_dataset_entry_name(&dataset_entry_1.id, same_dataset_name_as_before)
+            .update_dataset_entry_name(&dataset_entry_1.handle, same_dataset_name_as_before)
             .await;
 
         assert_matches!(update_res, Ok(_));
@@ -748,11 +763,11 @@ pub async fn test_try_set_same_dataset_name_for_another_owned_dataset_entry(
         assert_matches!(count_res, Ok(2));
     }
 
-    let same_dataset_name_as_another_owned_dataset = &dataset_entry_1.name;
+    let same_dataset_name_as_another_owned_dataset = &dataset_entry_1.handle.name;
     {
         let update_res = dataset_entry_repo
             .update_dataset_entry_name(
-                &dataset_entry_2.id,
+                &dataset_entry_2.handle,
                 same_dataset_name_as_another_owned_dataset,
             )
             .await;
@@ -777,13 +792,13 @@ pub async fn test_update_dataset_entry_name(catalog: &dill::Catalog) {
     let new_name = odf::DatasetName::new_unchecked("new-name");
     {
         let update_res = dataset_entry_repo
-            .update_dataset_entry_name(&dataset_entry.id, &new_name)
+            .update_dataset_entry_name(&dataset_entry.handle, &new_name)
             .await;
 
         assert_matches!(
             update_res,
             Err(UpdateDatasetEntryNameError::NotFound(DatasetEntryNotFoundError { dataset_id: actual_dataset_id }))
-                if actual_dataset_id == dataset_entry.id
+                if actual_dataset_id == dataset_entry.handle.id
         );
     }
     {
@@ -798,7 +813,7 @@ pub async fn test_update_dataset_entry_name(catalog: &dill::Catalog) {
     }
     {
         let update_res = dataset_entry_repo
-            .update_dataset_entry_name(&dataset_entry.id, &new_name)
+            .update_dataset_entry_name(&dataset_entry.handle, &new_name)
             .await;
 
         assert_matches!(update_res, Ok(_));
@@ -812,14 +827,14 @@ pub async fn test_update_dataset_entry_name(catalog: &dill::Catalog) {
         // Renaming again frees the name the entry leaves
         let newer_name = odf::DatasetName::new_unchecked("newer-name");
         dataset_entry_repo
-            .update_dataset_entry_name(&dataset_entry.id, &newer_name)
+            .update_dataset_entry_name(&dataset_entry.handle, &newer_name)
             .await
             .unwrap();
         let stored = dataset_entry_repo
-            .get_dataset_entry(&dataset_entry.id)
+            .get_dataset_entry(&dataset_entry.handle.id)
             .await
             .unwrap();
-        assert_eq!(stored.name, newer_name);
+        assert_eq!(stored.handle.name, newer_name);
 
         let other_entry = new_dataset_entry_with(&account, "new-name", odf::DatasetKind::Root);
         assert_matches!(
@@ -835,11 +850,11 @@ pub async fn test_update_dataset_entry_name(catalog: &dill::Catalog) {
             .await
             .unwrap();
         let stored = dataset_entry_repo
-            .get_dataset_entry(&dataset_entry.id)
+            .get_dataset_entry(&dataset_entry.handle.id)
             .await
             .unwrap();
         assert_eq!(
-            (stored.name, stored.owner_name),
+            (stored.handle.name, stored.handle.account.name),
             (
                 odf::DatasetName::new_unchecked("newer-name"),
                 new_owner_name
@@ -897,15 +912,21 @@ pub async fn test_owner_of_entries_renamed(catalog: &dill::Catalog) {
     assert!(get_res.is_ok());
 
     let mut actual_dataset_entries = get_res.unwrap();
-    actual_dataset_entries.sort_by(|e1, e2| e1.name.cmp(&e2.name));
-    assert_eq!(actual_dataset_entries[0].owner_name, "user1-renamed");
-    assert_eq!(actual_dataset_entries[0].name, "dataset1");
+    actual_dataset_entries.sort_by(|e1, e2| e1.handle.name.cmp(&e2.handle.name));
+    assert_eq!(
+        actual_dataset_entries[0].handle.account.name,
+        "user1-renamed"
+    );
+    assert_eq!(actual_dataset_entries[0].handle.name, "dataset1");
 
-    assert_eq!(actual_dataset_entries[1].owner_name, "user1-renamed");
-    assert_eq!(actual_dataset_entries[1].name, "dataset2");
+    assert_eq!(
+        actual_dataset_entries[1].handle.account.name,
+        "user1-renamed"
+    );
+    assert_eq!(actual_dataset_entries[1].handle.name, "dataset2");
 
-    assert_eq!(actual_dataset_entries[2].owner_name, "user2");
-    assert_eq!(actual_dataset_entries[2].name, "dataset3");
+    assert_eq!(actual_dataset_entries[2].handle.account.name, "user2");
+    assert_eq!(actual_dataset_entries[2].handle.name, "dataset3");
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -919,13 +940,13 @@ pub async fn test_delete_dataset_entry(catalog: &dill::Catalog) {
     let dataset_entry = new_dataset_entry(&account, odf::DatasetKind::Root);
     {
         let delete_res = dataset_entry_repo
-            .delete_dataset_entry(&dataset_entry.id)
+            .delete_dataset_entry(&dataset_entry.handle.id)
             .await;
 
         assert_matches!(
             delete_res,
             Err(DeleteEntryDatasetError::NotFound(DatasetEntryNotFoundError { dataset_id: actual_dataset_id }))
-                if actual_dataset_id == dataset_entry.id
+                if actual_dataset_id == dataset_entry.handle.id
         );
     }
     {
@@ -940,7 +961,7 @@ pub async fn test_delete_dataset_entry(catalog: &dill::Catalog) {
     }
     {
         let delete_res = dataset_entry_repo
-            .delete_dataset_entry(&dataset_entry.id)
+            .delete_dataset_entry(&dataset_entry.handle.id)
             .await;
 
         assert_matches!(delete_res, Ok(_));
@@ -999,10 +1020,10 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
     {
         let delete_res = dataset_entry_repo
             .delete_dataset_entries(&[
-                Cow::Borrowed(&dataset_entry_1.id),
+                Cow::Borrowed(&dataset_entry_1.handle.id),
                 Cow::Borrowed(&missing_dataset_id),
-                Cow::Borrowed(&dataset_entry_2.id),
-                Cow::Borrowed(&dataset_entry_1.id),
+                Cow::Borrowed(&dataset_entry_2.handle.id),
+                Cow::Borrowed(&dataset_entry_1.handle.id),
                 Cow::Borrowed(&missing_dataset_id),
             ])
             .await;
@@ -1012,7 +1033,7 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
             Ok(DatasetEntriesDeletionResult {
                 deleted_dataset_ids,
                 missing_dataset_ids,
-            }) if deleted_dataset_ids == vec![dataset_entry_1.id.clone(), dataset_entry_2.id.clone()]
+            }) if deleted_dataset_ids == vec![dataset_entry_1.handle.id.clone(), dataset_entry_2.handle.id.clone()]
                 && missing_dataset_ids == vec![missing_dataset_id.clone()]
         );
     }
@@ -1030,32 +1051,32 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
     {
         assert_matches!(
             dataset_entry_repo
-                .get_dataset_entry(&dataset_entry_1.id)
+                .get_dataset_entry(&dataset_entry_1.handle.id)
                 .await,
             Err(GetDatasetEntryError::NotFound(DatasetEntryNotFoundError {
                 dataset_id
-            })) if dataset_id == dataset_entry_1.id
+            })) if dataset_id == dataset_entry_1.handle.id
         );
         assert_matches!(
             dataset_entry_repo
-                .get_dataset_entry_by_owner_and_name(&account.id, &dataset_entry_2.name)
+                .get_dataset_entry_by_owner_and_name(&account.id, &dataset_entry_2.handle.name)
                 .await,
             Err(GetDatasetEntryByNameError::NotFound(
                 DatasetEntryByNameNotFoundError {
                     owner_id,
                     dataset_name,
                 }
-            )) if owner_id == account.id && dataset_name == dataset_entry_2.name
+            )) if owner_id == account.id && dataset_name == dataset_entry_2.handle.name
         );
         assert_matches!(
             dataset_entry_repo
-                .get_dataset_entry(&dataset_entry_3.id)
+                .get_dataset_entry(&dataset_entry_3.handle.id)
                 .await,
             Ok(actual_dataset_entry) if actual_dataset_entry == dataset_entry_3
         );
         assert_matches!(
             dataset_entry_repo
-                .get_dataset_entry_by_owner_and_name(&account.id, &dataset_entry_3.name)
+                .get_dataset_entry_by_owner_and_name(&account.id, &dataset_entry_3.handle.name)
                 .await,
             Ok(actual_dataset_entry) if actual_dataset_entry == dataset_entry_3
         );
@@ -1063,8 +1084,8 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
     {
         let delete_res = dataset_entry_repo
             .delete_dataset_entries(&[
-                Cow::Borrowed(&dataset_entry_3.id),
-                Cow::Borrowed(&dataset_entry_3.id),
+                Cow::Borrowed(&dataset_entry_3.handle.id),
+                Cow::Borrowed(&dataset_entry_3.handle.id),
             ])
             .await;
 
@@ -1073,7 +1094,7 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
             Ok(DatasetEntriesDeletionResult {
                 deleted_dataset_ids,
                 missing_dataset_ids,
-            }) if deleted_dataset_ids == vec![dataset_entry_3.id.clone()]
+            }) if deleted_dataset_ids == vec![dataset_entry_3.handle.id.clone()]
                 && missing_dataset_ids.is_empty()
         );
         assert_eq!(dataset_entry_repo.dataset_entries_count().await.unwrap(), 0);
@@ -1089,7 +1110,7 @@ pub async fn test_save_same_name_in_concurrent_transactions(catalog: &dill::Cata
 
     let first_entry = new_dataset_entry_with(&owner, "foo", odf::DatasetKind::Root);
     let second_entry = new_dataset_entry_with(&owner, "Foo", odf::DatasetKind::Root);
-    let first_id = first_entry.id.clone();
+    let first_id = first_entry.handle.id.clone();
 
     let outcome = race_transactions(
         catalog,
@@ -1112,6 +1133,7 @@ pub async fn test_save_same_name_in_concurrent_transactions(catalog: &dill::Cata
             .get_dataset_entry_by_owner_and_name(&owner.id, &odf::DatasetName::new_unchecked("foo"))
             .await
             .unwrap()
+            .handle
             .id
     })
     .await;
@@ -1145,15 +1167,16 @@ pub async fn test_rename_to_same_name_in_concurrent_transactions(catalog: &dill:
         ],
     )
     .await;
-    let (foo_id, bar_id) = (entries[0].id.clone(), entries[1].id.clone());
-    let second_bar_id = bar_id.clone();
+    let foo = entries[0].handle.clone();
+    let bar_id = entries[1].handle.id.clone();
+    let second_bar = entries[1].handle.clone();
 
     let outcome = race_transactions(
         catalog,
         |catalog| async move {
-            rename_entry(&catalog, &foo_id, "baz").await.unwrap();
+            rename_entry(&catalog, &foo, "baz").await.unwrap();
         },
-        move |catalog| async move { rename_entry(&catalog, &second_bar_id, "Baz").await },
+        move |catalog| async move { rename_entry(&catalog, &second_bar, "Baz").await },
     )
     .await;
 
@@ -1169,12 +1192,13 @@ pub async fn test_rename_to_same_name_in_concurrent_transactions(catalog: &dill:
             .get_dataset_entry_by_owner_and_name(&owner.id, &odf::DatasetName::new_unchecked("baz"))
             .await
             .unwrap()
+            .handle
             .id
     })
     .await;
-    assert_eq!(baz_id, entries[0].id);
+    assert_eq!(baz_id, entries[0].handle.id);
     assert_eq!(
-        get_committed_entry(catalog, &bar_id).await.name,
+        get_committed_entry(catalog, &bar_id).await.handle.name,
         odf::DatasetName::new_unchecked("bar")
     );
 }
@@ -1183,13 +1207,13 @@ pub async fn test_rename_to_same_name_in_concurrent_transactions(catalog: &dill:
 
 async fn rename_entry(
     catalog: &dill::Catalog,
-    dataset_id: &odf::DatasetID,
+    dataset_handle: &odf::DatasetHandle,
     new_name: &str,
 ) -> Result<(), UpdateDatasetEntryNameError> {
     catalog
         .get_one::<dyn DatasetEntryRepository>()
         .unwrap()
-        .update_dataset_entry_name(dataset_id, &odf::DatasetName::new_unchecked(new_name))
+        .update_dataset_entry_name(dataset_handle, &odf::DatasetName::new_unchecked(new_name))
         .await
 }
 
@@ -1200,21 +1224,24 @@ async fn rename_entry(
 pub async fn test_rename_in_concurrent_transactions(catalog: &dill::Catalog) {
     let (owner, entries) =
         init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let foo_id = entries[0].id.clone();
-    let second_foo_id = foo_id.clone();
+    let foo = entries[0].handle.clone();
+    let second_foo = foo.clone();
 
     let outcome = race_transactions(
         catalog,
         |catalog| async move {
-            rename_entry(&catalog, &foo_id, "bar").await.unwrap();
+            rename_entry(&catalog, &foo, "bar").await.unwrap();
         },
-        move |catalog| async move { rename_entry(&catalog, &second_foo_id, "baz").await },
+        move |catalog| async move { rename_entry(&catalog, &second_foo, "baz").await },
     )
     .await;
 
     assert_matches!(outcome, RacingTransactionOutcome::Committed);
     assert_eq!(
-        get_committed_entry(catalog, &entries[0].id).await.name,
+        get_committed_entry(catalog, &entries[0].handle.id)
+            .await
+            .handle
+            .name,
         odf::DatasetName::new_unchecked("baz")
     );
     let other_entry = new_dataset_entry_with(&owner, "bar", odf::DatasetKind::Root);
@@ -1232,21 +1259,24 @@ pub async fn test_rename_in_concurrent_transactions(catalog: &dill::Catalog) {
 pub async fn test_rename_and_rename_owner_in_concurrent_transactions(catalog: &dill::Catalog) {
     let (owner, entries) =
         init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let foo_id = entries[0].id.clone();
+    let foo = entries[0].handle.clone();
 
     let outcome = race_transactions(
         catalog,
         |catalog| async move {
-            rename_entry(&catalog, &foo_id, "bar").await.unwrap();
+            rename_entry(&catalog, &foo, "bar").await.unwrap();
         },
         move |catalog| async move { rename_owner(&catalog, &owner.id, "bob").await },
     )
     .await;
 
     assert_matches!(outcome, RacingTransactionOutcome::Committed);
-    let committed_entry = get_committed_entry(catalog, &entries[0].id).await;
+    let committed_entry = get_committed_entry(catalog, &entries[0].handle.id).await;
     assert_eq!(
-        (committed_entry.name, committed_entry.owner_name),
+        (
+            committed_entry.handle.name,
+            committed_entry.handle.account.name
+        ),
         (
             odf::DatasetName::new_unchecked("bar"),
             odf::AccountName::new_unchecked("bob")

@@ -134,7 +134,7 @@ impl CompactionPlanner for CompactionPlannerImpl {
         if !options.keep_metadata_only && target.get_kind() != odf::DatasetKind::Root {
             return Err(CompactionPlanningError::InvalidDatasetKind(
                 InvalidDatasetKindError {
-                    dataset_alias: target.get_alias().clone(),
+                    dataset_alias: target.get_alias(),
                 },
             ));
         }

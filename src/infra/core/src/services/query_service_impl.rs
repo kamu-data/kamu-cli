@@ -211,7 +211,7 @@ impl QueryServiceImpl {
                     new_dataset_opts.insert(
                         hdl.id.clone(),
                         QueryOptionsDataset {
-                            alias: hdl.alias.to_string(),
+                            alias: hdl.to_string(),
                             block_hash: None,
                             hints: DatasetQueryHints {
                                 handle: Some(hdl),
@@ -346,7 +346,7 @@ impl QueryServiceImpl {
                 input_datasets: Some(BTreeMap::from([(
                     resolved_dataset.get_id().clone(),
                     QueryOptionsDataset {
-                        alias: resolved_dataset.get_alias().to_string(),
+                        alias: resolved_dataset.get_handle().alias().to_string(),
                         block_hash: Some(head.clone()),
                         hints: DatasetQueryHints {
                             handle: Some(resolved_dataset.get_handle().clone()),
@@ -361,7 +361,7 @@ impl QueryServiceImpl {
 
         let df = ctx
             .table(TableReference::bare(
-                resolved_dataset.get_alias().to_string(),
+                resolved_dataset.get_handle().alias().to_string(),
             ))
             .await?;
 
@@ -499,7 +499,7 @@ impl QueryService for QueryServiceImpl {
                 (
                     hdl.id.clone(),
                     QueryOptionsDataset {
-                        alias: hdl.alias.to_string(),
+                        alias: hdl.alias().to_string(),
                         block_hash: None,
                         hints: DatasetQueryHints {
                             handle: Some(hdl),
@@ -619,7 +619,7 @@ impl QueryService for QueryServiceImpl {
                 (
                     ds.get_id().clone(),
                     QueryOptionsDataset {
-                        alias: ds.get_alias().to_string(),
+                        alias: ds.get_handle().alias().to_string(),
                         block_hash: Some(head.clone()),
                         hints: DatasetQueryHints {
                             handle: Some(ds.get_handle().clone()),
@@ -642,7 +642,9 @@ impl QueryService for QueryServiceImpl {
 
         for (source, head) in sources_with_head {
             let df = ctx
-                .table(TableReference::bare(source.get_alias().to_string()))
+                .table(TableReference::bare(
+                    source.get_handle().alias().to_string(),
+                ))
                 .await?;
 
             let res = if df.schema().fields().is_empty() {

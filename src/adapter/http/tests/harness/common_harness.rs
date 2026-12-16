@@ -183,39 +183,32 @@ impl HeadlessDatasets {
 
     pub async fn create(
         &self,
-        owner_account_id: &odf::AccountID,
-        dataset_alias: &odf::DatasetAlias,
+        owner: &odf::ResourceOwnerHandle,
+        dataset_name: &odf::DatasetName,
     ) -> odf::DatasetHandle {
         let seed_block = MetadataFactory::metadata_block(
             MetadataFactory::seed(odf::DatasetKind::Root)
-                .id_from(dataset_alias.dataset_name.as_str())
+                .id_from(dataset_name.as_str())
                 .build(),
         )
         .build_typed();
         let stored = self
             .create_dataset_helper
             .store_dataset(
-                dataset_alias,
+                &odf::DatasetAliasResolved::new(owner.name.clone(), dataset_name.clone()),
                 seed_block,
                 odf::dataset::StoreDatasetOpts::default(),
             )
             .await
             .unwrap();
+
+        let handle =
+            odf::DatasetHandle::new(owner.clone(), stored.did, dataset_name.clone(), stored.kind);
         self.create_dataset_helper
-            .create_dataset_entry(
-                &stored.dataset_id,
-                owner_account_id,
-                dataset_alias,
-                stored.dataset_kind,
-            )
+            .create_dataset_entry(&handle)
             .await
             .unwrap();
-
-        odf::DatasetHandle::new(
-            stored.dataset_id,
-            dataset_alias.clone(),
-            stored.dataset_kind,
-        )
+        handle
     }
 }
 

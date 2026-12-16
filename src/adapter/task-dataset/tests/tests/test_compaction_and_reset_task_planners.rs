@@ -45,7 +45,7 @@ async fn test_hard_compaction_targets_the_dataset_with_its_slice_limits() {
     let task_compact = task_definition
         .downcast::<TaskDefinitionDatasetHardCompact>()
         .unwrap();
-    assert_eq!(foo.dataset_handle, task_compact.target);
+    assert_eq!(foo.handle, task_compact.target);
     assert_eq!(
         CompactionOptions {
             max_slice_size: Some(100),
@@ -89,7 +89,7 @@ async fn test_reset_to_metadata_of_derived_dataset_targets_the_dataset() {
     let harness = CompactionAndResetTaskPlannersHarness::new();
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
 
     let task_definition = harness.plan_reset_to_metadata(&bar).await.unwrap();
@@ -97,7 +97,7 @@ async fn test_reset_to_metadata_of_derived_dataset_targets_the_dataset() {
     let task_reset = task_definition
         .downcast::<TaskDefinitionDatasetResetToMetadata>()
         .unwrap();
-    assert_eq!(bar.dataset_handle, task_reset.target);
+    assert_eq!(bar.handle, task_reset.target);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -157,7 +157,7 @@ impl CompactionAndResetTaskPlannersHarness {
         max_slice_records: Option<u64>,
     ) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetHardCompact {
-            dataset_id: created.dataset_handle.id.clone(),
+            dataset_id: created.handle.id.clone(),
             max_slice_size,
             max_slice_records,
         }
@@ -168,7 +168,7 @@ impl CompactionAndResetTaskPlannersHarness {
 
     async fn plan_reset(&self, created: &CreateDatasetResult) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetReset {
-            dataset_id: created.dataset_handle.id.clone(),
+            dataset_id: created.handle.id.clone(),
             new_head_hash: None,
             old_head_hash: None,
         }
@@ -181,7 +181,7 @@ impl CompactionAndResetTaskPlannersHarness {
         created: &CreateDatasetResult,
     ) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetResetToMetadata {
-            dataset_id: created.dataset_handle.id.clone(),
+            dataset_id: created.handle.id.clone(),
         }
         .into_logical_plan();
         self.prepare::<CompactionDatasetTaskPlanner>(&logical_plan)

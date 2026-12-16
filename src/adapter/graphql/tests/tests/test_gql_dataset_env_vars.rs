@@ -27,7 +27,7 @@ async fn test_create_and_get_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_value",
             true,
@@ -51,7 +51,7 @@ async fn test_create_and_get_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 
@@ -77,7 +77,7 @@ async fn test_create_and_get_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
     assert_eq!(
@@ -100,10 +100,8 @@ async fn test_create_and_get_dataset_env_var() {
         })
     );
 
-    let query_code = DatasetEnvVarsHarness::get_dataset_env_var_exposed_value(
-        &created_dataset.dataset_handle.id,
-        "foo",
-    );
+    let query_code =
+        DatasetEnvVarsHarness::get_dataset_env_var_exposed_value(&created_dataset.handle.id, "foo");
     let res = harness.execute_authorized_query(query_code).await;
     assert_eq!(
         res.data,
@@ -128,7 +126,7 @@ async fn test_delete_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_value",
             true,
@@ -150,8 +148,7 @@ async fn test_delete_dataset_env_var() {
         })
     );
 
-    let query_code =
-        DatasetEnvVarsHarness::get_dataset_env_vars(&created_dataset.dataset_handle.id);
+    let query_code = DatasetEnvVarsHarness::get_dataset_env_vars(&created_dataset.handle.id);
     let res = harness.execute_authorized_query(query_code).await;
     assert_eq!(
         res.data,
@@ -175,7 +172,7 @@ async fn test_delete_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::delete_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
         ))
         .await;
@@ -205,7 +202,7 @@ async fn test_modify_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_value",
             true,
@@ -229,7 +226,7 @@ async fn test_modify_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "new_foo_value",
             false,
@@ -253,7 +250,7 @@ async fn test_modify_dataset_env_var() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 
@@ -288,7 +285,7 @@ async fn test_create_multiple_dataset_env_vars() {
     // Create first variable (secret)
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "var1",
             "value1",
             true,
@@ -312,7 +309,7 @@ async fn test_create_multiple_dataset_env_vars() {
     // Create second variable (non-secret)
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "var2",
             "value2",
             false,
@@ -336,7 +333,7 @@ async fn test_create_multiple_dataset_env_vars() {
     // Create third variable (secret)
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "var3",
             "value3",
             true,
@@ -360,7 +357,7 @@ async fn test_create_multiple_dataset_env_vars() {
     // List all variables
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 
@@ -407,7 +404,7 @@ async fn test_delete_already_deleted_dataset_env_var() {
     // Create a variable
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_value",
             true,
@@ -430,7 +427,7 @@ async fn test_delete_already_deleted_dataset_env_var() {
 
     // Delete it once
     let mutation_code =
-        DatasetEnvVarsHarness::delete_dataset_env(&created_dataset.dataset_handle.id, "foo");
+        DatasetEnvVarsHarness::delete_dataset_env(&created_dataset.handle.id, "foo");
     let res = harness.execute_authorized_query(mutation_code).await;
     assert_eq!(
         res.data,
@@ -450,7 +447,7 @@ async fn test_delete_already_deleted_dataset_env_var() {
     // Try to delete it again - should get NotFound
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::delete_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
         ))
         .await;
@@ -482,7 +479,7 @@ async fn test_update_dataset_env_var_keep_secret_flag() {
     // Create a secret variable
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "secret_var",
             "secret_value",
             true,
@@ -506,7 +503,7 @@ async fn test_update_dataset_env_var_keep_secret_flag() {
     // Update it while keeping it secret
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "secret_var",
             "new_secret_value",
             true,
@@ -530,7 +527,7 @@ async fn test_update_dataset_env_var_keep_secret_flag() {
     // Verify it's still secret
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
     assert_eq!(
@@ -556,7 +553,7 @@ async fn test_update_dataset_env_var_keep_secret_flag() {
     // Verify exposed value was updated
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_var_exposed_value(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "secret_var",
         ))
         .await;
@@ -584,7 +581,7 @@ async fn test_update_dataset_env_var_keep_non_secret_flag() {
     // Create a non-secret variable
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "public_var",
             "public_value",
             false,
@@ -608,7 +605,7 @@ async fn test_update_dataset_env_var_keep_non_secret_flag() {
     // Update it while keeping it non-secret
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "public_var",
             "new_public_value",
             false,
@@ -632,7 +629,7 @@ async fn test_update_dataset_env_var_keep_non_secret_flag() {
     // Verify it's still non-secret and value is updated
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
     assert_eq!(
@@ -666,7 +663,7 @@ async fn test_change_dataset_env_var_from_non_secret_to_secret() {
     // Create a non-secret variable
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "changeable_var",
             "initial_value",
             false,
@@ -690,7 +687,7 @@ async fn test_change_dataset_env_var_from_non_secret_to_secret() {
     // Verify it's non-secret initially
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
     assert_eq!(
@@ -716,7 +713,7 @@ async fn test_change_dataset_env_var_from_non_secret_to_secret() {
     // Change it to secret
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "changeable_var",
             "secret_value",
             true,
@@ -740,7 +737,7 @@ async fn test_change_dataset_env_var_from_non_secret_to_secret() {
     // Verify it's now secret
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
     assert_eq!(
@@ -766,7 +763,7 @@ async fn test_change_dataset_env_var_from_non_secret_to_secret() {
     // Verify exposed value is updated
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_var_exposed_value(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "changeable_var",
         ))
         .await;
@@ -794,7 +791,7 @@ async fn test_upsert_dataset_env_var_up_to_date() {
     // Create a variable
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "my_var",
             "my_value",
             false,
@@ -818,7 +815,7 @@ async fn test_upsert_dataset_env_var_up_to_date() {
     // Update it with the exact same value and secret flag
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "my_var",
             "my_value",
             false,
@@ -854,7 +851,7 @@ async fn test_delete_non_existent_dataset_env_var() {
     // Try to delete a variable that was never created
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::delete_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "non_existent_var",
         ))
         .await;
@@ -882,7 +879,7 @@ async fn test_delete_non_existent_dataset_env_var() {
 async fn test_create_dataset_env_var_rejects_existing_key() {
     let harness = DatasetEnvVarsHarness::new().await;
     let created_dataset = harness.create_dataset().await;
-    let dataset_id = &created_dataset.dataset_handle.id;
+    let dataset_id = &created_dataset.handle.id;
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::create_dataset_env(
@@ -956,7 +953,7 @@ async fn test_create_dataset_env_var_rejects_existing_key() {
 async fn test_dataset_env_var_validation_errors_are_typed() {
     let harness = DatasetEnvVarsHarness::new().await;
     let created_dataset = harness.create_dataset().await;
-    let dataset_id = &created_dataset.dataset_handle.id;
+    let dataset_id = &created_dataset.handle.id;
 
     let too_long = "x".repeat(16 * 1024 + 1);
 
@@ -1026,7 +1023,7 @@ async fn test_unreconciled_variable_is_listed_immediately() {
 
     harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_value",
             false,
@@ -1035,7 +1032,7 @@ async fn test_unreconciled_variable_is_listed_immediately() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 
@@ -1070,7 +1067,7 @@ async fn test_unreconciled_variable_edit_is_visible_immediately() {
     for value in ["first_value", "second_value"] {
         harness
             .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-                &created_dataset.dataset_handle.id,
+                &created_dataset.handle.id,
                 "foo",
                 value,
                 false,
@@ -1080,7 +1077,7 @@ async fn test_unreconciled_variable_edit_is_visible_immediately() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 
@@ -1114,7 +1111,7 @@ async fn test_unreconciled_secret_exposed_value_is_readable_immediately() {
 
     harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_secret_value",
             true,
@@ -1123,7 +1120,7 @@ async fn test_unreconciled_secret_exposed_value_is_readable_immediately() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_var_exposed_value(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
         ))
         .await;
@@ -1155,7 +1152,7 @@ async fn test_unreconciled_second_secret_does_not_drop_the_first() {
     for key in ["foo", "bar"] {
         harness
             .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-                &created_dataset.dataset_handle.id,
+                &created_dataset.handle.id,
                 key,
                 "secret_value",
                 true,
@@ -1165,7 +1162,7 @@ async fn test_unreconciled_second_secret_does_not_drop_the_first() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 
@@ -1200,7 +1197,7 @@ async fn test_unreconciled_variable_can_be_deleted_immediately() {
 
     harness
         .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
             "foo_value",
             false,
@@ -1209,7 +1206,7 @@ async fn test_unreconciled_variable_can_be_deleted_immediately() {
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::delete_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
         ))
         .await;
@@ -1242,7 +1239,7 @@ async fn test_unreconciled_secret_delete_keeps_sibling_secrets() {
     for key in ["foo", "bar"] {
         harness
             .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
-                &created_dataset.dataset_handle.id,
+                &created_dataset.handle.id,
                 key,
                 "secret_value",
                 true,
@@ -1252,14 +1249,14 @@ async fn test_unreconciled_secret_delete_keeps_sibling_secrets() {
 
     harness
         .execute_authorized_query(DatasetEnvVarsHarness::delete_dataset_env(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
             "foo",
         ))
         .await;
 
     let res = harness
         .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(
-            &created_dataset.dataset_handle.id,
+            &created_dataset.handle.id,
         ))
         .await;
 

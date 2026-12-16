@@ -28,6 +28,7 @@ use crate::OutputConfig;
 #[dill::interface(dyn Command)]
 pub struct IngestCommand {
     output_config: Arc<OutputConfig>,
+    tenancy_config: TenancyConfig,
     data_format_reg: Arc<dyn DataFormatRegistry>,
     dataset_registry: Arc<dyn DatasetRegistry>,
     pull_source_resolver: Arc<dyn DatasetPullSourceResolver>,
@@ -153,6 +154,7 @@ impl Command for IngestCommand {
         } else {
             Some(Arc::new(PushIngestProgress::new(
                 &dataset_handle,
+                self.tenancy_config,
                 Arc::new(indicatif::MultiProgress::new()),
             )) as Arc<dyn PushIngestListener>)
         };
@@ -207,6 +209,7 @@ impl Command for IngestCommand {
 
 pub(crate) struct PushIngestProgress {
     dataset_handle: odf::DatasetHandle,
+    tenancy_config: TenancyConfig,
     multi_progress: Arc<indicatif::MultiProgress>,
     state: Mutex<PushIngestProgressState>,
 }
@@ -219,6 +222,7 @@ struct PushIngestProgressState {
 impl PushIngestProgress {
     pub fn new(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         multi_progress: Arc<indicatif::MultiProgress>,
     ) -> Self {
         Self {
@@ -226,11 +230,13 @@ impl PushIngestProgress {
                 stage: PushIngestStage::Read,
                 curr_progress: multi_progress.add(Self::new_spinner(&Self::spinner_message(
                     dataset_handle,
+                    tenancy_config,
                     0,
                     "Reading data",
                 ))),
             }),
             dataset_handle: dataset_handle.clone(),
+            tenancy_config,
             multi_progress,
         }
     }
@@ -248,11 +254,12 @@ impl PushIngestProgress {
 
     fn spinner_message<T: std::fmt::Display>(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         step: u32,
         msg: T,
     ) -> String {
         let step_str = format!("[{}/{}]", step + 1, PushIngestStage::COUNT);
-        let dataset = format!("({})", dataset_handle.alias);
+        let dataset = format!("({})", tenancy_config.display_alias(dataset_handle));
         format!(
             "{} {} {}",
             console::style(step_str).bold().dim(),
@@ -267,7 +274,7 @@ impl PushIngestProgress {
             PushIngestStage::Preprocess => "Preprocessing data",
             PushIngestStage::Commit => "Committing data",
         };
-        Self::spinner_message(&self.dataset_handle, stage as u32, msg)
+        Self::spinner_message(&self.dataset_handle, self.tenancy_config, stage as u32, msg)
     }
 }
 
@@ -297,6 +304,7 @@ impl PushIngestListener for PushIngestProgress {
                     .curr_progress
                     .finish_with_message(Self::spinner_message(
                         &self.dataset_handle,
+                        self.tenancy_config,
                         PushIngestStage::Commit as u32,
                         console::style("Dataset is up-to-date".to_owned()).yellow(),
                     ));
@@ -306,6 +314,7 @@ impl PushIngestListener for PushIngestProgress {
                     .curr_progress
                     .finish_with_message(Self::spinner_message(
                         &self.dataset_handle,
+                        self.tenancy_config,
                         PushIngestStage::Commit as u32,
                         console::style(format!(
                             "Committed new block {}",
@@ -323,6 +332,7 @@ impl PushIngestListener for PushIngestProgress {
             .curr_progress
             .finish_with_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 state.stage as u32,
                 console::style("Failed to update root dataset").red(),
             ));
@@ -346,6 +356,7 @@ impl EngineProvisioningListener for PushIngestProgress {
         // This currently happens during the Read stage
         state.curr_progress.set_message(Self::spinner_message(
             &self.dataset_handle,
+            self.tenancy_config,
             PushIngestStage::Read as u32,
             format!("Waiting for engine {engine_id}"),
         ));
@@ -367,6 +378,7 @@ impl PullImageListener for PushIngestProgress {
         // This currently happens during the Read stage
         state.curr_progress.set_message(Self::spinner_message(
             &self.dataset_handle,
+            self.tenancy_config,
             PushIngestStage::Read as u32,
             format!("Pulling image {image}"),
         ));

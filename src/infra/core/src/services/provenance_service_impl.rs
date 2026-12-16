@@ -82,15 +82,13 @@ impl ProvenanceServiceImpl {
 
             resolved_inputs.push(ResolvedTransformInput {
                 // TODO: This likely needs to be changed into query alias
-                name: handle.alias.dataset_name.clone(),
+                name: handle.name.clone(),
                 handle,
             });
         }
 
         let dataset_info = NodeInfo::Local {
-            id: dataset_handle.id.clone(),
-            alias: dataset_handle.alias.clone(),
-            kind: target.get_kind(),
+            handle: dataset_handle.clone(),
             dependencies: &resolved_inputs,
         };
 
@@ -130,24 +128,27 @@ impl ProvenanceService for ProvenanceServiceImpl {
 pub struct DotVisitor<W: Write, S: DotStyle = DefaultStyle> {
     visited: HashSet<odf::DatasetID>,
     writer: W,
+    tenancy_config: TenancyConfig,
     _style: PhantomData<S>,
 }
 
 impl<W: Write> DotVisitor<W> {
-    pub fn new(writer: W) -> Self {
+    pub fn new(writer: W, tenancy_config: TenancyConfig) -> Self {
         Self {
             visited: HashSet::new(),
             writer,
+            tenancy_config,
             _style: PhantomData,
         }
     }
 }
 
 impl<W: Write, S: DotStyle> DotVisitor<W, S> {
-    pub fn new_with_style(writer: W) -> Self {
+    pub fn new_with_style(writer: W, tenancy_config: TenancyConfig) -> Self {
         Self {
             visited: HashSet::new(),
             writer,
+            tenancy_config,
             _style: PhantomData,
         }
     }
@@ -168,12 +169,22 @@ impl<W: Write + Send, S: DotStyle + Send> LineageVisitor for DotVisitor<W, S> {
         }
 
         match dataset {
-            NodeInfo::Local { alias, kind, .. } => match kind {
+            NodeInfo::Local { handle, .. } => match handle.kind {
                 odf::DatasetKind::Root => {
-                    writeln!(self.writer, "\"{}\" [{}];", alias, S::root_style())
+                    writeln!(
+                        self.writer,
+                        "\"{}\" [{}];",
+                        self.tenancy_config.display_alias(handle),
+                        S::root_style()
+                    )
                 }
                 odf::DatasetKind::Derivative => {
-                    writeln!(self.writer, "\"{}\" [{}];", alias, S::derivative_style())
+                    writeln!(
+                        self.writer,
+                        "\"{}\" [{}];",
+                        self.tenancy_config.display_alias(handle),
+                        S::derivative_style()
+                    )
                 }
             },
             NodeInfo::Remote { alias, .. } => {
@@ -187,8 +198,8 @@ impl<W: Write + Send, S: DotStyle + Send> LineageVisitor for DotVisitor<W, S> {
                 writeln!(
                     self.writer,
                     "\"{}\" -> \"{}\";",
-                    dep.handle.alias,
-                    dataset.alias()
+                    self.tenancy_config.display_alias(&dep.handle),
+                    dataset.display_alias(self.tenancy_config)
                 )
                 .unwrap();
             }

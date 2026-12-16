@@ -284,7 +284,7 @@ impl Command for ListDatasetsCommand {
             .map(|max_results| PaginationOpts::from_max_results(max_results.get()));
 
         let mut datasets: Vec<_> = self.list_datasets(pagination).await?;
-        datasets.sort_by(|a, b| a.alias.cmp(&b.alias));
+        datasets.sort_by(odf::DatasetHandle::cmp_by_alias);
 
         let maybe_rebac_dataset_properties_map = if show_visibility {
             // Safety: The map guarantees the pair presence
@@ -312,13 +312,10 @@ impl Command for ListDatasetsCommand {
                 .get_statistics(&hdl.id, &odf::BlockRef::Head)
                 .await?;
 
-            name.push(hdl.alias.dataset_name.to_string());
+            name.push(hdl.name.to_string());
 
             if show_owners {
-                owner.push(String::from(match &hdl.alias.account_name {
-                    Some(name) => name.as_str(),
-                    None => self.current_account.account_name.as_str(),
-                }));
+                owner.push(String::from(hdl.account.name.as_str()));
             }
 
             if let Some(rebac_dataset_properties_map) = &maybe_rebac_dataset_properties_map {

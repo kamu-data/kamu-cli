@@ -30,7 +30,7 @@ async fn test_push_repo_target() {
     let (items, errors) = harness
         .push_request_planner
         .collect_plan(
-            std::slice::from_ref(&foo.dataset_handle),
+            std::slice::from_ref(&foo.handle),
             Some(&odf::DatasetPushTarget::Repository(
                 remote_repo_data.remote_repo_name.clone(),
             )),
@@ -42,7 +42,7 @@ async fn test_push_repo_target() {
     assert_eq!(
         *items.first().unwrap(),
         PushItem {
-            local_handle: foo.dataset_handle,
+            local_handle: foo.handle,
             remote_target: RemoteTarget {
                 url: remote_repo_data
                     .remote_repo_url
@@ -73,7 +73,7 @@ async fn test_push_url_target() {
     let (items, errors) = harness
         .push_request_planner
         .collect_plan(
-            std::slice::from_ref(&foo.dataset_handle),
+            std::slice::from_ref(&foo.handle),
             Some(&odf::DatasetPushTarget::Url(push_url.clone())),
         )
         .await;
@@ -83,7 +83,7 @@ async fn test_push_url_target() {
     assert_eq!(
         *items.first().unwrap(),
         PushItem {
-            local_handle: foo.dataset_handle,
+            local_handle: foo.handle,
             remote_target: RemoteTarget {
                 url: push_url.clone(),
                 repo_name: None,
@@ -115,7 +115,7 @@ async fn test_push_remote_alias_target() {
     let (items, errors) = harness
         .push_request_planner
         .collect_plan(
-            std::slice::from_ref(&foo.dataset_handle),
+            std::slice::from_ref(&foo.handle),
             Some(&odf::DatasetPushTarget::Alias(remote_alias.clone())),
         )
         .await;
@@ -125,7 +125,7 @@ async fn test_push_remote_alias_target() {
     assert_eq!(
         *items.first().unwrap(),
         PushItem {
-            local_handle: foo.dataset_handle,
+            local_handle: foo.handle,
             remote_target: RemoteTarget {
                 url: remote_repo_data.remote_repo_url.join("bar").unwrap(),
                 repo_name: Some(remote_repo_data.remote_repo_name),
@@ -153,16 +153,12 @@ async fn test_push_remote_no_target_presaved_push_alias() {
         .remote_repo_url
         .clone();
     harness
-        .add_remote_alias(
-            &foo.dataset_handle,
-            remote_repo_url.as_str(),
-            RemoteAliasKind::Push,
-        )
+        .add_remote_alias(&foo.handle, remote_repo_url.as_str(), RemoteAliasKind::Push)
         .await;
 
     let (items, errors) = harness
         .push_request_planner
-        .collect_plan(std::slice::from_ref(&foo.dataset_handle), None)
+        .collect_plan(std::slice::from_ref(&foo.handle), None)
         .await;
     assert!(errors.is_empty());
 
@@ -170,7 +166,7 @@ async fn test_push_remote_no_target_presaved_push_alias() {
     assert_eq!(
         *items.first().unwrap(),
         PushItem {
-            local_handle: foo.dataset_handle,
+            local_handle: foo.handle,
             remote_target: RemoteTarget {
                 url: remote_repo_url,
                 repo_name: None,
@@ -193,13 +189,13 @@ async fn test_push_remote_no_target_several_push_aliases_is_ambiguous() {
 
     for url in ["http://example.com/a", "http://example.com/b"] {
         harness
-            .add_remote_alias(&foo.dataset_handle, url, RemoteAliasKind::Push)
+            .add_remote_alias(&foo.handle, url, RemoteAliasKind::Push)
             .await;
     }
 
     let (items, errors) = harness
         .push_request_planner
-        .collect_plan(std::slice::from_ref(&foo.dataset_handle), None)
+        .collect_plan(std::slice::from_ref(&foo.handle), None)
         .await;
     assert_eq!(items, []);
 
@@ -210,7 +206,7 @@ async fn test_push_remote_no_target_several_push_aliases_is_ambiguous() {
             local_handle: Some(a_local_handle),
             target: None,
             result: Err(PushError::AmbiguousTarget),
-        } if *a_local_handle == foo.dataset_handle
+        } if *a_local_handle == foo.handle
     );
 }
 
@@ -227,7 +223,7 @@ async fn test_push_remote_no_target_no_alias() {
 
     let (items, errors) = harness
         .push_request_planner
-        .collect_plan(std::slice::from_ref(&foo.dataset_handle), None)
+        .collect_plan(std::slice::from_ref(&foo.handle), None)
         .await;
     assert!(errors.is_empty());
 
@@ -235,7 +231,7 @@ async fn test_push_remote_no_target_no_alias() {
     assert_eq!(
         *items.first().unwrap(),
         PushItem {
-            local_handle: foo.dataset_handle,
+            local_handle: foo.handle,
             remote_target: RemoteTarget {
                 url: remote_repo_data
                     .remote_repo_url
@@ -269,7 +265,7 @@ async fn test_push_remote_no_target_no_alias_multiple_repos_exist() {
 
     let (items, errors) = harness
         .push_request_planner
-        .collect_plan(std::slice::from_ref(&foo.dataset_handle), None)
+        .collect_plan(std::slice::from_ref(&foo.handle), None)
         .await;
     assert_eq!(items, []);
 
@@ -280,7 +276,7 @@ async fn test_push_remote_no_target_no_alias_multiple_repos_exist() {
             local_handle: Some(a_local_handle),
             target: None,
             result: Err(PushError::AmbiguousRepository),
-        } if *a_local_handle == foo.dataset_handle
+        } if *a_local_handle == foo.handle
     );
 }
 
@@ -295,7 +291,7 @@ async fn test_push_remote_no_target_no_alias_no_repositories() {
 
     let (items, errors) = harness
         .push_request_planner
-        .collect_plan(std::slice::from_ref(&foo.dataset_handle), None)
+        .collect_plan(std::slice::from_ref(&foo.handle), None)
         .await;
     assert_eq!(items, []);
 
@@ -306,7 +302,7 @@ async fn test_push_remote_no_target_no_alias_no_repositories() {
             local_handle: Some(a_local_handle),
             target: None,
             result: Err(PushError::NoTarget),
-        } if *a_local_handle == foo.dataset_handle
+        } if *a_local_handle == foo.handle
     );
 }
 

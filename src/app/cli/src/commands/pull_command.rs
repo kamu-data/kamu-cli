@@ -185,6 +185,7 @@ impl PullCommand {
             .maybe_original_request
             .as_ref()
             .and_then(|r| r.remote_ref()));
+        let local_ref = local_ref.map(|r| self.tenancy_config.display_ref(&r));
         match (local_ref, remote_ref) {
             (Some(local_ref), Some(remote_ref)) => {
                 format!("sync {local_ref} from {remote_ref}")
@@ -330,6 +331,7 @@ impl PollingIngestMultiListener for PrettyPullProgress {
     ) -> Option<Arc<dyn PollingIngestListener>> {
         Some(Arc::new(PrettyIngestProgress::new(
             dataset_handle,
+            self.tenancy_config,
             self.multi_progress.clone(),
             self.fetch_uncacheable,
         )))
@@ -343,6 +345,7 @@ impl TransformMultiListener for PrettyPullProgress {
     ) -> Option<Arc<dyn TransformListener>> {
         Some(Arc::new(PrettyTransformProgress::new(
             dataset_handle,
+            self.tenancy_config,
             self.multi_progress.clone(),
         )))
     }
@@ -355,8 +358,10 @@ impl SyncMultiListener for PrettyPullProgress {
         dst: &odf::DatasetRefAny,
     ) -> Option<Arc<dyn SyncListener>> {
         Some(Arc::new(PrettySyncProgress::new(
-            dst.as_local_ref(|_| self.tenancy_config == TenancyConfig::SingleTenant)
-                .expect("Expected local ref"),
+            self.tenancy_config.display_ref(
+                &dst.as_local_ref(|_| self.tenancy_config == TenancyConfig::SingleTenant)
+                    .expect("Expected local ref"),
+            ),
             src.as_remote_ref(|_| true).expect("Expected remote ref"),
             self.multi_progress.clone(),
         )))
@@ -373,6 +378,7 @@ enum ProgressStyle {
 
 pub struct PrettyIngestProgress {
     dataset_handle: odf::DatasetHandle,
+    tenancy_config: TenancyConfig,
     multi_progress: Arc<indicatif::MultiProgress>,
     fetch_uncacheable: bool,
     state: Mutex<PrettyIngestProgressState>,
@@ -387,16 +393,19 @@ struct PrettyIngestProgressState {
 impl PrettyIngestProgress {
     pub fn new(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         multi_progress: Arc<indicatif::MultiProgress>,
         fetch_uncacheable: bool,
     ) -> Self {
         Self {
             dataset_handle: dataset_handle.clone(),
+            tenancy_config,
             state: Mutex::new(PrettyIngestProgressState {
                 stage: PollingIngestStage::CheckCache,
                 curr_progress_style: ProgressStyle::Spinner,
                 curr_progress: multi_progress.add(Self::new_spinner(&Self::spinner_message(
                     dataset_handle,
+                    tenancy_config,
                     0,
                     "Checking for updates",
                 ))),
@@ -436,11 +445,12 @@ impl PrettyIngestProgress {
 
     fn spinner_message<T: std::fmt::Display>(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         step: u32,
         msg: T,
     ) -> String {
         let step_str = format!("[{}/{}]", step + 1, PollingIngestStage::COUNT);
-        let dataset = format!("({})", dataset_handle.alias);
+        let dataset = format!("({})", tenancy_config.display_alias(dataset_handle));
         format!(
             "{} {} {}",
             console::style(step_str).bold().dim(),
@@ -469,7 +479,7 @@ impl PrettyIngestProgress {
             PollingIngestStage::Preprocess => "Preprocessing data",
             PollingIngestStage::Commit => "Committing data",
         };
-        Self::spinner_message(&self.dataset_handle, stage as u32, msg)
+        Self::spinner_message(&self.dataset_handle, self.tenancy_config, stage as u32, msg)
     }
 
     fn finish_failed(&self) {
@@ -478,6 +488,7 @@ impl PrettyIngestProgress {
             .curr_progress
             .finish_with_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 state.stage as u32,
                 console::style("Failed to update root dataset").red(),
             ));
@@ -492,6 +503,7 @@ impl PollingIngestListener for PrettyIngestProgress {
             .curr_progress
             .finish_with_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 PollingIngestStage::Fetch as u32,
                 console::style(format!(
                     "Using cached data from {} (use kamu system gc to clear cache)",
@@ -516,7 +528,10 @@ impl PollingIngestListener for PrettyIngestProgress {
                     .multi_progress
                     .add(Self::new_spinner(&self.message_for_stage(stage))),
                 ProgressStyle::Bar => self.multi_progress.add(Self::new_progress_bar(
-                    &self.dataset_handle.alias.to_string(),
+                    &self
+                        .tenancy_config
+                        .display_alias(&self.dataset_handle)
+                        .to_string(),
                     n,
                     match out_of {
                         TotalSteps::Unknown => n,
@@ -545,6 +560,7 @@ impl PollingIngestListener for PrettyIngestProgress {
             .curr_progress
             .finish_with_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 PollingIngestStage::Commit as u32,
                 console::style("Dataset does not specify a polling source".to_owned()).yellow(),
             ));
@@ -559,6 +575,7 @@ impl PollingIngestListener for PrettyIngestProgress {
                     .curr_progress
                     .finish_with_message(Self::spinner_message(
                         &self.dataset_handle,
+                        self.tenancy_config,
                         PollingIngestStage::Commit as u32,
                         if *uncacheable && !self.fetch_uncacheable {
                             console::style(
@@ -581,6 +598,7 @@ impl PollingIngestListener for PrettyIngestProgress {
                         .curr_progress
                         .finish_with_message(Self::spinner_message(
                             &self.dataset_handle,
+                            self.tenancy_config,
                             PollingIngestStage::Commit as u32,
                             console::style("Data source is uncacheable").yellow(),
                         ));
@@ -590,6 +608,7 @@ impl PollingIngestListener for PrettyIngestProgress {
                     .curr_progress
                     .finish_with_message(Self::spinner_message(
                         &self.dataset_handle,
+                        self.tenancy_config,
                         PollingIngestStage::Commit as u32,
                         console::style(format!(
                             "Committed new block {}",
@@ -623,6 +642,7 @@ impl EngineProvisioningListener for PrettyIngestProgress {
         // This currently happens during the Read stage
         state.curr_progress.set_message(Self::spinner_message(
             &self.dataset_handle,
+            self.tenancy_config,
             PollingIngestStage::Read as u32,
             format!("Waiting for engine {engine_id}"),
         ));
@@ -644,6 +664,7 @@ impl PullImageListener for PrettyIngestProgress {
         // This currently happens during the Read stage
         state.curr_progress.set_message(Self::spinner_message(
             &self.dataset_handle,
+            self.tenancy_config,
             PollingIngestStage::Read as u32,
             format!("Pulling image {image}"),
         ));
@@ -664,6 +685,7 @@ impl PullImageListener for PrettyIngestProgress {
 
 struct PrettyTransformProgress {
     dataset_handle: odf::DatasetHandle,
+    tenancy_config: TenancyConfig,
     multi_progress: Arc<indicatif::MultiProgress>,
     curr_progress: Mutex<indicatif::ProgressBar>,
 }
@@ -671,12 +693,19 @@ struct PrettyTransformProgress {
 impl PrettyTransformProgress {
     fn new(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         multi_progress: Arc<indicatif::MultiProgress>,
     ) -> Self {
         Self {
             dataset_handle: dataset_handle.clone(),
+            tenancy_config,
             curr_progress: Mutex::new(multi_progress.add(Self::new_spinner(
-                &Self::spinner_message(dataset_handle, 0, "Applying derivative transformations"),
+                &Self::spinner_message(
+                    dataset_handle,
+                    tenancy_config,
+                    0,
+                    "Applying derivative transformations",
+                ),
             ))),
             multi_progress,
         }
@@ -695,11 +724,12 @@ impl PrettyTransformProgress {
 
     fn spinner_message<T: std::fmt::Display>(
         dataset_handle: &odf::DatasetHandle,
+        tenancy_config: TenancyConfig,
         step: u32,
         msg: T,
     ) -> String {
         let step_str = format!("[{}/1]", step + 1);
-        let dataset = format!("({})", dataset_handle.alias);
+        let dataset = format!("({})", tenancy_config.display_alias(dataset_handle));
         format!(
             "{} {} {}",
             console::style(step_str).bold().dim(),
@@ -724,7 +754,12 @@ impl TransformListener for PrettyTransformProgress {
         self.curr_progress
             .lock()
             .unwrap()
-            .finish_with_message(Self::spinner_message(&self.dataset_handle, 0, msg));
+            .finish_with_message(Self::spinner_message(
+                &self.dataset_handle,
+                self.tenancy_config,
+                0,
+                msg,
+            ));
     }
 
     fn error(&self, _error: &PullError) {
@@ -733,6 +768,7 @@ impl TransformListener for PrettyTransformProgress {
             .unwrap()
             .finish_with_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 0,
                 console::style("Failed to update derivative dataset").red(),
             ));
@@ -752,6 +788,7 @@ impl EngineProvisioningListener for PrettyTransformProgress {
             .unwrap()
             .set_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 0,
                 format!("Waiting for engine {engine_id}"),
             ));
@@ -761,6 +798,7 @@ impl EngineProvisioningListener for PrettyTransformProgress {
         let curr_progress = self.curr_progress.lock().unwrap();
         curr_progress.set_message(Self::spinner_message(
             &self.dataset_handle,
+            self.tenancy_config,
             0,
             "Applying derivative transformations",
         ));
@@ -778,6 +816,7 @@ impl PullImageListener for PrettyTransformProgress {
             .unwrap()
             .set_message(Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 0,
                 format!("Pulling engine image {image}"),
             ));
@@ -790,6 +829,7 @@ impl PullImageListener for PrettyTransformProgress {
             .multi_progress
             .add(Self::new_spinner(&Self::spinner_message(
                 &self.dataset_handle,
+                self.tenancy_config,
                 0,
                 "Applying derivative transformations",
             )));

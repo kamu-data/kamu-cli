@@ -57,7 +57,7 @@ pub async fn test_gql_get_dataset_list_flows(mut kamu_api_server_client: KamuApi
                     "__typename": "Datasets",
                     "byId": {
                       "__typename": "Dataset",
-                      "alias": "player-scores",
+                      "alias": "kamu/player-scores",
                       "flows": {
                         "__typename": "DatasetFlows",
                         "runs": {
@@ -169,7 +169,7 @@ pub async fn test_gql_dataset_flow_processes(mut kamu_api_server_client: KamuApi
                           "primary": {
                             "__typename": "DatasetFlowProcess",
                             "dataset": {
-                              "alias": "player-scores"
+                              "alias": "kamu/player-scores"
                             },
                             "flowType": "INGEST",
                             "summary": {
@@ -623,7 +623,7 @@ pub async fn test_gql_dataset_trigger_flow(mut kamu_api_server_client: KamuApiSe
                         "__typename": "Datasets",
                         "byId": {
                           "__typename": "Dataset",
-                          "alias": "leaderboard",
+                          "alias": "kamu/leaderboard",
                           "flows": {
                             "__typename": "DatasetFlows",
                             "runs": {
@@ -1536,7 +1536,7 @@ pub async fn test_trigger_flow_hard_compaction(mut kamu_api_server_client: KamuA
         .dataset()
         .create_player_scores_dataset()
         .await;
-    let dataset_alias = odf::DatasetAlias::new(None, DATASET_ROOT_PLAYER_NAME.clone());
+    let dataset_alias = DATASET_ROOT_PLAYER_NAME.as_unqualified_alias();
 
     // Ingesting data in multiple chunks
 
@@ -1694,7 +1694,7 @@ pub async fn test_trigger_flow_reset_metadata_only(
         .dataset()
         .create_player_scores_dataset()
         .await;
-    let dataset_alias = odf::DatasetAlias::new(None, DATASET_ROOT_PLAYER_NAME.clone());
+    let dataset_alias = DATASET_ROOT_PLAYER_NAME.as_unqualified_alias();
 
     // Ingesting data in multiple chunks
 
@@ -1833,7 +1833,7 @@ pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data(
     kamu_api_server_client
         .dataset()
         .ingest_data(
-            &odf::DatasetAlias::new(None, DATASET_ROOT_PLAYER_NAME.clone()),
+            &DATASET_ROOT_PLAYER_NAME.as_unqualified_alias(),
             RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
         )
         .await;
@@ -1993,7 +1993,7 @@ pub async fn test_flow_planning_failure(mut kamu_api_server_client: KamuApiServe
                     "__typename": "Datasets",
                     "byId": {
                       "__typename": "Dataset",
-                      "alias": "root-dataset",
+                      "alias": "kamu/root-dataset",
                       "flows": {
                         "__typename": "DatasetFlows",
                         "runs": {

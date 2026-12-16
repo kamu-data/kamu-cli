@@ -55,6 +55,7 @@ pub use data::{
 pub use datasets::legacy::{
     DatasetAlias,
     DatasetAliasRemote,
+    DatasetAliasResolved,
     DatasetHandle,
     DatasetHandleRemote,
     DatasetName,
