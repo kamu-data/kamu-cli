@@ -176,8 +176,8 @@ async fn test_append_dataset_metadata_batch_with_same_dependencies() {
         event: odf::MetadataEvent::SetTransform(
             MetadataFactory::set_transform()
                 .inputs_from_refs_and_aliases(vec![
-                    (foo.handle.id.clone(), alias_foo.to_string()),
-                    (bar.handle.id.clone(), alias_bar.to_string()),
+                    (foo.handle.did.clone(), alias_foo.to_string()),
+                    (bar.handle.did.clone(), alias_bar.to_string()),
                 ])
                 .build(),
         ),
@@ -223,8 +223,8 @@ async fn test_append_dataset_metadata_batch_with_same_dependencies() {
         )
         .replace("<old_head>", baz_old_head.to_string().as_str())
         .replace("<new_head>", set_transform_block_hash.to_string().as_str())
-        .replace("<baz_id>", baz.handle.id.to_string().as_str())
-        .replace("<baz_id>", baz.handle.id.to_string().as_str())
+        .replace("<baz_id>", baz.handle.did.to_string().as_str())
+        .replace("<baz_id>", baz.handle.did.to_string().as_str())
         .replace(
             "<foo_key_tail>",
             set_transform_block_hash.to_string().as_str()
@@ -285,7 +285,7 @@ async fn test_append_dataset_metadata_batch_with_new_dependencies() {
         sequence_number: 2,
         event: odf::MetadataEvent::SetTransform(
             MetadataFactory::set_transform()
-                .inputs_from_refs_and_aliases(vec![(baz.handle.id.clone(), alias_baz.to_string())])
+                .inputs_from_refs_and_aliases(vec![(baz.handle.did.clone(), alias_baz.to_string())])
                 .build(),
         ),
     };
@@ -335,10 +335,10 @@ async fn test_append_dataset_metadata_batch_with_new_dependencies() {
         )
         .replace("<old_head>", bar_old_head.to_string().as_str())
         .replace("<new_head>", set_transform_block_hash.to_string().as_str())
-        .replace("<foo_id>", foo.handle.id.to_string().as_str())
-        .replace("<bar_id>", bar.handle.id.to_string().as_str())
-        .replace("<baz_id>", baz.handle.id.to_string().as_str())
-        .replace("<bar_id>", bar.handle.id.to_string().as_str())
+        .replace("<foo_id>", foo.handle.did.to_string().as_str())
+        .replace("<bar_id>", bar.handle.did.to_string().as_str())
+        .replace("<baz_id>", baz.handle.did.to_string().as_str())
+        .replace("<bar_id>", bar.handle.did.to_string().as_str())
         .replace("<key_tail>", set_transform_block_hash.to_string().as_str())
         .replace("<key_head>", set_transform_block_hash.to_string().as_str()),
         harness.collected_outbox_messages(),

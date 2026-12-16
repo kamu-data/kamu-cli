@@ -51,7 +51,7 @@ impl MockDatasetPermissionChecker {
             .expect_classify_dataset_handles_by_allowance()
             .returning(move |_, handles, permission| {
                 Ok(Self::classify_handles(handles, |hdl| {
-                    Some(Self::denial(&missing_ids, &hdl.id, permission))
+                    Some(Self::denial(&missing_ids, &hdl.did, permission))
                 }))
             });
         mock_dataset_permission_checker
@@ -94,9 +94,9 @@ impl MockDatasetPermissionChecker {
             .expect_classify_dataset_handles_by_allowance()
             .returning(move |_, handles, permission| {
                 Ok(Self::classify_handles(handles, |hdl| {
-                    denied.contains(&hdl.id).then(|| {
+                    denied.contains(&hdl.did).then(|| {
                         ClassifyByAllowanceDatasetPermissionError::not_enough_permissions(
-                            hdl.id.as_local_ref(),
+                            hdl.did.as_local_ref(),
                             permission,
                         )
                     })
@@ -108,7 +108,7 @@ impl MockDatasetPermissionChecker {
             .returning(move |_, handles, _| {
                 Ok(handles
                     .into_iter()
-                    .filter(|hdl| !denied_ids.contains(&hdl.id))
+                    .filter(|hdl| !denied_ids.contains(&hdl.did))
                     .collect())
             });
 
@@ -358,13 +358,13 @@ impl MockDatasetPermissionChecker {
         let expectation =
             self.expect_classify_dataset_handles_by_allowance()
                 .withf(move |_, handles, a| {
-                    *a == permission && handles.iter().any(|hdl| hdl.id == matched_id)
+                    *a == permission && handles.iter().any(|hdl| hdl.did == matched_id)
                 });
 
         if times > 0 {
             expectation.times(times).returning(move |_, handles, _| {
                 Ok(Self::classify_handles(handles, |hdl| {
-                    if hdl.id == answered_id {
+                    if hdl.did == answered_id {
                         error_callback(hdl)
                     } else {
                         None

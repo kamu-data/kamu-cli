@@ -157,7 +157,7 @@ impl VerifyCommand {
         let mut unresolved_results = Vec::new();
 
         let dataset_handles: Vec<_> = if self.recursive {
-            let input_dataset_ids = dataset_handles.into_iter().map(|hdl| hdl.id).collect();
+            let input_dataset_ids = dataset_handles.into_iter().map(|hdl| hdl.did).collect();
 
             let all_dataset_ids = dependency_graph_service
                 .get_recursive_upstream_dependencies(input_dataset_ids)
@@ -216,7 +216,7 @@ impl VerifyCommand {
             }
 
             let upstream_dependencies: Vec<odf::DatasetID> = dependency_graph_service
-                .get_upstream_dependencies(&hdl.id)
+                .get_upstream_dependencies(&hdl.did)
                 .await
                 .collect()
                 .await;

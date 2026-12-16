@@ -253,7 +253,7 @@ impl DatasetEnvVarMutationAdapterImpl {
         match value {
             DatasetEnvVarValue::Regular(plaintext) => {
                 self.upsert_variable(
-                    &dataset_entry.handle.id,
+                    &dataset_entry.handle.did,
                     key,
                     plaintext,
                     &dataset_entry.handle.account.did,
@@ -264,7 +264,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             }
             DatasetEnvVarValue::Secret(secret) => {
                 self.upsert_secret(
-                    &dataset_entry.handle.id,
+                    &dataset_entry.handle.did,
                     key,
                     secret.expose_secret(),
                     &dataset_entry.handle.account.did,

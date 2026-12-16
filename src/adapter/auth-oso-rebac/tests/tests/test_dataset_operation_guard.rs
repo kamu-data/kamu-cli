@@ -337,7 +337,7 @@ impl OperationGuardHarness {
             .set_account_dataset_relation(
                 &odf::metadata::testing::account_id(&account_name),
                 relation,
-                &dataset.id,
+                &dataset.did,
             )
             .await
             .unwrap();

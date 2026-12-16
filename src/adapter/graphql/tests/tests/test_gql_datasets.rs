@@ -139,7 +139,10 @@ async fn test_dataset_by_id_private() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.handle.id.as_did_str().to_stack_string()),
+            .replace(
+                "<id>",
+                &foo_result.handle.did.as_did_str().to_stack_string(),
+            ),
         )
         .await;
 
@@ -167,7 +170,10 @@ async fn test_dataset_by_id_private() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.handle.id.as_did_str().to_stack_string()),
+            .replace(
+                "<id>",
+                &foo_result.handle.did.as_did_str().to_stack_string(),
+            ),
         )
         .await;
 
@@ -214,7 +220,10 @@ async fn test_dataset_by_id_public() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.handle.id.as_did_str().to_stack_string()),
+            .replace(
+                "<id>",
+                &foo_result.handle.did.as_did_str().to_stack_string(),
+            ),
         )
         .await;
 
@@ -358,7 +367,7 @@ async fn test_private_dataset_listings_check_request_principal() {
             odf::DatasetVisibility::Private,
         )
         .await;
-    let foo_id = &foo.handle.id;
+    let foo_id = &foo.handle.did;
     let none = Vec::<String>::new();
 
     for caller in [Caller::Anonymous, Caller::Stranger] {
@@ -609,7 +618,7 @@ async fn test_dataset_rename_success() {
         }
         "#
     )
-    .replace("<id>", &foo_result.handle.id.to_string())
+    .replace("<id>", &foo_result.handle.did.to_string())
     .replace("<newName>", "bar");
 
     expect_anonymous_access_error(harness.execute_anonymous_query(request_code.clone()).await);
@@ -670,7 +679,7 @@ async fn test_dataset_rename_no_changes() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.handle.id.to_string())
+            .replace("<id>", &foo_result.handle.did.to_string())
             .replace("<newName>", "foo"),
         )
         .await;
@@ -735,7 +744,7 @@ async fn test_dataset_rename_name_collision() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.handle.id.to_string())
+            .replace("<id>", &foo_result.handle.did.to_string())
             .replace("<newName>", "bar"),
         )
         .await;
@@ -791,7 +800,7 @@ async fn test_dataset_delete_success() {
         }
         "#
     )
-    .replace("<id>", &foo_result.handle.id.to_string());
+    .replace("<id>", &foo_result.handle.did.to_string());
 
     expect_anonymous_access_error(harness.execute_anonymous_query(request_code.clone()).await);
 
@@ -854,7 +863,7 @@ async fn test_dataset_delete_dangling_ref() {
                 }
                 "#
             )
-            .replace("<id>", &foo_result.handle.id.to_string()),
+            .replace("<id>", &foo_result.handle.did.to_string()),
         )
         .await;
 
@@ -1075,7 +1084,7 @@ async fn test_dataset_view_permissions(
         }
         "#
     )
-    .replace("<id>", &foo_result.handle.id.to_string());
+    .replace("<id>", &foo_result.handle.did.to_string());
 
     let res = harness.execute_authorized_query(request_code).await;
 

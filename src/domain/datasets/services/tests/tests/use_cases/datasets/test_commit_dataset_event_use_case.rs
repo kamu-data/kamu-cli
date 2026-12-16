@@ -173,7 +173,7 @@ async fn test_commit_event_with_same_dependencies() {
             &bar.handle,
             odf::MetadataEvent::SetTransform(
                 MetadataFactory::set_transform()
-                    .inputs_from_refs_and_aliases(vec![(foo.handle.id, alias_foo.to_string())])
+                    .inputs_from_refs_and_aliases(vec![(foo.handle.did, alias_foo.to_string())])
                     .build(),
             ),
         )
@@ -265,7 +265,7 @@ async fn test_commit_event_with_new_dependencies() {
             &baz.handle,
             odf::MetadataEvent::SetTransform(
                 MetadataFactory::set_transform()
-                    .inputs_from_refs_and_aliases(vec![(bar.handle.id, alias_bar.to_string())])
+                    .inputs_from_refs_and_aliases(vec![(bar.handle.did, alias_bar.to_string())])
                     .build(),
             ),
         )
@@ -369,8 +369,8 @@ async fn test_commit_event_with_inaccessible_input_is_rejected() {
                 odf::MetadataEvent::SetTransform(
                     MetadataFactory::set_transform()
                         .inputs_from_refs_and_aliases(vec![
-                            (foo.handle.id, alias_foo.to_string()),
-                            (bar.handle.id, alias_bar.to_string()),
+                            (foo.handle.did, alias_foo.to_string()),
+                            (bar.handle.did, alias_bar.to_string()),
                         ])
                         .build(),
                 ),

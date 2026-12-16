@@ -57,7 +57,7 @@ impl DatasetEntryWriter for FakeConnectingDatasetEntryWriter {
 
         let dataset_ids = dataset_handles
             .iter()
-            .map(|dataset_handle| dataset_handle.id.clone())
+            .map(|dataset_handle| dataset_handle.did.clone())
             .collect::<Vec<_>>();
 
         for listener in &self.removal_listeners {

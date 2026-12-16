@@ -191,7 +191,7 @@ impl PullLocalTarget {
         dataset_registry: &dyn DatasetRegistry,
     ) -> Result<Option<SyncFromTarget>, SyncError> {
         let (local_ref, new_target) = match self {
-            Self::Existing(hdl) => (hdl.id.as_local_ref(), None),
+            Self::Existing(hdl) => (hdl.did.as_local_ref(), None),
             Self::ToCreate(alias) => (alias.as_local_ref(), Some(alias)),
         };
 

@@ -95,13 +95,13 @@ async fn test_multi_datasets_matrix() {
             .clone()
             .into_iter()
             .fold(HashMap::new(), |mut acc, h| {
-                acc.insert(h.id.clone(), h.alias());
+                acc.insert(h.did.clone(), h.alias());
                 acc
             });
 
     let all_dataset_ids = all_dataset_handles
         .iter()
-        .map(|h| Cow::Borrowed(&h.id))
+        .map(|h| Cow::Borrowed(&h.did))
         .collect::<Vec<_>>();
 
     let subjects_with_expected_results = [
@@ -304,7 +304,7 @@ async fn test_multi_datasets_matrix() {
         assert_eq!(
             {
                 let mut expected = expected_results.read_filter_datasets_allowing_result;
-                expected.sort_by(|left, right| left.id.cmp(&right.id));
+                expected.sort_by(|left, right| left.did.cmp(&right.did));
                 expected
             },
             {
@@ -317,14 +317,14 @@ async fn test_multi_datasets_matrix() {
                     )
                     .await
                     .unwrap();
-                actual.sort_by(|left, right| left.id.cmp(&right.id));
+                actual.sort_by(|left, right| left.did.cmp(&right.did));
                 actual
             }
         );
         assert_eq!(
             {
                 let mut expected = expected_results.write_filter_datasets_allowing_result;
-                expected.sort_by(|left, right| left.id.cmp(&right.id));
+                expected.sort_by(|left, right| left.did.cmp(&right.did));
                 expected
             },
             {
@@ -337,7 +337,7 @@ async fn test_multi_datasets_matrix() {
                     )
                     .await
                     .unwrap();
-                res.sort_by(|left, right| left.id.cmp(&right.id));
+                res.sort_by(|left, right| left.did.cmp(&right.did));
                 res
             }
         );
@@ -458,7 +458,7 @@ impl SingleDatasetCase {
                 let dataset_handle =
                     odf::metadata::testing::handle(&"owner", &"dataset", odf::DatasetKind::Root);
                 harness.create_dataset(&dataset_handle, visibility).await;
-                let dataset_id = &dataset_handle.id;
+                let dataset_id = &dataset_handle.did;
 
                 for permission in [DatasetPermission::Read, DatasetPermission::Write] {
                     let result = harness.check_permission(dataset_id, permission).await;

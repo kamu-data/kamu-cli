@@ -52,7 +52,7 @@ pub enum NodeInfo<'a> {
 impl NodeInfo<'_> {
     pub fn id(&self) -> &odf::DatasetID {
         match self {
-            NodeInfo::Local { handle, .. } => &handle.id,
+            NodeInfo::Local { handle, .. } => &handle.did,
             NodeInfo::Remote { id, .. } => id,
         }
     }

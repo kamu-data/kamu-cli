@@ -72,7 +72,7 @@ impl RenameDatasetUseCase for RenameDatasetUseCaseImpl {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::renamed(
                     self.time_source.now(),
-                    dataset_handle.id.clone(),
+                    dataset_handle.did.clone(),
                     odf::DatasetAlias::new(
                         Some(dataset_handle.account.name.clone()),
                         new_name.clone(),

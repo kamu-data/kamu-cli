@@ -31,7 +31,7 @@ async fn test_crud_ingest_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
     let res = harness
-        .query_flow_config(&create_result.handle.id, "INGEST")
+        .query_flow_config(&create_result.handle.did, "INGEST")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -52,7 +52,7 @@ async fn test_crud_ingest_root_dataset() {
     );
 
     let res = harness
-        .set_ingest_config(&create_result.handle.id, false, false, None)
+        .set_ingest_config(&create_result.handle.did, false, false, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -85,7 +85,7 @@ async fn test_crud_ingest_root_dataset() {
     );
 
     let res = harness
-        .set_ingest_config(&create_result.handle.id, true, true, None)
+        .set_ingest_config(&create_result.handle.did, true, true, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -129,7 +129,7 @@ async fn test_crud_compaction_root_dataset() {
 
     let schema = kamu_adapter_graphql::schema_quiet();
     let res = harness
-        .query_flow_config(&create_result.handle.id, "HARD_COMPACTION")
+        .query_flow_config(&create_result.handle.did, "HARD_COMPACTION")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -150,7 +150,7 @@ async fn test_crud_compaction_root_dataset() {
     );
 
     let res = harness
-        .set_compaction_config(&create_result.handle.id, 1_000_000, 10000, None)
+        .set_compaction_config(&create_result.handle.did, 1_000_000, 10000, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -203,7 +203,7 @@ async fn test_compaction_config_validation() {
     ] {
         let response = harness
             .set_compaction_config(
-                &create_root_result.handle.id,
+                &create_root_result.handle.did,
                 test_case.0,
                 test_case.1,
                 None,
@@ -243,7 +243,7 @@ async fn test_retry_policy_validation() {
 
     let response = harness
         .set_ingest_config(
-            &create_root_result.handle.id,
+            &create_root_result.handle.did,
             false,
             false,
             Some(value!({
@@ -292,7 +292,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     let res = harness
-        .set_ingest_config(&create_derived_result.handle.id, false, false, None)
+        .set_ingest_config(&create_derived_result.handle.did, false, false, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -318,7 +318,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     ////
 
     let res = harness
-        .set_compaction_config(&create_derived_result.handle.id, 1000, 1000, None)
+        .set_compaction_config(&create_derived_result.handle.did, 1000, 1000, None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -354,7 +354,7 @@ async fn test_anonymous_setters_fail() {
     let schema = kamu_adapter_graphql::schema_quiet();
 
     let res = harness
-        .set_ingest_config(&create_root_result.handle.id, false, false, None)
+        .set_ingest_config(&create_root_result.handle.did, false, false, None)
         .expect_error()
         .execute(&schema, &harness.catalog_anonymous)
         .await;

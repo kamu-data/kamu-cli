@@ -56,7 +56,7 @@ async fn test_find_dataset_by_full_name_match(ctx: Arc<ElasticsearchTestContext>
             )
             .await;
 
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("alpha").await;
@@ -98,7 +98,7 @@ async fn test_find_datasets_by_full_name_different_case(ctx: Arc<ElasticsearchTe
             )
             .await;
 
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("ALPHA").await;
@@ -132,7 +132,7 @@ async fn test_find_dataset_by_name_prefix(ctx: Arc<ElasticsearchTestContext>) {
                 ),
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("alph").await;
@@ -182,7 +182,7 @@ async fn test_find_dataset_by_name_substring(ctx: Arc<ElasticsearchTestContext>)
                 ),
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("lph").await;
@@ -263,7 +263,7 @@ async fn test_find_dataset_by_name_part_or_part_prefix(ctx: Arc<ElasticsearchTes
                 ),
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("alpha").await;
@@ -358,7 +358,7 @@ async fn test_find_dataset_by_description_word(ctx: Arc<ElasticsearchTestContext
                 )],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("first").await;
@@ -466,7 +466,7 @@ async fn test_find_dataset_by_attachment_content(ctx: Arc<ElasticsearchTestConte
                 )],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     let res = harness.search_dataset("essential").await;
@@ -582,7 +582,7 @@ async fn test_find_dataset_by_schema_field_name(ctx: Arc<ElasticsearchTestContex
                 )],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     // Full match
@@ -699,7 +699,7 @@ async fn test_find_dataset_by_keyword(ctx: Arc<ElasticsearchTestContext>) {
                 vec![odf::MetadataEvent::SetInfo(set_info_builder.build())],
             )
             .await;
-        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.id);
+        dataset_ids_by_name.insert((*dataset_name).to_string(), res.handle.did);
     }
 
     // Exact match

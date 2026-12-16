@@ -252,7 +252,7 @@ impl DownloadLocalHarness {
             .hash;
 
         FileDownload {
-            dataset_id: create_result.handle.id,
+            dataset_id: create_result.handle.did,
             content_hash,
             content_type: MediaType("text/plain".to_string()),
             content_length: content.len(),

@@ -256,7 +256,7 @@ async fn test_data_query_handler_success() {
                     "datasets": [{
                         "alias": "kamu-server/population",
                         "blockHash": head,
-                        "id": harness.dataset_handle.id.to_string(),
+                        "id": harness.dataset_handle.did.to_string(),
                     }],
                 },
                 "output": {
@@ -392,7 +392,7 @@ async fn test_data_query_handler_success() {
             .json(&json!({
                 "query": query,
                 "datasets": [{
-                    "id": harness.dataset_handle.id,
+                    "id": harness.dataset_handle.did,
                     "alias": harness.dataset_handle.alias(),
                     "blockHash": odf::Multihash::from_digest_sha3_256(b"does-not-exist"),
                 }],
@@ -1470,7 +1470,7 @@ async fn test_metadata_handler_aspects() {
             json!({
                 "output": {
                     "seed": {
-                        "datasetId": harness.dataset_handle.id.to_string(),
+                        "datasetId": harness.dataset_handle.did.to_string(),
                         "datasetKind": "Root",
                     }
                 }
@@ -1519,7 +1519,7 @@ async fn test_metadata_handler_aspects() {
                     "schema": ignore_schema,
                     "schemaFormat": "ArrowJson",
                     "seed": {
-                        "datasetId": harness.dataset_handle.id.to_string(),
+                        "datasetId": harness.dataset_handle.did.to_string(),
                         "datasetKind": "Root",
                     },
                     "vocab": {

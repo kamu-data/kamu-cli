@@ -204,7 +204,7 @@ async fn test_creating_st_datasets_reflected_in_index(ctx: Arc<ElasticsearchTest
                 .create_root_dataset(harness.system_user_catalog(), &alias)
                 .await
                 .handle
-                .id,
+                .did,
         );
     }
 
@@ -359,7 +359,7 @@ async fn test_renaming_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
                 .create_root_dataset(harness.system_user_catalog(), &alias)
                 .await
                 .handle
-                .id,
+                .did,
         );
     }
 
@@ -454,7 +454,7 @@ async fn test_deleting_datasets_reflected_in_index(ctx: Arc<ElasticsearchTestCon
                 .create_root_dataset(harness.system_user_catalog(), &alias)
                 .await
                 .handle
-                .id,
+                .did,
         );
     }
 
@@ -713,7 +713,7 @@ async fn test_index_dataset_with_all_kinds_of_metadata(ctx: Arc<ElasticsearchTes
 
     pretty_assertions::assert_eq!(
         datasets_index_response.ids(),
-        vec![foo_created.handle.id.to_string()],
+        vec![foo_created.handle.did.to_string()],
     );
 
     pretty_assertions::assert_eq!(
@@ -784,7 +784,7 @@ async fn test_partial_updates_all_kinds_of_metadata(ctx: Arc<ElasticsearchTestCo
 
     pretty_assertions::assert_eq!(
         datasets_index_response.ids(),
-        vec![foo_created.handle.id.to_string()],
+        vec![foo_created.handle.did.to_string()],
     );
 
     pretty_assertions::assert_eq!(
@@ -1049,7 +1049,7 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
     // Switch to public visibility
     harness
         .set_dataset_visibility(
-            &foo_created.handle.id,
+            &foo_created.handle.did,
             odf::dataset::DatasetVisibility::Public,
         )
         .await;
@@ -1076,7 +1076,7 @@ async fn test_visibility_updates_reflected_in_index(ctx: Arc<ElasticsearchTestCo
 
     harness
         .set_dataset_visibility(
-            &foo_created.handle.id,
+            &foo_created.handle.did,
             odf::dataset::DatasetVisibility::Private,
         )
         .await;

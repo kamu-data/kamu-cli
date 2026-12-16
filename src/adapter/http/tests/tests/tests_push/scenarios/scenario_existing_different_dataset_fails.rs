@@ -75,8 +75,8 @@ impl<TServerHarness: ServerSideHarness>
             server_harness,
             server_dataset_ref,
             client_dataset_ref,
-            server_dataset_id: server_create_result.handle.id,
-            client_dataset_id: client_create_result.handle.id,
+            server_dataset_id: server_create_result.handle.did,
+            client_dataset_id: client_create_result.handle.did,
         }
     }
 }

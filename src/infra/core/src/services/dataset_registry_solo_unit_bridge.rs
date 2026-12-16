@@ -320,7 +320,7 @@ impl DatasetRegistry for DatasetRegistrySoloUnitBridge {
         // Get dataset from storage unit
         let dataset = self
             .dataset_storage_unit
-            .get_stored_dataset_by_id(&dataset_handle.id)
+            .get_stored_dataset_by_id(&dataset_handle.did)
             .await
             .unwrap();
 

@@ -61,7 +61,7 @@ impl DatasetRequestState {
 
     #[inline]
     pub fn dataset_id(&self) -> &odf::metadata::datasets::DatasetDid {
-        &self.dataset_handle.id
+        &self.dataset_handle.did
     }
 
     #[inline]
@@ -140,7 +140,7 @@ impl DatasetRequestState {
                 let allowed_actions = dataset_permission_checker
                     .get_granted_permissions_for_existing_dataset(
                         &principal,
-                        &self.dataset_handle.id,
+                        &self.dataset_handle.did,
                     )
                     .await?;
 

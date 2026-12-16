@@ -112,7 +112,7 @@ impl<'a> PullGraphDepthFirstTraversal<'a> {
                 ),
                 DatasetUpdateKind::Transform => {
                     let depth = if traverse_dependencies {
-                        self.traverse_upstream_datasets(&local_handle.id).await? + 1
+                        self.traverse_upstream_datasets(&local_handle.did).await? + 1
                     } else {
                         // Without scanning upstreams the exact depth is not important, as long as
                         // derivatives come after roots

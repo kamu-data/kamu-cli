@@ -236,7 +236,7 @@ impl DeleteDatasetsCommand {
         let mut seen_dataset_ids = HashSet::new();
         for dangling_reference in &planning_result.issues.directly_dangling_references {
             for dataset_handle in &dangling_reference.children {
-                if seen_dataset_ids.insert(dataset_handle.id.clone()) {
+                if seen_dataset_ids.insert(dataset_handle.did.clone()) {
                     summary.record_ignored();
                     DeleteDatasetsPrinter::print_left_behind(
                         &self.tenancy_config.display_alias(dataset_handle),

@@ -927,7 +927,7 @@ impl DependencyGraphHarness {
             .resolve_dataset_handle_by_ref(&dataset_alias.as_local_ref())
             .await
             .unwrap();
-        dataset_hdl.id
+        dataset_hdl.did
     }
 
     async fn dataset_alias_by_id(&self, dataset_id: &odf::DatasetID) -> odf::DatasetAlias {

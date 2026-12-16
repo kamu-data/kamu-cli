@@ -644,21 +644,21 @@ impl AccountFlowProcessesHarness {
 
         // Each should have a webhook subscription
         let subscription_id_foo = self
-            .create_webhook_for_dataset_updates(&foo.handle.id, "foo_updates")
+            .create_webhook_for_dataset_updates(&foo.handle.did, "foo_updates")
             .await;
         let subscription_id_bar = self
-            .create_webhook_for_dataset_updates(&bar.handle.id, "bar_updates")
+            .create_webhook_for_dataset_updates(&bar.handle.did, "bar_updates")
             .await;
         let subscription_id_baz = self
-            .create_webhook_for_dataset_updates(&baz.handle.id, "baz_updates")
+            .create_webhook_for_dataset_updates(&baz.handle.did, "baz_updates")
             .await;
         let _subscription_id_baz_daily = self
-            .create_webhook_for_dataset_updates(&baz_daily.handle.id, "baz_daily_updates")
+            .create_webhook_for_dataset_updates(&baz_daily.handle.did, "baz_daily_updates")
             .await;
 
         // Flow 0: foo ingest - will become failing
         self.set_time_delta_trigger(
-            &foo.handle.id,
+            &foo.handle.did,
             "INGEST",
             (1, "DAYS"),
             Some(value!(
@@ -674,7 +674,7 @@ impl AccountFlowProcessesHarness {
 
         // Flow 1: bar ingest - will become stopped
         self.set_time_delta_trigger(
-            &bar.handle.id,
+            &bar.handle.did,
             "INGEST",
             (1, "DAYS"),
             Some(value!(
@@ -688,12 +688,12 @@ impl AccountFlowProcessesHarness {
         .execute(schema, &self.catalog_authorized)
         .await;
 
-        self.set_reactive_trigger_immediate(&baz.handle.id, "EXECUTE_TRANSFORM", false)
+        self.set_reactive_trigger_immediate(&baz.handle.did, "EXECUTE_TRANSFORM", false)
             .execute(schema, &self.catalog_authorized)
             .await;
 
         self.set_reactive_trigger_buffering(
-            &baz_daily.handle.id,
+            &baz_daily.handle.did,
             "EXECUTE_TRANSFORM",
             1000,
             (1, "HOURS"),
@@ -710,18 +710,18 @@ impl AccountFlowProcessesHarness {
         )
         .await;
 
-        self.pause_flow_trigger(&baz.handle.id, "EXECUTE_TRANSFORM")
+        self.pause_flow_trigger(&baz.handle.did, "EXECUTE_TRANSFORM")
             .execute(schema, &self.catalog_authorized)
             .await;
 
         self.mimic_webhook_flow_failure(
-            &foo.handle.id,
+            &foo.handle.did,
             subscription_id_foo,
             TaskError::empty_recoverable(),
         )
         .await;
         self.mimic_webhook_flow_failure(
-            &bar.handle.id,
+            &bar.handle.did,
             subscription_id_bar,
             TaskError::empty_unrecoverable(),
         )
@@ -732,7 +732,7 @@ impl AccountFlowProcessesHarness {
         // NOTE: qux has NO trigger set - manually run the flow to create an
         // UNCONFIGURED       INGEST process state
         self.manually_trigger_flow(
-            &qux.handle.id,
+            &qux.handle.did,
             "INGEST",
             TaskOutcome::Success(TaskResult::empty()),
         )

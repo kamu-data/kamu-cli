@@ -383,7 +383,7 @@ impl DatasetBaseUseCaseHarness {
     /// The `HEAD` the repository stores for the dataset
     pub async fn stored_head(&self, dataset: &CreateDatasetResult) -> odf::Multihash {
         self.dataset_ref_repo
-            .get_dataset_reference(&dataset.handle.id, &odf::BlockRef::Head)
+            .get_dataset_reference(&dataset.handle.did, &odf::BlockRef::Head)
             .await
             .unwrap()
     }

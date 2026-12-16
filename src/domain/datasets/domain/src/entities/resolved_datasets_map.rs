@@ -27,7 +27,7 @@ impl ResolvedDatasetsMap {
 
     #[inline]
     pub fn get_by_handle(&self, handle: &odf::DatasetHandle) -> &ResolvedDataset {
-        self.get_by_id(&handle.id)
+        self.get_by_id(&handle.did)
     }
 
     pub fn iterate_all_handles(&self) -> impl Iterator<Item = &odf::DatasetHandle> {
@@ -51,10 +51,10 @@ impl ResolvedDatasetsMap {
         handle: &odf::DatasetHandle,
         dataset_fn: impl Fn(&odf::DatasetHandle) -> ResolvedDataset,
     ) {
-        if !self.resolved_datasets_by_id.contains_key(&handle.id) {
+        if !self.resolved_datasets_by_id.contains_key(&handle.did) {
             let resolved_dataset = dataset_fn(handle);
             self.resolved_datasets_by_id
-                .insert(handle.id.clone(), resolved_dataset);
+                .insert(handle.did.clone(), resolved_dataset);
         }
     }
 

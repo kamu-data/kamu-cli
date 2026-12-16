@@ -190,7 +190,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         let resolved_dataset_ids: HashSet<_> = resolved_entries
             .iter()
-            .map(|entry: &DatasetEntry| &entry.handle.id)
+            .map(|entry: &DatasetEntry| &entry.handle.did)
             .cloned()
             .collect();
 
@@ -351,7 +351,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         use odf::metadata::AsStackString;
 
-        let stack_dataset_id = dataset_entry.handle.id.as_did_str().to_stack_string();
+        let stack_dataset_id = dataset_entry.handle.did.as_did_str().to_stack_string();
         let stack_owner_id = dataset_entry.handle.account.did.as_stack_string();
 
         // Do not provoke conflict of unique violation at Postgres level, if we can
@@ -415,7 +415,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                     )
                     .into()
                 } else {
-                    SaveDatasetEntryErrorDuplicate::new(dataset_entry.handle.id.clone()).into()
+                    SaveDatasetEntryErrorDuplicate::new(dataset_entry.handle.did.clone()).into()
                 }
             } else {
                 SaveDatasetEntryError::Internal(e.int_err())
@@ -434,7 +434,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         let connection_mut = tr.connection_mut().await?;
 
-        let stack_dataset_id = dataset_handle.id.as_did_str().to_stack_string();
+        let stack_dataset_id = dataset_handle.did.as_did_str().to_stack_string();
 
         let update_result = sqlx::query!(
             r#"
@@ -464,7 +464,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         })?;
 
         if update_result.rows_affected() == 0 {
-            return Err(DatasetEntryNotFoundError::new(dataset_handle.id.clone()).into());
+            return Err(DatasetEntryNotFoundError::new(dataset_handle.did.clone()).into());
         }
 
         Ok(())

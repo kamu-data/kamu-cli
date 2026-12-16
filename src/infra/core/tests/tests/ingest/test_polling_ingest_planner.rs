@@ -156,7 +156,7 @@ async fn test_rebuild_ingest_without_polling_source() {
         .await;
     // A plan pinned to a head that has no polling source
     let stored = PollingIngestPlanPayload {
-        dataset_id: bar.handle.id.clone(),
+        dataset_id: bar.handle.did.clone(),
         expected_head: bar.head.clone(),
         ..harness.payload(&foo).await
     };
@@ -282,7 +282,7 @@ impl PollingIngestPlannerHarness {
         plan: &PollingIngestPlan,
     ) -> PollingIngestPlanPayload {
         PollingIngestPlanPayload::from_plan(
-            created.handle.id.clone(),
+            created.handle.did.clone(),
             plan,
             &PollingIngestOptions::default(),
         )
@@ -291,7 +291,7 @@ impl PollingIngestPlannerHarness {
 
     async fn resolve_env_vars(&self, created: &CreateDatasetResult) -> IngestEnvVars {
         self.env_vars_resolver
-            .resolve(&created.handle.id)
+            .resolve(&created.handle.did)
             .await
             .unwrap()
     }

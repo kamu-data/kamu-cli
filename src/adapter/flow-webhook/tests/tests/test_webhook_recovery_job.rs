@@ -150,7 +150,7 @@ impl WebhookRecoveryJobHarness {
                     TEST_ACCOUNT_ID.clone(),
                     DEFAULT_ACCOUNT_NAME.clone(),
                 ),
-                id: dataset_id.clone(),
+                did: dataset_id.clone(),
                 name: odf::DatasetName::new_unchecked(dataset_name),
                 kind: odf::DatasetKind::Root,
             },

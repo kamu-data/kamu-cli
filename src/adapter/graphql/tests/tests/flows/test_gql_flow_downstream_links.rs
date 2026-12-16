@@ -75,7 +75,7 @@ async fn test_completed_flow_lists_transforms_and_webhook_delivery() {
     let bar = harness.create_derived("bar", "foo").await;
     let baz = harness.create_derived("baz", "foo").await;
     let subscription_id = harness
-        .create_webhook_for_dataset_updates(&foo.id, "alpha")
+        .create_webhook_for_dataset_updates(&foo.did, "alpha")
         .await;
 
     let ingest_flow_id = harness.run_completed_ingest_flow(&foo).await;
@@ -193,7 +193,7 @@ async fn test_downstream_flows_follow_caller_access() {
     let foo = harness.create_root("foo").await;
     let bar = harness.create_derived("bar", "foo").await;
     let subscription_id = harness
-        .create_webhook_for_dataset_updates(&foo.id, "alpha")
+        .create_webhook_for_dataset_updates(&foo.did, "alpha")
         .await;
 
     let ingest_flow_id = harness.run_completed_ingest_flow(&foo).await;
@@ -239,7 +239,7 @@ async fn test_downstream_flows_follow_caller_access() {
                 DownstreamLinksHarness::not_accessible_link(transform_flow_id, &bar),
                 {
                     "flowId": webhook_flow_id.to_string(),
-                    "datasetId": foo.id.to_string(),
+                    "datasetId": foo.did.to_string(),
                     "dataset": DownstreamLinksHarness::accessible_dataset("foo"),
                     "flow": null,
                 },
@@ -267,7 +267,7 @@ async fn test_activation_cause_hides_unreadable_upstream_dataset() {
             &bar,
             transform_flow_id,
             json!({
-                "datasetId": foo.id.to_string(),
+                "datasetId": foo.did.to_string(),
                 "dataset": {
                     "name": "foo",
                 },
@@ -282,7 +282,7 @@ async fn test_activation_cause_hides_unreadable_upstream_dataset() {
             &bar,
             transform_flow_id,
             json!({
-                "datasetId": foo.id.to_string(),
+                "datasetId": foo.did.to_string(),
                 "dataset": null,
             }),
         )
@@ -327,7 +327,7 @@ impl DownstreamLinksHarness {
 
     async fn run_completed_ingest_flow(&self, dataset_handle: &odf::DatasetHandle) -> FlowID {
         self.manually_trigger_flow(
-            &dataset_handle.id,
+            &dataset_handle.did,
             "INGEST",
             TaskOutcome::Success(TaskResult::empty()),
         )
@@ -341,8 +341,8 @@ impl DownstreamLinksHarness {
         upstream_flow_id: FlowID,
     ) -> FlowID {
         self.run_flow_activated_by_upstream(
-            &transform_dataset_binding(&dataset_handle.id),
-            &upstream_dataset_handle.id,
+            &transform_dataset_binding(&dataset_handle.did),
+            &upstream_dataset_handle.did,
             upstream_flow_id,
         )
         .await
@@ -358,9 +358,9 @@ impl DownstreamLinksHarness {
             &webhook_deliver_binding(
                 subscription_id,
                 &WebhookEventTypeCatalog::dataset_ref_updated(),
-                Some(&upstream_dataset_handle.id),
+                Some(&upstream_dataset_handle.did),
             ),
-            &upstream_dataset_handle.id,
+            &upstream_dataset_handle.did,
             upstream_flow_id,
         )
         .await
@@ -376,7 +376,7 @@ impl DownstreamLinksHarness {
             .set_account_dataset_relation(
                 reader_subject.account_id(),
                 AccountToDatasetRelation::Reader,
-                &dataset_handle.id,
+                &dataset_handle.did,
             )
             .await
             .unwrap();
@@ -392,7 +392,7 @@ impl DownstreamLinksHarness {
     ) -> serde_json::Value {
         json!({
             "flowId": flow_id.to_string(),
-            "datasetId": dataset_handle.id.to_string(),
+            "datasetId": dataset_handle.did.to_string(),
             "dataset": Self::accessible_dataset(dataset_name),
             "flow": {
                 "flowId": flow_id.to_string(),
@@ -418,10 +418,10 @@ impl DownstreamLinksHarness {
     ) -> serde_json::Value {
         json!({
             "flowId": flow_id.to_string(),
-            "datasetId": dataset_handle.id.to_string(),
+            "datasetId": dataset_handle.did.to_string(),
             "dataset": {
                 "__typename": "DatasetAccessResultNotAccessible",
-                "id": dataset_handle.id.to_string(),
+                "id": dataset_handle.did.to_string(),
             },
             "flow": null,
         })
@@ -436,7 +436,7 @@ impl DownstreamLinksHarness {
         upstream_flow_id: FlowID,
         expected_links: serde_json::Value,
     ) {
-        let response = Self::downstream_flows_query(&upstream_dataset_handle.id, upstream_flow_id)
+        let response = Self::downstream_flows_query(&upstream_dataset_handle.did, upstream_flow_id)
             .execute(&kamu_adapter_graphql::schema_quiet(), catalog)
             .await;
         assert!(response.is_ok(), "{:?}", response.errors);
@@ -462,7 +462,7 @@ impl DownstreamLinksHarness {
         flow_id: FlowID,
         expected_cause: serde_json::Value,
     ) {
-        let response = Self::primary_activation_cause_query(&dataset_handle.id, flow_id)
+        let response = Self::primary_activation_cause_query(&dataset_handle.did, flow_id)
             .execute(&kamu_adapter_graphql::schema_quiet(), catalog)
             .await;
         assert!(response.is_ok(), "{:?}", response.errors);

@@ -489,11 +489,11 @@ pub struct ClassifyByAllowanceIdsResponse {
 impl From<ClassifyByAllowanceResponse> for ClassifyByAllowanceIdsResponse {
     fn from(v: ClassifyByAllowanceResponse) -> Self {
         Self {
-            authorized_ids: v.authorized_handles.into_iter().map(|h| h.id).collect(),
+            authorized_ids: v.authorized_handles.into_iter().map(|h| h.did).collect(),
             unauthorized_ids_with_errors: v
                 .unauthorized_handles_with_errors
                 .into_iter()
-                .map(|(h, e)| (h.id, e))
+                .map(|(h, e)| (h.did, e))
                 .collect(),
         }
     }

@@ -1132,7 +1132,7 @@ impl WebhookFlowHarness {
             "foo",
             odf::DatasetKind::Root,
         )
-        .id
+        .did
     }
 
     fn head(n: u8) -> odf::Multihash {

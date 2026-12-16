@@ -284,7 +284,7 @@ async fn test_node_resolves_bare_alias_only_in_single_tenant(tenancy_config: Ten
     for dataset_handle in std::iter::once(&default_dataset).chain(&node_account_dataset) {
         assert_eq!(
             harness
-                .resolve(&dataset_handle.id.as_local_ref())
+                .resolve(&dataset_handle.did.as_local_ref())
                 .await
                 .unwrap(),
             *dataset_handle
@@ -348,14 +348,14 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
     // IDs
     {
         let refs = [
-            &account_1_dataset_1_handle.id.as_local_ref(),
-            &account_1_dataset_2_handle.id.as_local_ref(),
-            &account_2_dataset_3_handle.id.as_local_ref(),
-            &account_3_subject_dataset_4_handle.id.as_local_ref(),
+            &account_1_dataset_1_handle.did.as_local_ref(),
+            &account_1_dataset_2_handle.did.as_local_ref(),
+            &account_2_dataset_3_handle.did.as_local_ref(),
+            &account_3_subject_dataset_4_handle.did.as_local_ref(),
             &account_3_subject_dataset_5_not_created_handle
-                .id
+                .did
                 .as_local_ref(),
-            &account_4_dataset_6_not_created_handle.id.as_local_ref(),
+            &account_4_dataset_6_not_created_handle.did.as_local_ref(),
         ];
 
         let resolution = harness
@@ -490,14 +490,14 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
     {
         let refs = [
             // IDs
-            &account_1_dataset_1_handle.id.as_local_ref(),
-            &account_1_dataset_2_handle.id.as_local_ref(),
-            &account_2_dataset_3_handle.id.as_local_ref(),
-            &account_3_subject_dataset_4_handle.id.as_local_ref(),
+            &account_1_dataset_1_handle.did.as_local_ref(),
+            &account_1_dataset_2_handle.did.as_local_ref(),
+            &account_2_dataset_3_handle.did.as_local_ref(),
+            &account_3_subject_dataset_4_handle.did.as_local_ref(),
             &account_3_subject_dataset_5_not_created_handle
-                .id
+                .did
                 .as_local_ref(),
-            &account_4_dataset_6_not_created_handle.id.as_local_ref(),
+            &account_4_dataset_6_not_created_handle.did.as_local_ref(),
             // Aliases
             &tenancy_config
                 .display_alias(&account_1_dataset_1_handle)

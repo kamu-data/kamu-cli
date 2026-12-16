@@ -62,7 +62,7 @@ impl<TServerHarness: ServerSideHarness>
             .await
             .unwrap();
 
-        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.did);
 
         // Hard folder synchronization
         dataset_fixture
@@ -90,7 +90,7 @@ impl<TServerHarness: ServerSideHarness>
         client_harness
             .dataset_reference_service()
             .set_reference(
-                &server_create_result.handle.id,
+                &server_create_result.handle.did,
                 &odf::BlockRef::Head,
                 None,
                 &server_create_result.head,

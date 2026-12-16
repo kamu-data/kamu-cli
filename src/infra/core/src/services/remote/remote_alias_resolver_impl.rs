@@ -75,7 +75,7 @@ impl RemoteAliasResolverImpl {
         let result = if let Some(remote_dataset_name) =
             RemoteAliasResolverApiHelper::fetch_remote_dataset_name(
                 remote_repo_url,
-                &dataset_handle.id,
+                &dataset_handle.did,
                 access_token_maybe,
             )
             .await?

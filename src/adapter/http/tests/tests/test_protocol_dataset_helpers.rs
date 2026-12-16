@@ -558,7 +558,7 @@ async fn create_test_case(server_harness: &dyn ServerSideHarness) -> TestCase {
 
     TestCase {
         dataset: create_result.dataset.clone(),
-        dataset_id: create_result.handle.id,
+        dataset_id: create_result.handle.did,
         dataset_url,
         bearer_header,
         object_file_references,

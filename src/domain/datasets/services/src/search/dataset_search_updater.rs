@@ -223,7 +223,7 @@ impl DatasetSearchUpdater {
             );
             let partial_update = partial_update_for_rename(&new_alias);
             updates.push(SearchIndexUpdateOperation::Update {
-                id: entry.handle.id.to_string(),
+                id: entry.handle.did.to_string(),
                 doc: partial_update,
             });
         }

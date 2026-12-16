@@ -157,7 +157,7 @@ impl CompactionAndResetTaskPlannersHarness {
         max_slice_records: Option<u64>,
     ) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetHardCompact {
-            dataset_id: created.handle.id.clone(),
+            dataset_id: created.handle.did.clone(),
             max_slice_size,
             max_slice_records,
         }
@@ -168,7 +168,7 @@ impl CompactionAndResetTaskPlannersHarness {
 
     async fn plan_reset(&self, created: &CreateDatasetResult) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetReset {
-            dataset_id: created.handle.id.clone(),
+            dataset_id: created.handle.did.clone(),
             new_head_hash: None,
             old_head_hash: None,
         }
@@ -181,7 +181,7 @@ impl CompactionAndResetTaskPlannersHarness {
         created: &CreateDatasetResult,
     ) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetResetToMetadata {
-            dataset_id: created.handle.id.clone(),
+            dataset_id: created.handle.did.clone(),
         }
         .into_logical_plan();
         self.prepare::<CompactionDatasetTaskPlanner>(&logical_plan)

@@ -73,7 +73,7 @@ impl Search {
                     return true;
                 }
 
-                let mut id = hdl.id.as_did_str().to_stack_string();
+                let mut id = hdl.did.as_did_str().to_stack_string();
                 id.make_ascii_lowercase();
 
                 id.contains(&query)

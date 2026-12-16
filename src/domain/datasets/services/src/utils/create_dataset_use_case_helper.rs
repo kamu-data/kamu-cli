@@ -129,7 +129,7 @@ impl CreateDatasetUseCaseHelper {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.time_source.now(),
-                    handle.id.clone(),
+                    handle.did.clone(),
                     handle.account.did.clone(),
                     visibility,
                     handle.name.clone(),

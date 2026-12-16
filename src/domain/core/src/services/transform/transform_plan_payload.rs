@@ -41,7 +41,7 @@ pub struct TransformPlanPayload {
 impl TransformPlanPayload {
     pub fn from_request(request: &TransformRequestExt) -> Self {
         Self {
-            dataset_id: request.dataset_handle.id.clone(),
+            dataset_id: request.dataset_handle.did.clone(),
             system_time: request.system_time,
             expected_head: request.head.clone(),
             transform_block: request.transform_block.clone(),
@@ -82,7 +82,7 @@ pub struct TransformPlanPayloadInput {
 impl TransformPlanPayloadInput {
     fn from_request_input(input: &TransformRequestInputExt) -> Self {
         Self {
-            dataset_id: input.dataset_handle.id.clone(),
+            dataset_id: input.dataset_handle.did.clone(),
             // Elaboration fails on an input without blocks, so one of the two is set
             planned_head: input
                 .new_block_hash

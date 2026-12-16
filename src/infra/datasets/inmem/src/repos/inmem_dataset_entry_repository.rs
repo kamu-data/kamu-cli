@@ -155,7 +155,7 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
     ) -> DatasetEntryStream<'a> {
         let dataset_entries_page = self.state.rows.read(self.transaction_id, |rows| {
             let mut entries: Vec<_> = rows.iter().map(|(_, entry)| entry).collect();
-            entries.sort_by(|a, b| a.handle.id.cmp(&b.handle.id));
+            entries.sort_by(|a, b| a.handle.did.cmp(&b.handle.did));
             entries
                 .into_iter()
                 .skip(pagination.offset)
@@ -268,8 +268,8 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         let name_key = (handle.account.did.clone(), handle.name.clone());
         self.state.names.write(self.transaction_id, |names| {
             self.state.rows.write(self.transaction_id, |rows| {
-                if rows.view().contains_key(&handle.id) {
-                    return Err(SaveDatasetEntryErrorDuplicate::new(handle.id.clone()).into());
+                if rows.view().contains_key(&handle.did) {
+                    return Err(SaveDatasetEntryErrorDuplicate::new(handle.did.clone()).into());
                 }
                 if Self::name_holder(&names.view(), &rows.view(), &name_key).is_some() {
                     return Err(DatasetEntryNameCollisionError::new(
@@ -279,8 +279,8 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                     .into());
                 }
 
-                names.put(name_key.clone(), handle.id.clone());
-                rows.put(handle.id.clone(), dataset_entry.clone());
+                names.put(name_key.clone(), handle.did.clone());
+                rows.put(handle.did.clone(), dataset_entry.clone());
                 Ok(())
             })
         })
@@ -291,7 +291,7 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         dataset_handle: &odf::DatasetHandle,
         new_name: &odf::DatasetName,
     ) -> Result<(), UpdateDatasetEntryNameError> {
-        let dataset_id = &dataset_handle.id;
+        let dataset_id = &dataset_handle.did;
         self.state.names.write(self.transaction_id, |names| {
             self.state.rows.write(self.transaction_id, |rows| {
                 let Some(owner_id) = rows
@@ -364,11 +364,11 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                     .collect();
                 for entry in &deleted_entries {
                     names.delete((entry.handle.account.did.clone(), entry.handle.name.clone()));
-                    rows.delete(entry.handle.id.clone());
+                    rows.delete(entry.handle.did.clone());
                 }
                 deleted_entries
                     .into_iter()
-                    .map(|entry| entry.handle.id)
+                    .map(|entry| entry.handle.did)
                     .collect::<Vec<_>>()
             })
         });

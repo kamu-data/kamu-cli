@@ -39,7 +39,7 @@ impl ResolvedDataset {
 
     #[inline]
     pub fn get_id(&self) -> &odf::DatasetID {
-        &self.handle.id
+        &self.handle.did
     }
 
     #[inline]

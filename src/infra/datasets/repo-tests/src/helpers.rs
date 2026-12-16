@@ -285,7 +285,7 @@ where
     ListFut: Future<Output = Vec<odf::Multihash>>,
 {
     let (_, entries) = init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let dataset_id = entries[0].handle.id.clone();
+    let dataset_id = entries[0].handle.did.clone();
     let second_dataset_id = dataset_id.clone();
 
     let outcome = race_transactions(
@@ -297,7 +297,7 @@ where
     )
     .await;
 
-    let dataset_id = entries[0].handle.id.clone();
+    let dataset_id = entries[0].handle.did.clone();
     let committed_hashes =
         in_committed_transaction(catalog, |catalog| committed_hashes(catalog, dataset_id)).await;
 

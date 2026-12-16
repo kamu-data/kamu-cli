@@ -143,7 +143,7 @@ impl EngineIoStrategy for EngineIoStrategyLocalVolume {
                 // FIXME: The .parquet extension is currently necessary for DataFusion to
                 // respect the single-file output
                 // See: https://github.com/apache/datafusion/issues/13323
-                let name = format!("schema-{}.parquet", input.dataset_handle.id.as_multibase());
+                let name = format!("schema-{}.parquet", input.dataset_handle.did.as_multibase());
                 let host_path = host_in_dir.join(&name);
                 let container_path = container_in_dir.join(&name);
                 write_schema_file(&input.schema, &host_path).await?;
@@ -154,7 +154,7 @@ impl EngineIoStrategy for EngineIoStrategyLocalVolume {
 
             query_inputs.push(odf::metadata::TransformRequestInput {
                 dataset_alias: input.dataset_handle.alias().into(),
-                dataset_id: input.dataset_handle.id,
+                dataset_id: input.dataset_handle.did,
                 query_alias: input.alias,
                 vocab: input.vocab,
                 offset_interval,
@@ -166,7 +166,7 @@ impl EngineIoStrategy for EngineIoStrategyLocalVolume {
 
         let engine_request = odf::metadata::TransformRequest {
             dataset_alias: request.dataset_handle.alias().into(),
-            dataset_id: request.dataset_handle.id,
+            dataset_id: request.dataset_handle.did,
             system_time: request.system_time,
             next_offset: request.prev_offset.map_or(0, |v| v + 1),
             vocab: request.vocab,
@@ -314,7 +314,7 @@ impl EngineIoStrategy for EngineIoStrategyRemoteProxy {
                 // FIXME: The .parquet extension is currently necessary for DataFusion to
                 // respect the single-file output
                 // See: https://github.com/apache/datafusion/issues/13323
-                let name = format!("schema-{}.parquet", input.dataset_handle.id.as_multibase());
+                let name = format!("schema-{}.parquet", input.dataset_handle.did.as_multibase());
                 let host_path = host_in_dir.join(&name);
                 let container_path = container_in_dir.join(&name);
                 write_schema_file(&input.schema, &host_path).await?;
@@ -325,7 +325,7 @@ impl EngineIoStrategy for EngineIoStrategyRemoteProxy {
 
             query_inputs.push(odf::metadata::TransformRequestInput {
                 dataset_alias: input.dataset_handle.alias().into(),
-                dataset_id: input.dataset_handle.id,
+                dataset_id: input.dataset_handle.did,
                 query_alias: input.alias,
                 vocab: input.vocab,
                 offset_interval,
@@ -337,7 +337,7 @@ impl EngineIoStrategy for EngineIoStrategyRemoteProxy {
 
         let engine_request = odf::metadata::TransformRequest {
             dataset_alias: request.dataset_handle.alias().into(),
-            dataset_id: request.dataset_handle.id,
+            dataset_id: request.dataset_handle.did,
             system_time: request.system_time,
             next_offset: request.prev_offset.map_or(0, |v| v + 1),
             vocab: request.vocab,

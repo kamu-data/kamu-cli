@@ -205,7 +205,7 @@ impl DatasetSearchSemanticHarness {
             )
             .await;
 
-        res.handle.id
+        res.handle.did
     }
 
     async fn create_dataset_with_keywords(
@@ -238,7 +238,7 @@ impl DatasetSearchSemanticHarness {
             )
             .await;
 
-        res.handle.id
+        res.handle.did
     }
 
     async fn create_dataset_with_attachment(
@@ -276,7 +276,7 @@ impl DatasetSearchSemanticHarness {
             )
             .await;
 
-        res.handle.id
+        res.handle.did
     }
 
     fn dataset_name(&self, prefix: &str, suffix: &str) -> String {

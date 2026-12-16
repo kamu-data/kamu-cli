@@ -62,7 +62,7 @@ impl RebacDatasetRegistryFacade for RebacDatasetRegistryFacadeImpl {
             })?;
 
         self.dataset_permission_checker
-            .check_permission(&self.principal, &handle.id, permission)
+            .check_permission(&self.principal, &handle.did, permission)
             .await
             .map_err(|e| {
                 use DatasetPermissionError as SourceError;
@@ -99,7 +99,7 @@ impl RebacDatasetRegistryFacade for RebacDatasetRegistryFacadeImpl {
         permission: DatasetPermission,
     ) -> Result<ResolvedDataset, RebacDatasetIdUnresolvedError> {
         self.dataset_permission_checker
-            .check_permission(&self.principal, &dataset_handle.id, permission)
+            .check_permission(&self.principal, &dataset_handle.did, permission)
             .await
             .map_err(|e| {
                 use DatasetPermissionError as SourceError;
@@ -211,7 +211,7 @@ impl RebacDatasetRegistryFacade for RebacDatasetRegistryFacadeImpl {
 
             tasks.spawn(async move {
                 let granted_permissions = permission_checker
-                    .get_granted_permissions_for_existing_dataset(&principal, &dataset_handle.id)
+                    .get_granted_permissions_for_existing_dataset(&principal, &dataset_handle.did)
                     .await?;
                 Ok((
                     dataset_ref,

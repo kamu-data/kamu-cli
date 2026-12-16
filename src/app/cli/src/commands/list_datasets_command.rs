@@ -288,7 +288,7 @@ impl Command for ListDatasetsCommand {
 
         let maybe_rebac_dataset_properties_map = if show_visibility {
             // Safety: The map guarantees the pair presence
-            let dataset_ids = datasets.iter().map(|h| h.id.clone()).collect::<Vec<_>>();
+            let dataset_ids = datasets.iter().map(|h| h.did.clone()).collect::<Vec<_>>();
             let map = self
                 .rebac_service
                 .get_dataset_properties_by_ids(&dataset_ids)
@@ -309,7 +309,7 @@ impl Command for ListDatasetsCommand {
 
             let statistics = self
                 .dataset_statistics_service
-                .get_statistics(&hdl.id, &odf::BlockRef::Head)
+                .get_statistics(&hdl.did, &odf::BlockRef::Head)
                 .await?;
 
             name.push(hdl.name.to_string());
@@ -319,7 +319,7 @@ impl Command for ListDatasetsCommand {
             }
 
             if let Some(rebac_dataset_properties_map) = &maybe_rebac_dataset_properties_map {
-                let dataset_properties = rebac_dataset_properties_map.get(&hdl.id).unwrap();
+                let dataset_properties = rebac_dataset_properties_map.get(&hdl.did).unwrap();
                 let value = if dataset_properties.allows_public_read {
                     odf::DatasetVisibility::Public
                 } else {
@@ -349,7 +349,7 @@ impl Command for ListDatasetsCommand {
                     .into_event()
                     .and_then(|event| event.new_watermark.map(|t| t.timestamp_micros()));
 
-                id.push(hdl.id.to_string());
+                id.push(hdl.did.to_string());
                 head.push(current_head.as_multibase().to_string());
                 blocks.push(num_blocks);
                 watermark.push(last_watermark);

@@ -99,7 +99,7 @@ async fn test_metadata_chain_events() {
             .await
             .unwrap();
 
-        create_result.handle.id
+        create_result.handle.did
     };
 
     let request_code = indoc!(
@@ -318,7 +318,7 @@ async fn test_metadata_chain_legacy_source_schema() {
             .await
             .unwrap();
 
-        create_result.handle.id
+        create_result.handle.did
     };
 
     let request_code = indoc!(
@@ -477,7 +477,7 @@ async fn metadata_chain_append_event() {
             .await
             .unwrap();
 
-        (create_dataset_result.handle.id, create_dataset_result.head)
+        (create_dataset_result.handle.did, create_dataset_result.head)
     };
 
     let event = MetadataFactory::set_polling_source().build();
@@ -584,7 +584,7 @@ async fn metadata_update_readme_new() {
         }
         "#
     )
-    .replace("<id>", &foo_handle.id.to_string());
+    .replace("<id>", &foo_handle.did.to_string());
 
     let res = harness
         .execute_anonymous_query(async_graphql::Request::new(new_readme_request_code.clone()))
@@ -649,7 +649,7 @@ async fn metadata_update_readme_new() {
                     }
                     "#
             )
-            .replace("<id>", &foo_handle.id.to_string()),
+            .replace("<id>", &foo_handle.did.to_string()),
         ))
         .await;
 
@@ -686,7 +686,7 @@ async fn metadata_update_readme_new() {
                     }
                     "#
             )
-            .replace("<id>", &foo_handle.id.to_string()),
+            .replace("<id>", &foo_handle.did.to_string()),
         ))
         .await;
 
@@ -739,7 +739,7 @@ async fn metadata_update_readme_new() {
                     }
                     "#
             )
-            .replace("<id>", &foo_handle.id.to_string()),
+            .replace("<id>", &foo_handle.did.to_string()),
         ))
         .await;
 
@@ -796,13 +796,13 @@ async fn test_metadata_chain_set_transform_event() {
         .create_root_dataset(Some(DEFAULT_ACCOUNT_NAME.clone()))
         .await
         .handle
-        .id;
+        .did;
 
     let derived_id = harness
         .create_derived_dataset(Some(DEFAULT_ACCOUNT_NAME.clone()))
         .await
         .handle
-        .id;
+        .did;
 
     let request_code = indoc!(
         r#"
@@ -895,7 +895,7 @@ async fn test_metadata_chain_set_transform_encoded_as_stored() {
         .create_derived_dataset(Some(DEFAULT_ACCOUNT_NAME.clone()))
         .await
         .handle
-        .id;
+        .did;
 
     let content = harness.query_head_block_yaml(&derived_id).await;
     assert!(content.contains("alias: foo_input"), "{content}");
@@ -1259,7 +1259,7 @@ impl GraphQLMetadataChainHarness {
             block_hashes.push(commit_result.new_head);
         }
 
-        (create_result.handle.id, block_hashes)
+        (create_result.handle.did, block_hashes)
     }
 
     /// Removes the indexed blocks, as if the dataset was never indexed

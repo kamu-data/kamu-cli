@@ -212,7 +212,7 @@ async fn resolve_transform_inputs(
             input.alias = Some(input.dataset_ref.to_string());
         }
 
-        input.dataset_ref = DatasetRef::ID(hdl.id);
+        input.dataset_ref = DatasetRef::ID(hdl.did);
     }
 
     if !missing_inputs.is_empty() {

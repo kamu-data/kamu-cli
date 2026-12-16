@@ -353,7 +353,7 @@ impl VerifyJobHarness {
             .append(
                 MetadataFactory::metadata_block(
                     MetadataFactory::execute_transform()
-                        .empty_query_inputs_from_particular_ids([input.handle.id.clone()])
+                        .empty_query_inputs_from_particular_ids([input.handle.did.clone()])
                         .build(),
                 )
                 .prev(&head, head_block.sequence_number)

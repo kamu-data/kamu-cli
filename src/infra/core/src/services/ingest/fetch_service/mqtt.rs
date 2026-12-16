@@ -34,7 +34,7 @@ impl FetchService {
 
         // TODO: Reconsider assignment of client identity on which QoS session data
         // rentention is based
-        let client_id = format!("kamu-ingest-{}", dataset_handle.id.as_multibase());
+        let client_id = format!("kamu-ingest-{}", dataset_handle.did.as_multibase());
 
         let port = u16::try_from(fetch.port).map_err(|_| {
             InvalidFetchStepError::new(format!("Invalid MQTT port: {}", fetch.port))

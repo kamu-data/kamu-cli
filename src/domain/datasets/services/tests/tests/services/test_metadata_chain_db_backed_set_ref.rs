@@ -54,7 +54,7 @@ async fn test_set_ref_advances_from_expected_head() {
               }
             "#
         )
-        .replace("<foo_id>", foo.handle.id.to_string().as_str())
+        .replace("<foo_id>", foo.handle.did.to_string().as_str())
         .replace("<old_head>", foo.head.to_string().as_str())
         .replace("<new_head>", new_head.to_string().as_str()),
         harness.collected_outbox_messages(),

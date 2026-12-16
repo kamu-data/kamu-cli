@@ -284,7 +284,7 @@ impl ElasticsearchDatasetBaseHarness {
                 self.create_root_dataset(&user_specific_catalog, &alias)
                     .await
                     .handle
-                    .id,
+                    .did,
             );
         }
 

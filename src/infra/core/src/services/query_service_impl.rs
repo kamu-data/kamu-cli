@@ -209,7 +209,7 @@ impl QueryServiceImpl {
                 // We don't include datasets in the state but add them to options
                 for hdl in handles {
                     new_dataset_opts.insert(
-                        hdl.id.clone(),
+                        hdl.did.clone(),
                         QueryOptionsDataset {
                             alias: hdl.to_string(),
                             block_hash: None,
@@ -267,13 +267,13 @@ impl QueryServiceImpl {
                         continue;
                     };
 
-                    if is_to_table_dataset && new_dataset_opts.contains_key(&hdl.id) {
+                    if is_to_table_dataset && new_dataset_opts.contains_key(&hdl.did) {
                         continue;
                     }
 
                     if !self
                         .dataset_permission_checker
-                        .is_permission_granted(&self.principal, &hdl.id, DatasetPermission::Read)
+                        .is_permission_granted(&self.principal, &hdl.did, DatasetPermission::Read)
                         .await?
                     {
                         // Ignore this alias and let the query fail with the "not found" error
@@ -290,7 +290,7 @@ impl QueryServiceImpl {
                         .int_err()?;
 
                     input_dataset_states.insert(
-                        hdl.id.clone(),
+                        hdl.did.clone(),
                         QueryStateDataset {
                             alias: alias.clone(),
                             block_hash: block_hash.clone(),
@@ -298,7 +298,7 @@ impl QueryServiceImpl {
                     );
 
                     new_dataset_opts.insert(
-                        hdl.id.clone(),
+                        hdl.did.clone(),
                         QueryOptionsDataset {
                             alias,
                             block_hash: Some(block_hash),
@@ -427,7 +427,7 @@ impl QueryServiceImpl {
     ) -> Result<(ResolvedDataset, Option<odf::Multihash>), QueryError> {
         let input = match dataset_ref {
             odf::DatasetRef::ID(id) => input_datasets.get_key_value(id),
-            odf::DatasetRef::Handle(hdl) => input_datasets.get_key_value(&hdl.id),
+            odf::DatasetRef::Handle(hdl) => input_datasets.get_key_value(&hdl.did),
             odf::DatasetRef::Alias(_) => {
                 let by_alias = input_datasets.iter().find(|(_, opts)| {
                     opts.alias.parse::<odf::DatasetRef>().ok().as_ref() == Some(dataset_ref)
@@ -442,7 +442,7 @@ impl QueryServiceImpl {
                         .resolve_dataset_handle_by_ref(dataset_ref)
                         .await
                     {
-                        Ok(hdl) => input_datasets.get_key_value(&hdl.id),
+                        Ok(hdl) => input_datasets.get_key_value(&hdl.did),
                         Err(odf::DatasetRefUnresolvedError::NotFound(_)) => None,
                         Err(odf::DatasetRefUnresolvedError::Internal(e)) => {
                             return Err(e.into());
@@ -497,7 +497,7 @@ impl QueryService for QueryServiceImpl {
             .into_iter()
             .map(|hdl| {
                 (
-                    hdl.id.clone(),
+                    hdl.did.clone(),
                     QueryOptionsDataset {
                         alias: hdl.alias().to_string(),
                         block_hash: None,

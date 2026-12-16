@@ -34,7 +34,7 @@ async fn test_try_compact_not_found_dataset() {
     let harness = CompactionJobHarness::new(
         MockDatasetPermissionChecker::new().expect_authorize_for_not_found(
             DatasetPermission::Maintain,
-            &not_found_dataset_handle.id,
+            &not_found_dataset_handle.did,
             1,
         ),
         MockDidGenerator::new(),

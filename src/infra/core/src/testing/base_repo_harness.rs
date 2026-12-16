@@ -512,7 +512,7 @@ impl BaseRepoHarness {
     /// pull was planned
     pub async fn delete_dataset(&self, created: &CreateDatasetResult) {
         self.dataset_storage_unit_writer
-            .delete_dataset(&created.handle.id)
+            .delete_dataset(&created.handle.did)
             .await
             .unwrap();
     }

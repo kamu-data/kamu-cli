@@ -32,10 +32,10 @@ impl SeedConflict {
             return None;
         };
 
-        if seed_event.dataset_id != existing_dataset_handle.id {
+        if seed_event.dataset_id != existing_dataset_handle.did {
             Some(Self::DatasetId {
                 incoming: seed_event.dataset_id.clone(),
-                existing: existing_dataset_handle.id.clone(),
+                existing: existing_dataset_handle.did.clone(),
             })
         } else if seed_event.dataset_kind != existing_dataset_handle.kind {
             Some(Self::Kind)

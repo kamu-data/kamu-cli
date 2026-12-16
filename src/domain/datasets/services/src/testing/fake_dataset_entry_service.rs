@@ -51,7 +51,7 @@ impl FakeDatasetEntryService {
         let mut guard = self.state.lock().unwrap();
         guard
             .all_entries_by_id
-            .insert(entry.handle.id.clone(), entry.clone());
+            .insert(entry.handle.did.clone(), entry.clone());
         guard
             .entries_by_owner
             .entry(entry.handle.account.did.clone())

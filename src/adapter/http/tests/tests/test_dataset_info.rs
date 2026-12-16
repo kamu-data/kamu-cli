@@ -41,7 +41,7 @@ async fn test_get_dataset_info_by_id() {
         let res = cl
             .get(format!(
                 "{}datasets/{}",
-                harness.root_url, create_result.handle.id
+                harness.root_url, create_result.handle.did
             ))
             .header(
                 "Authorization",
@@ -56,7 +56,7 @@ async fn test_get_dataset_info_by_id() {
         pretty_assertions::assert_eq!(
             res.json::<serde_json::Value>().await.unwrap(),
             json!({
-                "id": create_result.handle.id,
+                "id": create_result.handle.did,
                 "datasetName": create_result.handle.name,
                 "owner": {
                     "accountId": *TEST_ACCOUNT_ID,

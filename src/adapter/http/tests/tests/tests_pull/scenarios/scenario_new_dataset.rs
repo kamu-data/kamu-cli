@@ -56,7 +56,7 @@ impl<TServerHarness: ServerSideHarness> SmartPullNewDatasetScenario<TServerHarne
         )
         .await;
 
-        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&server_create_result.handle.did);
 
         let server_alias =
             odf::DatasetAlias::new(server_account_name, odf::DatasetName::new_unchecked("foo"));

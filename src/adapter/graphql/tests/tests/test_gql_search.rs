@@ -410,7 +410,7 @@ async fn test_search_by_id() {
         .first()
         .unwrap()
         .handle
-        .id
+        .did
         .as_did_str()
         .to_stack_string();
 

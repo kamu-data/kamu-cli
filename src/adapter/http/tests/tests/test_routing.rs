@@ -295,7 +295,7 @@ async fn test_routing_dataset_id() {
     let dataset_url = url::Url::parse(&format!(
         "http://{}/{}/",
         local_addr,
-        repo.created_dataset.handle.id.as_did_str()
+        repo.created_dataset.handle.did.as_did_str()
     ))
     .unwrap();
 

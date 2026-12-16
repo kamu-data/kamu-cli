@@ -163,7 +163,7 @@ where
                     let granted_permissions = dataset_permission_checker
                         .get_granted_permissions_for_existing_dataset(
                             &principal,
-                            &dataset_handle.id,
+                            &dataset_handle.did,
                         )
                         .await?;
 

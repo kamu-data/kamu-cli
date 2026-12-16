@@ -214,7 +214,7 @@ impl UpdateDatasetTaskPlannerHarness {
         fetch_uncacheable: bool,
     ) -> Result<TaskDefinitionDatasetUpdate, TaskError> {
         let logical_plan = LogicalPlanDatasetUpdate {
-            dataset_id: created.handle.id.clone(),
+            dataset_id: created.handle.did.clone(),
             fetch_uncacheable,
         }
         .into_logical_plan();

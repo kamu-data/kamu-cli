@@ -718,7 +718,7 @@ async fn test_data_push_ingest_without_write_access_fails_without_committing() {
     ] {
         let harness = DataIngestHarness::with_restricted_web_access(web_access).await;
         let create_result = harness.create_population_dataset(true).await;
-        let dataset_id = create_result.handle.id.clone();
+        let dataset_id = create_result.handle.did.clone();
         let ingest_url = harness.ingest_url(&create_result.handle.alias());
         let stored_heads = harness.server_harness.stored_heads();
         let head_before = stored_heads.get(&dataset_id).await;
@@ -745,7 +745,7 @@ async fn test_data_push_ingest_without_write_access_fails_without_committing() {
 async fn test_data_push_ingest_ref_moved_concurrently_is_conflict() {
     let harness = DataIngestHarness::new().await;
     let create_result = harness.create_population_dataset(true).await;
-    let dataset_id = create_result.handle.id.clone();
+    let dataset_id = create_result.handle.did.clone();
     let ingest_url = harness.ingest_url(&create_result.handle.alias());
     let concurrent_head = harness
         .server_harness

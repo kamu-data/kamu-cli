@@ -31,7 +31,7 @@ async fn test_initial_increment() {
 
     let increment_between = harness
         .dataset_increment_query_service
-        .get_increment_between(&foo.handle.id, None, &foo.head)
+        .get_increment_between(&foo.handle.did, None, &foo.head)
         .await
         .unwrap();
     assert_eq!(
@@ -56,7 +56,7 @@ async fn test_no_changes_with_same_bounds() {
 
     let increment_between = harness
         .dataset_increment_query_service
-        .get_increment_between(&foo.handle.id, Some(&foo.head), &foo.head)
+        .get_increment_between(&foo.handle.did, Some(&foo.head), &foo.head)
         .await
         .unwrap();
     assert_eq!(increment_between, MetadataChainIncrementInterval::default());
@@ -203,7 +203,7 @@ async fn test_add_data_differences() {
     ];
 
     harness
-        .check_between_cases(&foo.handle.id, &between_cases)
+        .check_between_cases(&foo.handle.did, &between_cases)
         .await;
 }
 
@@ -241,7 +241,7 @@ async fn test_execute_transform_differences() {
         .commit_event(
             odf::MetadataEvent::ExecuteTransform(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([foo.handle.id.clone()])
+                    .empty_query_inputs_from_particular_ids([foo.handle.did.clone()])
                     .some_new_data_with_offset(0, 14)
                     .new_checkpoint(Some(odf::Checkpoint {
                         physical_hash: odf::Multihash::from_digest_sha3_256(b"checkpoint-1"),
@@ -262,7 +262,7 @@ async fn test_execute_transform_differences() {
         .commit_event(
             odf::MetadataEvent::ExecuteTransform(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([foo.handle.id.clone()])
+                    .empty_query_inputs_from_particular_ids([foo.handle.did.clone()])
                     .some_new_data_with_offset(15, 19)
                     .prev_checkpoint(Some(odf::Multihash::from_digest_sha3_256(b"checkpoint-1")))
                     .new_checkpoint(Some(odf::Checkpoint {
@@ -354,7 +354,7 @@ async fn test_execute_transform_differences() {
     ];
 
     harness
-        .check_between_cases(&bar.handle.id, &between_cases)
+        .check_between_cases(&bar.handle.did, &between_cases)
         .await;
 }
 
@@ -472,7 +472,7 @@ async fn test_multiple_watermarks_within_interval() {
     ];
 
     harness
-        .check_between_cases(&foo.handle.id, &between_cases)
+        .check_between_cases(&foo.handle.did, &between_cases)
         .await;
 }
 
@@ -622,7 +622,7 @@ async fn test_older_watermark_before_interval() {
     ];
 
     harness
-        .check_between_cases(&foo.handle.id, &between_cases)
+        .check_between_cases(&foo.handle.did, &between_cases)
         .await;
 }
 

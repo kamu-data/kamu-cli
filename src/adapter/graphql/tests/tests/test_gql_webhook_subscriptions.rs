@@ -70,7 +70,7 @@ async fn test_create_and_see_subscription() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook",
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "My Webhook Subscription",
@@ -109,7 +109,7 @@ async fn test_create_and_see_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -125,7 +125,7 @@ async fn test_create_and_see_subscription() {
                             {
                                 "__typename": "WebhookSubscription",
                                 "id": subscription_id,
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                                 "targetUrl": "https://example.com/webhook",
                                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                                 "label": "My Webhook Subscription",
@@ -143,7 +143,7 @@ async fn test_create_and_see_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::subscription_by_id_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "subscriptionId": subscription_id.clone(),
                 }))),
         )
@@ -159,7 +159,7 @@ async fn test_create_and_see_subscription() {
                         "subscription": {
                             "__typename": "WebhookSubscription",
                             "id": subscription_id,
-                            "datasetId": create_result.handle.id.to_string(),
+                            "datasetId": create_result.handle.did.to_string(),
                             "targetUrl": "https://example.com/webhook",
                             "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                             "label": "My Webhook Subscription",
@@ -188,7 +188,7 @@ async fn test_completely_invalid_target_urls() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": invalid_url,
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "My Webhook Subscription",
@@ -234,7 +234,7 @@ async fn test_target_url_non_https_or_localhost() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": invalid_url,
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "My Webhook Subscription",
@@ -275,7 +275,7 @@ async fn test_bad_event_type() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook",
                     "eventTypes": ["BAD.EVENT.TYPE"],
                     "label": "My Webhook Subscription",
@@ -314,7 +314,7 @@ async fn test_no_event_types() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook",
                     "eventTypes": [],
                     "label": "My Webhook Subscription",
@@ -354,7 +354,7 @@ async fn test_duplicate_labels() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook/1",
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "My Webhook Subscription",
@@ -371,7 +371,7 @@ async fn test_duplicate_labels() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook/2",
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "My Webhook Subscription",
@@ -411,7 +411,7 @@ async fn test_empty_labels_arent_duplicates() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook/1",
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "",
@@ -453,7 +453,7 @@ async fn test_empty_labels_arent_duplicates() {
                     WebhookSubscriptionsHarness::create_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "targetUrl": "https://example.com/webhook/2",
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                     "label": "",
@@ -501,7 +501,7 @@ async fn test_label_length_validation() {
                 WebhookSubscriptionsHarness::create_subscription_mutation(),
             )
             .variables(async_graphql::Variables::from_json(json!({
-                "datasetId": create_result.handle.id.to_string(),
+                "datasetId": create_result.handle.did.to_string(),
                 "targetUrl": "https://example.com/webhook",
                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                 "label": "My Very Very Very Very Very Very Very Long Webhook Subscription Label That Exceeds The Maximum Length",
@@ -532,7 +532,7 @@ async fn test_label_length_validation() {
                 WebhookSubscriptionsHarness::create_subscription_mutation(),
             )
             .variables(async_graphql::Variables::from_json(json!({
-                "datasetId": create_result.handle.id.to_string(),
+                "datasetId": create_result.handle.did.to_string(),
                 "targetUrl": "https://example.com/webhook",
                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                 // Exactly 100 characters
@@ -578,7 +578,7 @@ async fn test_update_subscription() {
 
     let subscription_id = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Webhook Subscription".to_string(),
@@ -592,7 +592,7 @@ async fn test_update_subscription() {
                     WebhookSubscriptionsHarness::update_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "subscriptionId": subscription_id.clone(),
                     "targetUrl": "https://example.com/webhook/updated",
                     "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
@@ -625,7 +625,7 @@ async fn test_update_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -641,7 +641,7 @@ async fn test_update_subscription() {
                             {
                                 "__typename": "WebhookSubscription",
                                 "id": subscription_id,
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                                 "targetUrl": "https://example.com/webhook/updated",
                                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                                 "label": "Updated Webhook Subscription",
@@ -665,7 +665,7 @@ async fn test_update_subscription_failure() {
 
     let subscription_id = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Webhook Subscription".to_string(),
@@ -673,7 +673,7 @@ async fn test_update_subscription_failure() {
         .await;
 
     let base_variables_json = json!({
-        "datasetId": create_result.handle.id.to_string(),
+        "datasetId": create_result.handle.did.to_string(),
         "subscriptionId": subscription_id.clone(),
         "targetUrl": "https://example.com/webhook/updated",
         "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
@@ -834,7 +834,7 @@ async fn test_update_subscription_failure() {
 
     let subscription_id_2 = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook/2".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Other Webhook Subscription".to_string(),
@@ -885,7 +885,7 @@ async fn test_pause_resume_subscription() {
 
     let subscription_id = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Webhook Subscription".to_string(),
@@ -896,7 +896,7 @@ async fn test_pause_resume_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::pause_subscription_mutation())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "subscriptionId": subscription_id.clone(),
                 }))),
         )
@@ -926,7 +926,7 @@ async fn test_pause_resume_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -942,7 +942,7 @@ async fn test_pause_resume_subscription() {
                             {
                                 "__typename": "WebhookSubscription",
                                 "id": subscription_id,
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                                 "targetUrl": "https://example.com/webhook",
                                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                                 "label": "My Webhook Subscription",
@@ -963,7 +963,7 @@ async fn test_pause_resume_subscription() {
                     WebhookSubscriptionsHarness::resume_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "subscriptionId": subscription_id.clone(),
                 }))),
             )
@@ -993,7 +993,7 @@ async fn test_pause_resume_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -1009,7 +1009,7 @@ async fn test_pause_resume_subscription() {
                             {
                                 "__typename": "WebhookSubscription",
                                 "id": subscription_id,
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                                 "targetUrl": "https://example.com/webhook",
                                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                                 "label": "My Webhook Subscription",
@@ -1033,7 +1033,7 @@ async fn test_reactivate_unreachable_subscription() {
 
     let subscription_id = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Webhook Subscription".to_string(),
@@ -1050,7 +1050,7 @@ async fn test_reactivate_unreachable_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -1066,7 +1066,7 @@ async fn test_reactivate_unreachable_subscription() {
                             {
                                 "__typename": "WebhookSubscription",
                                 "id": subscription_id,
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                                 "targetUrl": "https://example.com/webhook",
                                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                                 "label": "My Webhook Subscription",
@@ -1088,7 +1088,7 @@ async fn test_reactivate_unreachable_subscription() {
                 WebhookSubscriptionsHarness::reactivate_subscription_mutation(),
             )
             .variables(async_graphql::Variables::from_json(json!({
-                "datasetId": create_result.handle.id.to_string(),
+                "datasetId": create_result.handle.did.to_string(),
                 "subscriptionId": subscription_id.clone(),
             }))),
         )
@@ -1120,7 +1120,7 @@ async fn test_reactivate_unreachable_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -1136,7 +1136,7 @@ async fn test_reactivate_unreachable_subscription() {
                             {
                                 "__typename": "WebhookSubscription",
                                 "id": subscription_id,
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                                 "targetUrl": "https://example.com/webhook",
                                 "eventTypes": [WebhookEventTypeCatalog::DATASET_REF_UPDATED],
                                 "label": "My Webhook Subscription",
@@ -1160,7 +1160,7 @@ async fn test_remove_subscription() {
 
     let subscription_id = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Webhook Subscription".to_string(),
@@ -1174,7 +1174,7 @@ async fn test_remove_subscription() {
                     WebhookSubscriptionsHarness::remove_subscription_mutation(),
                 )
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                     "subscriptionId": subscription_id.clone(),
                 }))),
             )
@@ -1204,7 +1204,7 @@ async fn test_remove_subscription() {
         .execute_authorized_query(
             async_graphql::Request::new(WebhookSubscriptionsHarness::dataset_subscriptions_query())
                 .variables(async_graphql::Variables::from_json(json!({
-                    "datasetId": create_result.handle.id.to_string(),
+                    "datasetId": create_result.handle.did.to_string(),
                 }))),
         )
         .await;
@@ -1234,7 +1234,7 @@ async fn test_rotate_subscription_secret() {
 
     let subscription_id = harness
         .create_webhook_subscription(
-            &create_result.handle.id,
+            &create_result.handle.did,
             "https://example.com/webhook".to_string(),
             vec![WebhookEventTypeCatalog::DATASET_REF_UPDATED],
             "My Webhook Subscription".to_string(),
@@ -1247,7 +1247,7 @@ async fn test_rotate_subscription_secret() {
                 WebhookSubscriptionsHarness::rotate_subscription_secret_mutation(),
             )
             .variables(async_graphql::Variables::from_json(json!({
-                "datasetId": create_result.handle.id.to_string(),
+                "datasetId": create_result.handle.did.to_string(),
                 "subscriptionId": subscription_id.clone(),
             })))
             .data(harness.catalog_authorized.clone()),

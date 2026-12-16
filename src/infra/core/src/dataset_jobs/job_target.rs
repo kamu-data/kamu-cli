@@ -31,7 +31,7 @@ pub(crate) async fn resolve_job_target<E>(
 where
     E: From<odf::DatasetNotFoundError> + From<InternalError>,
 {
-    let target_ref = target.id.as_local_ref();
+    let target_ref = target.did.as_local_ref();
     dataset_registry
         .try_get_dataset_by_ref(&target_ref)
         .await?

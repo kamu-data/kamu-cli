@@ -42,13 +42,13 @@ impl DeleteDatasetUseCaseImpl {
     ) -> Result<(), DeleteDatasetError> {
         match self
             .dataset_storage_unit_writer
-            .delete_dataset(&dataset_handle.id)
+            .delete_dataset(&dataset_handle.did)
             .await
         {
             Ok(()) => {}
             Err(odf::dataset::DeleteStoredDatasetError::UnresolvedId(_)) => {
                 tracing::warn!(
-                    dataset_id = %dataset_handle.id,
+                    dataset_id = %dataset_handle.did,
                     "Dataset storage unit is already absent. Continuing idempotent deletion"
                 );
             }
@@ -59,7 +59,10 @@ impl DeleteDatasetUseCaseImpl {
         self.outbox
             .post_message(
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-                DatasetLifecycleMessage::deleted(self.time_source.now(), dataset_handle.id.clone()),
+                DatasetLifecycleMessage::deleted(
+                    self.time_source.now(),
+                    dataset_handle.did.clone(),
+                ),
             )
             .await?;
 
@@ -82,7 +85,7 @@ impl DeleteDatasetUseCaseImpl {
             .get_recursive_downstream_dependencies(
                 seed_dataset_handles
                     .into_iter()
-                    .map(|dataset_handle| dataset_handle.id)
+                    .map(|dataset_handle| dataset_handle.did)
                     .collect(),
             )
             .await
@@ -126,7 +129,7 @@ impl DeleteDatasetUseCaseImpl {
 
         let downstream_dataset_ids: Vec<_> = self
             .dependency_graph_service
-            .get_downstream_dependencies(&dataset_handle.id)
+            .get_downstream_dependencies(&dataset_handle.did)
             .await
             .collect::<Vec<_>>()
             .await;
@@ -168,7 +171,7 @@ impl DeleteDatasetUseCaseImpl {
     ) -> Result<Vec<DanglingReferenceError>, DeleteDatasetPlanningError> {
         let target_dataset_ids: HashSet<_> = delete_targets
             .iter()
-            .map(|target| target.dataset_handle.id.clone())
+            .map(|target| target.dataset_handle.did.clone())
             .collect();
         let mut directly_dangling = Vec::new();
 
@@ -177,9 +180,9 @@ impl DeleteDatasetUseCaseImpl {
                 .resolve_direct_downstream_handles(&target.dataset_handle)
                 .await?
                 .into_iter()
-                .filter(|downstream_handle| !target_dataset_ids.contains(&downstream_handle.id))
+                .filter(|downstream_handle| !target_dataset_ids.contains(&downstream_handle.did))
                 .filter(|downstream_handle| {
-                    !inaccessible_downstream_ids.contains(&downstream_handle.id)
+                    !inaccessible_downstream_ids.contains(&downstream_handle.did)
                 })
                 .collect::<Vec<_>>();
 
@@ -203,7 +206,7 @@ impl DeleteDatasetUseCaseImpl {
             .in_dependency_order(
                 authorized_handles
                     .iter()
-                    .map(|dataset_handle| dataset_handle.id.clone())
+                    .map(|dataset_handle| dataset_handle.did.clone())
                     .collect(),
                 DependencyOrder::DepthFirst,
             )
@@ -212,7 +215,7 @@ impl DeleteDatasetUseCaseImpl {
 
         let mut handles_by_id: HashMap<_, _> = authorized_handles
             .into_iter()
-            .map(|dataset_handle| (dataset_handle.id.clone(), dataset_handle))
+            .map(|dataset_handle| (dataset_handle.did.clone(), dataset_handle))
             .collect();
 
         Ok(dataset_ids
@@ -242,7 +245,7 @@ impl DeleteDatasetUseCase for DeleteDatasetUseCaseImpl {
     ) -> Result<DeleteDatasetPlanningResult, DeleteDatasetPlanningError> {
         let selected_dataset_ids: HashSet<_> = seed_dataset_handles
             .iter()
-            .map(|dataset_handle| dataset_handle.id.clone())
+            .map(|dataset_handle| dataset_handle.did.clone())
             .collect();
 
         let candidate_handles = self
@@ -262,7 +265,9 @@ impl DeleteDatasetUseCase for DeleteDatasetUseCaseImpl {
             classification
                 .unauthorized_handles_with_errors
                 .into_iter()
-                .partition(|(dataset_handle, _)| selected_dataset_ids.contains(&dataset_handle.id));
+                .partition(|(dataset_handle, _)| {
+                    selected_dataset_ids.contains(&dataset_handle.did)
+                });
 
         let authorized_targets = self
             .order_authorized_delete_targets(classification.authorized_handles)
@@ -270,7 +275,7 @@ impl DeleteDatasetUseCase for DeleteDatasetUseCaseImpl {
 
         let inaccessible_downstream_ids = inaccessible_downstream_handles
             .iter()
-            .map(|(dataset_handle, _)| dataset_handle.id.clone())
+            .map(|(dataset_handle, _)| dataset_handle.did.clone())
             .collect();
 
         let directly_dangling_references = self

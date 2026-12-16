@@ -63,7 +63,7 @@ impl DatasetOperationGuardImpl {
                 handles_by_permission
                     .entry(permission)
                     .or_default()
-                    .entry(handle.id.clone())
+                    .entry(handle.did.clone())
                     .or_insert_with(|| handle.clone());
             }
         }
@@ -84,7 +84,7 @@ impl DatasetOperationGuardImpl {
         let unclassified_for_read = denied_handles
             .into_values()
             .filter(|handle: &odf::DatasetHandle| {
-                !verdicts.contains_key(&(DatasetPermission::Read, handle.id.clone()))
+                !verdicts.contains_key(&(DatasetPermission::Read, handle.did.clone()))
             })
             .collect::<Vec<_>>();
         if !unclassified_for_read.is_empty() {
@@ -115,19 +115,19 @@ impl DatasetOperationGuardImpl {
             .await?;
 
         for handle in response.authorized_handles {
-            verdicts.insert((permission, handle.id), Verdict::Allowed);
+            verdicts.insert((permission, handle.did), Verdict::Allowed);
         }
         for (handle, error) in response.unauthorized_handles_with_errors {
             use ClassifyByAllowanceDatasetPermissionError as E;
             let verdict = match error {
                 E::NotFound(_) => Verdict::NotFound,
                 E::Access(_) => {
-                    denied_handles.insert(handle.id.clone(), handle.clone());
+                    denied_handles.insert(handle.did.clone(), handle.clone());
                     Verdict::Denied
                 }
                 E::Internal(e) => return Err(e),
             };
-            verdicts.insert((permission, handle.id), verdict);
+            verdicts.insert((permission, handle.did), verdict);
         }
 
         Ok(())
@@ -175,7 +175,7 @@ impl DatasetOperationGuardImpl {
         handle: &odf::DatasetHandle,
     ) -> Result<&'a Verdict, InternalError> {
         verdicts
-            .get(&(permission, handle.id.clone()))
+            .get(&(permission, handle.did.clone()))
             .ok_or_else(|| {
                 format!(
                     "Dataset '{}' was not classified for '{permission}'",

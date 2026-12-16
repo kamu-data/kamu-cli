@@ -97,7 +97,7 @@ impl DatasetEntryServiceImpl {
             writable_cache
                 .datasets
                 .entries_by_id
-                .insert(entry.handle.id.clone(), entry.clone());
+                .insert(entry.handle.did.clone(), entry.clone());
         }
     }
 
@@ -317,7 +317,7 @@ impl DatasetEntryServiceImpl {
             Vec::with_capacity(entries_resolution_by_ids.unresolved_entries.len());
 
         for entry in entries_resolution_by_ids.resolved_entries {
-            resolved_handles.push((entry.handle.id.as_local_ref(), entry.handle));
+            resolved_handles.push((entry.handle.did.as_local_ref(), entry.handle));
         }
 
         for unresolved_dataset_id in entries_resolution_by_ids.unresolved_entries {
@@ -866,7 +866,7 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
             readable_cache
                 .datasets
                 .datasets_by_id
-                .get(&dataset_handle.id)
+                .get(&dataset_handle.did)
                 .cloned()
         };
 
@@ -877,7 +877,7 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
             // but for now we have just a single one
             let dataset = self
                 .dataset_storage_unit
-                .get_stored_dataset_by_id(&dataset_handle.id)
+                .get_stored_dataset_by_id(&dataset_handle.did)
                 .await
                 .expect("Dataset must exist");
 
@@ -885,7 +885,7 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
             writable_cache
                 .datasets
                 .datasets_by_id
-                .insert(dataset_handle.id.clone(), dataset.clone());
+                .insert(dataset_handle.did.clone(), dataset.clone());
 
             ResolvedDataset::new(dataset, dataset_handle.clone())
         }
@@ -902,7 +902,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
     ) -> Result<(), CreateDatasetEntryError> {
         match self
             .dataset_entry_repo
-            .get_dataset_entry(&dataset_handle.id)
+            .get_dataset_entry(&dataset_handle.did)
             .await
         {
             Ok(_) => return Ok(()), // idempotent handling of duplicates
@@ -955,7 +955,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
             if let Some(entry) = writable_cache
                 .datasets
                 .entries_by_id
-                .get_mut(&dataset_handle.id)
+                .get_mut(&dataset_handle.did)
             {
                 entry.handle.name = new_dataset_name.clone();
             }
@@ -970,7 +970,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
     ) -> Result<(), InternalError> {
         let dataset_ids = dataset_handles
             .iter()
-            .map(|dataset_handle| Cow::Borrowed(&dataset_handle.id))
+            .map(|dataset_handle| Cow::Borrowed(&dataset_handle.did))
             .collect::<Vec<_>>();
 
         // Remove entry in repository
@@ -988,11 +988,11 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
                 writable_cache
                     .datasets
                     .datasets_by_id
-                    .remove(&dataset_handle.id);
+                    .remove(&dataset_handle.did);
                 writable_cache
                     .datasets
                     .entries_by_id
-                    .remove(&dataset_handle.id);
+                    .remove(&dataset_handle.did);
             }
         }
 

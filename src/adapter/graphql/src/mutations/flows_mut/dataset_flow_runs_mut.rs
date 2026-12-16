@@ -78,7 +78,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
         let maybe_forced_configuration_rule =
             maybe_ingest_config_rule.map(afs::FlowConfigRuleIngest::into_flow_config);
 
-        let flow_binding = afs::ingest_dataset_binding(&dataset_handle.id);
+        let flow_binding = afs::ingest_dataset_binding(&dataset_handle.did);
 
         let flow_state = flow_run_service
             .run_flow_manually(
@@ -192,7 +192,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
         let maybe_forced_configuration_rule =
             maybe_compact_config_rule.map(afs::FlowConfigRuleCompact::into_flow_config);
 
-        let flow_binding = afs::compaction_dataset_binding(&dataset_handle.id);
+        let flow_binding = afs::compaction_dataset_binding(&dataset_handle.did);
 
         let flow_state = flow_run_service
             .run_flow_manually(
@@ -278,7 +278,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
         };
         let maybe_forced_flow_config_rule = Some(reset_config_rule.into_flow_config());
 
-        let flow_binding = afs::reset_dataset_binding(&dataset_handle.id);
+        let flow_binding = afs::reset_dataset_binding(&dataset_handle.did);
 
         let flow_state = flow_run_service
             .run_flow_manually(
@@ -353,7 +353,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
         let dataset_handle = self.dataset_request_state.dataset_handle();
 
         if let Some(error) =
-            check_if_flow_belongs_to_dataset(ctx, flow_id, &dataset_handle.id).await?
+            check_if_flow_belongs_to_dataset(ctx, flow_id, &dataset_handle.did).await?
         {
             return Ok(match error {
                 FlowInDatasetError::NotFound(e) => CancelFlowRunResult::NotFound(e),

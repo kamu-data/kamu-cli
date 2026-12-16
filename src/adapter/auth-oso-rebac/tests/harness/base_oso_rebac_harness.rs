@@ -173,7 +173,7 @@ impl BaseOsoRebacHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     Utc::now(),
-                    handle.id.clone(),
+                    handle.did.clone(),
                     handle.account.did.clone(),
                     visibility,
                     handle.name.clone(),

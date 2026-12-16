@@ -39,7 +39,7 @@ pub(crate) fn ref_cas_failed_outcome(
     target: &odf::DatasetHandle,
     error: odf::dataset::RefCASError,
 ) -> TaskOutcome {
-    ref_moved_outcome(target.id.clone(), error.reference.clone(), Some(error))
+    ref_moved_outcome(target.did.clone(), error.reference.clone(), Some(error))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

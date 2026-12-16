@@ -522,7 +522,7 @@ async fn init_racing_dataset(
     maybe_head: Option<&odf::Multihash>,
 ) -> odf::DatasetID {
     let (_, entries) = init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let dataset_id = entries[0].handle.id.clone();
+    let dataset_id = entries[0].handle.did.clone();
 
     if let Some(head) = maybe_head {
         let head_dataset_id = dataset_id.clone();

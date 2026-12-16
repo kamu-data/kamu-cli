@@ -55,7 +55,7 @@ async fn test_collection_operations() {
                 "add": {
                     "entry": {
                         "path": "/foo",
-                        "ref": foo.handle.id,
+                        "ref": foo.handle.did,
                     }
                 }
             }]),
@@ -66,7 +66,7 @@ async fn test_collection_operations() {
         harness.list_entries(&did).await,
         json!([{
             "path": "/foo",
-            "ref": foo.handle.id,
+            "ref": foo.handle.did,
             "extraData": {},
         }])
     );
@@ -81,7 +81,7 @@ async fn test_collection_operations() {
                 "add": {
                     "entry": {
                         "path": "/foo",
-                        "ref": foo.handle.id,
+                        "ref": foo.handle.did,
                     }
                 }
             }]),
@@ -92,7 +92,7 @@ async fn test_collection_operations() {
         harness.list_entries(&did).await,
         json!([{
             "path": "/foo",
-            "ref": foo.handle.id,
+            "ref": foo.handle.did,
             "extraData": {},
         }])
     );
@@ -107,7 +107,7 @@ async fn test_collection_operations() {
                 "add": {
                     "entry": {
                         "path": "/bar",
-                        "ref": bar.handle.id,
+                        "ref": bar.handle.did,
                     }
                 }
             }],
@@ -120,12 +120,12 @@ async fn test_collection_operations() {
         json!([
             {
                 "path": "/bar",
-                "ref": bar.handle.id,
+                "ref": bar.handle.did,
                 "extraData": {},
             },
             {
                 "path": "/foo",
-                "ref": foo.handle.id,
+                "ref": foo.handle.did,
                 "extraData": {},
             },
         ])
@@ -139,7 +139,7 @@ async fn test_collection_operations() {
                 "add": {
                     "entry": {
                         "path": "/dir/baz",
-                        "ref": baz.handle.id,
+                        "ref": baz.handle.did,
                     }
                 }
             }],
@@ -151,17 +151,17 @@ async fn test_collection_operations() {
         json!([
             {
                 "path": "/bar",
-                "ref": bar.handle.id,
+                "ref": bar.handle.did,
                 "extraData": {},
             },
             {
                 "path": "/dir/baz",
-                "ref": baz.handle.id,
+                "ref": baz.handle.did,
                 "extraData": {},
             },
             {
                 "path": "/foo",
-                "ref": foo.handle.id,
+                "ref": foo.handle.did,
                 "extraData": {},
             },
         ])
@@ -185,17 +185,17 @@ async fn test_collection_operations() {
         json!([
             {
                 "path": "/bar",
-                "ref": bar.handle.id,
+                "ref": bar.handle.did,
                 "extraData": {},
             },
             {
                 "path": "/baz",
-                "ref": baz.handle.id,
+                "ref": baz.handle.did,
                 "extraData": {},
             },
             {
                 "path": "/foo",
-                "ref": foo.handle.id,
+                "ref": foo.handle.did,
                 "extraData": {},
             },
         ])
@@ -218,12 +218,12 @@ async fn test_collection_operations() {
         json!([
             {
                 "path": "/bar",
-                "ref": bar.handle.id,
+                "ref": bar.handle.did,
                 "extraData": {},
             },
             {
                 "path": "/baz",
-                "ref": baz.handle.id,
+                "ref": baz.handle.did,
                 "extraData": {},
             },
         ])
@@ -247,7 +247,7 @@ async fn test_collection_operations() {
         json!([
             {
                 "path": "/bar",
-                "ref": baz.handle.id,
+                "ref": baz.handle.did,
                 "extraData": {},
             },
         ])
@@ -261,7 +261,7 @@ async fn test_collection_operations() {
                 "add": {
                     "entry": {
                         "path": "/bar",
-                        "ref": foo.handle.id,
+                        "ref": foo.handle.did,
                     }
                 }
             }],
@@ -273,7 +273,7 @@ async fn test_collection_operations() {
         json!([
             {
                 "path": "/bar",
-                "ref": foo.handle.id,
+                "ref": foo.handle.did,
                 "extraData": {},
             },
         ])
@@ -293,7 +293,7 @@ async fn test_collection_extra_data() {
         .await;
 
     // Create empty datasets to link to
-    let linked = harness.create_root_dataset("foo").await.handle.id;
+    let linked = harness.create_root_dataset("foo").await.handle.did;
 
     // Create collection dataset
     let did = harness
@@ -438,7 +438,7 @@ async fn test_collection_extra_data_legacy_ddl() {
         .await;
 
     // Create empty datasets to link to
-    let linked = harness.create_root_dataset("foo").await.handle.id;
+    let linked = harness.create_root_dataset("foo").await.handle.did;
 
     // Create collection dataset
     let res = harness
@@ -530,7 +530,7 @@ async fn test_collection_path_prefix_and_max_depth() {
         .await;
 
     // Create empty dataset to link to
-    let linked = harness.create_root_dataset("foo").await.handle.id;
+    let linked = harness.create_root_dataset("foo").await.handle.did;
 
     // Create collection dataset
     let did = harness.create_collection("x", None).await;
@@ -723,7 +723,7 @@ async fn test_collection_max_depth_limit() {
         .build()
         .await;
 
-    let linked = harness.create_root_dataset("foo").await.handle.id;
+    let linked = harness.create_root_dataset("foo").await.handle.did;
     let did = harness.create_collection("x", None).await;
 
     harness
@@ -783,9 +783,9 @@ async fn test_collection_entry_search() {
         .await;
 
     // Create empty dataset to link to
-    let foo = harness.create_root_dataset("foo").await.handle.id;
-    let bar = harness.create_root_dataset("bar").await.handle.id;
-    let baz = harness.create_root_dataset("baz").await.handle.id;
+    let foo = harness.create_root_dataset("foo").await.handle.did;
+    let bar = harness.create_root_dataset("bar").await.handle.did;
+    let baz = harness.create_root_dataset("baz").await.handle.did;
 
     // Create collection dataset
     let did = harness.create_collection("x", None).await;
@@ -881,7 +881,7 @@ async fn test_collection_resolve_ref_to_dataset() {
                 "add": {
                     "entry": {
                         "path": "/foo",
-                        "ref": foo.handle.id,
+                        "ref": foo.handle.did,
                     }
                 }
             }]),
@@ -892,7 +892,7 @@ async fn test_collection_resolve_ref_to_dataset() {
         harness.list_entries(&did).await,
         json!([{
             "path": "/foo",
-            "ref": foo.handle.id,
+            "ref": foo.handle.did,
             "extraData": {},
         }])
     );
@@ -937,7 +937,7 @@ async fn test_collection_resolve_ref_to_dataset() {
             .clone(),
         json!([{
             "path": "/foo",
-            "ref": foo.handle.id,
+            "ref": foo.handle.did,
             "extraData": {},
             "asDataset": {
                 "alias": "kamu/foo",
@@ -958,7 +958,7 @@ async fn test_add_entry_errors() {
         .build()
         .await;
 
-    let foo = harness.create_root_dataset("foo").await.handle.id;
+    let foo = harness.create_root_dataset("foo").await.handle.did;
     let did = harness.create_collection("x", None).await;
 
     // CAS error
@@ -999,9 +999,9 @@ async fn test_multiple_parallel_add_entry_collection() {
         .build()
         .await;
 
-    let foo = harness.create_root_dataset("foo").await.handle.id;
-    let bar = harness.create_root_dataset("bar").await.handle.id;
-    let baz = harness.create_root_dataset("baz").await.handle.id;
+    let foo = harness.create_root_dataset("foo").await.handle.did;
+    let bar = harness.create_root_dataset("bar").await.handle.did;
+    let baz = harness.create_root_dataset("baz").await.handle.did;
 
     let collection = harness.create_collection("collection", None).await;
 

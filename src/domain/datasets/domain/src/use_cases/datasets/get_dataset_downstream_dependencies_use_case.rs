@@ -38,7 +38,7 @@ pub enum DatasetDependency {
 impl DatasetDependency {
     pub fn id(&self) -> &odf::DatasetID {
         match self {
-            DatasetDependency::Resolved(r) => &r.id,
+            DatasetDependency::Resolved(r) => &r.did,
             DatasetDependency::Unresolved(id) => id,
         }
     }

@@ -1317,7 +1317,7 @@ impl IterateWithHintsHarness {
             .dataset
             .commit_event(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([input_created.handle.id.clone()])
+                    .empty_query_inputs_from_particular_ids([input_created.handle.did.clone()])
                     .some_new_data_with_offset(0, 9)
                     .new_checkpoint(Some(odf::Checkpoint {
                         physical_hash: odf::Multihash::from_digest_sha3_256(
@@ -1339,7 +1339,7 @@ impl IterateWithHintsHarness {
             .dataset
             .commit_event(
                 MetadataFactory::execute_transform()
-                    .empty_query_inputs_from_particular_ids([input_created.handle.id.clone()])
+                    .empty_query_inputs_from_particular_ids([input_created.handle.did.clone()])
                     .some_new_data_with_offset(10, 19)
                     .prev_checkpoint(Some(odf::Multihash::from_digest_sha3_256(
                         b"transform-checkpoint-1",

@@ -103,7 +103,7 @@ impl DependencyGraphIndexer {
             {
                 self.dataset_dependency_repo
                     .add_upstream_dependencies(
-                        &dataset_handle.id,
+                        &dataset_handle.did,
                         &(upstream_ids.iter().collect::<Vec<_>>()),
                     )
                     .await

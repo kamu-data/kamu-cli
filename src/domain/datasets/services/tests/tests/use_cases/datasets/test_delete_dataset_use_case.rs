@@ -307,8 +307,8 @@ async fn test_delete_dataset_respects_dangling_refs() {
               }
             "#
         )
-        .replace("{foo_id}", root.handle.id.to_string().as_str())
-        .replace("{bar_id}", derived.handle.id.to_string().as_str()),
+        .replace("{foo_id}", root.handle.did.to_string().as_str())
+        .replace("{bar_id}", derived.handle.did.to_string().as_str()),
         harness.collected_outbox_messages(),
     );
 }

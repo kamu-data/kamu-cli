@@ -985,7 +985,7 @@ async fn test_pull_sync_into_existing_commits_from_its_head_and_keeps_pull_alias
     let harness = PullUseCaseHarness::new(mocks);
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.did, &alias_foo.dataset_name)
         .await;
     let synced_head = harness.append_unreferenced_block(&foo, "synced").await;
     synced_heads.set(&foo.head, &synced_head);
@@ -1037,7 +1037,7 @@ async fn test_pull_sync_ref_moved_is_a_conflict() {
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     harness
-        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.did, &alias_foo.dataset_name)
         .await;
     let synced_head = harness.append_unreferenced_block(&foo, "synced").await;
     synced_heads.set(&foo.head, &synced_head);
@@ -1074,7 +1074,7 @@ async fn test_pull_sync_ref_moved_without_block_hashes_stays_a_sync_error() {
     let harness = PullUseCaseHarness::new(mocks);
     let foo = harness.create_root_dataset(&alias_foo).await;
     harness
-        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.did, &alias_foo.dataset_name)
         .await;
 
     let (pull_response, events) = harness.pull_remote_recording(&alias_foo, &remote_ref).await;
@@ -1121,7 +1121,7 @@ async fn test_pull_sync_transfer_failure_is_reported_and_commits_nothing() {
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     harness
-        .copy_dataset_to_remote_repo(&foo.handle.id, &alias_foo.dataset_name)
+        .copy_dataset_to_remote_repo(&foo.handle.did, &alias_foo.dataset_name)
         .await;
 
     let pull_response = harness
@@ -1355,7 +1355,7 @@ async fn test_pull_all_owned() {
     let baz = harness.create_root_dataset(&alias_baz).await;
 
     harness
-        .copy_dataset_to_remote_repo(&baz.handle.id, &alias_baz.dataset_name)
+        .copy_dataset_to_remote_repo(&baz.handle.did, &alias_baz.dataset_name)
         .await;
     harness
         .get_remote_aliases(&baz)

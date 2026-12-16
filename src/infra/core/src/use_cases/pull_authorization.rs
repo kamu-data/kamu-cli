@@ -78,7 +78,7 @@ impl PullAuthorization {
                 });
             } else {
                 tracing::info!(dataset = %request.target, %error, "Skipping a dependency the caller may not pull");
-                skipped_dependencies.insert(request.target.id);
+                skipped_dependencies.insert(request.target.did);
             }
         }
 
@@ -86,7 +86,7 @@ impl PullAuthorization {
             for iteration in &mut plan.iterations {
                 iteration.jobs.retain(|job| {
                     job.existing_target()
-                        .is_none_or(|target| !skipped_dependencies.contains(&target.id))
+                        .is_none_or(|target| !skipped_dependencies.contains(&target.did))
                 });
             }
             plan.iterations

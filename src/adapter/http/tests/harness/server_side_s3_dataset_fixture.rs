@@ -29,7 +29,7 @@ impl S3DatasetFixture {
 
     fn server_dataset_prefix(dataset_handle: &odf::DatasetHandle) -> String {
         dataset_handle
-            .id
+            .did
             .as_multibase()
             .to_stack_string()
             .to_string()

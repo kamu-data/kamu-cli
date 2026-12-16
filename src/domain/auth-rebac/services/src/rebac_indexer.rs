@@ -85,7 +85,7 @@ impl RebacIndexer {
             };
 
             self.set_dataset_properties_uc
-                .execute(&dataset_entry.handle.id, dataset_properties)
+                .execute(&dataset_entry.handle.did, dataset_properties)
                 .await
                 .int_err()?;
         }

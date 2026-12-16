@@ -939,7 +939,7 @@ impl LocalPullHarness {
             .resolve_dataset_handle_by_ref(&dataset_alias.as_local_ref())
             .await
             .unwrap()
-            .id;
+            .did;
 
         catalog
             .get_one::<dyn odf::dataset::DatasetStorageUnitWriter>()
@@ -1007,7 +1007,7 @@ impl LocalPullHarness {
             .resolve_dataset_handle_by_ref(&self.dataset_alias.as_local_ref())
             .await
             .unwrap()
-            .id
+            .did
     }
 
     fn remote_ref(&self) -> odf::DatasetRefRemote {

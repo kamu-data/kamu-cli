@@ -201,7 +201,7 @@ async fn test_smart_pull_of_blocks_not_extending_local_head_is_not_committed() {
     .await;
     let scenario =
         SmartPullExistingDivergedDatasetScenario::prepare(client_harness, server_harness).await;
-    let dataset_id = &scenario.server_dataset_handle.id;
+    let dataset_id = &scenario.server_dataset_handle.did;
     let client_head = scenario.client_harness.stored_head(dataset_id).await;
     let server = ScriptedPullServer::new(
         scenario.server_harness.cli_dataset_registry().as_ref(),
@@ -274,7 +274,7 @@ async fn test_smart_pull_into_existing_reports_increment() {
         pretty_assertions::assert_eq!(
             scenario
                 .client_harness
-                .stored_head(&dataset_handle.id)
+                .stored_head(&dataset_handle.did)
                 .await,
             scenario.server_commit_result.new_head
         );
@@ -323,13 +323,13 @@ async fn test_smart_pull_into_headless_dataset_of_another_id_fails() {
                     src_dataset_id,
                     dst_dataset_id,
                 })))
-                if *src_dataset_id == scenario.server_dataset_handle.id
-                    && *dst_dataset_id == headless_dataset_handle.id
+                if *src_dataset_id == scenario.server_dataset_handle.did
+                    && *dst_dataset_id == headless_dataset_handle.did
             );
             pretty_assertions::assert_eq!(
                 scenario
                     .client_harness
-                    .find_stored_head(&headless_dataset_handle.id)
+                    .find_stored_head(&headless_dataset_handle.did)
                     .await,
                 None
             );
@@ -375,7 +375,7 @@ async fn test_smart_pull_metadata_ends_at_planned_head() {
             .await;
 
         let concurrent_head = server_commits.commit_set_info(dataset_handle).await;
-        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.id).await, concurrent_head);
+        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.did).await, concurrent_head);
 
         let metadata = session.request_metadata().await;
 
@@ -454,7 +454,7 @@ impl RefMovedConcurrentlyCase {
             pretty_assertions::assert_eq!(
                 scenario
                     .client_harness
-                    .stored_head(&dataset_handle.id)
+                    .stored_head(&dataset_handle.did)
                     .await,
                 concurrent_head,
                 "{self:?}"
@@ -511,7 +511,7 @@ impl ScriptedPullCase {
             pretty_assertions::assert_eq!(
                 scenario
                     .client_harness
-                    .find_stored_head(&scenario.server_dataset_handle.id)
+                    .find_stored_head(&scenario.server_dataset_handle.did)
                     .await,
                 None,
                 "{self:?}"

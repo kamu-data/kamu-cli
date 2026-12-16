@@ -99,7 +99,7 @@ impl DependencyGraphServiceImpl {
         let mut datasets_stream = dataset_registry.all_dataset_handles();
         while let Some(next_res) = datasets_stream.next().await {
             let dataset_handle = next_res?;
-            state.get_or_create_dataset_node(&dataset_handle.id);
+            state.get_or_create_dataset_node(&dataset_handle.did);
         }
 
         tracing::debug!("Restoring dependency graph edges");

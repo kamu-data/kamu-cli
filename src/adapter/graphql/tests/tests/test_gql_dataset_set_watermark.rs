@@ -214,7 +214,7 @@ impl SetWatermarkHarness {
 
     async fn stored_head(&self, created: &CreateDatasetResult) -> odf::Multihash {
         self.dataset_ref_repo
-            .get_dataset_reference(&created.handle.id, &odf::BlockRef::Head)
+            .get_dataset_reference(&created.handle.did, &odf::BlockRef::Head)
             .await
             .unwrap()
     }
@@ -238,7 +238,7 @@ impl SetWatermarkHarness {
             }
             "#
         )
-        .replace("<id>", &created.handle.id.to_string());
+        .replace("<id>", &created.handle.did.to_string());
 
         self.execute_query(request_code, &self.catalog_authorized)
             .await

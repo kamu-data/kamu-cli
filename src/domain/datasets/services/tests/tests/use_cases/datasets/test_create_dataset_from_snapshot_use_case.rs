@@ -277,7 +277,7 @@ async fn test_create_dataset_from_snapshot_creates_did_secret_key() {
 
     let did_secret_key = harness
         .did_secret_key_repo
-        .get_did_secret_key(&DidEntity::new_dataset(foo_created.handle.id.to_string()))
+        .get_did_secret_key(&DidEntity::new_dataset(foo_created.handle.did.to_string()))
         .await
         .unwrap();
 
@@ -290,7 +290,7 @@ async fn test_create_dataset_from_snapshot_creates_did_secret_key() {
 
     // Compare original account_id from db and id generated from a stored private
     // key
-    assert_eq!(foo_created.handle.id.as_did(), &did_odf);
+    assert_eq!(foo_created.handle.did.as_did(), &did_odf);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

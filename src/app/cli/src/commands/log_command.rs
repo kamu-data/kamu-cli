@@ -110,7 +110,7 @@ impl Command for LogCommand {
         let id_to_alias_lookup: BTreeMap<_, _> = self
             .dataset_registry
             .all_dataset_handles()
-            .map_ok(|h| (h.id.clone(), self.tenancy_config.display_alias(&h)))
+            .map_ok(|h| (h.did.clone(), self.tenancy_config.display_alias(&h)))
             .try_collect()
             .await?;
 

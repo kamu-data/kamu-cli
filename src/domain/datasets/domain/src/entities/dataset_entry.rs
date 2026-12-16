@@ -60,7 +60,7 @@ impl From<DatasetEntryRowModel> for DatasetEntry {
                     did: owner_did,
                     name: owner_name,
                 },
-                id: did,
+                did,
                 name,
                 kind,
             },

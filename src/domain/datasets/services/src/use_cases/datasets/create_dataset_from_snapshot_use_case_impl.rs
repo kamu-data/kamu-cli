@@ -136,7 +136,7 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
             // here as the creator of the key
             self.did_secret_key_repo
                 .save_did_secret_key(
-                    &DidEntity::new_dataset(dataset_handle.id.to_string()),
+                    &DidEntity::new_dataset(dataset_handle.did.to_string()),
                     &dataset_did_secret_key,
                 )
                 .await

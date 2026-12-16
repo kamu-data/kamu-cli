@@ -159,7 +159,7 @@ impl DatasetPermissionChecker for OsoDatasetPermissionChecker {
 
         let dataset_ids = dataset_handles
             .iter()
-            .map(|hdl| Cow::Borrowed(&hdl.id))
+            .map(|hdl| Cow::Borrowed(&hdl.did))
             .collect::<Vec<_>>();
         let dataset_resources_resolution = self
             .oso_resource_service
@@ -170,7 +170,7 @@ impl DatasetPermissionChecker for OsoDatasetPermissionChecker {
             dataset_handles
                 .into_iter()
                 .fold(HashMap::new(), |mut acc, hdl| {
-                    acc.insert(hdl.id.clone(), hdl);
+                    acc.insert(hdl.did.clone(), hdl);
                     acc
                 });
 
@@ -210,7 +210,7 @@ impl DatasetPermissionChecker for OsoDatasetPermissionChecker {
 
         let dataset_ids = dataset_handles
             .iter()
-            .map(|hdl| Cow::Borrowed(&hdl.id))
+            .map(|hdl| Cow::Borrowed(&hdl.did))
             .collect::<Vec<_>>();
         let dataset_resources_resolution = self
             .oso_resource_service
@@ -226,7 +226,7 @@ impl DatasetPermissionChecker for OsoDatasetPermissionChecker {
             dataset_handles
                 .into_iter()
                 .fold(HashMap::new(), |mut acc, hdl| {
-                    acc.insert(hdl.id.clone(), hdl);
+                    acc.insert(hdl.did.clone(), hdl);
                     acc
                 });
 

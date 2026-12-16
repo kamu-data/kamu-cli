@@ -564,7 +564,7 @@ pub(crate) async fn index_datasets(
     while let Some(entry) = entries_stream.try_next().await? {
         // Resolve dataset
         let dataset = dataset_registry
-            .get_dataset_by_id(&entry.handle.id)
+            .get_dataset_by_id(&entry.handle.did)
             .await
             .int_err()?;
 
@@ -576,7 +576,7 @@ pub(crate) async fn index_datasets(
             .int_err()?;
         let Some(head) = maybe_head else {
             tracing::warn!(
-                dataset_id = %entry.handle.id,
+                dataset_id = %entry.handle.did,
                 dataset_name = %entry.handle.name,
                 "Dataset has no HEAD, skipping indexing",
             );
@@ -591,7 +591,7 @@ pub(crate) async fn index_datasets(
         let dataset_document_json = serde_json::to_value(dataset_document).int_err()?;
 
         tracing::debug!(
-            dataset_id = %entry.handle.id,
+            dataset_id = %entry.handle.did,
             dataset_name = %entry.handle.name,
             search_document = %dataset_document_json,
             "Indexed dataset search document",
@@ -599,7 +599,7 @@ pub(crate) async fn index_datasets(
 
         // Add dataset document to the chunk
         operations.push(SearchIndexUpdateOperation::Index {
-            id: entry.handle.id.to_string(),
+            id: entry.handle.did.to_string(),
             doc: dataset_document_json,
         });
 

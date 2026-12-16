@@ -140,7 +140,7 @@ async fn create_graph_remote(
     {
         let mut hdl_stream = tmp_registry.dataset_registry().all_dataset_handles();
         while let Some(hdl) = hdl_stream.try_next().await.unwrap() {
-            let src_path = tmp_registry_dir.join(hdl.id.as_multibase().to_stack_string());
+            let src_path = tmp_registry_dir.join(hdl.did.as_multibase().to_stack_string());
             let src_dataset_layout = odf::dataset::DatasetLayout::new(src_path);
 
             let dst_path = tmp_repo_dir.path().join(hdl.name.as_str());

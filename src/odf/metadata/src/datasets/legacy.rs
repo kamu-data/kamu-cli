@@ -36,7 +36,7 @@ use crate::storage::RepoName;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct DatasetHandle {
     pub account: crate::auth::ResourceOwnerHandle,
-    pub id: DatasetDid,
+    pub did: DatasetDid,
     pub name: DatasetName,
     pub kind: DatasetKind,
 }
@@ -44,13 +44,13 @@ pub struct DatasetHandle {
 impl DatasetHandle {
     pub fn new(
         account: crate::auth::ResourceOwnerHandle,
-        id: DatasetDid,
+        did: DatasetDid,
         name: DatasetName,
         kind: DatasetKind,
     ) -> Self {
         Self {
             account,
-            id,
+            did,
             name,
             kind,
         }
@@ -62,7 +62,7 @@ impl DatasetHandle {
         name: impl AsRef<str>,
         kind: DatasetKind,
     ) -> Self {
-        let id = {
+        let did = {
             let mut seed = Vec::new();
             seed.extend(account.name.as_bytes());
             seed.extend(name.as_ref().as_bytes());
@@ -71,7 +71,7 @@ impl DatasetHandle {
 
         Self {
             account,
-            id,
+            did,
             name: DatasetName::new_unchecked(&name.as_ref()),
             kind,
         }
@@ -120,7 +120,7 @@ impl fmt::Display for DatasetHandle {
 impl fmt::Debug for DatasetHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("DatasetHandle")
-            .field(&self.id)
+            .field(&self.did)
             .field(&self.alias())
             .finish()
     }
@@ -221,14 +221,14 @@ pub enum DatasetRefAny {
 impl DatasetRef {
     pub fn id(&self) -> Option<&DatasetDid> {
         match self {
-            Self::ID(id) | Self::Handle(DatasetHandle { id, .. }) => Some(id),
+            Self::ID(id) | Self::Handle(DatasetHandle { did: id, .. }) => Some(id),
             Self::Alias(_) => None,
         }
     }
 
     pub fn into_id(self) -> Option<DatasetDid> {
         match self {
-            Self::ID(id) | Self::Handle(DatasetHandle { id, .. }) => Some(id),
+            Self::ID(id) | Self::Handle(DatasetHandle { did: id, .. }) => Some(id),
             Self::Alias(_) => None,
         }
     }
@@ -907,7 +907,7 @@ impl std::cmp::Ord for DatasetRefAny {
                     None,
                     Some(hdl.account.name.as_str()),
                     Some(&hdl.name),
-                    Some(&hdl.id),
+                    Some(&hdl.did),
                     None,
                 ),
                 DatasetRefAny::RemoteHandle(hdl) => (
@@ -945,7 +945,7 @@ impl DatasetRefPattern {
     pub fn matches(&self, dataset_handle: &DatasetHandle) -> bool {
         match self {
             Self::Ref(dataset_ref) => match dataset_ref {
-                DatasetRef::ID(dataset_id) => *dataset_id == dataset_handle.id,
+                DatasetRef::ID(dataset_id) => *dataset_id == dataset_handle.did,
                 DatasetRef::Alias(DatasetAlias {
                     account_name: Some(account_name),
                     dataset_name,

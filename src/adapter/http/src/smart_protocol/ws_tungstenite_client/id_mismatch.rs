@@ -32,7 +32,7 @@ impl WsSmartTransferProtocolClient {
         dst: &ResolvedDataset,
     ) -> Option<DatasetIdMismatchError> {
         let src_dataset_id = try_fetch_remote_dataset_id(http_src_url, maybe_access_token).await?;
-        let dst_dataset_id = &dst.get_handle().id;
+        let dst_dataset_id = &dst.get_handle().did;
 
         (src_dataset_id != *dst_dataset_id).then(|| DatasetIdMismatchError {
             src_dataset_id,

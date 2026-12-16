@@ -69,7 +69,7 @@ impl PollingIngestJobImpl {
                     None => planner.plan_ingest(target.clone()).await?,
                 };
                 let env_vars = env_vars_resolver
-                    .resolve(&target_handle.id)
+                    .resolve(&target_handle.did)
                     .await
                     .map_err(PollingIngestPlanError::Internal)?;
                 target.detach_from_transaction();

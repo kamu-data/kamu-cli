@@ -218,7 +218,7 @@ async fn test_smart_push_into_headless_dataset_of_another_id_fails() {
                 Err(PushError::SyncError(SyncError::OverwriteSeedBlock(_)))
             );
             pretty_assertions::assert_eq!(
-                stored_heads.find(&headless_dataset_handle.id).await,
+                stored_heads.find(&headless_dataset_handle.did).await,
                 None
             );
         }
@@ -282,7 +282,7 @@ async fn test_smart_push_rolled_back_when_change_message_fails() {
     let scenario =
         SmartPushExistingEvolvedDatasetScenario::prepare(client_harness, server_harness).await;
 
-    let dataset_id = scenario.client_create_result.handle.id.clone();
+    let dataset_id = scenario.client_create_result.handle.did.clone();
     let server_head = scenario.client_create_result.head.clone();
     let client_head = scenario.client_commit_result.new_head.clone();
     let dataset_change_listener = scenario.server_harness.dataset_change_listener();
@@ -353,7 +353,7 @@ async fn test_smart_push_from_stale_head_is_rejected_with_both_heads() {
         SmartPushExistingEvolvedDatasetScenario::prepare(client_harness, server_harness).await;
 
     // A pushed dataset keeps its ID on the server
-    let dataset_id = &scenario.client_create_result.handle.id;
+    let dataset_id = &scenario.client_create_result.handle.did;
     let stored_heads = scenario.server_harness.stored_heads();
     let server_head = stored_heads.get(dataset_id).await;
     let stale_head = odf::Multihash::from_digest_sha3_256(b"stale");
@@ -415,7 +415,7 @@ async fn test_smart_push_without_uploading_referenced_objects_is_not_committed()
     let dataset_handle = &scenario.client_dataset_handle;
     let server_head = scenario
         .client_harness
-        .stored_head(&dataset_handle.id)
+        .stored_head(&dataset_handle.did)
         .await;
     scenario
         .client_harness
@@ -449,7 +449,7 @@ async fn test_smart_push_without_uploading_referenced_objects_is_not_committed()
                 DatasetPushObjectsNotUploadedError { num_objects: 2 }
             ))
         );
-        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.id).await, server_head);
+        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.did).await, server_head);
     };
 
     await_client_server_flow!(api_server_handle, client_handle);
@@ -473,7 +473,7 @@ async fn test_smart_push_batch_of_other_than_planned_size_is_rejected() {
     let dataset_handle = &scenario.client_dataset_handle;
     let server_head = scenario
         .client_harness
-        .stored_head(&dataset_handle.id)
+        .stored_head(&dataset_handle.did)
         .await;
     scenario
         .client_harness
@@ -499,7 +499,7 @@ async fn test_smart_push_batch_of_other_than_planned_size_is_rejected() {
             session.internal_error_phase().await,
             "Push Phase: Metadata Request"
         );
-        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.id).await, server_head);
+        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.did).await, server_head);
     };
 
     await_client_server_flow!(api_server_handle, client_handle);
@@ -540,7 +540,7 @@ async fn test_smart_push_server_asks_for_upload_progress_at_its_interval() {
     let dataset_handle = &scenario.client_dataset_handle;
     let server_head = scenario
         .client_harness
-        .stored_head(&dataset_handle.id)
+        .stored_head(&dataset_handle.did)
         .await;
     let new_head = scenario
         .client_harness
@@ -585,7 +585,7 @@ async fn test_smart_push_server_asks_for_upload_progress_at_its_interval() {
             session.complete().await,
             Ok(DatasetPushCompleteConfirmed {})
         );
-        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.id).await, new_head);
+        pretty_assertions::assert_eq!(stored_heads.get(&dataset_handle.did).await, new_head);
     };
 
     await_client_server_flow!(api_server_handle, client_handle);
@@ -722,7 +722,7 @@ async fn test_smart_push_of_new_dataset_whose_alias_is_taken_after_upgrade_is_re
             Err(DatasetPushObjectsTransferError::NameCollision(e))
                 if e.dataset_alias == server_alias
         );
-        pretty_assertions::assert_eq!(stored_heads.find(&dataset_handle.id).await, None);
+        pretty_assertions::assert_eq!(stored_heads.find(&dataset_handle.did).await, None);
     };
 
     await_client_server_flow!(api_server_handle, client_handle);
@@ -934,7 +934,7 @@ impl PushRefMovedCase {
                 )))
             );
             pretty_assertions::assert_eq!(
-                stored_heads.get(&server_dataset_handle.id).await,
+                stored_heads.get(&server_dataset_handle.did).await,
                 concurrent_head
             );
         };
@@ -1003,7 +1003,7 @@ impl BadSeedCase {
                 "{self:?}"
             );
             pretty_assertions::assert_eq!(
-                stored_heads.find(&dataset_handle.id).await,
+                stored_heads.find(&dataset_handle.did).await,
                 None,
                 "{self:?}"
             );

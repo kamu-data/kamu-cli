@@ -165,7 +165,7 @@ pub struct TransformResponseExt {
 impl From<TransformRequestInputExt> for odf::metadata::ExecuteTransformInput {
     fn from(val: TransformRequestInputExt) -> Self {
         Self {
-            dataset_id: val.dataset_handle.id,
+            dataset_id: val.dataset_handle.did,
             prev_block_hash: val.prev_block_hash,
             new_block_hash: val.new_block_hash,
             prev_offset: val.prev_offset,

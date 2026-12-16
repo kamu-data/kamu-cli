@@ -81,7 +81,7 @@ impl TransformFlowEvaluatorHarness {
         created: &CreateDatasetResult,
     ) -> Result<TransformStatus, InternalError> {
         self.evaluator
-            .evaluate_transform_status(&created.handle.id)
+            .evaluate_transform_status(&created.handle.did)
             .await
     }
 
@@ -94,7 +94,7 @@ impl TransformFlowEvaluatorHarness {
         self.append_event(
             derived,
             MetadataFactory::execute_transform()
-                .empty_query_inputs_from_particular_ids([input.handle.id.clone()])
+                .empty_query_inputs_from_particular_ids([input.handle.did.clone()])
                 .some_new_watermark()
                 .build()
                 .into(),
@@ -110,7 +110,7 @@ impl TransformFlowEvaluatorHarness {
                 .inputs_from_refs_and_aliases(
                     inputs
                         .iter()
-                        .map(|input| (input.handle.id.clone(), input.handle.alias().to_string())),
+                        .map(|input| (input.handle.did.clone(), input.handle.alias().to_string())),
                 )
                 .build()
                 .into(),

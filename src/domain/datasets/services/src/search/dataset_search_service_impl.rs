@@ -53,7 +53,7 @@ impl DatasetSearchServiceImpl {
         let resolved_datasets_by_ids = dataset_handles_resolution
             .resolved_handles
             .into_iter()
-            .map(|hdl| (hdl.id.clone(), hdl))
+            .map(|hdl| (hdl.did.clone(), hdl))
             .collect::<HashMap<_, _>>();
 
         // Warn about unresolved datasets - this is weird,

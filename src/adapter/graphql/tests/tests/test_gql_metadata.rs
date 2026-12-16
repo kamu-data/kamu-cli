@@ -41,7 +41,7 @@ async fn test_current_push_sources() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_push_sources_request(
-            &create_result.handle.id.to_string(),
+            &create_result.handle.did.to_string(),
         ))
         .await;
     assert!(res.is_ok(), "{res:?}");
@@ -97,7 +97,7 @@ async fn test_current_push_sources() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_push_sources_request(
-            &create_result.handle.id.to_string(),
+            &create_result.handle.did.to_string(),
         ))
         .await;
     assert!(res.is_ok(), "{res:?}");
@@ -135,7 +135,7 @@ async fn test_current_push_source_blocks() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_metadata_blocks_request(
-            &create_result.handle.id.to_string(),
+            &create_result.handle.did.to_string(),
             &["ADD_PUSH_SOURCE"],
             None,
         ))
@@ -193,7 +193,7 @@ async fn test_current_push_source_blocks() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_metadata_blocks_request(
-            &create_result.handle.id.to_string(),
+            &create_result.handle.did.to_string(),
             &["ADD_PUSH_SOURCE"],
             None,
         ))
@@ -265,7 +265,7 @@ async fn test_current_polling_source() {
     let res = harness
         .execute_authorized_query(
             DatasetMetadataHarness::get_dataset_polling_source_metadata_request(
-                create_result.handle.id.to_string().as_str(),
+                create_result.handle.did.to_string().as_str(),
             ),
         )
         .await;
@@ -316,7 +316,7 @@ async fn test_current_polling_source_block() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_metadata_blocks_request(
-            create_result.handle.id.to_string().as_str(),
+            create_result.handle.did.to_string().as_str(),
             &["SET_POLLING_SOURCE"],
             None,
         ))
@@ -356,7 +356,7 @@ async fn test_current_set_transform() {
     let res = harness
         .execute_authorized_query(
             DatasetMetadataHarness::get_dataset_set_transform_metadata_request(
-                create_derived_result.handle.id.to_string().as_str(),
+                create_derived_result.handle.did.to_string().as_str(),
             ),
         )
         .await;
@@ -369,7 +369,7 @@ async fn test_current_set_transform() {
                     "metadata": {
                         "currentTransform": {
                             "inputs": [{
-                                "datasetRef": create_root_result.handle.id.to_string(),
+                                "datasetRef": create_root_result.handle.did.to_string(),
                                 "alias": "foo_input",
                                 "inputDataset": {
                                     "dataset": {
@@ -396,7 +396,7 @@ async fn test_current_set_transform_block() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_metadata_blocks_request(
-            create_derived_result.handle.id.to_string().as_str(),
+            create_derived_result.handle.did.to_string().as_str(),
             &["SET_TRANSFORM"],
             None,
         ))
@@ -413,7 +413,7 @@ async fn test_current_set_transform_block() {
                             "event": {
                                 "__typename": "SetTransform",
                                 "inputs": [{
-                                    "datasetRef": create_root_result.handle.id.to_string(),
+                                    "datasetRef": create_root_result.handle.did.to_string(),
                                     "alias": "foo_input",
                                 }],
                             }
@@ -471,7 +471,7 @@ async fn test_multiple_metadata_block() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_metadata_blocks_request(
-            create_result.handle.id.to_string().as_str(),
+            create_result.handle.did.to_string().as_str(),
             &["SEED", "ADD_PUSH_SOURCE"],
             None,
         ))
@@ -488,7 +488,7 @@ async fn test_multiple_metadata_block() {
                                 "__typename": "MetadataBlockExtended",
                                 "event": {
                                     "__typename": "Seed",
-                                    "datasetId": create_result.handle.id.to_string(),
+                                    "datasetId": create_result.handle.did.to_string(),
                                 }
                             },
                             {
@@ -565,7 +565,7 @@ async fn test_metadata_blocks_in_range() {
 
     let res = harness
         .execute_authorized_query(DatasetMetadataHarness::get_dataset_metadata_blocks_request(
-            create_result.handle.id.to_string().as_str(),
+            create_result.handle.did.to_string().as_str(),
             &["SEED", "ADD_PUSH_SOURCE"],
             Some(&last_commit_result.old_head.unwrap().to_string()),
         ))
@@ -582,7 +582,7 @@ async fn test_metadata_blocks_in_range() {
                             "__typename": "MetadataBlockExtended",
                             "event": {
                                 "__typename": "Seed",
-                                "datasetId": create_result.handle.id.to_string(),
+                                "datasetId": create_result.handle.did.to_string(),
                             }
                         }, {
                             "__typename": "MetadataBlockExtended",
@@ -609,7 +609,7 @@ async fn test_current_watermark_as_of_head() {
 
     let create_result = harness.create_root_dataset().await;
     let dataset = create_result.dataset.as_ref();
-    let dataset_id = &create_result.handle.id;
+    let dataset_id = &create_result.handle.did;
 
     let watermark_1 = Utc.with_ymd_and_hms(2050, 1, 1, 12, 0, 0).unwrap();
     let watermark_2 = Utc.with_ymd_and_hms(2050, 1, 2, 12, 0, 0).unwrap();
@@ -682,7 +682,7 @@ async fn test_current_downstream_dependencies_count_hides_private_from_readers()
         .create_derived_dataset_with_visibility("baz", odf::DatasetVisibility::Private)
         .await;
 
-    let root_id = &create_root_result.handle.id;
+    let root_id = &create_root_result.handle.did;
 
     // Another account sees neither the private downstream nor its count
     assert_eq!(
@@ -716,7 +716,7 @@ async fn test_current_downstream_dependencies_count_includes_unreadable_for_main
         )
         .await;
 
-    let root_id = &create_root_result.handle.id;
+    let root_id = &create_root_result.handle.did;
 
     // The root owner maintains it, so the count includes the private downstream
     // of another account, which the owner cannot list

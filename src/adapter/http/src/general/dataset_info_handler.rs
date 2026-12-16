@@ -42,7 +42,7 @@ impl DatasetInfoResponse {
                 account_name: dataset_handle.account.name,
                 account_id: dataset_handle.account.did,
             },
-            id: dataset_handle.id,
+            id: dataset_handle.did,
             dataset_name: dataset_handle.name,
         }
     }

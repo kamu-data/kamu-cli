@@ -77,13 +77,13 @@ async fn test_all_upstream_dependencies_are_accessible() {
             1,
             // All
             [
-                alice_root_1_dataset_handle.id.clone(),
-                alice_root_2_dataset_handle.id.clone(),
-                bob_root_3_dataset_handle.id.clone(),
-                bob_root_4_dataset_handle.id.clone(),
-                bob_root_5_dataset_handle.id.clone(),
-                alice_derived_6_dataset_handle.id.clone(),
-                bob_derived_7_dataset_handle.id.clone(),
+                alice_root_1_dataset_handle.did.clone(),
+                alice_root_2_dataset_handle.did.clone(),
+                bob_root_3_dataset_handle.did.clone(),
+                bob_root_4_dataset_handle.did.clone(),
+                bob_root_5_dataset_handle.did.clone(),
+                alice_derived_6_dataset_handle.did.clone(),
+                bob_derived_7_dataset_handle.did.clone(),
             ]
             .into(),
         ),
@@ -110,22 +110,22 @@ async fn test_all_upstream_dependencies_are_accessible() {
         .create_derived_dataset(
             alice_derived_6_dataset_handle.clone(),
             vec![
-                alice_root_2_dataset_handle.id.clone(),
-                bob_root_3_dataset_handle.id.clone(),
-                bob_root_4_dataset_handle.id.clone(),
+                alice_root_2_dataset_handle.did.clone(),
+                bob_root_3_dataset_handle.did.clone(),
+                bob_root_4_dataset_handle.did.clone(),
             ],
         )
         .await;
     harness
         .create_derived_dataset(
             bob_derived_7_dataset_handle.clone(),
-            vec![bob_root_5_dataset_handle.id.clone()],
+            vec![bob_root_5_dataset_handle.did.clone()],
         )
         .await;
 
     let res = harness
         .use_case
-        .execute(&alice_derived_6_dataset_handle.id.clone())
+        .execute(&alice_derived_6_dataset_handle.did.clone())
         .await;
 
     assert!(res.is_ok(), "{res:?}");
@@ -185,14 +185,14 @@ async fn test_inaccessible_upstream_dependencies_present() {
             DatasetPermission::Read,
             1,
             [
-                alice_public_root_1_dataset_handle.id.clone(),
-                alice_public_root_2_dataset_handle.id.clone(),
+                alice_public_root_1_dataset_handle.did.clone(),
+                alice_public_root_2_dataset_handle.did.clone(),
                 // Excluded:
                 // bob_private_root_3_dataset_handle.id.clone(),
                 // bob_private_root_4_dataset_handle.id.clone(),
-                bob_public_root_5_dataset_handle.id.clone(),
-                alice_derived_6_dataset_handle.id.clone(),
-                bob_derived_7_dataset_handle.id.clone(),
+                bob_public_root_5_dataset_handle.did.clone(),
+                alice_derived_6_dataset_handle.did.clone(),
+                bob_derived_7_dataset_handle.did.clone(),
             ]
             .into(),
         ),
@@ -219,22 +219,22 @@ async fn test_inaccessible_upstream_dependencies_present() {
         .create_derived_dataset(
             alice_derived_6_dataset_handle.clone(),
             vec![
-                alice_public_root_2_dataset_handle.id.clone(),
-                bob_private_root_3_dataset_handle.id.clone(),
-                bob_private_root_4_dataset_handle.id.clone(),
+                alice_public_root_2_dataset_handle.did.clone(),
+                bob_private_root_3_dataset_handle.did.clone(),
+                bob_private_root_4_dataset_handle.did.clone(),
             ],
         )
         .await;
     harness
         .create_derived_dataset(
             bob_derived_7_dataset_handle.clone(),
-            vec![bob_public_root_5_dataset_handle.id.clone()],
+            vec![bob_public_root_5_dataset_handle.did.clone()],
         )
         .await;
 
     let res = harness
         .use_case
-        .execute(&alice_derived_6_dataset_handle.id.clone())
+        .execute(&alice_derived_6_dataset_handle.did.clone())
         .await;
 
     assert!(res.is_ok(), "{res:?}");
@@ -245,8 +245,8 @@ async fn test_inaccessible_upstream_dependencies_present() {
     pretty_assertions::assert_eq!(
         [
             DatasetDependency::Resolved(alice_public_root_2_dataset_handle),
-            DatasetDependency::Unresolved(bob_private_root_4_dataset_handle.id),
-            DatasetDependency::Unresolved(bob_private_root_3_dataset_handle.id),
+            DatasetDependency::Unresolved(bob_private_root_4_dataset_handle.did),
+            DatasetDependency::Unresolved(bob_private_root_3_dataset_handle.did),
         ],
         *actual_res,
     );
@@ -337,7 +337,7 @@ impl GetDatasetUpstreamDependenciesUseCaseHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.system_time_source.now(),
-                    dataset_handle.id.clone(),
+                    dataset_handle.did.clone(),
                     dataset_handle.account.did.clone(),
                     odf::DatasetVisibility::Public,
                     dataset_handle.name.clone(),
@@ -364,7 +364,7 @@ impl GetDatasetUpstreamDependenciesUseCaseHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.system_time_source.now(),
-                    dataset_handle.id.clone(),
+                    dataset_handle.did.clone(),
                     dataset_handle.account.did.clone(),
                     odf::DatasetVisibility::Public,
                     dataset_handle.name.clone(),
@@ -376,7 +376,7 @@ impl GetDatasetUpstreamDependenciesUseCaseHarness {
         self.outbox
             .post_message(
                 MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-                DatasetDependenciesMessage::updated(&dataset_handle.id, input_ids, vec![]),
+                DatasetDependenciesMessage::updated(&dataset_handle.did, input_ids, vec![]),
             )
             .await
             .unwrap();

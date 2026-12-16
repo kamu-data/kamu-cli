@@ -138,7 +138,7 @@ impl UpdateDatasetTaskRunner {
             Err(TransformJobError::Elaborate(TransformElaborateError::InvalidInputInterval(e))) => {
                 Ok(TaskOutcome::Failed(
                     TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
-                        dataset_id: e.input_dataset.id,
+                        dataset_id: e.input_dataset.did,
                     })
                     .into_task_error(),
                 ))
@@ -194,7 +194,7 @@ impl UpdateDatasetTaskRunner {
                 block_ref,
                 reported,
             }))) => Ok(ref_moved_outcome(
-                target_handle.id.clone(),
+                target_handle.did.clone(),
                 block_ref,
                 reported,
             )),

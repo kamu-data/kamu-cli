@@ -276,7 +276,7 @@ async fn test_transform_diverged_input_fails_as_input_compacted() {
     assert_eq!(
         TaskOutcome::Failed(
             TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
-                dataset_id: MockTransformPlanner::diverged_input().id,
+                dataset_id: MockTransformPlanner::diverged_input().did,
             })
             .into_task_error()
         ),
@@ -385,7 +385,7 @@ async fn test_update_ref_moved_concurrently_fails_recoverably() {
         assert_eq!(
             TaskOutcome::Failed(
                 TaskErrorDatasetCommit::RefMoved(DatasetRefMovedError {
-                    dataset_id: target.handle.id.clone(),
+                    dataset_id: target.handle.did.clone(),
                     block_ref: odf::BlockRef::Head,
                     expected_block_hash: Some(target.head.clone()),
                     actual_block_hash: Some(concurrent_head.clone()),

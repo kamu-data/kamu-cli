@@ -73,7 +73,7 @@ impl KamuSchema {
                 .clone()
                 .expect("QueryService should pre-resolve handles");
 
-            assert_eq!(*id, hdl.id);
+            assert_eq!(*id, hdl.did);
 
             // Try reusing pre-resolved dataset if available
             let source_dataset = if let Some(source_dataset) = &opts.hints.source_dataset {

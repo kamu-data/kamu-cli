@@ -38,7 +38,7 @@ async fn test_basic_process_state_actions_root_dataset() {
 
     // Confirm initial primary process state
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -59,12 +59,12 @@ async fn test_basic_process_state_actions_root_dataset() {
 
     // Configure trigger and confirm state transitions
     harness
-        .set_time_delta_trigger(&foo_result.handle.id, "INGEST", (10, "MINUTES"), None)
+        .set_time_delta_trigger(&foo_result.handle.did, "INGEST", (10, "MINUTES"), None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -86,12 +86,12 @@ async fn test_basic_process_state_actions_root_dataset() {
     // Pause trigger and confirm state transitions
 
     harness
-        .pause_flow_trigger(&foo_result.handle.id, "INGEST")
+        .pause_flow_trigger(&foo_result.handle.did, "INGEST")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -113,12 +113,12 @@ async fn test_basic_process_state_actions_root_dataset() {
     // Resume trigger and confirm state transitions
 
     harness
-        .resume_flow_trigger(&foo_result.handle.id, "INGEST")
+        .resume_flow_trigger(&foo_result.handle.did, "INGEST")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -158,7 +158,7 @@ async fn test_basic_process_state_actions_derived_dataset() {
     // Confirm initial primary process state
 
     let response = harness
-        .read_flow_process_state(&bar_result.handle.id)
+        .read_flow_process_state(&bar_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -180,12 +180,12 @@ async fn test_basic_process_state_actions_derived_dataset() {
     // Configure trigger and confirm state transitions
 
     harness
-        .set_reactive_trigger_immediate(&bar_result.handle.id, "EXECUTE_TRANSFORM", false)
+        .set_reactive_trigger_immediate(&bar_result.handle.did, "EXECUTE_TRANSFORM", false)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     let response = harness
-        .read_flow_process_state(&bar_result.handle.id)
+        .read_flow_process_state(&bar_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -207,12 +207,12 @@ async fn test_basic_process_state_actions_derived_dataset() {
     // Pause trigger and confirm state transitions
 
     harness
-        .pause_flow_trigger(&bar_result.handle.id, "EXECUTE_TRANSFORM")
+        .pause_flow_trigger(&bar_result.handle.did, "EXECUTE_TRANSFORM")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     let response = harness
-        .read_flow_process_state(&bar_result.handle.id)
+        .read_flow_process_state(&bar_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -234,12 +234,12 @@ async fn test_basic_process_state_actions_derived_dataset() {
     // Resume trigger and confirm state transitions
 
     harness
-        .resume_flow_trigger(&bar_result.handle.id, "EXECUTE_TRANSFORM")
+        .resume_flow_trigger(&bar_result.handle.did, "EXECUTE_TRANSFORM")
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
     let response = harness
-        .read_flow_process_state(&bar_result.handle.id)
+        .read_flow_process_state(&bar_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -274,7 +274,7 @@ async fn test_ingest_process_several_runs() {
     // Configure trigger
     harness
         .set_time_delta_trigger(
-            &foo_result.handle.id,
+            &foo_result.handle.did,
             "INGEST",
             (10, "MINUTES"),
             Some(value!(
@@ -311,7 +311,7 @@ async fn test_ingest_process_several_runs() {
     // Read latest state
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -336,7 +336,7 @@ async fn test_ingest_process_several_runs() {
         .await;
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -361,7 +361,7 @@ async fn test_ingest_process_several_runs() {
         .await;
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -401,7 +401,7 @@ async fn test_ingest_process_several_runs() {
         .await;
 
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -436,7 +436,7 @@ async fn test_ingest_process_reach_auto_stop_via_failures_count() {
     // Configure trigger
     harness
         .set_time_delta_trigger(
-            &foo_result.handle.id,
+            &foo_result.handle.did,
             "INGEST",
             (10, "MINUTES"),
             Some(value!(
@@ -469,7 +469,7 @@ async fn test_ingest_process_reach_auto_stop_via_failures_count() {
 
     // Must see auto-stopped state with 3 consecutive failures
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -503,7 +503,7 @@ async fn test_ingest_process_reach_auto_stop_via_unrecoverable_failure() {
 
     // Configure trigger
     harness
-        .set_time_delta_trigger(&foo_result.handle.id, "INGEST", (10, "MINUTES"), None)
+        .set_time_delta_trigger(&foo_result.handle.did, "INGEST", (10, "MINUTES"), None)
         .execute(&schema, &harness.catalog_authorized)
         .await;
 
@@ -514,7 +514,7 @@ async fn test_ingest_process_reach_auto_stop_via_unrecoverable_failure() {
 
     // Must see auto-stopped state with unrecoverable failure
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -551,7 +551,7 @@ async fn test_ingest_process_with_multiple_webhooks() {
     let webhook_subscription_ids: HashMap<_, _> =
         futures::future::join_all(webhook_names.iter().map(|name| async {
             let id = harness
-                .create_webhook_for_dataset_updates(&foo_result.handle.id, name)
+                .create_webhook_for_dataset_updates(&foo_result.handle.did, name)
                 .await;
             ((*name).to_string(), id)
         }))
@@ -561,7 +561,7 @@ async fn test_ingest_process_with_multiple_webhooks() {
 
     // Read webhooks state
     let webhooks_state = harness
-        .read_webhooks_processes(&foo_result.handle.id)
+        .read_webhooks_processes(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -620,7 +620,7 @@ async fn test_ingest_process_with_multiple_webhooks() {
 
     harness
         .mimic_webhook_flow_failure(
-            &foo_result.handle.id,
+            &foo_result.handle.did,
             *alpha_id,
             TaskError::empty_recoverable(),
         )
@@ -628,18 +628,18 @@ async fn test_ingest_process_with_multiple_webhooks() {
     harness.pause_webhook_subscription(*beta_id).await;
     harness
         .mimic_webhook_flow_failure(
-            &foo_result.handle.id,
+            &foo_result.handle.did,
             *gamma_id,
             TaskError::empty_unrecoverable(),
         )
         .await;
     harness
-        .mimic_webhook_flow_success(&foo_result.handle.id, *delta_id)
+        .mimic_webhook_flow_success(&foo_result.handle.did, *delta_id)
         .await;
 
     // Read webhooks state after changes
     let webhooks_state = harness
-        .read_webhooks_processes(&foo_result.handle.id)
+        .read_webhooks_processes(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_authorized)
         .await
@@ -735,7 +735,7 @@ async fn test_access_flow_process_state_anonymous() {
 
     // Anonymous access can't find a dataset
     let response = harness
-        .read_flow_process_state(&foo_result.handle.id)
+        .read_flow_process_state(&foo_result.handle.did)
         .await
         .execute(&schema, &harness.catalog_anonymous)
         .await;

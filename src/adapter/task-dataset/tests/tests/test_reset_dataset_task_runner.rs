@@ -40,7 +40,7 @@ async fn test_reset_ref_moved_after_planning_fails_recoverably() {
     assert_eq!(
         TaskOutcome::Failed(
             TaskErrorDatasetCommit::RefMoved(DatasetRefMovedError {
-                dataset_id: foo.handle.id.clone(),
+                dataset_id: foo.handle.did.clone(),
                 block_ref: odf::BlockRef::Head,
                 expected_block_hash: Some(foo.head.clone()),
                 actual_block_hash: Some(concurrent_head.clone()),

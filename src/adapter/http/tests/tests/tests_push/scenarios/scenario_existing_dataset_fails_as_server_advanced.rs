@@ -58,7 +58,7 @@ impl<TServerHarness: ServerSideHarness>
             .await
             .unwrap();
 
-        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.did);
 
         let client_dataset_ref = make_dataset_ref(client_account_name.as_ref(), "foo");
 
@@ -66,7 +66,7 @@ impl<TServerHarness: ServerSideHarness>
 
         let server_dataset_handle = odf::DatasetHandle::new(
             server_harness.server_account_handle(),
-            client_create_result.handle.id.clone(),
+            client_create_result.handle.did.clone(),
             foo_name.clone(),
             odf::DatasetKind::Root,
         );
@@ -98,7 +98,7 @@ impl<TServerHarness: ServerSideHarness>
         server_harness
             .cli_dataset_reference_service()
             .set_reference(
-                &client_create_result.handle.id,
+                &client_create_result.handle.did,
                 &odf::BlockRef::Head,
                 None,
                 &client_create_result.head,

@@ -108,7 +108,7 @@ impl AxumServerPullProtocolInstance {
         name = AxumServerPullProtocolInstance_handle_pull_request_initiation,
         skip_all,
         fields(
-            dataset_id = %self.dataset_handle.id,
+            dataset_id = %self.dataset_handle.did,
             num_blocks = tracing::field::Empty,
             num_objects = tracing::field::Empty,
             bytes = tracing::field::Empty,

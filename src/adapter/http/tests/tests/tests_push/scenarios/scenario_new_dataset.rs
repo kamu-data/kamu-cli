@@ -55,7 +55,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushNewDatasetScenario<TServerHarne
             .await
             .unwrap();
 
-        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.id);
+        let client_dataset_layout = client_harness.dataset_layout(&client_create_result.handle.did);
 
         let foo_name = odf::DatasetName::new_unchecked("foo");
 

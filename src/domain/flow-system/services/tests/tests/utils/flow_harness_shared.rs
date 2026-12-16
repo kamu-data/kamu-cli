@@ -236,7 +236,7 @@ impl FlowHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.now(),
-                    handle.id.clone(),
+                    handle.did.clone(),
                     handle.account.did,
                     odf::DatasetVisibility::Public,
                     handle.name,
@@ -245,7 +245,7 @@ impl FlowHarness {
             .await
             .unwrap();
 
-        handle.id
+        handle.did
     }
 
     pub async fn create_derived_dataset(
@@ -273,7 +273,7 @@ impl FlowHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.now(),
-                    handle.id.clone(),
+                    handle.did.clone(),
                     handle.account.did,
                     odf::DatasetVisibility::Public,
                     handle.name,
@@ -285,12 +285,12 @@ impl FlowHarness {
         self.outbox
             .post_message(
                 MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-                DatasetDependenciesMessage::updated(&handle.id, input_ids, vec![]),
+                DatasetDependenciesMessage::updated(&handle.did, input_ids, vec![]),
             )
             .await
             .unwrap();
 
-        handle.id
+        handle.did
     }
 
     pub async fn issue_dataset_deleted(&self, dataset_id: &odf::DatasetID) {

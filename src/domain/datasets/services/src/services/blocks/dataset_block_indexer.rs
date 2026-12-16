@@ -94,7 +94,7 @@ impl DatasetBlockIndexer {
             .into_iter()
             .map(|dataset_handle| {
                 let block_ref = unindexed_dataset_branches
-                    .get(&dataset_handle.id)
+                    .get(&dataset_handle.did)
                     .cloned()
                     .expect("Dataset ID must exist in unindexed branches map");
 

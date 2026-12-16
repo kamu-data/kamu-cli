@@ -76,12 +76,12 @@ async fn test_all_downstream_dependencies_are_accessible() {
             1,
             // All
             [
-                alice_root_1_dataset_handle.id.clone(),
-                alice_root_2_dataset_handle.id.clone(),
-                bob_root_3_dataset_handle.id.clone(),
-                alice_derived_4_dataset_handle.id.clone(),
-                alice_derived_5_dataset_handle.id.clone(),
-                bob_derived_6_dataset_handle.id.clone(),
+                alice_root_1_dataset_handle.did.clone(),
+                alice_root_2_dataset_handle.did.clone(),
+                bob_root_3_dataset_handle.did.clone(),
+                alice_derived_4_dataset_handle.did.clone(),
+                alice_derived_5_dataset_handle.did.clone(),
+                bob_derived_6_dataset_handle.did.clone(),
             ]
             .into(),
         ),
@@ -99,25 +99,25 @@ async fn test_all_downstream_dependencies_are_accessible() {
     harness
         .create_derived_dataset(
             bob_derived_6_dataset_handle.clone(),
-            vec![alice_root_1_dataset_handle.id.clone()],
+            vec![alice_root_1_dataset_handle.did.clone()],
         )
         .await;
     harness
         .create_derived_dataset(
             alice_derived_4_dataset_handle.clone(),
-            vec![alice_root_1_dataset_handle.id.clone()],
+            vec![alice_root_1_dataset_handle.did.clone()],
         )
         .await;
     harness
         .create_derived_dataset(
             alice_derived_5_dataset_handle.clone(),
-            vec![alice_root_1_dataset_handle.id.clone()],
+            vec![alice_root_1_dataset_handle.did.clone()],
         )
         .await;
 
     let res = harness
         .use_case
-        .execute(&alice_root_1_dataset_handle.id.clone())
+        .execute(&alice_root_1_dataset_handle.did.clone())
         .await;
 
     assert!(res.is_ok(), "{res:?}");
@@ -178,17 +178,17 @@ async fn test_inaccessible_downstream_dependencies_excluded() {
                 DatasetPermission::Read,
                 2,
                 [
-                    alice_root_1_dataset_handle.id.clone(),
-                    alice_root_2_dataset_handle.id.clone(),
-                    bob_root_3_dataset_handle.id.clone(),
-                    alice_public_derived_4_dataset_handle.id.clone(),
+                    alice_root_1_dataset_handle.did.clone(),
+                    alice_root_2_dataset_handle.did.clone(),
+                    bob_root_3_dataset_handle.did.clone(),
+                    alice_public_derived_4_dataset_handle.did.clone(),
                     // Excluded:
                     // alice_private_derived_5_dataset_handle.id.clone(),
                     // bob_private_derived_6_dataset_handle.id.clone(),
                 ]
                 .into(),
             )
-            .expect_check_maintain_dataset(&alice_root_2_dataset_handle.id, 1, false),
+            .expect_check_maintain_dataset(&alice_root_2_dataset_handle.did, 1, false),
         [alice.clone(), bob.clone()],
     )
     .await;
@@ -203,25 +203,25 @@ async fn test_inaccessible_downstream_dependencies_excluded() {
     harness
         .create_derived_dataset(
             alice_public_derived_4_dataset_handle.clone(),
-            vec![alice_root_2_dataset_handle.id.clone()],
+            vec![alice_root_2_dataset_handle.did.clone()],
         )
         .await;
     harness
         .create_derived_dataset(
             alice_private_derived_5_dataset_handle.clone(),
-            vec![alice_root_2_dataset_handle.id.clone()],
+            vec![alice_root_2_dataset_handle.did.clone()],
         )
         .await;
     harness
         .create_derived_dataset(
             bob_private_derived_6_dataset_handle.clone(),
-            vec![alice_root_2_dataset_handle.id.clone()],
+            vec![alice_root_2_dataset_handle.did.clone()],
         )
         .await;
 
     let res = harness
         .use_case
-        .execute(&alice_root_2_dataset_handle.id.clone())
+        .execute(&alice_root_2_dataset_handle.did.clone())
         .await;
 
     assert!(res.is_ok(), "{res:?}");
@@ -240,7 +240,7 @@ async fn test_inaccessible_downstream_dependencies_excluded() {
     // downstreams either
     let count = harness
         .use_case
-        .count(&alice_root_2_dataset_handle.id)
+        .count(&alice_root_2_dataset_handle.did)
         .await
         .unwrap();
     assert_eq!(count, 1);
@@ -263,7 +263,7 @@ async fn test_maintainer_counts_inaccessible_downstream_dependencies() {
     // No access check of the downstreams: a maintainer gets all of them
     let harness = GetDatasetDownstreamDependenciesUseCaseHarness::new(
         MockDatasetPermissionChecker::new().expect_check_maintain_dataset(
-            &alice_root_dataset_handle.id,
+            &alice_root_dataset_handle.did,
             1,
             true,
         ),
@@ -277,19 +277,19 @@ async fn test_maintainer_counts_inaccessible_downstream_dependencies() {
     harness
         .create_derived_dataset(
             alice_derived_dataset_handle,
-            vec![alice_root_dataset_handle.id.clone()],
+            vec![alice_root_dataset_handle.did.clone()],
         )
         .await;
     harness
         .create_derived_dataset(
             bob_private_derived_dataset_handle,
-            vec![alice_root_dataset_handle.id.clone()],
+            vec![alice_root_dataset_handle.did.clone()],
         )
         .await;
 
     let count = harness
         .use_case
-        .count(&alice_root_dataset_handle.id)
+        .count(&alice_root_dataset_handle.did)
         .await
         .unwrap();
     assert_eq!(count, 2);
@@ -380,7 +380,7 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.system_time_source.now(),
-                    dataset_handle.id.clone(),
+                    dataset_handle.did.clone(),
                     dataset_handle.account.did.clone(),
                     odf::DatasetVisibility::Public,
                     dataset_handle.name.clone(),
@@ -407,7 +407,7 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
                 MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
                 DatasetLifecycleMessage::created(
                     self.system_time_source.now(),
-                    dataset_handle.id.clone(),
+                    dataset_handle.did.clone(),
                     dataset_handle.account.did.clone(),
                     odf::DatasetVisibility::Public,
                     dataset_handle.name.clone(),
@@ -419,7 +419,7 @@ impl GetDatasetDownstreamDependenciesUseCaseHarness {
         self.outbox
             .post_message(
                 MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-                DatasetDependenciesMessage::updated(&dataset_handle.id, input_ids, vec![]),
+                DatasetDependenciesMessage::updated(&dataset_handle.did, input_ids, vec![]),
             )
             .await
             .unwrap();

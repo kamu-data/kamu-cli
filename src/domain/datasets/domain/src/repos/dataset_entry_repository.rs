@@ -111,7 +111,7 @@ impl DatasetEntriesResolution {
             HashMap::with_capacity(self.resolved_entries.len() + self.unresolved_entries.len());
         for entry in self.resolved_entries {
             let has_no_duplicate = map
-                .insert(entry.handle.id.cheap_clone(), Some(entry))
+                .insert(entry.handle.did.cheap_clone(), Some(entry))
                 .is_none();
             debug_assert!(has_no_duplicate);
         }

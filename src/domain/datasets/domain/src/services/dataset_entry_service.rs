@@ -82,7 +82,7 @@ where
             .try_collect::<Vec<_>>()
             .await?
             .into_iter()
-            .map(|dataset_entry| dataset_entry.handle.id)
+            .map(|dataset_entry| dataset_entry.handle.did)
             .collect::<Vec<_>>();
 
         Ok(owned_dataset_ids)

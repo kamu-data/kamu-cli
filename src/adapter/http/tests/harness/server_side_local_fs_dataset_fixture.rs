@@ -64,7 +64,7 @@ impl ServerSideDatasetFixture for LocalFsDatasetFixture {
     ) -> Result<(), InternalError> {
         let server_dataset_layout = odf::dataset::DatasetLayout::new(
             self.datasets_dir
-                .join(dataset_handle.id.as_multibase().to_stack_string())
+                .join(dataset_handle.did.as_multibase().to_stack_string())
                 .as_path(),
         );
 
@@ -81,7 +81,7 @@ impl ServerSideDatasetFixture for LocalFsDatasetFixture {
     ) -> Result<(), InternalError> {
         let server_dataset_layout = odf::dataset::DatasetLayout::new(
             self.datasets_dir
-                .join(dataset_handle.id.as_multibase().to_stack_string())
+                .join(dataset_handle.did.as_multibase().to_stack_string())
                 .as_path(),
         );
 
@@ -96,7 +96,7 @@ impl ServerSideDatasetFixture for LocalFsDatasetFixture {
     ) -> Result<(), InternalError> {
         let server_dataset_layout = odf::dataset::DatasetLayout::new(
             self.datasets_dir
-                .join(dataset_handle.id.as_multibase().to_stack_string())
+                .join(dataset_handle.did.as_multibase().to_stack_string())
                 .as_path(),
         );
 
@@ -110,7 +110,7 @@ impl ServerSideDatasetFixture for LocalFsDatasetFixture {
     ) -> Result<(), InternalError> {
         let server_dataset_layout = odf::dataset::DatasetLayout::new(
             self.datasets_dir
-                .join(dataset_handle.id.as_multibase().to_stack_string())
+                .join(dataset_handle.did.as_multibase().to_stack_string())
                 .as_path(),
         );
 
