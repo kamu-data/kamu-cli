@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::{Arc, Mutex};
 use std::{assert_matches, slice};
 
 use chrono::{TimeDelta, TimeZone, Utc};
@@ -20,7 +19,6 @@ use database_common::testing::{
 };
 use dill::Catalog;
 use event_sourcing::EventID;
-use internal_error::InternalError;
 use kamu_resources::*;
 use uuid::Uuid;
 
@@ -3348,66 +3346,23 @@ pub async fn test_create_name_twice_while_concurrent_deletion_request_frees_it(c
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A purge removes what it claimed and reports it, so only one of two
-/// purgers may commit a claim of a resource. The second either claims nothing,
-/// as in a database, or fails to commit, as in memory
-pub async fn test_one_of_concurrent_purgers_claims_each_resource(catalog: &Catalog) {
-    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
-    let now = Utc::now();
-    let snapshots = ["first", "second"]
-        .map(|name| ResourceRepositoryHarness::snapshot_of(&account_handle, &TEST_KIND, name));
-    let mut due_ids = snapshots
-        .iter()
-        .map(|snapshot| snapshot.id)
-        .collect::<Vec<_>>();
-    due_ids.sort();
+/// The second purger waits for the first, then finds nothing left to claim. For
+/// databases
+pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog) {
+    let (outcome, second_claimed) = ResourceRepositoryHarness::race_purgers(catalog).await;
 
-    in_committed_transaction(catalog, |catalog| async move {
-        let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-        for snapshot in &snapshots {
-            repo.create_resource(snapshot).await.unwrap();
-        }
-        let deadlines = snapshots
-            .iter()
-            .map(|snapshot| ResourcePurgeDeadline {
-                id: snapshot.id,
-                purge_at: now - TimeDelta::hours(1),
-            })
-            .collect::<Vec<_>>();
-        repo.set_purge_deadlines(&deadlines).await.unwrap();
-    })
-    .await;
+    assert_matches!(outcome, RacingTransactionOutcome::Committed);
+    assert_eq!(second_claimed, []);
+}
 
-    let second_due_ids = due_ids.clone();
-    let second_claimed = Arc::new(Mutex::new(Vec::new()));
-    let second_claimed_in_race = second_claimed.clone();
-    let outcome = race_transactions(
-        catalog,
-        move |catalog| async move {
-            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-            let mut claimed = repo.claim_resources_for_purge(&due_ids, now).await.unwrap();
-            claimed.sort();
-            assert_eq!(claimed, due_ids);
-        },
-        move |catalog| async move {
-            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-            let claimed = repo
-                .claim_resources_for_purge(&second_due_ids, now)
-                .await
-                .unwrap();
-            *second_claimed_in_race.lock().unwrap() = claimed;
-            Ok::<(), InternalError>(())
-        },
-    )
-    .await;
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-    match outcome {
-        RacingTransactionOutcome::Committed => {
-            assert_eq!(*second_claimed.lock().unwrap(), []);
-        }
-        RacingTransactionOutcome::FailedAtCommit(_) => {}
-        RacingTransactionOutcome::FailedAtWrite(err) => panic!("the claim failed: {err}"),
-    }
+/// The second purger claims what the first did, but cannot commit it. For the
+/// in-memory transactions, where no write waits for another
+pub async fn test_second_of_concurrent_purgers_fails_to_commit(catalog: &Catalog) {
+    let (outcome, _) = ResourceRepositoryHarness::race_purgers(catalog).await;
+
+    assert_matches!(outcome, RacingTransactionOutcome::FailedAtCommit(_));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

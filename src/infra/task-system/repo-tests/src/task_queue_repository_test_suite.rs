@@ -530,7 +530,13 @@ pub async fn test_remove_while_claimed_in_concurrent_transactions(catalog: &Cata
     )
     .await;
 
-    QueueHarness::assert_not_committed(&outcome);
+    // Any other error, such as a deadlock, would not tell the caller that the
+    // claim won
+    assert_matches!(
+        outcome,
+        RacingTransactionOutcome::FailedAtWrite(RemoveTaskError::NotWaiting(_))
+            | RacingTransactionOutcome::FailedAtCommit(_)
+    );
     assert_eq!(QueueHarness::committed_claims(catalog, "Probe").await, 1);
 }
 

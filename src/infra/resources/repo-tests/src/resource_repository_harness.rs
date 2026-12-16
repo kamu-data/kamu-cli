@@ -8,14 +8,20 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use database_common::PaginationOpts;
+use database_common::testing::{
+    RacingTransactionOutcome,
+    in_committed_transaction,
+    race_transactions,
+};
 use dill::Catalog;
 use email_utils::Email;
 use event_sourcing::EventID;
 use futures::TryStreamExt;
+use internal_error::InternalError;
 use kamu_accounts::{Account, AccountRepository, AccountType};
 use kamu_resources::*;
 use uuid::Uuid;
@@ -593,6 +599,64 @@ impl<'a> ResourceRepositoryHarness<'a> {
                 "{read}"
             );
         }
+    }
+
+    /// Two purgers claim the same due resources in concurrent transactions.
+    /// Returns the outcome of the second one and what it claimed
+    pub async fn race_purgers(
+        catalog: &Catalog,
+    ) -> (RacingTransactionOutcome<InternalError>, Vec<ResourceID>) {
+        let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+        let now = Utc::now();
+        let snapshots =
+            ["first", "second"].map(|name| Self::snapshot_of(&account_handle, &TEST_KIND, name));
+        let mut due_ids = snapshots
+            .iter()
+            .map(|snapshot| snapshot.id)
+            .collect::<Vec<_>>();
+        due_ids.sort();
+
+        in_committed_transaction(catalog, |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            for snapshot in &snapshots {
+                repo.create_resource(snapshot).await.unwrap();
+            }
+            let deadlines = snapshots
+                .iter()
+                .map(|snapshot| ResourcePurgeDeadline {
+                    id: snapshot.id,
+                    purge_at: now - TimeDelta::hours(1),
+                })
+                .collect::<Vec<_>>();
+            repo.set_purge_deadlines(&deadlines).await.unwrap();
+        })
+        .await;
+
+        let second_due_ids = due_ids.clone();
+        let second_claimed = Arc::new(Mutex::new(Vec::new()));
+        let second_claimed_in_race = second_claimed.clone();
+        let outcome = race_transactions(
+            catalog,
+            move |catalog| async move {
+                let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+                let mut claimed = repo.claim_resources_for_purge(&due_ids, now).await.unwrap();
+                claimed.sort();
+                assert_eq!(claimed, due_ids);
+            },
+            move |catalog| async move {
+                let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+                let claimed = repo
+                    .claim_resources_for_purge(&second_due_ids, now)
+                    .await
+                    .unwrap();
+                *second_claimed_in_race.lock().unwrap() = claimed;
+                Ok::<(), InternalError>(())
+            },
+        )
+        .await;
+
+        let second_claimed = second_claimed.lock().unwrap().clone();
+        (outcome, second_claimed)
     }
 }
 

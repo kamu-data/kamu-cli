@@ -355,7 +355,7 @@ database_transactional_test!(
 
 database_concurrent_transactions_test!(
     storage = inmem,
-    fixture = resource_repo_suite::test_one_of_concurrent_purgers_claims_each_resource,
+    fixture = resource_repo_suite::test_second_of_concurrent_purgers_fails_to_commit,
     harness = InMemoryResourceRepositoriesHarness
 );
 

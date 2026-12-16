@@ -420,7 +420,7 @@ database_concurrent_transactions_test!(
 
 database_concurrent_transactions_test!(
     storage = postgres,
-    fixture = resource_repo_suite::test_one_of_concurrent_purgers_claims_each_resource,
+    fixture = resource_repo_suite::test_second_of_concurrent_purgers_claims_nothing,
     harness = PostgresResourceRepositoryHarness
 );
 
