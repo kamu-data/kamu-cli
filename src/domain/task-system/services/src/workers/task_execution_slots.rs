@@ -16,7 +16,7 @@ use internal_error::{InternalError, ResultIntoInternal};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::task::JoinSet;
 
-use crate::{ClaimedTask, TaskExecutionEnding};
+use crate::{TaskExecution, TaskExecutionResult};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -24,16 +24,16 @@ use crate::{ClaimedTask, TaskExecutionEnding};
 /// concurrency. The tasks themselves outlive the run: when it ends early, by
 /// an error, a panic or an abort, they are cancelled and aborted, and the next
 /// run waits until they have ended
-pub(crate) struct TaskWorkerExecutions<'a> {
-    tasks: MutexGuard<'a, JoinSet<TaskExecutionEnded>>,
+pub(crate) struct TaskExecutionSlots<'a> {
+    tasks: MutexGuard<'a, JoinSet<EndedTaskExecution>>,
     free_slots: BTreeSet<usize>,
     concurrency: usize,
     shutdown: CancellationToken,
 }
 
-impl<'a> TaskWorkerExecutions<'a> {
+impl<'a> TaskExecutionSlots<'a> {
     pub async fn take(
-        tasks: &'a Mutex<JoinSet<TaskExecutionEnded>>,
+        tasks: &'a Mutex<JoinSet<EndedTaskExecution>>,
         concurrency: NonZeroUsize,
     ) -> Self {
         let mut tasks = tasks.lock().await;
@@ -62,22 +62,22 @@ impl<'a> TaskWorkerExecutions<'a> {
     pub fn spawn<F, Fut>(&mut self, slot: usize, execute: F)
     where
         F: FnOnce(CancellationToken) -> Fut,
-        Fut: Future<Output = (ClaimedTask, TaskExecutionOutcome)> + Send + 'static,
+        Fut: Future<Output = (TaskExecution, TaskExecutionResult)> + Send + 'static,
     {
         self.free_slots.remove(&slot);
-        let execution = execute(self.shutdown.clone());
+        let running = execute(self.shutdown.clone());
         self.tasks.spawn(async move {
-            let (task, outcome) = execution.await;
-            TaskExecutionEnded {
-                task,
+            let (execution, result) = running.await;
+            EndedTaskExecution {
+                execution,
                 slot,
-                outcome,
+                result,
             }
         });
     }
 
     /// The next execution to end, its slot freed; `None` when none runs
-    pub async fn join_next(&mut self) -> Option<Result<TaskExecutionEnded, InternalError>> {
+    pub async fn join_next(&mut self) -> Option<Result<EndedTaskExecution, InternalError>> {
         let ended = self.tasks.join_next().await?.int_err();
         if let Ok(ended) = &ended {
             self.free_slots.insert(ended.slot);
@@ -91,7 +91,7 @@ impl<'a> TaskWorkerExecutions<'a> {
     }
 }
 
-impl Drop for TaskWorkerExecutions<'_> {
+impl Drop for TaskExecutionSlots<'_> {
     fn drop(&mut self) {
         self.shutdown.cancel();
         self.tasks.abort_all();
@@ -100,30 +100,10 @@ impl Drop for TaskWorkerExecutions<'_> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub(crate) struct TaskExecutionEnded {
-    pub task: ClaimedTask,
+pub(crate) struct EndedTaskExecution {
+    pub execution: TaskExecution,
     pub slot: usize,
-    pub outcome: TaskExecutionOutcome,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub(crate) enum TaskExecutionOutcome {
-    Finished,
-    ShutDown,
-    Errored(InternalError),
-    Panicked(String),
-}
-
-impl TaskExecutionOutcome {
-    pub fn ending(&self) -> TaskExecutionEnding {
-        match self {
-            Self::Finished => TaskExecutionEnding::Finished,
-            Self::ShutDown => TaskExecutionEnding::ShutDown,
-            Self::Errored(_) => TaskExecutionEnding::Errored,
-            Self::Panicked(_) => TaskExecutionEnding::Panicked,
-        }
-    }
+    pub result: TaskExecutionResult,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

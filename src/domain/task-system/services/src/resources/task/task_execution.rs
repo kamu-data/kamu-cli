@@ -14,7 +14,7 @@ use chrono::TimeDelta;
 use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch, ResourceID};
-use kamu_resources_services::ResourceControllerStep;
+use kamu_resources_services::{ConflictRetry, ResourceProcessingError};
 use kamu_task_system::{
     ClaimToken,
     ClaimedTaskQueueEntry,
@@ -29,19 +29,19 @@ use crate::{TaskQueueError, TaskQueueService};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A task and the claim held on it: what a worker gets to run, and what the
-/// agent ends when the worker did not. Every write runs in a transaction of its
-/// own and only while the claim is held, so an execution that outlived its
-/// claim changes nothing. A write another writer interrupts is redone on the
-/// current state of the task
-pub struct ClaimedTask {
+/// The run of a claimed task, from its claim to the end of the claim: the
+/// worker does the work through it, and the agent ends it when the worker did
+/// not. Every write runs in a transaction of its own and only while the claim
+/// is held, so an execution that outlived its claim changes nothing. A write
+/// another writer interrupts is redone on the current state of the task
+pub struct TaskExecution {
     catalog: dill::Catalog,
     time_source: Arc<dyn SystemTimeSource>,
     entry: ClaimedTaskQueueEntry,
     state: TaskResourceState,
 }
 
-impl ClaimedTask {
+impl TaskExecution {
     /// How often [`Self::cancellation_requested`] reads the task
     pub const CANCELLATION_CHECK_INTERVAL: TimeDelta = TimeDelta::seconds(5);
 
@@ -92,7 +92,7 @@ impl ClaimedTask {
     pub async fn save_conditions(
         &mut self,
         patch: &ResourceConditionsPatch,
-    ) -> Result<TaskContinuation, ClaimedTaskError> {
+    ) -> Result<TaskContinuation, TaskExecutionError> {
         self.state = self
             .redo_interrupted(|| async {
                 transaction!(
@@ -146,7 +146,7 @@ impl ClaimedTask {
         outcome: odf::metadata::tasks::TaskOutcome,
         on_cancellation: OnCancellation,
         commit: F,
-    ) -> Result<(), ClaimedTaskError>
+    ) -> Result<(), TaskExecutionError>
     where
         F: Fn(dill::Catalog) -> Fut + Send + Sync,
         Fut: Future<Output = Result<(), InternalError>> + Send,
@@ -175,13 +175,13 @@ impl ClaimedTask {
     }
 
     /// Finishes the task as cancelled
-    pub async fn cancel(&self) -> Result<(), ClaimedTaskError> {
+    pub async fn cancel(&self) -> Result<(), TaskExecutionError> {
         self.end(Self::cancelled(), OnCancellation::Finish).await
     }
 
     /// Fails the task, recoverably, for an execution that returned an error: an
     /// answer, not a crash
-    pub(crate) async fn fail(&self, error: &InternalError) -> Result<(), ClaimedTaskError> {
+    pub(crate) async fn fail(&self, error: &InternalError) -> Result<(), TaskExecutionError> {
         // Says no more than that: the agent logs the details, which are not for
         // the readers of the task
         let message = error.to_string();
@@ -199,7 +199,7 @@ impl ClaimedTask {
         &self,
         last_error: &str,
         max_reschedule_attempts: u32,
-    ) -> Result<(), ClaimedTaskError> {
+    ) -> Result<(), TaskExecutionError> {
         let reschedule_attempts = self.entry.entry().reschedule_attempts;
         if reschedule_attempts < max_reschedule_attempts {
             return self.requeue(true).await;
@@ -217,11 +217,11 @@ impl ClaimedTask {
 
     /// Queues the task again after a shutdown stopped its execution, which
     /// counts no attempt. A task whose deletion was requested ends as cancelled
-    pub(crate) async fn release_on_shutdown(&self) -> Result<(), ClaimedTaskError> {
+    pub(crate) async fn release_on_shutdown(&self) -> Result<(), TaskExecutionError> {
         self.requeue(false).await
     }
 
-    async fn requeue(&self, count_attempt: bool) -> Result<(), ClaimedTaskError> {
+    async fn requeue(&self, count_attempt: bool) -> Result<(), TaskExecutionError> {
         self.redo_interrupted(|| async {
             transaction!(
                 |task_queue_service: Arc<TaskQueueService>| -> Result<_, TaskQueueError> {
@@ -249,7 +249,7 @@ impl ClaimedTask {
         &self,
         outcome: odf::metadata::tasks::TaskOutcome,
         on_cancellation: OnCancellation,
-    ) -> Result<(), ClaimedTaskError> {
+    ) -> Result<(), TaskExecutionError> {
         self.finish(outcome, on_cancellation, |_| async { Ok(()) })
             .await
     }
@@ -288,26 +288,27 @@ impl ClaimedTask {
         state.headers().deletion_requested_at.is_some()
     }
 
-    async fn redo_interrupted<T, F, Fut>(&self, write: F) -> Result<T, ClaimedTaskError>
+    async fn redo_interrupted<T, F, Fut>(&self, write: F) -> Result<T, TaskExecutionError>
     where
         F: Fn() -> Fut,
         Fut: Future<Output = Result<T, TaskQueueError>>,
     {
-        ResourceControllerStep::run(self.id(), || async {
+        ConflictRetry::run(self.id(), || async {
             match write().await {
-                Ok(written) => Ok(ResourceControllerStep::Done(written)),
-                Err(TaskQueueError::Interrupted) => Ok(ResourceControllerStep::Interrupted),
-                Err(TaskQueueError::ClaimLost) => Err(ClaimedTaskError::ClaimLost),
+                Ok(written) => Ok(Ok(written)),
+                // Final: the claim does not come back
+                Err(TaskQueueError::ClaimLost) => Ok(Err(TaskExecutionError::ClaimLost)),
+                Err(TaskQueueError::Interrupted) => Err(ResourceProcessingError::Interrupted),
                 Err(TaskQueueError::Internal(err)) => Err(err.into()),
             }
         })
-        .await
+        .await?
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// What [`ClaimedTask::finish`] does when cancellation was requested
+/// What [`TaskExecution::finish`] does when cancellation was requested
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnCancellation {
     /// The task ends as cancelled and keeps none of the worker's changes
@@ -324,7 +325,7 @@ pub enum OnCancellation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskContinuation {
     Continue,
-    /// The worker stops and calls [`ClaimedTask::cancel`], or finishes normally
+    /// The worker stops and calls [`TaskExecution::cancel`], or finishes normally
     /// when its changes can no longer be taken back
     CancellationRequested,
 }
@@ -332,7 +333,7 @@ pub enum TaskContinuation {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, thiserror::Error)]
-pub enum ClaimedTaskError {
+pub enum TaskExecutionError {
     /// The claim is no longer held: the worker stops at once, and returns the
     /// error
     #[error("Task claim lost")]

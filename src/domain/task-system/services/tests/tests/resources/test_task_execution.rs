@@ -31,12 +31,12 @@ use kamu_task_system::{
 };
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
 use kamu_task_system_services::{
-    ClaimedTask,
-    ClaimedTaskError,
     OnCancellation,
     ProbeTaskWorker,
     TaskContinuation,
+    TaskExecution,
     TaskExecutionEnd,
+    TaskExecutionError,
     TaskWorker,
     TaskWorkerAgent,
     register_worker_dependencies,
@@ -101,7 +101,7 @@ async fn test_a_probe_waits_its_duration() {
         .await;
 
     harness
-        .advance_until_finished(&id, ClaimedTask::CANCELLATION_CHECK_INTERVAL * 60)
+        .advance_until_finished(&id, TaskExecution::CANCELLATION_CHECK_INTERVAL * 60)
         .await;
 
     let timing = BaseTaskServiceHarness::lifecycle(&harness.task(&id).await).timing;
@@ -123,7 +123,7 @@ async fn test_a_running_probe_is_cancelled_by_its_deletion() {
     harness.request_deletion(&id).await;
     harness.settle().await;
     harness
-        .advance_until_finished(&id, ClaimedTask::CANCELLATION_CHECK_INTERVAL * 60)
+        .advance_until_finished(&id, TaskExecution::CANCELLATION_CHECK_INTERVAL * 60)
         .await;
     agent.stop().await.unwrap();
     harness.settle().await;
@@ -145,7 +145,7 @@ async fn test_a_probe_ending_before_the_next_cancellation_check_is_cancelled() {
 
     harness.request_deletion(&id).await;
     // Short of the next check, however often the clock moves
-    let step = ClaimedTask::CANCELLATION_CHECK_INTERVAL / 100;
+    let step = TaskExecution::CANCELLATION_CHECK_INTERVAL / 100;
     harness.advance_until_finished(&id, step).await;
     agent.stop().await.unwrap();
     harness.settle().await;
@@ -390,7 +390,7 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
     let commits = AtomicUsize::new(0);
     assert_matches!(
         stale.save_conditions(&TaskExecutionHarness::plan()).await,
-        Err(ClaimedTaskError::ClaimLost)
+        Err(TaskExecutionError::ClaimLost)
     );
     assert_matches!(
         stale
@@ -403,7 +403,7 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
                 }
             )
             .await,
-        Err(ClaimedTaskError::ClaimLost)
+        Err(TaskExecutionError::ClaimLost)
     );
 
     assert_eq!(commits.into_inner(), 0);
@@ -418,24 +418,26 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
 async fn test_a_write_reports_a_requested_cancellation() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let id = harness.apply(json!({})).await;
-    let mut task = harness.claim_task(&id).await;
+    let mut execution = harness.claim_task(&id).await;
 
     assert_eq!(
-        task.save_conditions(&TaskExecutionHarness::plan())
+        execution
+            .save_conditions(&TaskExecutionHarness::plan())
             .await
             .unwrap(),
         TaskContinuation::Continue
     );
     harness.request_deletion(&id).await;
     assert_eq!(
-        task.save_conditions(&TaskExecutionHarness::plan())
+        execution
+            .save_conditions(&TaskExecutionHarness::plan())
             .await
             .unwrap(),
         TaskContinuation::CancellationRequested
     );
 
     // Known already, so without waiting for a check
-    task.cancellation_requested().await;
+    execution.cancellation_requested().await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -444,22 +446,23 @@ async fn test_a_write_reports_a_requested_cancellation() {
 async fn test_a_finish_interrupted_by_another_writer_is_redone() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let id = harness.apply(json!({})).await;
-    let task = harness.claim_task(&id).await;
+    let execution = harness.claim_task(&id).await;
 
     let commits = AtomicUsize::new(0);
-    task.finish(
-        TaskExecutionHarness::no_op(),
-        OnCancellation::Finish,
-        |_| async {
-            // Another transaction changes the task while the first attempt runs
-            if commits.fetch_add(1, Ordering::SeqCst) == 0 {
-                harness.request_deletion(&id).await;
-            }
-            Ok(())
-        },
-    )
-    .await
-    .unwrap();
+    execution
+        .finish(
+            TaskExecutionHarness::no_op(),
+            OnCancellation::Finish,
+            |_| async {
+                // Another transaction changes the task while the first attempt runs
+                if commits.fetch_add(1, Ordering::SeqCst) == 0 {
+                    harness.request_deletion(&id).await;
+                }
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
 
     assert_eq!(commits.into_inner(), 2);
     assert_matches!(
@@ -482,20 +485,21 @@ async fn test_a_finish_interrupted_by_another_writer_is_redone() {
 async fn test_a_finish_gives_way_to_a_cancellation_requested_before_it() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let id = harness.apply(json!({})).await;
-    let task = harness.claim_task(&id).await;
+    let execution = harness.claim_task(&id).await;
     harness.request_deletion(&id).await;
 
     let commits = AtomicUsize::new(0);
-    task.finish(
-        TaskExecutionHarness::no_op(),
-        OnCancellation::Cancel,
-        |_| async {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        },
-    )
-    .await
-    .unwrap();
+    execution
+        .finish(
+            TaskExecutionHarness::no_op(),
+            OnCancellation::Cancel,
+            |_| async {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
     harness.settle().await;
 
     assert_eq!(commits.into_inner(), 0);
@@ -508,20 +512,21 @@ async fn test_a_finish_gives_way_to_a_cancellation_requested_before_it() {
 async fn test_a_finish_gives_way_to_a_cancellation_interrupting_it() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let id = harness.apply(json!({})).await;
-    let task = harness.claim_task(&id).await;
+    let execution = harness.claim_task(&id).await;
 
     let commits = AtomicUsize::new(0);
-    task.finish(
-        TaskExecutionHarness::no_op(),
-        OnCancellation::Cancel,
-        |_| async {
-            commits.fetch_add(1, Ordering::SeqCst);
-            harness.request_deletion(&id).await;
-            Ok(())
-        },
-    )
-    .await
-    .unwrap();
+    execution
+        .finish(
+            TaskExecutionHarness::no_op(),
+            OnCancellation::Cancel,
+            |_| async {
+                commits.fetch_add(1, Ordering::SeqCst);
+                harness.request_deletion(&id).await;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
     harness.settle().await;
 
     // Only the attempt that was rolled back
@@ -552,7 +557,7 @@ impl TaskExecutionHarness {
         .await
     }
 
-    /// Probes run by [`ScriptedClaimedTaskWorker`]
+    /// Probes run by [`ScriptedProbeWorker`]
     async fn with_scripted_worker(concurrency: usize) -> Self {
         Self::with_scripted_worker_and_config(TaskWorkersConfig {
             default_concurrency: concurrency.try_into().unwrap(),
@@ -574,11 +579,11 @@ impl TaskExecutionHarness {
         Self::new(
             |b: &mut CatalogBuilder| {
                 b.add_value(ExecutionScript::default());
-                b.add::<ScriptedClaimedTaskWorker>();
-                b.add::<TaskWorkerAgent<ScriptedClaimedTaskWorker>>();
+                b.add::<ScriptedProbeWorker>();
+                b.add::<TaskWorkerAgent<ScriptedProbeWorker>>();
             },
             workers_config,
-            Self::spawn_agent::<ScriptedClaimedTaskWorker>,
+            Self::spawn_agent::<ScriptedProbeWorker>,
         )
         .await
     }
@@ -727,22 +732,22 @@ enum ClaimEnding {
 /// Stages output under its attempt's identity, commits it when it finishes the
 /// task, and ends as [`ExecutionScript`] says
 #[dill::component(pub)]
-struct ScriptedClaimedTaskWorker {
+struct ScriptedProbeWorker {
     script: Arc<ExecutionScript>,
 }
 
 #[async_trait::async_trait]
-impl TaskWorker for ScriptedClaimedTaskWorker {
+impl TaskWorker for ScriptedProbeWorker {
     const KIND: &'static str = "Probe";
-    const AGENT_NAME: &'static str = "test.ScriptedClaimedTaskWorker";
+    const AGENT_NAME: &'static str = "test.ScriptedProbeWorker";
 
     async fn execute(
         &self,
-        task: &mut ClaimedTask,
+        execution: &mut TaskExecution,
         shutdown: CancellationToken,
-    ) -> Result<TaskExecutionEnd, ClaimedTaskError> {
-        let staged = task.attempt_id().to_string();
-        let _running = self.script.start(*task.id(), &staged);
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        let staged = execution.attempt_id().to_string();
+        let _running = self.script.start(*execution.id(), &staged);
 
         match self.script.next_behavior() {
             Behavior::Hang => {
@@ -753,16 +758,17 @@ impl TaskWorker for ScriptedClaimedTaskWorker {
             Behavior::Panic => panic!("scripted panic"),
             behavior
             @ (Behavior::Finish | Behavior::FinishThenFail | Behavior::FinishThenPanic) => {
-                task.finish(
-                    TaskExecutionHarness::no_op(),
-                    OnCancellation::Finish,
-                    |_| async {
-                        self.script.commit(&staged);
-                        Ok(())
-                    },
-                )
-                .await
-                .unwrap();
+                execution
+                    .finish(
+                        TaskExecutionHarness::no_op(),
+                        OnCancellation::Finish,
+                        |_| async {
+                            self.script.commit(&staged);
+                            Ok(())
+                        },
+                    )
+                    .await
+                    .unwrap();
                 match behavior {
                     Behavior::FinishThenFail => Err(InternalError::new("scripted failure").into()),
                     Behavior::FinishThenPanic => panic!("scripted panic"),

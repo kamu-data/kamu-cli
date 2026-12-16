@@ -221,7 +221,7 @@ async fn test_a_running_task_is_deleted_once_its_worker_finishes_it() {
     let harness = TaskControllerHarness::serving(&["Probe"]).await;
     let id = harness.apply_probe(None).await;
     harness.settle().await;
-    let task = harness.claim_task(&id).await;
+    let execution = harness.claim_task(&id).await;
 
     harness.request_deletion(&id).await;
     harness.settle().await;
@@ -233,7 +233,7 @@ async fn test_a_running_task_is_deleted_once_its_worker_finishes_it() {
         odf::metadata::tasks::TaskStatus::Running
     );
 
-    task.cancel().await.unwrap();
+    execution.cancel().await.unwrap();
     harness.settle().await;
 
     harness.assert_cancelled(&id).await;

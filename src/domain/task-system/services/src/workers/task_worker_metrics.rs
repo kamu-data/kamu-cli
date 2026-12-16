@@ -13,6 +13,8 @@ use kamu_task_system::{TaskKind, TaskKindQueueStats};
 use observability::metrics::MetricsProvider;
 use strum::IntoEnumIterator as _;
 
+use crate::{TaskExecutionResult, TaskExecutionResultKind};
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskWorkerMetrics {
@@ -92,10 +94,10 @@ impl TaskWorkerMetrics {
         self.executions_running.with_label_values(&[kind]);
         self.claims_total.with_label_values(&[kind]);
         self.loop_errors_total.with_label_values(&[kind]);
-        for ending in TaskExecutionEnding::iter() {
-            let ending: &'static str = ending.into();
+        for outcome in TaskExecutionResultKind::iter() {
+            let outcome: &'static str = outcome.into();
             self.executions_ended_total
-                .with_label_values(&[kind, ending]);
+                .with_label_values(&[kind, outcome]);
         }
         for state in [QUEUED, CLAIMED] {
             self.queue_entries.with_label_values(&[kind, state]);
@@ -121,10 +123,10 @@ impl TaskWorkerMetrics {
             .inc();
     }
 
-    pub(crate) fn on_ended(&self, task_kind: &TaskKind, ending: TaskExecutionEnding) {
-        let ending: &'static str = ending.into();
+    pub(crate) fn on_ended(&self, task_kind: &TaskKind, result: &TaskExecutionResult) {
+        let outcome: &'static str = TaskExecutionResultKind::from(result).into();
         self.executions_ended_total
-            .with_label_values(&[task_kind.as_ref(), ending])
+            .with_label_values(&[task_kind.as_ref(), outcome])
             .inc();
     }
 
@@ -167,18 +169,5 @@ impl MetricsProvider for TaskWorkerMetrics {
 
 const QUEUED: &str = "queued";
 const CLAIMED: &str = "claimed";
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// How an execution ended, as the `outcome` label
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::EnumIter)]
-#[strum(serialize_all = "snake_case")]
-pub(crate) enum TaskExecutionEnding {
-    Finished,
-    Errored,
-    Panicked,
-    ShutDown,
-    Abandoned,
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

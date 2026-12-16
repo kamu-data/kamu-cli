@@ -1269,8 +1269,7 @@ controller that acts on status must tell its own status writes from other writer
 outcome is not recorded, and `process` reads the resource again and does its next step. A status
 write therefore cannot leave a resource `Reconciling`, although its message is ignored. After
 10 interrupted steps in a row, `process` returns an error. The loop is
-`ResourceControllerStep::run`, which a controller of its own, such as the `Task` controller, uses
-too.
+`ConflictRetry::run`, which a controller of its own, such as the `Task` controller, uses too.
 
 **The startup scan** pages through `find_unsettled_resource_ids`
 ([Unsettled resources](#unsettled-resources)), one transaction per page, and processes each

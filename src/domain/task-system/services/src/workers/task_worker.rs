@@ -9,7 +9,7 @@
 
 use background_agent_host::CancellationToken;
 
-use crate::{ClaimedTask, ClaimedTaskError};
+use crate::{TaskExecution, TaskExecutionError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -23,8 +23,8 @@ pub trait TaskWorker: Send + Sync + 'static {
     /// The name of the worker's agent, in logs and the agent host's metrics
     const AGENT_NAME: &'static str;
 
-    /// Runs one claimed task, up to [`ClaimedTask::finish`] or
-    /// [`ClaimedTask::cancel`]. Long work runs outside any transaction. On
+    /// Runs one claimed task, up to [`TaskExecution::finish`] or
+    /// [`TaskExecution::cancel`]. Long work runs outside any transaction. On
     /// `shutdown` the worker stops and returns [`TaskExecutionEnd::ShutDown`]. A
     /// shutdown, an error or a panic leaves the claim for the agent to end.
     ///
@@ -35,9 +35,9 @@ pub trait TaskWorker: Send + Sync + 'static {
     /// next to the attempt that replaces it
     async fn execute(
         &self,
-        task: &mut ClaimedTask,
+        execution: &mut TaskExecution,
         shutdown: CancellationToken,
-    ) -> Result<TaskExecutionEnd, ClaimedTaskError>;
+    ) -> Result<TaskExecutionEnd, TaskExecutionError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
