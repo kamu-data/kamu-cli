@@ -216,9 +216,9 @@ seen there. Admission runs right after apply, so a check there would catch nothi
 | `Running` | Wait: the worker records its outcome, whose status update brings the task back |
 | `Finished` | Complete the deletion |
 
-A queue change and the status change that records it are made together by `TaskQueueTransitions`, in
-the caller's transaction: enqueue with `Queued`, and removal with `Cancelled`, next to the changes
-of a claimed entry ([§6](#6-running-a-task)). An entry already queued, or claimed meanwhile,
+`TaskQueueService` is the only writer of the queue entry and of the lifecycle conditions. It makes a
+queue change and the status change that records it together, in the caller's transaction: enqueue with
+`Queued`, and removal with `Cancelled`, next to the claim and the changes of a claimed entry ([§6](#6-running-a-task)). An entry already queued, or claimed meanwhile,
 interrupts the step, which is redone on the current state.
 
 ---
@@ -331,7 +331,7 @@ task and its claim is made. The agent makes the changes the worker did not:
 
 | Moment | Agent |
 | --- | --- |
-| A claim | `claim`, and `TaskQueueTransitions::start` in the same transaction, which records the task as running. A task whose deletion was requested is refused: the claim rolls back, and the controller cancels the task |
+| A claim | `TaskQueueService::claim_next`, which claims the entry and records the task as running, in one transaction. A task whose deletion was requested is refused: the claim rolls back, and the controller cancels the task |
 | `execute` returns `Finished`, or `ClaimLost` | Nothing: the claim has ended |
 | `execute` returns `ShutDown` | `release_on_shutdown` |
 | `execute` returns an error | `fail`: an answer, not a crash |
@@ -396,7 +396,7 @@ included, at the cost of a reschedule attempt each.
 
 `ClaimedTask` is a task together with the claim held on it. A worker runs it, and the agent ends its
 claim when the worker did not ([§5](#5-worker-runtime)). Each method that writes changes the queue
-entry and the task through `TaskQueueTransitions`, in one transaction of its own.
+entry and the task through `TaskQueueService`, in one transaction of its own.
 
 **For the worker:**
 
@@ -467,7 +467,7 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskWorkerDescriptor`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
-| Pre-apply, placement, guard, condition schemas, controller, queue transitions, `ClaimedTask` | `src/domain/task-system/services/src/resources/task/` |
+| Pre-apply, placement, guard, condition schemas, controller, `TaskQueueService`, `ClaimedTask` | `src/domain/task-system/services/src/resources/task/` |
 | `TaskWorker`, `TaskWorkerAgent`, its executions and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

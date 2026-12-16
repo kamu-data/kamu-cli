@@ -19,8 +19,10 @@ use kamu_resources::{
     ResourceID,
     ResourceLifecycleService,
     ResourceLifecycleTransitionError,
+    ResourceVersion,
 };
 use kamu_task_system::{
+    ClaimTaskError,
     ClaimToken,
     ClaimedTaskQueueEntry,
     CompleteTaskError,
@@ -29,29 +31,34 @@ use kamu_task_system::{
     RemoveTaskError,
     RequeueTaskError,
     TaskExecutionIdentity,
+    TaskKind,
     TaskLifecycleConditions,
     TaskQueueRepository,
     TaskResource,
+    TaskResourceReconcileError,
     TaskResourceState,
+    WorkerId,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Changes of a task's queue entry, each made together with the status change
-/// that records it, in the caller's transaction. Each takes the task as that
-/// transaction read it, and is interrupted when it has changed since.
+/// The way of a task from its admission to its outcome: the only writer of its
+/// queue entry and of its lifecycle conditions. A change of the entry and the
+/// status change that records it are made together, in the caller's transaction.
+/// Each takes the task as that transaction read it, and is interrupted when it
+/// has changed since.
 ///
 /// A queue entry that others can see is always changed before its task: a claim
 /// can only lock them in that order, and the opposite one could deadlock with
 /// it
-pub struct TaskQueueTransitions {
+pub struct TaskQueueService {
     task_queue_repository: Arc<dyn TaskQueueRepository>,
     lifecycle_service: Arc<dyn ResourceLifecycleService<TaskResource>>,
     event_store: Arc<dyn EventStore<TaskResourceState>>,
 }
 
 #[dill::component(pub)]
-impl TaskQueueTransitions {
+impl TaskQueueService {
     pub fn new(
         task_queue_repository: Arc<dyn TaskQueueRepository>,
         lifecycle_service: Arc<dyn ResourceLifecycleService<TaskResource>>,
@@ -71,7 +78,7 @@ impl TaskQueueTransitions {
         task: &TaskResourceState,
         identity: TaskExecutionIdentity,
         now: DateTime<Utc>,
-    ) -> Result<TaskResourceState, TaskQueueTransitionError> {
+    ) -> Result<TaskResourceState, TaskQueueError> {
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
         let queued = self
             .update_conditions(task, &conditions.queued(identity, now))
@@ -87,18 +94,93 @@ impl TaskQueueTransitions {
         Ok(queued)
     }
 
-    /// Takes the task out of the queue before any worker claimed it, and
-    /// records it as cancelled when its deletion was requested
-    pub async fn cancel_queued(
+    /// Records that the task is not admitted, with the reason as its failure, and
+    /// requests its deletion. Its reconciliation must have been started
+    pub async fn reject(
+        &self,
+        task: &TaskResourceState,
+        reason: &TaskResourceReconcileError,
+        now: DateTime<Utc>,
+    ) -> Result<(), TaskQueueError> {
+        // Recorded first: a failure is not recorded for a task being deleted
+        let failed = self
+            .lifecycle_service
+            .fail_reconciliation(task.id(), ResourceVersion::from(task.headers()), reason)
+            .await?;
+
+        let outcome =
+            odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
+                message: reason.to_string(),
+                recoverable: false,
+                error: reason.to_task_error()?,
+            });
+        self.record_outcome(&failed, outcome, now).await
+    }
+
+    /// Records a task no worker runs as cancelled, its deletion requested. A
+    /// queued one is taken out of the queue, which interrupts the change when a
+    /// worker claimed it meanwhile
+    pub async fn cancel(
         &self,
         task: &TaskResourceState,
         now: DateTime<Utc>,
-    ) -> Result<TaskResourceState, TaskQueueTransitionError> {
-        self.task_queue_repository.remove(task.id()).await?;
+    ) -> Result<TaskResourceState, TaskQueueError> {
+        use odf::metadata::tasks::TaskStatus as S;
 
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
+        match conditions.status {
+            S::Pending => {}
+            S::Queued => self.task_queue_repository.remove(task.id()).await?,
+            S::Running | S::Finished => {
+                return Err(InternalError::new(format!(
+                    "Task {} is past the queue and cannot be cancelled there",
+                    task.id()
+                ))
+                .into());
+            }
+        }
+
         let patch = conditions.cancelled(now, task.headers().deletion_requested_at);
         self.update_conditions(task, &patch).await
+    }
+
+    /// Claims the next entry of the kind that is not skipped and records its
+    /// task as running. `None` when the queue has no such entry. Any error
+    /// leaves the claim half made, so the transaction is to be rolled back
+    pub async fn claim_next(
+        &self,
+        task_kind: &TaskKind,
+        worker_id: &WorkerId,
+        skipped_sequences: &[i64],
+        now: DateTime<Utc>,
+    ) -> Result<Option<(ClaimedTaskQueueEntry, TaskResourceState)>, ClaimNextError> {
+        let Some(entry) = self
+            .task_queue_repository
+            .claim(task_kind, worker_id, now, skipped_sequences)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let entry = ClaimedTaskQueueEntry::try_from(entry)?;
+        let sequence = entry.entry().sequence;
+
+        match self.start(&entry, now).await {
+            Ok(Some(task)) => Ok(Some((entry, task))),
+            Ok(None) => {
+                tracing::info!(
+                    task_id = %entry.entry().task_id,
+                    "Task is being deleted, its claim is refused"
+                );
+                Err(ClaimNextError::Skipped { sequence })
+            }
+            Err(TaskQueueError::Interrupted) => Err(ClaimNextError::Interrupted),
+            Err(error @ (TaskQueueError::ClaimLost | TaskQueueError::Internal(_))) => {
+                Err(ClaimNextError::StartFailed {
+                    sequence,
+                    error: error.int_err(),
+                })
+            }
+        }
     }
 
     /// Reads the task of a claim, for a change made by its holder. The claim
@@ -107,10 +189,10 @@ impl TaskQueueTransitions {
     pub async fn load_claimed(
         &self,
         entry: &ClaimedTaskQueueEntry,
-    ) -> Result<TaskResourceState, TaskQueueTransitionError> {
+    ) -> Result<TaskResourceState, TaskQueueError> {
         let claim_token = &entry.claim().claim_token;
         if !self.task_queue_repository.verify_claim(claim_token).await? {
-            return Err(TaskQueueTransitionError::ClaimLost);
+            return Err(TaskQueueError::ClaimLost);
         }
         Ok(self.load(&entry.entry().task_id).await?)
     }
@@ -123,14 +205,14 @@ impl TaskQueueTransitions {
         Ok(task.into())
     }
 
-    /// Records the task of a new claim as running, in the transaction of the
-    /// claim. `None` when its deletion was requested: the claim is to be rolled
-    /// back, as the task controller cancels the task
-    pub async fn start(
+    /// The second step of [`Self::claim_next`]: records the task of the new
+    /// claim as running. `None` when its deletion was requested: the claim is
+    /// to be rolled back, as the task controller cancels the task
+    async fn start(
         &self,
         entry: &ClaimedTaskQueueEntry,
         now: DateTime<Utc>,
-    ) -> Result<Option<TaskResourceState>, TaskQueueTransitionError> {
+    ) -> Result<Option<TaskResourceState>, TaskQueueError> {
         let task = self.load(&entry.entry().task_id).await?;
         if task.headers().deletion_requested_at.is_some() {
             return Ok(None);
@@ -149,7 +231,7 @@ impl TaskQueueTransitions {
         task: &TaskResourceState,
         claim_token: &ClaimToken,
         count_attempt: bool,
-    ) -> Result<TaskResourceState, TaskQueueTransitionError> {
+    ) -> Result<TaskResourceState, TaskQueueError> {
         self.task_queue_repository
             .requeue(claim_token, count_attempt)
             .await?;
@@ -166,9 +248,17 @@ impl TaskQueueTransitions {
         claim_token: &ClaimToken,
         outcome: odf::metadata::tasks::TaskOutcome,
         now: DateTime<Utc>,
-    ) -> Result<(), TaskQueueTransitionError> {
+    ) -> Result<(), TaskQueueError> {
         self.task_queue_repository.complete(claim_token).await?;
+        self.record_outcome(task, outcome, now).await
+    }
 
+    async fn record_outcome(
+        &self,
+        task: &TaskResourceState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+        now: DateTime<Utc>,
+    ) -> Result<(), TaskQueueError> {
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
         let patch = conditions.finished(outcome, now, task.headers().deletion_requested_at);
         self.update_conditions(task, &patch).await?;
@@ -184,7 +274,7 @@ impl TaskQueueTransitions {
         &self,
         task: &TaskResourceState,
         patch: &ResourceConditionsPatch,
-    ) -> Result<TaskResourceState, TaskQueueTransitionError> {
+    ) -> Result<TaskResourceState, TaskQueueError> {
         Ok(self
             .lifecycle_service
             .update_conditions(task.id(), task.headers().status_generation, patch)
@@ -195,7 +285,7 @@ impl TaskQueueTransitions {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, thiserror::Error)]
-pub enum TaskQueueTransitionError {
+pub enum TaskQueueError {
     /// Another writer changed the task or its queue entry since the caller
     /// read it: the transaction is to be rolled back and the step redone
     #[error("Task changed concurrently")]
@@ -209,7 +299,7 @@ pub enum TaskQueueTransitionError {
     Internal(#[from] InternalError),
 }
 
-impl From<EnqueueTaskError> for TaskQueueTransitionError {
+impl From<EnqueueTaskError> for TaskQueueError {
     fn from(err: EnqueueTaskError) -> Self {
         use EnqueueTaskError as E;
         match err {
@@ -220,7 +310,7 @@ impl From<EnqueueTaskError> for TaskQueueTransitionError {
     }
 }
 
-impl From<RemoveTaskError> for TaskQueueTransitionError {
+impl From<RemoveTaskError> for TaskQueueError {
     fn from(err: RemoveTaskError) -> Self {
         use RemoveTaskError as E;
         match err {
@@ -231,7 +321,7 @@ impl From<RemoveTaskError> for TaskQueueTransitionError {
     }
 }
 
-impl From<RequeueTaskError> for TaskQueueTransitionError {
+impl From<RequeueTaskError> for TaskQueueError {
     fn from(err: RequeueTaskError) -> Self {
         use RequeueTaskError as E;
         match err {
@@ -241,7 +331,7 @@ impl From<RequeueTaskError> for TaskQueueTransitionError {
     }
 }
 
-impl From<CompleteTaskError> for TaskQueueTransitionError {
+impl From<CompleteTaskError> for TaskQueueError {
     fn from(err: CompleteTaskError) -> Self {
         use CompleteTaskError as E;
         match err {
@@ -251,7 +341,7 @@ impl From<CompleteTaskError> for TaskQueueTransitionError {
     }
 }
 
-impl From<ResourceLifecycleTransitionError<TaskResource>> for TaskQueueTransitionError {
+impl From<ResourceLifecycleTransitionError<TaskResource>> for TaskQueueError {
     fn from(err: ResourceLifecycleTransitionError<TaskResource>) -> Self {
         use ResourceLifecycleTransitionError as E;
         match err {
@@ -263,7 +353,7 @@ impl From<ResourceLifecycleTransitionError<TaskResource>> for TaskQueueTransitio
     }
 }
 
-impl From<ResourceConditionUpdateError<TaskResource>> for TaskQueueTransitionError {
+impl From<ResourceConditionUpdateError<TaskResource>> for TaskQueueError {
     fn from(err: ResourceConditionUpdateError<TaskResource>) -> Self {
         use ResourceConditionUpdateError as E;
         match err {
@@ -273,6 +363,42 @@ impl From<ResourceConditionUpdateError<TaskResource>> for TaskQueueTransitionErr
             | E::LoadFailed(_)
             | E::Lifecycle(_)
             | E::Internal(_)) => Self::Internal(err.int_err()),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Why the queue gave no claim
+#[derive(thiserror::Error, Debug)]
+pub enum ClaimNextError {
+    /// The entry was refused or claimed by another claimer; skip it
+    #[error("Task queue entry {sequence} skipped")]
+    Skipped { sequence: i64 },
+
+    /// The task of the claimed entry could not be recorded as running; skip it
+    #[error("Start of task queue entry {sequence} failed")]
+    StartFailed {
+        sequence: i64,
+        #[source]
+        error: InternalError,
+    },
+
+    /// Another writer changed the task during the claim; claim again
+    #[error("Task changed concurrently")]
+    Interrupted,
+
+    #[error(transparent)]
+    Internal(#[from] InternalError),
+}
+
+impl From<ClaimTaskError> for ClaimNextError {
+    fn from(e: ClaimTaskError) -> Self {
+        match e {
+            ClaimTaskError::LostRace(e) => Self::Skipped {
+                sequence: e.sequence,
+            },
+            ClaimTaskError::Internal(e) => Self::Internal(e),
         }
     }
 }

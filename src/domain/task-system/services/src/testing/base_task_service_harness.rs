@@ -56,10 +56,10 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarnessOpts,
 };
 use kamu_task_system::{
-    ClaimedTaskQueueEntry,
     KamuTaskKind,
     TaskKind,
     TaskLifecycleConditions,
+    TaskQueueEntry,
     TaskQueueRepository,
     TaskResource,
     TaskResourceSpecInput,
@@ -78,7 +78,7 @@ use uuid::Uuid;
 use crate::testing::FakeTaskWorkerDescriptor;
 use crate::{
     ClaimedTask,
-    TaskQueueTransitions,
+    TaskQueueService,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
 };
@@ -498,31 +498,36 @@ impl BaseTaskServiceHarness {
         .await
     }
 
+    /// Claims the next queue entry of the kind, leaving its task as it is
+    pub async fn claim_entry(&self, task_kind: &str) -> Option<TaskQueueEntry> {
+        let task_kind = TaskKind::try_new(task_kind).unwrap();
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn TaskQueueRepository>()
+                .unwrap()
+                .claim(&task_kind, &WorkerId::new("test"), Utc::now(), &[])
+                .await
+                .unwrap()
+        })
+        .await
+    }
+
     /// Claims the task, next in the queue of its kind, and records it
     /// `Running`, as the worker runtime does
     pub async fn claim_task(&self, id: &ResourceID) -> ClaimedTask {
         let (entry, state) = in_committed_transaction(&self.catalog, |catalog| async move {
-            let entry = catalog
-                .get_one::<dyn TaskQueueRepository>()
+            catalog
+                .get_one::<TaskQueueService>()
                 .unwrap()
-                .claim(
+                .claim_next(
                     &TaskKind::try_new("Probe").unwrap(),
                     &WorkerId::new("test"),
-                    Utc::now(),
                     &[],
+                    Utc::now(),
                 )
                 .await
                 .unwrap()
-                .unwrap();
-            let entry = ClaimedTaskQueueEntry::try_from(entry).unwrap();
-            let state = catalog
-                .get_one::<TaskQueueTransitions>()
                 .unwrap()
-                .start(&entry, Utc::now())
-                .await
-                .unwrap()
-                .unwrap();
-            (entry, state)
         })
         .await;
         assert_eq!(entry.entry().task_id, *id);

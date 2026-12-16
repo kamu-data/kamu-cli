@@ -25,7 +25,7 @@ use kamu_task_system::{
 };
 use time_source::SystemTimeSource;
 
-use crate::{TaskQueueTransitionError, TaskQueueTransitions};
+use crate::{TaskQueueError, TaskQueueService};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -96,9 +96,9 @@ impl ClaimedTask {
         self.state = self
             .redo_interrupted(|| async {
                 transaction!(
-                    |transitions: Arc<TaskQueueTransitions>| -> Result<_, TaskQueueTransitionError> {
-                        let task = transitions.load_claimed(&self.entry).await?;
-                        transitions.update_conditions(&task, patch).await
+                    |task_queue_service: Arc<TaskQueueService>| -> Result<_, TaskQueueError> {
+                        let task = task_queue_service.load_claimed(&self.entry).await?;
+                        task_queue_service.update_conditions(&task, patch).await
                     }
                 )
             })
@@ -153,9 +153,9 @@ impl ClaimedTask {
     {
         self.redo_interrupted(|| async {
             transaction!(|transaction_catalog,
-                          transitions: Arc<TaskQueueTransitions>|
-             -> Result<_, TaskQueueTransitionError> {
-                let task = transitions.load_claimed(&self.entry).await?;
+                          task_queue_service: Arc<TaskQueueService>|
+             -> Result<_, TaskQueueError> {
+                let task = task_queue_service.load_claimed(&self.entry).await?;
                 let outcome = match on_cancellation {
                     OnCancellation::Cancel if Self::is_cancellation_requested(&task) => {
                         Self::cancelled()
@@ -166,7 +166,7 @@ impl ClaimedTask {
                     }
                 };
                 let now = self.time_source.now();
-                transitions
+                task_queue_service
                     .finish(&task, self.attempt_id(), outcome, now)
                     .await
             })
@@ -224,16 +224,16 @@ impl ClaimedTask {
     async fn requeue(&self, count_attempt: bool) -> Result<(), ClaimedTaskError> {
         self.redo_interrupted(|| async {
             transaction!(
-                |transitions: Arc<TaskQueueTransitions>| -> Result<_, TaskQueueTransitionError> {
-                    let task = transitions.load_claimed(&self.entry).await?;
+                |task_queue_service: Arc<TaskQueueService>| -> Result<_, TaskQueueError> {
+                    let task = task_queue_service.load_claimed(&self.entry).await?;
                     let claim_token = self.attempt_id();
                     if Self::is_cancellation_requested(&task) {
                         let now = self.time_source.now();
-                        transitions
+                        task_queue_service
                             .finish(&task, claim_token, Self::cancelled(), now)
                             .await
                     } else {
-                        transitions
+                        task_queue_service
                             .requeue(&task, claim_token, count_attempt)
                             .await?;
                         Ok(())
@@ -278,8 +278,8 @@ impl ClaimedTask {
     ) -> Result<TaskResourceState, InternalError> {
         transaction!(
             #[catalog(catalog)]
-            |transitions: Arc<TaskQueueTransitions>| -> Result<_, InternalError> {
-                transitions.load(&entry.entry().task_id).await
+            |task_queue_service: Arc<TaskQueueService>| -> Result<_, InternalError> {
+                task_queue_service.load(&entry.entry().task_id).await
             }
         )
     }
@@ -291,16 +291,14 @@ impl ClaimedTask {
     async fn redo_interrupted<T, F, Fut>(&self, write: F) -> Result<T, ClaimedTaskError>
     where
         F: Fn() -> Fut,
-        Fut: Future<Output = Result<T, TaskQueueTransitionError>>,
+        Fut: Future<Output = Result<T, TaskQueueError>>,
     {
         ResourceControllerStep::run(self.id(), || async {
             match write().await {
                 Ok(written) => Ok(ResourceControllerStep::Done(written)),
-                Err(TaskQueueTransitionError::Interrupted) => {
-                    Ok(ResourceControllerStep::Interrupted)
-                }
-                Err(TaskQueueTransitionError::ClaimLost) => Err(ClaimedTaskError::ClaimLost),
-                Err(TaskQueueTransitionError::Internal(err)) => Err(err.into()),
+                Err(TaskQueueError::Interrupted) => Ok(ResourceControllerStep::Interrupted),
+                Err(TaskQueueError::ClaimLost) => Err(ClaimedTaskError::ClaimLost),
+                Err(TaskQueueError::Internal(err)) => Err(err.into()),
             }
         })
         .await

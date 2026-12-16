@@ -10,5 +10,4 @@
 mod test_postgres_task_concurrent_writes;
 mod test_postgres_task_event_store;
 mod test_postgres_task_queue_repository;
-mod test_postgres_task_queue_transitions;
 mod test_postgres_task_queue_wakeup_source;

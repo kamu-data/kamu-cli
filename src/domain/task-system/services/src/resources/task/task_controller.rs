@@ -49,7 +49,7 @@ use messaging_outbox::{
 use odf::metadata::resources::ResourceExtensionType as _;
 use time_source::SystemTimeSource;
 
-use crate::{TaskQueueTransitionError, TaskQueueTransitions, TaskWorkerRegistry};
+use crate::{TaskQueueError, TaskQueueService, TaskWorkerRegistry};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -180,47 +180,29 @@ impl TaskController {
         match outcome {
             Ok(()) => Ok(ResourceControllerStep::Done(())),
             // The controller changes only unclaimed entries
-            Err(TaskQueueTransitionError::Interrupted | TaskQueueTransitionError::ClaimLost) => {
+            Err(TaskQueueError::Interrupted | TaskQueueError::ClaimLost) => {
                 Ok(ResourceControllerStep::Interrupted)
             }
-            Err(TaskQueueTransitionError::Internal(err)) => Err(err),
+            Err(TaskQueueError::Internal(err)) => Err(err),
         }
     }
 
     /// Cancels a task that has not finished, unless a worker runs it: the
     /// worker records its outcome, and that update brings the task back here
-    async fn process_deletion(
-        &self,
-        task: &TaskResourceState,
-    ) -> Result<(), TaskQueueTransitionError> {
+    async fn process_deletion(&self, task: &TaskResourceState) -> Result<(), TaskQueueError> {
         use odf::metadata::tasks::TaskStatus as S;
 
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
-        let now = self.time_source.now();
-        let id = *task.id();
-
         match conditions.status {
             S::Running => Ok(()),
-            S::Pending => {
-                let patch = conditions.cancelled(now, task.headers().deletion_requested_at);
-                let expected = task.headers().status_generation;
-                transaction!(|lifecycle_service: Arc<
-                    dyn ResourceLifecycleService<TaskResource>,
-                >|
-                 -> Result<_, TaskQueueTransitionError> {
-                    let cancelled = lifecycle_service
-                        .update_conditions(&id, expected, &patch)
-                        .await?;
-                    Self::complete_deletion(lifecycle_service.as_ref(), &cancelled).await
-                })
-            }
-            S::Queued => {
+            S::Pending | S::Queued => {
+                let now = self.time_source.now();
                 transaction!(|lifecycle_service: Arc<
                     dyn ResourceLifecycleService<TaskResource>,
                 >,
-                              transitions: Arc<TaskQueueTransitions>|
-                 -> Result<_, TaskQueueTransitionError> {
-                    let cancelled = transitions.cancel_queued(task, now).await?;
+                              task_queue_service: Arc<TaskQueueService>|
+                 -> Result<_, TaskQueueError> {
+                    let cancelled = task_queue_service.cancel(task, now).await?;
                     Self::complete_deletion(lifecycle_service.as_ref(), &cancelled).await
                 })
             }
@@ -228,7 +210,7 @@ impl TaskController {
                 transaction!(|lifecycle_service: Arc<
                     dyn ResourceLifecycleService<TaskResource>,
                 >|
-                 -> Result<_, TaskQueueTransitionError> {
+                 -> Result<_, TaskQueueError> {
                     Self::complete_deletion(lifecycle_service.as_ref(), task).await
                 })
             }
@@ -238,7 +220,7 @@ impl TaskController {
     async fn complete_deletion(
         lifecycle_service: &dyn ResourceLifecycleService<TaskResource>,
         task: &TaskResourceState,
-    ) -> Result<(), TaskQueueTransitionError> {
+    ) -> Result<(), TaskQueueError> {
         // `None` when it was completed meanwhile
         lifecycle_service
             .complete_deletion(task.id(), Some(task.headers().status_generation))
@@ -248,14 +230,14 @@ impl TaskController {
 
     /// Admits or rejects a task still `Pending`. For a task past it, such as
     /// after a label edit, only records the generation as reconciled
-    async fn process_reconciliation(&self, id: ResourceID) -> Result<(), TaskQueueTransitionError> {
+    async fn process_reconciliation(&self, id: ResourceID) -> Result<(), TaskQueueError> {
         use odf::metadata::tasks::TaskStatus as S;
 
         // 1: Start, committed before admission, the point a restart resumes from
         let started = transaction!(|lifecycle_service: Arc<
             dyn ResourceLifecycleService<TaskResource>,
         >|
-         -> Result<_, TaskQueueTransitionError> {
+         -> Result<_, TaskQueueError> {
             Ok(lifecycle_service.begin_reconciliation(&id, None).await?)
         })?;
         let Some(started) = started else {
@@ -272,8 +254,8 @@ impl TaskController {
         let now = self.time_source.now();
         transaction!(
             |lifecycle_service: Arc<dyn ResourceLifecycleService<TaskResource>>,
-             transitions: Arc<TaskQueueTransitions>|
-             -> Result<_, TaskQueueTransitionError> {
+             task_queue_service: Arc<TaskQueueService>|
+             -> Result<_, TaskQueueError> {
                 match decision {
                     AdmissionDecision::AlreadyAdmitted => {
                         lifecycle_service
@@ -281,32 +263,13 @@ impl TaskController {
                             .await?;
                     }
                     AdmissionDecision::Admit(identity) => {
-                        let queued = transitions.enqueue(&started, identity, now).await?;
+                        let queued = task_queue_service.enqueue(&started, identity, now).await?;
                         lifecycle_service
                             .complete_reconciliation(&id, ResourceVersion::from(queued.headers()))
                             .await?;
                     }
                     AdmissionDecision::Reject(error) => {
-                        // Recorded first: a failure is not recorded for a task
-                        // being deleted
-                        let failed = lifecycle_service
-                            .fail_reconciliation(&id, version, &error)
-                            .await?;
-                        let outcome = odf::metadata::tasks::TaskOutcome::Failed(
-                            odf::metadata::tasks::TaskOutcomeFailed {
-                                message: error.to_string(),
-                                recoverable: false,
-                                error: error.to_task_error()?,
-                            },
-                        );
-                        lifecycle_service
-                            .update_conditions(
-                                &id,
-                                failed.headers().status_generation,
-                                &conditions.finished(outcome, now, None),
-                            )
-                            .await?;
-                        lifecycle_service.request_deletion(&[id]).await?;
+                        task_queue_service.reject(&started, &error, now).await?;
                     }
                 }
                 Ok(())

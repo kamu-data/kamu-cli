@@ -50,7 +50,7 @@ pub fn register_task_resource_dependencies(catalog_builder: &mut CatalogBuilder)
     catalog_builder.add::<TaskResourcePlacement>();
     catalog_builder.add::<TaskResourceOperationGuard>();
     catalog_builder.add::<TaskController>();
-    catalog_builder.add::<TaskQueueTransitions>();
+    catalog_builder.add::<TaskQueueService>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

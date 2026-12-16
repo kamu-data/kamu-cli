@@ -10,7 +10,7 @@
 mod claimed_task;
 mod task_condition_schemas;
 mod task_controller;
-mod task_queue_transitions;
+mod task_queue_service;
 mod task_resource_operation_guard;
 mod task_resource_placement;
 mod task_spec_pre_apply;
@@ -19,7 +19,7 @@ mod task_target_access;
 pub use claimed_task::*;
 pub(crate) use task_condition_schemas::*;
 pub use task_controller::*;
-pub use task_queue_transitions::*;
+pub use task_queue_service::*;
 pub use task_resource_operation_guard::*;
 pub use task_resource_placement::*;
 pub use task_spec_pre_apply::*;
