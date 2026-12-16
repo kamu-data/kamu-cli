@@ -881,7 +881,7 @@ Where each operation is decided:
 | --- | --- | --- |
 | Apply (plan alike) | In the apply use case, after placement: `Create`, or `Update` with the current resource | `AccountAccess`, the whole call |
 | Get, render, handles, delete | First `check_account` before the query: allowed, denied, or per resource. Per resource, each loaded resource after | On the account, the whole call. Per resource, an unreadable one is not found and a readable one is an `Access` problem of its item |
-| Search | One `List` per selector naming an account, with the target datasets of the search, if any (`ResourceListTargets`) | The whole call |
+| Search | Once per account the selectors name and type they ask for: `List`, with the target datasets of the search, if any (`ResourceListTargets`) | The whole call |
 
 - **Placement runs after preparation.** The use case prepares the spec in the account the manifest
   names, or the caller's own, then places it. A manifest naming another account than the placement
