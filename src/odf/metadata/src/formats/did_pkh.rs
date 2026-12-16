@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::Arc;
+
 use multiformats::stack_string::AsStackString;
 use ssi_caips::caip2::ChainId;
 use ssi_caips::caip10;
@@ -31,9 +33,10 @@ pub const MAX_DID_PKH_STRING_REPR_LEN: usize = DID_PKH_PREFIX.len()
 /// Format: `did:pkh:<account_id(CAIP-10)>`
 ///
 /// Example: `did:pkh:eip155:1:0xab16a96D359eC26a11e2C2b3d8f8B8942d5Bfcdb`
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, cheap_clone::CheapClone, PartialEq, Eq, Hash)]
+#[cheap_clone(inherent)]
 pub struct DidPkh {
-    caip10_account_id: caip10::BlockchainAccountId,
+    caip10_account_id: Arc<caip10::BlockchainAccountId>,
 }
 
 impl DidPkh {
@@ -51,7 +54,7 @@ impl DidPkh {
     /// Parses DID from a CAIP-10 account ID string
     pub fn parse_caip10_account_id(s: &str) -> Result<Self, DidPkhParseError> {
         Ok(Self {
-            caip10_account_id: s.parse()?,
+            caip10_account_id: Arc::new(s.parse()?),
         })
     }
 
@@ -66,16 +69,6 @@ impl DidPkh {
 
     pub fn chain_id(&self) -> &ChainId {
         &self.caip10_account_id.chain_id
-    }
-
-    pub fn cheap_clone(&self) -> Self {
-        self.clone()
-    }
-}
-
-impl cheap_clone::CheapClone for DidPkh {
-    fn cheap_clone(&self) -> Self {
-        self.clone()
     }
 }
 
