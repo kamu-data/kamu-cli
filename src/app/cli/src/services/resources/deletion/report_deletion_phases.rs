@@ -59,10 +59,10 @@ impl PostCommandAction for ReportDeletionPhases {
             let phase = *phase;
             summary.record_success(phase);
             DeleteResourcesPrinter::print_success(target, phase, self.output_config.as_ref());
-            // Controllers had their chance to clean up, so a resource still
-            // being deleted waits for its cleanup to be retried
+            // Its cleanup failed, or waits for work that another process runs,
+            // such as a task on an API server
             if phase == ResourcePhase::Deleting {
-                DeleteResourcesPrinter::print_retry_hint(self.output_config.as_ref());
+                DeleteResourcesPrinter::print_in_progress_hint(self.output_config.as_ref());
             }
         }
         DeleteResourcesPrinter::print_summary(&summary, false);
