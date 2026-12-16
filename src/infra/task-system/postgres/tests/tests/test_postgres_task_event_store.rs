@@ -8,10 +8,12 @@
 // by the Apache License, Version 2.0.
 
 use database_common::PostgresTransactionManager;
-use database_common_macros::database_transactional_test;
+use database_common_macros::{database_concurrent_transactions_test, database_transactional_test};
 use dill::{Catalog, CatalogBuilder};
-use kamu_task_system_postgres::PostgresTaskEventStore;
+use kamu_task_system_postgres::{PostgresTaskEventStore, PostgresTaskQueueWakeupSource};
+use kamu_wakeup_listener_postgres::PostgresNotificationHub;
 use sqlx::PgPool;
+use wakeup_listener::WakeupListenerMetrics;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -111,6 +113,23 @@ database_transactional_test!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+database_concurrent_transactions_test!(
+    storage = postgres,
+    fixture =
+        kamu_task_system_repo_tests::test_event_store_save_events_multi_in_concurrent_transactions,
+    harness = PostgresTaskSystemEventStoreHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_concurrent_transactions_test!(
+    storage = postgres,
+    fixture = kamu_task_system_repo_tests::test_wakes_up_only_when_task_is_queued,
+    harness = PostgresTaskSystemEventStoreHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 struct PostgresTaskSystemEventStoreHarness {
     catalog: Catalog,
 }
@@ -122,6 +141,9 @@ impl PostgresTaskSystemEventStoreHarness {
         catalog_builder.add_value(pg_pool);
         catalog_builder.add::<PostgresTransactionManager>();
         catalog_builder.add::<PostgresTaskEventStore>();
+        catalog_builder.add::<PostgresTaskQueueWakeupSource>();
+        catalog_builder.add::<PostgresNotificationHub>();
+        catalog_builder.add::<WakeupListenerMetrics>();
 
         Self {
             catalog: catalog_builder.build(),

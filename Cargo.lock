@@ -10110,7 +10110,6 @@ dependencies = [
  "sqlx",
  "test-group",
  "test-log",
- "tokio",
  "wakeup-listener",
 ]
 

@@ -355,6 +355,14 @@ database_transactional_test!(
 
 database_concurrent_transactions_test!(
     storage = inmem,
+    fixture = resource_repo_suite::test_one_of_concurrent_purgers_claims_each_resource,
+    harness = InMemoryResourceRepositoriesHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_concurrent_transactions_test!(
+    storage = inmem,
     fixture = resource_repo_suite::test_rolled_back_create_leaves_no_resource,
     harness = InMemoryResourceRepositoriesHarness
 );

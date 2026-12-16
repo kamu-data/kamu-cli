@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::{Arc, Mutex};
 use std::{assert_matches, slice};
 
 use chrono::{TimeDelta, TimeZone, Utc};
@@ -3347,9 +3348,10 @@ pub async fn test_create_name_twice_while_concurrent_deletion_request_frees_it(c
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Wired for Postgres only: the in-memory manager fails the second commit
-/// instead.
-pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog) {
+/// A purge removes what it claimed and reports it, so only one of two
+/// purgers may commit a claim of a resource. The second either claims nothing,
+/// as in a database, or fails to commit, as in memory
+pub async fn test_one_of_concurrent_purgers_claims_each_resource(catalog: &Catalog) {
     let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let now = Utc::now();
     let snapshots = ["first", "second"]
@@ -3377,6 +3379,8 @@ pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog)
     .await;
 
     let second_due_ids = due_ids.clone();
+    let second_claimed = Arc::new(Mutex::new(Vec::new()));
+    let second_claimed_in_race = second_claimed.clone();
     let outcome = race_transactions(
         catalog,
         move |catalog| async move {
@@ -3391,13 +3395,19 @@ pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog)
                 .claim_resources_for_purge(&second_due_ids, now)
                 .await
                 .unwrap();
-            assert_eq!(claimed, [], "the deadline the first purger cleared");
+            *second_claimed_in_race.lock().unwrap() = claimed;
             Ok::<(), InternalError>(())
         },
     )
     .await;
 
-    assert_matches!(outcome, RacingTransactionOutcome::Committed);
+    match outcome {
+        RacingTransactionOutcome::Committed => {
+            assert_eq!(*second_claimed.lock().unwrap(), []);
+        }
+        RacingTransactionOutcome::FailedAtCommit(_) => {}
+        RacingTransactionOutcome::FailedAtWrite(err) => panic!("the claim failed: {err}"),
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

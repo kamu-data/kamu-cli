@@ -13,6 +13,11 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use database_common::PaginationOpts;
+use database_common::testing::{
+    RacingTransactionOutcome,
+    in_committed_transaction,
+    race_transactions,
+};
 use dill::Catalog;
 use futures::TryStreamExt;
 use kamu_task_system::*;
@@ -583,10 +588,56 @@ pub async fn test_event_store_save_events_multi_concurrent_modification(catalog:
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Race, opening its own transactions
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Two transactions mark one task as running, the second one next to a new
+/// task of its own: the second fails
+pub async fn test_event_store_save_events_multi_in_concurrent_transactions(catalog: &Catalog) {
+    let (task_id, created_event_id) = in_committed_transaction(catalog, |catalog| async move {
+        let harness = TaskEventStoreTestSuiteHarness::new(&catalog);
+        let task_id = harness.create_task().await;
+        (task_id, harness.stored_last_event_id(task_id).await)
+    })
+    .await;
+
+    let outcome = race_transactions(
+        catalog,
+        move |catalog| async move {
+            let harness = TaskEventStoreTestSuiteHarness::new(&catalog);
+            let running = vec![harness.running(task_id)];
+            harness
+                .try_save_multi(vec![(task_id, Some(created_event_id), running)])
+                .await
+                .unwrap();
+        },
+        move |catalog| async move {
+            let harness = TaskEventStoreTestSuiteHarness::new(&catalog);
+            let new_task_id = harness.new_task_id().await;
+            let created = vec![harness.created(new_task_id, None)];
+            let running = vec![harness.running(task_id)];
+            harness
+                .try_save_multi(vec![
+                    (new_task_id, None, created),
+                    (task_id, Some(created_event_id), running),
+                ])
+                .await
+                .map(|_| ())
+        },
+    )
+    .await;
+
+    assert_matches!(
+        outcome,
+        RacingTransactionOutcome::FailedAtWrite(SaveEventsError::ConcurrentModification(_))
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-struct TaskEventStoreTestSuiteHarness {
+pub(crate) struct TaskEventStoreTestSuiteHarness {
     event_store: Arc<dyn TaskEventStore>,
     last_event_ids: Mutex<HashMap<TaskID, EventID>>,
 }
@@ -597,6 +648,30 @@ impl TaskEventStoreTestSuiteHarness {
             event_store: catalog.get_one().unwrap(),
             last_event_ids: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Saves the next event of the task in a transaction of its own
+    pub(crate) async fn save_committed(
+        catalog: &Catalog,
+        task_id: TaskID,
+        event: impl FnOnce(&Self) -> TaskEvent,
+    ) {
+        in_committed_transaction(catalog, |catalog| async move {
+            let harness = Self::new(&catalog);
+            let last_event_id = harness.find_stored_last_event_id(task_id).await;
+            harness
+                .try_save(task_id, last_event_id, vec![event(&harness)])
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+
+    pub(crate) async fn new_task_id_committed(catalog: &Catalog) -> TaskID {
+        in_committed_transaction(catalog, |catalog| async move {
+            Self::new(&catalog).new_task_id().await
+        })
+        .await
     }
 
     async fn new_task_id(&self) -> TaskID {
@@ -678,13 +753,17 @@ impl TaskEventStoreTestSuiteHarness {
     }
 
     async fn stored_last_event_id(&self, task_id: TaskID) -> EventID {
+        self.find_stored_last_event_id(task_id).await.unwrap()
+    }
+
+    async fn find_stored_last_event_id(&self, task_id: TaskID) -> Option<EventID> {
         let events: Vec<_> = self
             .event_store
             .get_events(&task_id, GetEventsOpts::default())
             .try_collect()
             .await
             .unwrap();
-        events.last().unwrap().0
+        events.last().map(|(event_id, _)| *event_id)
     }
 
     async fn total_events(&self) -> usize {
@@ -745,7 +824,11 @@ impl TaskEventStoreTestSuiteHarness {
             .unwrap()
     }
 
-    fn created(&self, task_id: TaskID, maybe_dataset_id: Option<&odf::DatasetID>) -> TaskEvent {
+    pub(crate) fn created(
+        &self,
+        task_id: TaskID,
+        maybe_dataset_id: Option<&odf::DatasetID>,
+    ) -> TaskEvent {
         TaskEventCreated {
             event_time: Utc::now(),
             task_id,
@@ -759,7 +842,7 @@ impl TaskEventStoreTestSuiteHarness {
         .into()
     }
 
-    fn running(&self, task_id: TaskID) -> TaskEvent {
+    pub(crate) fn running(&self, task_id: TaskID) -> TaskEvent {
         TaskEventRunning {
             event_time: Utc::now(),
             task_id,
@@ -767,7 +850,7 @@ impl TaskEventStoreTestSuiteHarness {
         .into()
     }
 
-    fn requeued(&self, task_id: TaskID) -> TaskEvent {
+    pub(crate) fn requeued(&self, task_id: TaskID) -> TaskEvent {
         self.requeued_at(task_id, Utc::now())
     }
 
@@ -787,7 +870,7 @@ impl TaskEventStoreTestSuiteHarness {
         .into()
     }
 
-    fn finished(&self, task_id: TaskID, outcome: TaskOutcome) -> TaskEvent {
+    pub(crate) fn finished(&self, task_id: TaskID, outcome: TaskOutcome) -> TaskEvent {
         TaskEventFinished {
             event_time: Utc::now(),
             task_id,

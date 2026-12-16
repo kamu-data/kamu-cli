@@ -23,14 +23,14 @@ use crate::{Entry, QueueHarness};
 const KINDS: [&str; 3] = ["Compaction", "Probe", "Transform"];
 
 /// For a signal that is expected: ends as soon as it comes
-const SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// For signals that are not expected. Longer than the SQLite polling interval of
 /// the test harnesses
-const QUIET_PERIOD: Duration = Duration::from_millis(150);
+pub(crate) const QUIET_PERIOD: Duration = Duration::from_millis(150);
 
 /// For the signals of a subscription, which include those of a reconnect
-const SUBSCRIPTION_PERIOD: Duration = Duration::from_millis(500);
+pub(crate) const SUBSCRIPTION_PERIOD: Duration = Duration::from_millis(500);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
