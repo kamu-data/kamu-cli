@@ -30,12 +30,10 @@ use kamu_task_system::{
     TaskExecutionIdentity,
     TaskKind,
     TaskListColumns,
-    TaskQueueEntry,
     TaskQueueRepository,
     TaskResource,
     TaskResourceState,
     UnsupportedTaskKind,
-    WorkerId,
 };
 use kamu_task_system_services::TaskController;
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
@@ -63,7 +61,7 @@ async fn test_admission_queues_the_task_to_run_as_its_creator() {
         ))
     );
 
-    let entry = harness.claim("Probe").await.unwrap();
+    let entry = harness.claim_entry("Probe").await.unwrap();
     assert_eq!(entry.task_id, id);
     assert_eq!(entry.concurrency_key.unwrap().as_ref(), "key-1");
 }
@@ -185,7 +183,7 @@ async fn test_a_label_edit_after_admission_only_records_the_generation() {
     assert_eq!(relabelled.headers().generation, 2);
     assert_eq!(relabelled.status().reconciled_generation, Some(2));
     assert_eq!(relabelled.status().conditions, admitted.status().conditions);
-    assert_eq!(harness.claim("Probe").await.unwrap().task_id, id);
+    assert_eq!(harness.claim_entry("Probe").await.unwrap().task_id, id);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -438,17 +436,6 @@ impl TaskControllerHarness {
                 .unwrap();
         })
         .await;
-    }
-
-    async fn claim(&self, task_kind: &str) -> Option<TaskQueueEntry> {
-        let task_kind = TaskKind::try_new(task_kind).unwrap();
-        in_committed_transaction(self.catalog(), |catalog| async move {
-            Self::queue(&catalog)
-                .claim(&task_kind, &WorkerId::new("test"), Utc::now(), &[])
-                .await
-                .unwrap()
-        })
-        .await
     }
 
     /// An entry of the task in the queue before its admission writes one

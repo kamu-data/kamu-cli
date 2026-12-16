@@ -15,7 +15,7 @@ use background_agent_host::{BackgroundAgent, CancellationToken};
 use database_common::transaction;
 use dill::{CatalogWeakRef, Singleton, component, interface, scope};
 use futures::FutureExt as _;
-use internal_error::{ErrorIntoInternal, InternalError};
+use internal_error::InternalError;
 use kamu_task_system::*;
 use observability::tracing::root_span;
 use time_source::SystemTimeSource;
@@ -25,14 +25,14 @@ use tracing::Instrument as _;
 use wakeup_listener::{WakeupListener, WakeupListenerConfig};
 
 use crate::{
+    ClaimNextError,
     ClaimedTask,
     ClaimedTaskError,
     TaskExecutionEnd,
     TaskExecutionEnded,
     TaskExecutionEnding,
     TaskExecutionOutcome,
-    TaskQueueTransitionError,
-    TaskQueueTransitions,
+    TaskQueueService,
     TaskWorker,
     TaskWorkerExecutions,
     TaskWorkerMetrics,
@@ -157,48 +157,20 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         }
     }
 
-    /// One claim in a transaction of its own, which also records the task as
-    /// running
+    /// One claim in a transaction of its own, rolled back when it is refused
     async fn claim_next(
         &self,
         worker_id: &WorkerId,
         skipped: &[i64],
     ) -> Result<Option<ClaimedTask>, ClaimNextError> {
         let now = self.time_source.now();
-        let claimed = transaction!(|queue: Arc<dyn TaskQueueRepository>,
-                                    transitions: Arc<TaskQueueTransitions>|
-         -> Result<_, ClaimNextError> {
-            let Some(entry) = queue
-                .claim(&self.task_kind, worker_id, now, skipped)
-                .await?
-            else {
-                return Ok(None);
-            };
-            let entry = ClaimedTaskQueueEntry::try_from(entry)?;
-            let sequence = entry.entry().sequence;
-
-            let started = match transitions.start(&entry, now).await {
-                Ok(started) => started,
-                Err(TaskQueueTransitionError::Interrupted) => {
-                    return Err(ClaimNextError::Interrupted);
-                }
-                Err(
-                    error @ (TaskQueueTransitionError::ClaimLost
-                    | TaskQueueTransitionError::Internal(_)),
-                ) => {
-                    let error = error.int_err();
-                    return Err(ClaimNextError::StartFailed { sequence, error });
-                }
-            };
-            let Some(state) = started else {
-                tracing::info!(
-                    task_id = %entry.entry().task_id,
-                    "Task is being deleted, its claim is refused"
-                );
-                return Err(ClaimNextError::Skipped { sequence });
-            };
-            Ok(Some((entry, state)))
-        })?;
+        let claimed = transaction!(
+            |task_queue_service: Arc<TaskQueueService>| -> Result<_, ClaimNextError> {
+                task_queue_service
+                    .claim_next(&self.task_kind, worker_id, skipped, now)
+                    .await
+            }
+        )?;
         Ok(claimed.map(|(entry, state)| {
             ClaimedTask::new(
                 self.catalog.upgrade(),
@@ -397,41 +369,6 @@ impl<W: TaskWorker> BackgroundAgent for TaskWorkerAgent<W> {
             self.on_ended(&executions, ended?).await?;
         }
         Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(thiserror::Error, Debug)]
-enum ClaimNextError {
-    /// The entry was refused or claimed by another claimer; skip it
-    #[error("Task queue entry {sequence} skipped")]
-    Skipped { sequence: i64 },
-
-    /// The task of the claimed entry could not be recorded as running; skip it
-    #[error("Start of task queue entry {sequence} failed")]
-    StartFailed {
-        sequence: i64,
-        #[source]
-        error: InternalError,
-    },
-
-    /// Another writer changed the task during the claim; claim again
-    #[error("Task changed concurrently")]
-    Interrupted,
-
-    #[error(transparent)]
-    Internal(#[from] InternalError),
-}
-
-impl From<ClaimTaskError> for ClaimNextError {
-    fn from(e: ClaimTaskError) -> Self {
-        match e {
-            ClaimTaskError::LostRace(e) => Self::Skipped {
-                sequence: e.sequence,
-            },
-            ClaimTaskError::Internal(e) => Self::Internal(e),
-        }
     }
 }
 

@@ -24,6 +24,19 @@ Create a plain library crate under `src/infra/<domain>/repo-tests/`.
 4. **Interface testing**: Test only the public repository interface; do not depend on implementation internals.
 5. **Module exports**: In `lib.rs`, declare each suite module and re-export with `pub use`.
 
+### What does not belong in infra test crates
+
+Only storage is tested here: repositories, event stores, wakeup sources. A service is tested in its
+services crate over the in-memory repositories (`kamu-test-harness`), whose transactions isolate
+uncommitted changes and fail conflicting commits, and no infra test crate depends on a services
+crate. What seems to need a real database is written as one of these:
+
+| The service test needs | Write |
+|---|---|
+| Another transaction to change the data between two steps | A test double of a repository or event store that makes the write at that point, through a transaction of its own |
+| A lock order, so that writers do not deadlock | An in-memory test of the order itself: the step that fails first has left the other rows untouched |
+| The database to make the second writer wait, then fail | A race fixture of the repository (`database_concurrent_transactions_test!`), not of the service |
+
 ### Dependencies
 
 6. **No dev-dependencies**: Keep the repo-tests crate free of dev-dependencies.
