@@ -25,13 +25,13 @@ use kamu_resources::{
 use kamu_resources_services::DefaultResourceOperationGuard;
 use kamu_task_system::{TaskResource, TaskResourceState};
 
-use crate::{TaskTargetAccess, TaskTargetCheck};
+use crate::{TaskTargetAccessHelper, TaskTargetCheck};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskResourceOperationGuard {
     default_guard: Arc<DefaultResourceOperationGuard>,
-    target_access: TaskTargetAccess,
+    target_access_helper: TaskTargetAccessHelper,
 }
 
 #[dill::component(pub)]
@@ -44,7 +44,10 @@ impl TaskResourceOperationGuard {
     ) -> Self {
         Self {
             default_guard,
-            target_access: TaskTargetAccess::new(dataset_permission_checker, rebac_service),
+            target_access_helper: TaskTargetAccessHelper::new(
+                dataset_permission_checker,
+                rebac_service,
+            ),
         }
     }
 
@@ -82,7 +85,7 @@ impl TaskResourceOperationGuard {
             return Err(hidden());
         };
         match self
-            .target_access
+            .target_access_helper
             .check(principal, target, permission)
             .await?
         {
@@ -126,7 +129,11 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
         principal: &odf::metadata::auth::PrincipalHandle,
         request: &ResourceOperationRequest<'_, TaskResource>,
     ) -> Result<(), ResourceOperationError> {
-        if self.target_access.is_administrator(principal).await? {
+        if self
+            .target_access_helper
+            .is_administrator(principal)
+            .await?
+        {
             return Ok(());
         }
 

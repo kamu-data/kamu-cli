@@ -89,7 +89,7 @@ added later does not make stored tasks unreadable.
   and account go stale on a rename; while it picks the stored target, the stored target is kept, so
   a re-apply stays identical.
 - It runs before the operation guard, so it answers a dataset the applying principal cannot read
-  with the same `ReferencedObjectMissing` as a missing one (`TaskTargetAccess`, shared with the
+  with the same `ReferencedObjectMissing` as a missing one (`TaskTargetAccessHelper`, shared with the
   guard).
 - It requires `target` for every kind that has one, since no flow run supplies it.
 - It refuses `serviceAccount` until service accounts exist.

@@ -19,12 +19,12 @@ use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissi
 /// What a principal may do with a task's target dataset. Shared by the
 /// operation guard and the pre-apply step, so that applying a task reveals no
 /// more about a dataset than reading a task does.
-pub(crate) struct TaskTargetAccess {
+pub(crate) struct TaskTargetAccessHelper {
     dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
     rebac_service: Arc<dyn RebacService>,
 }
 
-impl TaskTargetAccess {
+impl TaskTargetAccessHelper {
     pub(crate) fn new(
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
