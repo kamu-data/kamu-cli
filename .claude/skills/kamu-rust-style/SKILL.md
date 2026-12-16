@@ -231,6 +231,8 @@ A macro never generates a dill component: use one generic component instead
   macro the module exports.
 - One concept per file. A module that grows several independent concepts becomes a directory with
   a file per type, with its errors and its tests in files of their own.
+- In a domain crate, the role of a component decides its folder
+  ([`kamu-domain-design`, Component roles](../kamu-domain-design/SKILL.md#component-roles)).
 - In the CLI app, `src/app/cli/src/commands/` holds only types implementing `Command` and what is
   private to one of them. What a command is split into goes where its role belongs: logic,
   post-command actions and their errors to `services/`, printers and writers to `output/`.
@@ -238,14 +240,15 @@ A macro never generates a dill component: use one generic component instead
 ### Types, methods and helpers
 
 Decompose by what the code is, not by how long it grew: a long file is split into modules, not
-into types.
+into types. What a type may be called, component or not, is in
+[`kamu-domain-design`, Names](../kamu-domain-design/SKILL.md#names).
 
 | The code | Write | Example |
 |---|---|---|
 | A concept: a contract a reader can state without its caller, and an algorithm worth reading and testing on its own | A type with methods, even with one caller | `UnsettledResourcesScan` pages through a controller's startup work, `ApplyResourcePlanner` plans an apply |
 | Several free functions working on the same data | That data as a type with methods | `ContentDigest::parse(header)?.verify(body)` |
 | A step of a type's work | A method of that type, never a struct that borrows its fields to host the step | `SimpleResourceController::process_deletion` |
-| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::log_skipped_outcomes` |
+| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::cleanup` |
 | A section a function repeats | A named helper when the section is a coherent concept; a transaction block never is one ([rule](#leave-no-dead-or-duplicate-code)) | |
 | One call to a known API that adds no rule of its own | No wrapper, however many callers: a method on the type the call produces, with callers injecting what it needs | `EventSourcedResource::load(id, event_store)`, as `Flow::load` |
 | Several helpers that belong together, though no type of ours owns them | A type named for what they share, with associated functions; a unit struct when they share no data | `Spinner::{start, step_message}` |
@@ -311,4 +314,4 @@ Do not re-propose these without new evidence.
 - Comments and doc comments: `kamu-prose-and-comments`.
 - Test structure and assertions: `kamu-test-harness`.
 - DI components and scopes: `kamu-dill-di`.
-- Error types and domain modelling: `kamu-domain-design`.
+- Component roles, error types and domain modelling: `kamu-domain-design`.

@@ -161,7 +161,7 @@ addition to that match (a GraphQL resolver needs both `kamu-graphql-api` and `ka
 | Changelog, release, general Cargo dependency updates | `kamu-release-dependency-workflows` | `CHANGELOG.md` |
 | Comments, doc comments, and any prose in docs or skills | `kamu-prose-and-comments` | `AGENTS.md`, `CLAUDE.md`, `docs/**/*.md`, `.claude/skills/**`, `scripts/agents/README.md` |
 | dill components, interfaces, scopes, catalog building and chaining | `kamu-dill-di` | |
-| Outbox, repositories, domain/view construction, event modeling, operation-specific errors | `kamu-domain-design` | |
+| Component roles, names and folders, outbox, repositories, domain/view construction, event modeling, operation-specific errors | `kamu-domain-design` | |
 | Renaming a type, field, message, flag or any other concept across layers | `kamu-renaming-a-concept` | |
 | Branch-wide cleanup of an epic, stage or other large changeset: one question per pass, a review and a commit per step | `kamu-reviewing-a-large-changeset` | |
 | Adding a new bounded context (domain + services + repositories + wiring) | `kamu-adding-a-bounded-context` | |
