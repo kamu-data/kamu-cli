@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE (d.owner_id, lower(d.dataset_name)) IN (\n                SELECT input_owner_id, lower(input_dataset_name)\n                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))\n            ORDER BY d.owner_name, d.dataset_name\n            ",
+  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE (d.owner_id, lower(d.dataset_name)) IN (\n                SELECT input_owner_id, lower(input_dataset_name)\n                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))\n            ORDER BY a.account_name, d.dataset_name\n            ",
   "describe": {
     "columns": [
       {
@@ -97,5 +97,5 @@
       false
     ]
   },
-  "hash": "ba7f99c76656f9c5883c02ea9f3668965670121201992c1917684fc757ba6ba9"
+  "hash": "7ed0b71bc5d2208eb1a1d3660df56d2c74ce85c64fe1bb0bd8a506c174073499"
 }

@@ -15,7 +15,6 @@ use database_common::testing::{
     in_committed_transaction,
     race_transactions,
 };
-use internal_error::InternalError;
 use kamu_accounts::{Account, AccountRepository};
 use kamu_datasets::{
     DatasetEntriesDeletionResult,
@@ -852,10 +851,6 @@ pub async fn test_update_dataset_entry_name(catalog: &dill::Catalog) {
             })
             .await
             .unwrap();
-        dataset_entry_repo
-            .update_owner_entries_after_rename(&account.id, &new_owner_name)
-            .await
-            .unwrap();
         let stored = dataset_entry_repo
             .get_dataset_entry(&dataset_entry.handle.id)
             .await
@@ -902,11 +897,6 @@ pub async fn test_owner_of_entries_renamed(catalog: &dill::Catalog) {
             account_name: new_account_name.clone(),
             ..account_1.clone()
         })
-        .await
-        .unwrap();
-
-    dataset_entry_repo
-        .update_owner_entries_after_rename(&account_1.id, &new_account_name)
         .await
         .unwrap();
 
@@ -1257,64 +1247,6 @@ pub async fn test_rename_in_concurrent_transactions(catalog: &dill::Catalog) {
     })
     .await;
     assert_matches!(other_entry_saved, Ok(()));
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// One transaction renames an entry while another renames its owner: both
-/// commit, and the entry keeps both changes
-pub async fn test_rename_and_rename_owner_in_concurrent_transactions(catalog: &dill::Catalog) {
-    let (owner, entries) =
-        init_committed_entries(catalog, &[("foo", odf::DatasetKind::Root)]).await;
-    let foo = entries[0].handle.clone();
-
-    let outcome = race_transactions(
-        catalog,
-        |catalog| async move {
-            rename_entry(&catalog, &foo, "bar").await.unwrap();
-        },
-        move |catalog| async move { rename_owner(&catalog, &owner, "bob").await },
-    )
-    .await;
-
-    assert_matches!(outcome, RacingTransactionOutcome::Committed);
-    let committed_entry = get_committed_entry(catalog, &entries[0].handle.id).await;
-    assert_eq!(
-        (
-            committed_entry.handle.name,
-            committed_entry.handle.account.name
-        ),
-        (
-            odf::DatasetName::new_unchecked("bar"),
-            odf::AccountName::new_unchecked("bob")
-        )
-    );
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Renames `owner` as an account rename does: the account first, then its
-/// entries
-async fn rename_owner(
-    catalog: &dill::Catalog,
-    owner: &Account,
-    new_owner_name: &str,
-) -> Result<(), InternalError> {
-    let new_owner_name = odf::AccountName::new_unchecked(new_owner_name);
-    catalog
-        .get_one::<dyn AccountRepository>()
-        .unwrap()
-        .update_account(&Account {
-            account_name: new_owner_name.clone(),
-            ..owner.clone()
-        })
-        .await
-        .unwrap();
-    catalog
-        .get_one::<dyn DatasetEntryRepository>()
-        .unwrap()
-        .update_owner_entries_after_rename(&owner.id, &new_owner_name)
-        .await
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

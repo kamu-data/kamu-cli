@@ -8,11 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use database_common::{InMemoryMapView, PaginationOpts, TransactionId, TransactionRef};
 use dill::*;
 use internal_error::{InternalError, ResultIntoInternal};
+use kamu_accounts::AccountRepository;
 use kamu_datasets::*;
 
 use super::InMemoryDatasetEntryState;
@@ -25,6 +27,7 @@ type NameClaims<'a> = InMemoryMapView<'a, (odf::AccountID, odf::DatasetName), od
 pub(crate) struct InMemoryDatasetEntryRepository {
     state: Arc<InMemoryDatasetEntryState>,
     transaction_id: Option<TransactionId>,
+    account_repo: Arc<dyn AccountRepository>,
     removal_listeners: Vec<Arc<dyn DatasetEntryRemovalListener>>,
 }
 
@@ -34,12 +37,57 @@ impl InMemoryDatasetEntryRepository {
     pub fn new(
         state: Arc<InMemoryDatasetEntryState>,
         transaction_ref: Option<TransactionRef>,
+        account_repo: Arc<dyn AccountRepository>,
         removal_listeners: Vec<Arc<dyn DatasetEntryRemovalListener>>,
     ) -> Self {
         Self {
             state,
             transaction_id: transaction_ref.map(|transaction_ref| transaction_ref.id()),
+            account_repo,
             removal_listeners,
+        }
+    }
+
+    /// Replaces each entry's owner with the owner's account as it is now, as
+    /// the database repositories join `accounts`: rows keep the owner they
+    /// were saved with, and an account rename does not touch them. An entry
+    /// whose account is gone keeps its saved owner
+    async fn with_current_owners(
+        &self,
+        mut entries: Vec<DatasetEntry>,
+    ) -> Result<Vec<DatasetEntry>, InternalError> {
+        let owner_ids: Vec<_> = entries
+            .iter()
+            .map(|entry| &entry.handle.account.did)
+            .collect();
+        let owners: HashMap<_, odf::ResourceOwnerHandle> = self
+            .account_repo
+            .get_accounts_by_ids(&owner_ids)
+            .await
+            .int_err()?
+            .into_iter()
+            .map(|account| (account.id.clone(), account.into()))
+            .collect();
+
+        for entry in &mut entries {
+            if let Some(owner) = owners.get(&entry.handle.account.did) {
+                entry.handle.account = owner.clone();
+            }
+        }
+        Ok(entries)
+    }
+
+    async fn with_current_owner(&self, entry: DatasetEntry) -> Result<DatasetEntry, InternalError> {
+        let mut entries = self.with_current_owners(vec![entry]).await?;
+        Ok(entries.pop().unwrap())
+    }
+
+    fn stream_entries<'a>(
+        entries: Result<Vec<DatasetEntry>, InternalError>,
+    ) -> DatasetEntryStream<'a> {
+        match entries {
+            Ok(entries) => Box::pin(futures::stream::iter(entries.into_iter().map(Ok))),
+            Err(e) => Box::pin(futures::stream::once(async { Err(e) })),
         }
     }
 
@@ -112,28 +160,30 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 .into_iter()
                 .skip(pagination.offset)
                 .take(pagination.limit)
-                .map(|entry| Ok(entry.clone()))
+                .cloned()
                 .collect::<Vec<_>>()
         });
 
-        Box::pin(futures::stream::iter(dataset_entries_page))
+        Self::stream_entries(self.with_current_owners(dataset_entries_page).await)
     }
 
     async fn get_dataset_entry(
         &self,
         dataset_id: &odf::DatasetID,
     ) -> Result<DatasetEntry, GetDatasetEntryError> {
-        self.state
+        let entry = self
+            .state
             .rows
             .read(self.transaction_id, |rows| rows.get(dataset_id).cloned())
-            .ok_or_else(|| DatasetEntryNotFoundError::new(dataset_id.clone()).into())
+            .ok_or_else(|| DatasetEntryNotFoundError::new(dataset_id.clone()))?;
+        Ok(self.with_current_owner(entry).await?)
     }
 
     async fn get_multiple_dataset_entries<'a>(
         &'a self,
         dataset_ids: &[Cow<'a, odf::DatasetID>],
     ) -> Result<DatasetEntriesResolution, GetMultipleDatasetEntriesError> {
-        Ok(self.state.rows.read(self.transaction_id, |rows| {
+        let mut resolution = self.state.rows.read(self.transaction_id, |rows| {
             let mut resolution = DatasetEntriesResolution::default();
             for dataset_id in dataset_ids {
                 if let Some(dataset_entry) = rows.get(dataset_id) {
@@ -145,7 +195,11 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 }
             }
             resolution
-        }))
+        });
+        resolution.resolved_entries = self
+            .with_current_owners(resolution.resolved_entries)
+            .await?;
+        Ok(resolution)
     }
 
     async fn get_dataset_entry_by_owner_and_name(
@@ -153,14 +207,14 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         owner_id: &odf::AccountID,
         name: &odf::DatasetName,
     ) -> Result<DatasetEntry, GetDatasetEntryByNameError> {
-        self.state
+        let entry = self
+            .state
             .rows
             .read(self.transaction_id, |rows| {
                 Self::entry_by_owner_and_name(rows, owner_id, name).cloned()
             })
-            .ok_or_else(|| {
-                DatasetEntryByNameNotFoundError::new(owner_id.clone(), name.clone()).into()
-            })
+            .ok_or_else(|| DatasetEntryByNameNotFoundError::new(owner_id.clone(), name.clone()))?;
+        Ok(self.with_current_owner(entry).await?)
     }
 
     async fn get_dataset_entries_by_owner_id<'a>(
@@ -173,18 +227,18 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 .into_iter()
                 .skip(pagination.offset)
                 .take(pagination.limit)
-                .map(|entry| Ok(entry.clone()))
+                .cloned()
                 .collect::<Vec<_>>()
         });
 
-        Box::pin(futures::stream::iter(dataset_entries_page))
+        Self::stream_entries(self.with_current_owners(dataset_entries_page).await)
     }
 
     async fn get_dataset_entries_by_owner_and_name<'a>(
         &self,
         owner_id_dataset_name_pairs: &'a [&'a (odf::AccountID, odf::DatasetName)],
     ) -> Result<Vec<DatasetEntry>, GetDatasetEntriesByNameError> {
-        let mut found_entries = self.state.rows.read(self.transaction_id, |rows| {
+        let found_entries = self.state.rows.read(self.transaction_id, |rows| {
             owner_id_dataset_name_pairs
                 .iter()
                 .filter_map(|(owner_id, dataset_name)| {
@@ -192,6 +246,7 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 })
                 .collect::<Vec<_>>()
         });
+        let mut found_entries = self.with_current_owners(found_entries).await?;
 
         found_entries.sort_by(|a, b| {
             use std::cmp::Ordering;
@@ -239,23 +294,25 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         let dataset_id = &dataset_handle.id;
         self.state.names.write(self.transaction_id, |names| {
             self.state.rows.write(self.transaction_id, |rows| {
-                let Some(owner) = rows
+                let Some(owner_id) = rows
                     .view()
                     .get(dataset_id)
-                    .map(|e| e.handle.account.clone())
+                    .map(|e| e.handle.account.did.clone())
                 else {
                     return Err(DatasetEntryNotFoundError::new(dataset_id.clone()).into());
                 };
-                let new_name_key = (owner.did.clone(), new_name.clone());
+                let new_name_key = (owner_id, new_name.clone());
                 let held_by_this_dataset =
                     Self::name_holder(&names.view(), &rows.view(), &new_name_key)
                         .map(|holder_id| holder_id == dataset_id);
                 match held_by_this_dataset {
                     Some(true) => {}
                     Some(false) => {
-                        return Err(
-                            DatasetEntryNameCollisionError::new(owner, new_name.clone()).into()
-                        );
+                        return Err(DatasetEntryNameCollisionError::new(
+                            dataset_handle.account.clone(),
+                            new_name.clone(),
+                        )
+                        .into());
                     }
                     None => names.put(new_name_key, dataset_id.clone()),
                 }
@@ -271,28 +328,6 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 Ok(())
             })
         })
-    }
-
-    async fn update_owner_entries_after_rename(
-        &self,
-        owner_id: &odf::AccountID,
-        new_owner_name: &odf::AccountName,
-    ) -> Result<(), InternalError> {
-        self.state.rows.write(self.transaction_id, |rows| {
-            let owned_ids: Vec<_> = Self::owned_entries(&rows.view(), owner_id)
-                .into_iter()
-                .map(|entry| entry.handle.id.clone())
-                .collect();
-            for dataset_id in owned_ids {
-                let new_owner_name = new_owner_name.clone();
-                rows.update(dataset_id, move |entry| {
-                    let mut entry = entry.clone();
-                    entry.handle.account.name = new_owner_name.clone();
-                    entry
-                });
-            }
-        });
-        Ok(())
     }
 
     async fn delete_dataset_entry(

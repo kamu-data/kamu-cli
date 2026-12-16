@@ -516,8 +516,7 @@ CREATE TABLE public.dataset_entries (
     owner_id character varying(100) NOT NULL,
     dataset_name character varying(100) NOT NULL,
     created_at timestamp with time zone NOT NULL,
-    kind public.dataset_kind NOT NULL,
-    owner_name character varying(100) NOT NULL
+    kind public.dataset_kind NOT NULL
 );
 
 

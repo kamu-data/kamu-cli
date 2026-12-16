@@ -36,13 +36,6 @@ pub trait DatasetEntryWriter: Send + Sync {
         &self,
         dataset_handles: &[odf::DatasetHandle],
     ) -> Result<(), InternalError>;
-
-    async fn update_owner_entries_after_rename(
-        &self,
-        owner_account_id: &odf::AccountID,
-        old_owner_account_name: &odf::AccountName,
-        new_owner_account_name: &odf::AccountName,
-    ) -> Result<(), InternalError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

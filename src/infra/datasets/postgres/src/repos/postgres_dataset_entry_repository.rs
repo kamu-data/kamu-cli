@@ -285,7 +285,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
             WHERE (d.owner_id, lower(d.dataset_name)) IN (
                 SELECT input_owner_id, lower(input_dataset_name)
                 FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))
-            ORDER BY d.owner_name, d.dataset_name
+            ORDER BY a.account_name, d.dataset_name
             "#,
             &owner_ids,
             &dataset_names as &[&str],
@@ -388,12 +388,11 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         sqlx::query!(
             r#"
-            INSERT INTO dataset_entries(dataset_id, owner_id, owner_name, dataset_name, created_at, kind)
-                VALUES ($1, $2, $3, $4, $5, ($6::text)::dataset_kind)
+            INSERT INTO dataset_entries(dataset_id, owner_id, dataset_name, created_at, kind)
+                VALUES ($1, $2, $3, $4, ($5::text)::dataset_kind)
             "#,
             stack_dataset_id.as_str(),
             stack_owner_id.as_str(),
-            dataset_entry.handle.account.name.as_str(),
             dataset_entry.handle.name.as_str(),
             dataset_entry.created_at,
             dataset_entry.handle.kind as odf::DatasetKind,
@@ -413,7 +412,8 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                     DatasetEntryNameCollisionError::new(
                         dataset_entry.handle.account.clone(),
                         dataset_entry.handle.name.clone(),
-                    ).into()
+                    )
+                    .into()
                 } else {
                     SaveDatasetEntryErrorDuplicate::new(dataset_entry.handle.id.clone()).into()
                 }
@@ -466,34 +466,6 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         if update_result.rows_affected() == 0 {
             return Err(DatasetEntryNotFoundError::new(dataset_handle.id.clone()).into());
         }
-
-        Ok(())
-    }
-
-    async fn update_owner_entries_after_rename(
-        &self,
-        owner_id: &odf::AccountID,
-        new_owner_name: &odf::AccountName,
-    ) -> Result<(), InternalError> {
-        let mut tr = self.transaction.lock().await;
-
-        let connection_mut = tr.connection_mut().await?;
-
-        use odf::metadata::AsStackString;
-        let stack_owner_id = owner_id.as_stack_string();
-
-        sqlx::query!(
-            r#"
-            UPDATE dataset_entries
-            SET owner_name = $1
-            WHERE owner_id = $2
-            "#,
-            new_owner_name.as_str(),
-            stack_owner_id.as_str(),
-        )
-        .execute(&mut *connection_mut)
-        .await
-        .int_err()?;
 
         Ok(())
     }

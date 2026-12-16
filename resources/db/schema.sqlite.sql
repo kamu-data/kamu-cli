@@ -365,9 +365,7 @@ CREATE TABLE "dataset_entries"
     owner_id     VARCHAR(100) NOT NULL, /* Diff: without FK to accounts */
     dataset_name VARCHAR(100) NOT NULL,
     created_at   timestamptz  NOT NULL,
-    kind         VARCHAR(15)  NOT NULL CHECK (kind IN ('root', 'derivative')),
-    owner_name   VARCHAR(100) NOT NULL
-);
+    kind         VARCHAR(15)  NOT NULL CHECK (kind IN ('root', 'derivative')));
 
 CREATE TABLE dataset_key_blocks (
     dataset_id VARCHAR(100) NOT NULL REFERENCES dataset_entries(dataset_id) ON DELETE CASCADE,

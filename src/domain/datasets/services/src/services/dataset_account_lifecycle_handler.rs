@@ -14,13 +14,10 @@ use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::{
     AccountLifecycleMessage,
     AccountLifecycleMessageDeleted,
-    AccountLifecycleMessageUpdated,
     MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
 };
 use kamu_datasets::*;
 use messaging_outbox::prelude::*;
-
-use crate::DatasetEntryWriter;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -37,29 +34,10 @@ use crate::DatasetEntryWriter;
 })]
 pub struct DatasetAccountLifecycleHandler {
     dataset_registry: Arc<dyn DatasetRegistry>,
-    dataset_entry_writer: Arc<dyn DatasetEntryWriter>,
     delete_dataset_use_case: Arc<dyn DeleteDatasetUseCase>,
 }
 
 impl DatasetAccountLifecycleHandler {
-    async fn handle_account_lifecycle_updated_message(
-        &self,
-        message: &AccountLifecycleMessageUpdated,
-    ) -> Result<(), InternalError> {
-        // Only react to account renames
-        if message.old_account_name != message.new_account_name {
-            self.dataset_entry_writer
-                .update_owner_entries_after_rename(
-                    &message.account_id,
-                    &message.old_account_name,
-                    &message.new_account_name,
-                )
-                .await?;
-        }
-
-        Ok(())
-    }
-
     async fn handle_account_lifecycle_deleted_message(
         &self,
         message: &AccountLifecycleMessageDeleted,
@@ -105,18 +83,14 @@ impl MessageConsumerT<AccountLifecycleMessage> for DatasetAccountLifecycleHandle
         tracing::debug!(received_message = ?message, "Received account lifecycle message");
 
         match message {
-            AccountLifecycleMessage::Updated(message) => {
-                self.handle_account_lifecycle_updated_message(message).await
-            }
-
             AccountLifecycleMessage::Deleted(message) => {
                 self.handle_account_lifecycle_deleted_message(message).await
             }
 
-            AccountLifecycleMessage::Created(_) | AccountLifecycleMessage::PasswordChanged(_) => {
-                // No action required
-                Ok(())
-            }
+            // Entries keep only the owner's ID, so a rename needs no action
+            AccountLifecycleMessage::Created(_)
+            | AccountLifecycleMessage::Updated(_)
+            | AccountLifecycleMessage::PasswordChanged(_) => Ok(()),
         }
     }
 }
