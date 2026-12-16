@@ -19,7 +19,6 @@ use kamu_resources::{
     RequestResourcesDeletionUseCase,
     ResourceCleanupError,
     ResourceConditionsPatch,
-    ResourceDeletionCompletion,
     ResourceLifecycleService,
     ResourceVersion,
     SimpleResourceReconciler,
@@ -151,10 +150,7 @@ impl TestResourceReconciler {
             }
             TestConcurrentWrite::CompleteDeletion => {
                 self.lifecycle_service
-                    .complete_deletion(&[ResourceDeletionCompletion {
-                        id: *resource.id(),
-                        expected_status_generation: None,
-                    }])
+                    .complete_deletion(resource.id(), None)
                     .await
                     .unwrap();
             }

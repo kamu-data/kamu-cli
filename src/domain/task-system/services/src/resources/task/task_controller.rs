@@ -21,14 +21,12 @@ use kamu_resources::{
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
     ResourceController,
-    ResourceDeletionCompletion,
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageStatusUpdated,
     ResourceLifecycleService,
     ResourceSchemaProvider,
-    ResourceTransitionSkipReason,
     ResourceVersion,
     TypeUri,
 };
@@ -241,21 +239,10 @@ impl TaskController {
         lifecycle_service: &dyn ResourceLifecycleService<TaskResource>,
         task: &TaskResourceState,
     ) -> Result<(), TaskQueueTransitionError> {
-        let transition = lifecycle_service
-            .complete_deletion(&[ResourceDeletionCompletion {
-                id: *task.id(),
-                expected_status_generation: Some(task.headers().status_generation),
-            }])
+        // `None` when it was completed meanwhile
+        lifecycle_service
+            .complete_deletion(task.id(), Some(task.headers().status_generation))
             .await?;
-        for skip in transition.skipped {
-            match skip.reason {
-                // Completed meanwhile
-                ResourceTransitionSkipReason::NotAwaitingCleanup => {}
-                ResourceTransitionSkipReason::StatusConflict(_) => {
-                    return Err(TaskQueueTransitionError::Interrupted);
-                }
-            }
-        }
         Ok(())
     }
 
