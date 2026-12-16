@@ -1130,7 +1130,7 @@ and the AND-only evaluation boundary.
 
 Reconciliation and deletion transitions go through
 [`ResourceLifecycleService<R>`](/src/domain/resources/domain/src/services/resource_lifecycle_service.rs).
-Each transition loads the resources, checks the caller's expectations, applies the aggregate
+Each transition loads the resource, checks the caller's expectations, applies the aggregate
 transition, persists its event and posts the matching lifecycle message. It returns the state the
 transition left (`R::ResourceState`), so a caller cannot change the aggregate past it:
 
@@ -1140,8 +1140,8 @@ transition left (`R::ResourceState`), so a caller cannot change the aggregate pa
 | `complete_reconciliation(id, expected)` | `Ready`, reconciled generation recorded | `StatusUpdated` |
 | `fail_reconciliation(id, expected, error)` | `Failed` or `Degraded`, `ReconciliationError` | `StatusUpdated` |
 | `request_deletion(ids)` | `Deleting` | one `DeletionRequested` for the batch |
-| `complete_deletion(completions)` | `Deleted`, purge deadline set ([Retention](#retention)) | one `Deleted` for the completed ones |
-| `record_cleanup_failure(failures)` | stays `Deleting`, `ReconciliationError{code: cleanup-failed}` | one `StatusUpdated` per resource |
+| `complete_deletion(id, expected_status_generation?)` | `Deleted`, purge deadline set ([Retention](#retention)); nothing when no cleanup is awaited | `Deleted` |
+| `record_cleanup_failure(id, expected_status_generation, error)` | stays `Deleting`, `ReconciliationError{code: cleanup-failed}`; nothing when no cleanup is awaited | `StatusUpdated` |
 | `update_conditions(id, expected_status_generation, patch)` | the named conditions set or removed ([below](#condition-patches)) | `StatusUpdated` |
 
 - **Every status write is announced.** A transition that records a `StatusUpdated` event posts a
@@ -1164,10 +1164,9 @@ transition left (`R::ResourceState`), so a caller cannot change the aggregate pa
   `ResourceLifecycleTransitionError::ConcurrentModification`, the same error as a save that lost a
   race to another writer, and logs which of them it was. Every caller handles the cases alike:
   it reads the resource again and decides from its current state.
-- **Batch transitions skip instead of failing.** `complete_deletion` and `record_cleanup_failure`
-  return a `ResourceBatchTransition`: the resources they transitioned, and the skipped ones with a reason
-  (`NotAwaitingCleanup`, `StatusConflict`).
-- **Completing a deletion may ignore the status.** `ResourceDeletionCompletion` takes an optional
+- **Only a deletion request takes a batch,** as a command deletes many resources with one message.
+  Controllers process one resource at a time, so every other transition takes one.
+- **Completing a deletion may ignore the status.** `complete_deletion` takes an optional
   expected status generation. `SimpleResourceController` passes none, so a status written during
   the cleanup does not hold the completion back.
 - **One generic component**, `ResourceLifecycleServiceImpl<R>`, registered with the rest of the

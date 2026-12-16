@@ -30,13 +30,10 @@ use kamu_resources::{
     RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
-    ResourceBatchTransition,
     ResourceCleanupError,
-    ResourceCleanupFailure,
     ResourceConditionPatchError,
     ResourceConditionUpdateError,
     ResourceConditionsPatch,
-    ResourceDeletionCompletion,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
     ResourceID,
@@ -50,8 +47,6 @@ use kamu_resources::{
     ResourceRepository,
     ResourceSchemaProvider,
     ResourceSnapshotUpdate,
-    ResourceTransitionSkip,
-    ResourceTransitionSkipReason,
     ResourceVersion,
     TypeRef,
     TypeUri,
@@ -276,49 +271,34 @@ async fn test_request_deletion_posts_one_message_for_the_batch() {
 }
 
 #[test_log::test(tokio::test)]
-async fn test_complete_deletion_skips_resources_not_awaiting_cleanup() {
+async fn test_complete_deletion_of_a_resource_not_awaiting_cleanup_does_nothing() {
     let harness = LifecycleServiceHarness::new().await;
-    let deleting = harness.apply_and_request_deletion("res-a").await;
-    let live = harness.apply("res-b").await;
+    let live = harness.apply("res-a").await;
     let mark = harness.message_count().await;
 
-    let transition = harness
-        .commit(|p| async move {
-            p.complete_deletion(&[completion(deleting, None), completion(live, None)])
-                .await
-        })
+    let deleted = harness
+        .commit(|p| async move { p.complete_deletion(&live, None).await })
         .await
         .unwrap();
 
-    pretty_assertions::assert_eq!(transitioned_ids(&transition), [deleting]);
-    pretty_assertions::assert_eq!(
-        transition.skipped,
-        [ResourceTransitionSkip {
-            id: live,
-            reason: ResourceTransitionSkipReason::NotAwaitingCleanup,
-        }]
-    );
-    pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, ["Deleted(1)"]);
+    assert!(deleted.is_none());
+    pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, [] as [&str; 0]);
 }
 
 #[test_log::test(tokio::test)]
-async fn test_complete_deletion_with_stale_status_generation_is_skipped() {
+async fn test_complete_deletion_with_stale_status_generation_is_refused() {
     let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let stale = harness.version(&id).await.status_generation + 1;
     let mark = harness.message_count().await;
 
-    let transition = harness
-        .commit(|p| async move { p.complete_deletion(&[completion(id, Some(stale))]).await })
-        .await
-        .unwrap();
+    let result = harness
+        .commit(|p| async move { p.complete_deletion(&id, Some(stale)).await })
+        .await;
 
     assert_matches!(
-        transition.skipped.as_slice(),
-        [ResourceTransitionSkip {
-            reason: ResourceTransitionSkipReason::StatusConflict(_),
-            ..
-        }]
+        result,
+        Err(ResourceLifecycleTransitionError::ConcurrentModification(_))
     );
     pretty_assertions::assert_eq!(harness.phase(&id).await, ResourcePhase::Deleting);
     pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, [] as [&str; 0]);
@@ -331,15 +311,15 @@ async fn test_record_cleanup_failure_keeps_deletion_in_progress() {
     let status_generation = harness.version(&id).await.status_generation;
     let mark = harness.message_count().await;
 
-    let transition = harness
+    let recorded = harness
         .commit(|p| async move {
-            p.record_cleanup_failure(&[cleanup_failure(id, status_generation)])
+            p.record_cleanup_failure(&id, status_generation, &cleanup_error())
                 .await
         })
         .await
         .unwrap();
 
-    pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
+    assert!(recorded.is_some());
     harness.assert_cleanup_failed(&id).await;
     pretty_assertions::assert_eq!(
         harness.message_kinds_since(mark).await,
@@ -348,25 +328,18 @@ async fn test_record_cleanup_failure_keeps_deletion_in_progress() {
 }
 
 #[test_log::test(tokio::test)]
-async fn test_record_cleanup_failure_with_stale_status_generation_is_skipped() {
+async fn test_record_cleanup_failure_with_stale_status_generation_is_refused() {
     let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let stale = harness.version(&id).await.status_generation + 1;
 
-    let transition = harness
-        .commit(|p| async move {
-            p.record_cleanup_failure(&[cleanup_failure(id, stale)])
-                .await
-        })
-        .await
-        .unwrap();
+    let result = harness
+        .commit(|p| async move { p.record_cleanup_failure(&id, stale, &cleanup_error()).await })
+        .await;
 
     assert_matches!(
-        transition.skipped.as_slice(),
-        [ResourceTransitionSkip {
-            reason: ResourceTransitionSkipReason::StatusConflict(_),
-            ..
-        }]
+        result,
+        Err(ResourceLifecycleTransitionError::ConcurrentModification(_))
     );
 }
 
@@ -852,7 +825,7 @@ async fn test_conditions_are_patched_while_deleting_but_not_once_deleted() {
     );
 
     harness
-        .commit(|p| async move { p.complete_deletion(&[completion(id, None)]).await })
+        .commit(|p| async move { p.complete_deletion(&id, None).await })
         .await
         .unwrap();
     let deleted = harness.version(&id).await;
@@ -953,18 +926,18 @@ impl Transition {
                 lifecycle_service.request_deletion(&[id]).await.unwrap();
             }
             Self::CompleteDeletion => {
-                let transition = lifecycle_service
-                    .complete_deletion(&[completion(id, None)])
+                let deleted = lifecycle_service
+                    .complete_deletion(&id, None)
                     .await
                     .unwrap();
-                pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
+                assert!(deleted.is_some());
             }
             Self::RecordCleanupFailure => {
-                let transition = lifecycle_service
-                    .record_cleanup_failure(&[cleanup_failure(id, version.status_generation)])
+                let recorded = lifecycle_service
+                    .record_cleanup_failure(&id, version.status_generation, &cleanup_error())
                     .await
                     .unwrap();
-                pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
+                assert!(recorded.is_some());
             }
             Self::UpdateConditions => {
                 lifecycle_service
@@ -984,24 +957,8 @@ fn reconcile_error() -> TestResourceReconcileError {
     TestResourceReconcileError::Internal(InternalError::new("reconcile failed"))
 }
 
-fn completion(
-    id: ResourceID,
-    expected_status_generation: Option<u64>,
-) -> ResourceDeletionCompletion {
-    ResourceDeletionCompletion {
-        id,
-        expected_status_generation,
-    }
-}
-
-fn cleanup_failure(id: ResourceID, expected_status_generation: u64) -> ResourceCleanupFailure {
-    ResourceCleanupFailure {
-        id,
-        expected_status_generation,
-        error: Arc::new(ResourceCleanupError::Internal(InternalError::new(
-            "cleanup failed",
-        ))),
-    }
+fn cleanup_error() -> ResourceCleanupError {
+    ResourceCleanupError::Internal(InternalError::new("cleanup failed"))
 }
 
 fn uri(uri: &str) -> TypeUri {
@@ -1014,14 +971,6 @@ fn condition_key(uri: &str) -> TypeRef {
 
 fn payload_patch(payload: serde_json::Value) -> ResourceConditionsPatch {
     ResourceConditionsPatch::new().set(TestPayloadCondition::new(payload))
-}
-
-fn transitioned_ids(transition: &ResourceBatchTransition<TestResourceState>) -> Vec<ResourceID> {
-    transition
-        .transitioned
-        .iter()
-        .map(|resource| *resource.id())
-        .collect()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

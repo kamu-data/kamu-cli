@@ -27,7 +27,6 @@ use internal_error::InternalError;
 use kamu_resources::{
     ApplyResourceUseCase,
     DeclarativeResource,
-    ResourceDeletionCompletion,
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleService,
@@ -441,17 +440,14 @@ impl RetentionHarness {
     }
 
     async fn complete_deletion(&self, catalog: &Catalog, id: ResourceID) {
-        let transition = in_committed_transaction(catalog, |catalog| async move {
+        let deleted = in_committed_transaction(catalog, |catalog| async move {
             Self::primitives_in(&catalog)
-                .complete_deletion(&[ResourceDeletionCompletion {
-                    id,
-                    expected_status_generation: None,
-                }])
+                .complete_deletion(&id, None)
                 .await
         })
         .await
         .unwrap();
-        assert_eq!(transition.transitioned.len(), 1);
+        assert!(deleted.is_some());
     }
 
     async fn deleted_at(&self, id: &ResourceID) -> DateTime<Utc> {
@@ -514,12 +510,7 @@ impl RetentionHarness {
                 .get_one::<dyn ResourceLifecycleService<ImmutableTestResource>>()
                 .unwrap();
             primitives.request_deletion(&[id]).await?;
-            primitives
-                .complete_deletion(&[ResourceDeletionCompletion {
-                    id,
-                    expected_status_generation: None,
-                }])
-                .await
+            primitives.complete_deletion(&id, None).await
         })
         .await
         .unwrap();
