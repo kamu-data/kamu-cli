@@ -18,6 +18,7 @@ mod inmem_resource_owner_projection_repository;
 mod inmem_resource_repository;
 mod inmem_resource_state;
 mod inmem_resource_target_projection_repository;
+mod resource_removal_listener;
 
 pub use dependencies::*;
 pub use inmem_raw_resource_event_state::*;
@@ -27,3 +28,4 @@ pub use inmem_resource_owner_projection_repository::*;
 pub use inmem_resource_repository::*;
 pub use inmem_resource_state::*;
 pub use inmem_resource_target_projection_repository::*;
+pub use resource_removal_listener::*;

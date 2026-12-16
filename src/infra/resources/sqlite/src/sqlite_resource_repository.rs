@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use database_common::{
@@ -36,7 +35,6 @@ use kamu_resources::{
     ResourcePurgeDeadline,
     ResourceQuery,
     ResourceRawEventQuery,
-    ResourceRemovalListener,
     ResourceRepository,
     ResourceScope,
     ResourceSearchFilter,
@@ -61,7 +59,6 @@ use sqlx::AssertSqlSafe;
 #[interface(dyn ResourceRepository)]
 pub struct SqliteResourceRepository {
     transaction: TransactionRefT<sqlx::Sqlite>,
-    removal_listeners: Vec<Arc<dyn ResourceRemovalListener>>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1121,10 +1118,6 @@ impl ResourceRepository for SqliteResourceRepository {
     async fn purge_resources(&self, ids: &[ResourceID]) -> Result<(), InternalError> {
         if ids.is_empty() {
             return Ok(());
-        }
-
-        for listener in &self.removal_listeners {
-            listener.on_resources_removed(ids).await?;
         }
 
         let mut tr = self.transaction.lock().await;

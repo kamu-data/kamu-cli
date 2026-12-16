@@ -23,7 +23,8 @@ use kamu_configuration::{
     SecretSetEntry,
     SecretSetProjectionRepository,
 };
-use kamu_resources::{ResourceID, ResourceRemovalListener};
+use kamu_resources::ResourceID;
+use kamu_resources_inmem::ResourceRemovalListener;
 
 use crate::{ProjectionEntries, ProjectionEntriesMap};
 

@@ -1005,13 +1005,10 @@ impl LocalResourceFacadeImpl {
         &self,
         account: &odf::ResourceOwnerHandle,
         schema: Option<&TypeUri>,
-        scope: &ResourceListScope,
-        checked: &mut Vec<ListCheck>,
+        targets: Option<&ResourceListTargets>,
+        checked: &mut HashSet<ListCheck>,
     ) -> Result<(), ResolveManifestAccountError> {
-        let check = (
-            account.did.clone(),
-            schema.map(|schema| (schema.clone(), scope.clone())),
-        );
+        let check = (account.did.clone(), schema.cloned());
         if checked.contains(&check) {
             return Ok(());
         }
@@ -1026,7 +1023,7 @@ impl LocalResourceFacadeImpl {
                 self.dispatcher_factory
                     .crud_dispatcher_for_trusted_schema(schema.as_str())
                     .int_err()?
-                    .check_list(&self.principal.handle()?, account, scope)
+                    .check_list(&self.principal.handle()?, account, targets)
                     .await
                     .map_err(|err| {
                         ResolveManifestAccountError::from_operation_error(account, err)
@@ -1034,7 +1031,7 @@ impl LocalResourceFacadeImpl {
             }
         }
 
-        checked.push(check);
+        checked.insert(check);
         Ok(())
     }
 
@@ -1099,7 +1096,7 @@ impl LocalResourceFacadeImpl {
             .resolve_target_account(&self.principal, None)
             .await?;
 
-        let owner = self.resolve_owner(request.owner).await?;
+        let owner_id = self.resolve_owner_id(request.owner).await?;
         let (selectors, targets) = match request.targets {
             Some(targets) => {
                 let (selectors, targets) =
@@ -1108,11 +1105,9 @@ impl LocalResourceFacadeImpl {
             }
             None => (request.selectors, None),
         };
-        let scope = self
-            .resolve_scope(selectors, owner, targets.as_ref(), request.visibility)
-            .await?;
+        let scope = self.resolve_scope(selectors, targets.as_ref()).await?;
         let filter = ResourceSearchFilter {
-            owner_id: owner.map(ResourceListOwner::id),
+            owner_id,
             target_dataset_ids: targets.map(|targets| targets.dataset_ids),
         };
 
@@ -1154,10 +1149,10 @@ impl LocalResourceFacadeImpl {
 
     /// Resolves the owner that narrows a search. One given by ID need not exist
     /// any more, but if it does, the other parts of the reference must match.
-    async fn resolve_owner(
+    async fn resolve_owner_id(
         &self,
         maybe_owner: Option<ResourceRef>,
-    ) -> Result<Option<ResourceListOwner>, ListResourcesError> {
+    ) -> Result<Option<ResourceID>, ListResourcesError> {
         let Some(owner) = maybe_owner else {
             return Ok(None);
         };
@@ -1168,7 +1163,7 @@ impl LocalResourceFacadeImpl {
             .await?;
 
         if let Some(owner) = response.successes.into_iter().next() {
-            return Ok(Some(ResourceListOwner::Found(owner.item.id)));
+            return Ok(Some(owner.item.id));
         }
 
         let Some(problem) = response.problems.into_iter().next() else {
@@ -1178,9 +1173,7 @@ impl LocalResourceFacadeImpl {
         };
 
         match (problem.error, owner_id) {
-            (ResourceLookupProblem::IDNotFound(_), Some(owner_id)) => {
-                Ok(Some(ResourceListOwner::NotFound(owner_id)))
-            }
+            (ResourceLookupProblem::IDNotFound(_), Some(owner_id)) => Ok(Some(owner_id)),
             (
                 error @ (ResourceLookupProblem::IDNotFound(_)
                 | ResourceLookupProblem::NameNotFound(_)
@@ -1250,9 +1243,7 @@ impl LocalResourceFacadeImpl {
     async fn resolve_scope(
         &self,
         selectors: Vec<ResourceSelector>,
-        owner: Option<ResourceListOwner>,
         targets: Option<&ResourceListTargets>,
-        visibility: ResourceVisibility,
     ) -> Result<ResourceScope, ListResourcesError> {
         // A lone type-less, unnarrowed, account-less, unlabelled selector needs
         // no schemas at all, so it can answer before touching the catalog or
@@ -1307,9 +1298,7 @@ impl LocalResourceFacadeImpl {
             .transpose()?;
 
         let mut applicable = Vec::with_capacity(selectors.len());
-        // A scope holds label pairs, which cannot be hashed; a request has
-        // few selectors
-        let mut list_checks = Vec::new();
+        let mut list_checks = HashSet::new();
 
         for (selector, account) in selectors.into_iter().zip(accounts) {
             let schema = selector
@@ -1351,31 +1340,16 @@ impl LocalResourceFacadeImpl {
                 &candidate_schema_ids,
             )?;
 
-            // What a type's guard sees of the selector
-            let list_scope = |label_pairs| ResourceListScope {
-                id: selector.id,
-                name_pattern: selector.name.clone(),
-                label_pairs,
-                owner,
-                targets: targets.cloned(),
-                visibility,
-            };
+            if let Some(account) = &account {
+                for schema in &schemas {
+                    self.ensure_can_list(account, schema.as_ref(), targets, &mut list_checks)
+                        .await?;
+                }
+            }
 
             // This selector's schema cannot carry its labels, so it can never
-            // match. Drop it rather than widening the scope, once the caller
-            // may list the account at all, judged without the labels.
+            // match. Drop it rather than widening the scope.
             if applicable_schema_ids.is_empty() {
-                if let Some(account) = &account {
-                    for schema in &schemas {
-                        self.ensure_can_list(
-                            account,
-                            schema.as_ref(),
-                            &list_scope(Vec::new()),
-                            &mut list_checks,
-                        )
-                        .await?;
-                    }
-                }
                 continue;
             }
 
@@ -1393,16 +1367,6 @@ impl LocalResourceFacadeImpl {
                     .collect::<Vec<_>>();
 
             for schema in schemas {
-                if let Some(account) = &account {
-                    self.ensure_can_list(
-                        account,
-                        schema.as_ref(),
-                        &list_scope(label_pairs.clone()),
-                        &mut list_checks,
-                    )
-                    .await?;
-                }
-
                 applicable.push(ResolvedSelector {
                     schema,
                     id: selector.id,
@@ -1805,9 +1769,9 @@ struct PreparedSearch {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A list check that passed: the account, and the type with the selector's
-/// scope, or none for the default rule
-type ListCheck = (odf::AccountID, Option<(TypeUri, ResourceListScope)>);
+/// A list check that passed: the account and the type, or none for the default
+/// rule
+type ListCheck = (odf::AccountID, Option<TypeUri>);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

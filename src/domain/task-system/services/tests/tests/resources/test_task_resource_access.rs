@@ -13,7 +13,6 @@ use kamu_resources::{
     ApplyResourceRejectionCategory,
     ApplyResourceUseCaseError,
     DeclarativeResourceState,
-    ResourceListScope,
     ResourceListTargets,
     ResourceOperation,
     ResourceOperationError,
@@ -186,10 +185,9 @@ async fn test_listing_another_account_is_for_administrators() {
     let harness = BaseTaskServiceHarness::new().await;
     let dataset = harness.add_dataset("alice", "foo").await;
     harness.grant("carol", &dataset, DatasetPermission::Read);
-    let scope = ResourceListScope::default();
     let request = ResourceOperationRequest {
         account: &dataset.account,
-        operation: ResourceOperation::List { scope: &scope },
+        operation: ResourceOperation::List { targets: None },
     };
 
     for (actor, expected) in [
@@ -211,18 +209,15 @@ async fn test_listing_another_account_is_for_administrators() {
 async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
     let harness = BaseTaskServiceHarness::new().await;
     let dataset = harness.add_dataset("alice", "foo").await;
-    let list = |all_readable| ResourceListScope {
-        targets: Some(ResourceListTargets {
-            dataset_ids: vec![dataset.did.clone()],
-            all_readable,
-        }),
-        ..ResourceListScope::default()
+    let targets = |all_readable| ResourceListTargets {
+        dataset_ids: vec![dataset.did.clone()],
+        all_readable,
     };
     // Whoever calls the facade has checked that the principal reads the dataset
-    let readable = list(true);
-    let unreadable = list(false);
+    let readable = targets(true);
+    let unreadable = targets(false);
 
-    for (actor, scope, expected) in [
+    for (actor, targets, expected) in [
         ("carol", &readable, Outcome::Allowed),
         ("carol", &unreadable, Outcome::Denied),
         ("alice", &unreadable, Outcome::Allowed),
@@ -230,12 +225,14 @@ async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
     ] {
         let request = ResourceOperationRequest {
             account: &dataset.account,
-            operation: ResourceOperation::List { scope },
+            operation: ResourceOperation::List {
+                targets: Some(targets),
+            },
         };
         assert_eq!(
             Outcome::of(harness.check_operation(actor, &request).await),
             expected,
-            "{actor}, {scope:?}"
+            "{actor}, {targets:?}"
         );
     }
 }

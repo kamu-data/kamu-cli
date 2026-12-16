@@ -429,56 +429,40 @@ pub async fn test_delete_in_another_account_is_decided_per_resource(
 
 // RF-205
 contract_test!(
-    listing_another_account_needs_the_guards_filter,
-    super::test_listing_another_account_needs_the_guards_filter,
+    listing_another_account_is_refused_by_the_guard,
+    super::test_listing_another_account_is_refused_by_the_guard,
     opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
 );
 
-pub async fn test_listing_another_account_needs_the_guards_filter(h: &impl FacadeContractHarness) {
+pub async fn test_listing_another_account_is_refused_by_the_guard(h: &impl FacadeContractHarness) {
     let bob = h.account_name(TestAccount::Bob);
-    create_test_resource(h, TestAccount::Bob, "public-listed", "plain").await;
-    create_test_resource(h, TestAccount::Bob, "private", "plain").await;
+    let alice = h.account_name(TestAccount::Alice);
+    // Readable on its own, but a listing may find others beside it
+    create_test_resource(h, TestAccount::Bob, "readable", &format!("read:{alice}")).await;
 
-    let facade = h.facade_for(TestAccount::Alice);
-    let search = |selector: ResourceSelector| {
-        facade.search(SearchResourcesRequest::new(
-            vec![ResourceSelector {
-                account: Some(bob.clone().into()),
-                ..selector
-            }],
-            PaginationOpts::from_max_results(100),
-        ))
-    };
-
-    // A selector without a type keeps the default rule. A pattern that may
-    // match what the caller may not read is refused
+    // A selector without a type keeps the default rule
     for selector in [
         ResourceSelector::of_type(test_resource_type()),
         ResourceSelector::default(),
-        ResourceSelector::name_pattern(test_resource_type(), "%"),
+        ResourceSelector::name_pattern(test_resource_type(), "readable"),
     ] {
-        let err = search(selector).await.unwrap_err();
+        let err = h
+            .facade_for(TestAccount::Alice)
+            .search(SearchResourcesRequest::new(
+                vec![ResourceSelector {
+                    account: Some(bob.clone().into()),
+                    ..selector
+                }],
+                PaginationOpts::from_max_results(100),
+            ))
+            .await
+            .unwrap_err();
         assert_matches!(
             err,
             ListResourcesError::AccountAccess(_) | ListResourcesError::RemoteRequest(_)
         );
         assert_access_denied(&err);
     }
-
-    let listed = search(ResourceSelector::name_pattern(
-        test_resource_type(),
-        "public-%",
-    ))
-    .await
-    .unwrap();
-    assert_eq!(
-        listed
-            .items
-            .iter()
-            .map(|item| item.name.as_str())
-            .collect::<Vec<_>>(),
-        ["public-listed"]
-    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -32,7 +32,6 @@ use kamu_resources::{
     ResourceLifecycleService,
     ResourceRawEventQuery,
     ResourceRawEventStore,
-    ResourceRemovalListener,
     ResourceRepository,
     ResourceRetentionConfig,
     ResourceRetentionPolicy,
@@ -40,6 +39,7 @@ use kamu_resources::{
     TypeUri,
     resource_type_name,
 };
+use kamu_resources_inmem::ResourceRemovalListener;
 use kamu_resources_services::ResourceRetentionJob;
 use kamu_resources_services::testing::{
     BaseResourceServiceHarness,
