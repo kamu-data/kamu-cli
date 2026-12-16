@@ -39,13 +39,13 @@ impl DeleteResourcesPrinter {
         eprintln!("{label}: {}", target.display_name());
     }
 
-    pub(crate) fn print_retry_hint(output_config: &OutputConfig) {
+    pub(crate) fn print_in_progress_hint(output_config: &OutputConfig) {
         if output_config.quiet {
             return;
         }
 
         eprintln!(
-            "  {} its cleanup has not finished; a later command retries it once its backoff ends",
+            "  {} its deletion goes on with the next command, or in a running API server",
             console::style("hint").yellow().bold(),
         );
     }
