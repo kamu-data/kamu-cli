@@ -677,6 +677,56 @@ async fn test_task_resource_finishing_despite_its_deletion_keeps_the_schedule() 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_schedule_set_while_the_flow_has_a_task_leaves_the_flow_alone() {
+    for is_running in [false, true] {
+        let (harness, flow_id, maybe_execution) =
+            FlowTaskResourcesHarness::with_task_of_started_agent(is_running).await;
+        let events = harness.flow_event_names(flow_id).await;
+
+        let just_before_the_flow = harness.time_source().now() - Duration::seconds(1);
+        let schedule = FlowTriggerRule::Schedule(Duration::days(1).into());
+        harness
+            .set_trigger_at(just_before_the_flow, flow_id, schedule)
+            .await;
+        harness.settle().await;
+        assert_eq!(harness.flow_event_names(flow_id).await, events);
+
+        harness.finish_flow(flow_id, maybe_execution).await;
+        assert!(harness.pending_flow(flow_id).await.is_some());
+
+        // The agent still follows the changes of triggers
+        harness.pause_trigger(flow_id).await;
+        harness.settle().await;
+        assert_eq!(harness.pending_flow(flow_id).await, None);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_manual_run_while_the_flow_has_a_task_leaves_the_flow_alone() {
+    for is_running in [false, true] {
+        let (harness, flow_id, maybe_execution) =
+            FlowTaskResourcesHarness::with_task_of_started_agent(is_running).await;
+        let flow = harness.flow(flow_id).await;
+
+        let just_before_the_flow = harness.time_source().now() - Duration::seconds(1);
+        let requested_flow = harness
+            .run_manually_with_rule_at(just_before_the_flow, flow_id)
+            .await;
+
+        assert_eq!(requested_flow.flow_id, flow_id);
+        assert_eq!(requested_flow.timing, flow.timing);
+        assert_eq!(requested_flow.config_snapshot, None);
+        assert_eq!(requested_flow.late_activation_causes.len(), 1);
+
+        harness.finish_flow(flow_id, maybe_execution).await;
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_system_gc_flow_runs_as_a_probe_of_the_node() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
     let flow_id = harness.create_gc_flow(None).await;
@@ -863,6 +913,21 @@ impl FlowTaskResourcesHarness {
         (harness, flow_id, task_resource_id)
     }
 
+    /// [`Self::with_admitted_task`], with the flow agent started, and the
+    /// execution of the task if it runs already
+    async fn with_task_of_started_agent(is_running: bool) -> (Self, FlowID, Option<TaskExecution>) {
+        let (harness, flow_id, task_resource_id) = Self::with_admitted_task().await;
+        harness.start_flow_agent().await;
+        let maybe_execution = if is_running {
+            let execution = harness.claim_task(&task_resource_id).await;
+            harness.settle().await;
+            Some(execution)
+        } else {
+            None
+        };
+        (harness, flow_id, maybe_execution)
+    }
+
     /// [`Self::with_flow`], with a flow that retries once
     async fn with_retried_flow() -> (Self, FlowID) {
         let harness = Self::new(FlowTaskSystem::New).await;
@@ -1002,6 +1067,46 @@ impl FlowTaskResourcesHarness {
             .finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) })
             .await
             .unwrap();
+    }
+
+    /// Finishes the task of the flow, and has what follows the flow planned
+    async fn finish_flow(&self, flow_id: FlowID, maybe_execution: Option<TaskExecution>) {
+        let execution = match maybe_execution {
+            Some(execution) => execution,
+            None => {
+                let task_resource_id = self.flow(flow_id).await.last_task_resource_id.unwrap();
+                self.claim_task(&task_resource_id).await
+            }
+        };
+        self.finish(&execution, Self::success()).await;
+        self.settle_flow_events().await;
+        assert_matches!(
+            self.flow(flow_id).await.outcome,
+            Some(FlowOutcome::Success(_))
+        );
+    }
+
+    /// Asks for the flow with a configuration rule of the request
+    async fn run_manually_with_rule_at(&self, time: DateTime<Utc>, flow_id: FlowID) -> FlowState {
+        let flow_binding = self.flow_binding(flow_id).await;
+        let rule = FlowConfigurationRule {
+            rule_type: "TestRule".to_string(),
+            payload: serde_json::json!({}),
+        };
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn FlowRunService>()
+                .unwrap()
+                .run_flow_manually(
+                    time,
+                    &flow_binding,
+                    odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT).did,
+                    Some(rule),
+                )
+                .await
+                .unwrap()
+        })
+        .await
     }
 
     /// Activates the flow, and reports its legacy task as run to the outcome
@@ -1150,9 +1255,14 @@ impl FlowTaskResourcesHarness {
     }
 
     async fn set_trigger(&self, flow_id: FlowID, rule: FlowTriggerRule) {
+        self.set_trigger_at(self.time_source().now(), flow_id, rule)
+            .await;
+    }
+
+    async fn set_trigger_at(&self, time: DateTime<Utc>, flow_id: FlowID, rule: FlowTriggerRule) {
         self.flow_trigger_service()
             .set_trigger(
-                self.time_source().now(),
+                time,
                 self.flow_binding(flow_id).await,
                 rule,
                 FlowTriggerStopPolicy::default(),

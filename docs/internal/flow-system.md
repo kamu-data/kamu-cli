@@ -361,6 +361,9 @@ from these (schedule ticks, retry delays, batching deadlines, throttling boundar
 | None (manual, late causes) | `max(boundary, activation_time)` | moved earlier if the boundary is before the planned time, and only then a forced configuration replaces the snapshot |
 | Reactive | batching evaluation, below | re-evaluated only if it still waits on a `Reactive` condition. A new input moves it earlier only; a changed rule moves it earlier or later, unless the flow is requested on demand |
 
+A pending flow whose task is queued or running is neither moved nor reconfigured, whatever the context:
+it only records the [late cause](#state).
+
 `Schedule::TimeDelta { every }` gives `max(now, last_attempt + every)`, or `now` when the binding
 never ran — so a new trigger on a fresh binding runs at once.
 `Schedule::Cron` gives the next tick after now (5-field expression, seconds prepended).
