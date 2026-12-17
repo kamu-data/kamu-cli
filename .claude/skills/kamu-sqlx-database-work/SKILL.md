@@ -156,6 +156,8 @@ make sqlx-local-clean
 
 - Store migrations in `migrations/<db-engine>/`. They are forward-only single files — never write down migrations.
 - `make sqlx-add-migration NAME=<name>` creates the Postgres and SQLite files together.
+- Migrations get no automated tests, backfills included: check one by hand on a scratch database
+  that has rows, then let it run once.
 - Run migration commands from a database-specific crate directory with a `.env` from `make sqlx-local-setup`, such as `src/infra/accounts/postgres` (all of them: `POSTGRES_CRATES` / `SQLITE_CRATES` in the `Makefile`), unless `DATABASE_URL` is set manually.
 - Typical commands:
 
@@ -198,6 +200,7 @@ Do not re-propose these without new evidence.
 | Text UUIDs in a SQLite backfill (`hex(randomblob(4)) \|\| '-' \|\| ...`) | Existing rows stop decoding; v0.267.0 broke CLI startup ([UUIDs in SQLite](#uuids-in-sqlite-are-16-byte-blobs)). |
 | Per-row `query!` in a loop for SQLite bulk writes | Measured 4–5× slower than one multi-row statement: each `execute` is a round-trip to the SQLite worker thread. |
 | Down (reversible) migrations | Migrations are forward-only (AGENTS.md). |
+| An automated test of a migration or backfill (raw SQL run against rows written by the event store or a repository) | A migration runs once; its test keeps a fixture of today's serde shapes and storage wiring alive for good, for a check done by hand in minutes. |
 | Forcing `SQLX_OFFLINE` from the shell | Checks queries against a stale cache and hides schema drift (AGENTS.md, "Hard rules"). |
 | Advisory locks (`pg_advisory_xact_lock`) to serialize writers of an aggregate | Not used in this system; concurrency detection is optimistic only. |
 | Explicit row locks (`SELECT ... FOR UPDATE`, `FOR UPDATE SKIP LOCKED`) to pick or guard work, such as queue claims, due timers or purge batches | Not used in this system. Read candidates without locks and let a unique index or a compare-and-set decide: the loser gets a unique violation or zero affected rows and moves on, the same on every backend ([example](../../../docs/internal/housekeeping.md)). |
