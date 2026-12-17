@@ -135,6 +135,7 @@ impl FlowHarness {
                 awaiting_step,
                 mandatory_throttling_period,
                 default_retry_policy_by_flow_type: overrides.default_retry_policy_by_flow_type,
+                task_system: FlowTaskSystem::Legacy,
             })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(overrides.activation_batch_size.unwrap_or(20))

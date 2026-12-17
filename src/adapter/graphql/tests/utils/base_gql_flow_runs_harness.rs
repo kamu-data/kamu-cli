@@ -124,6 +124,7 @@ impl BaseGQLFlowRunsHarness {
                 awaiting_step: Duration::seconds(1),
                 mandatory_throttling_period: Duration::minutes(1),
                 default_retry_policy_by_flow_type: HashMap::new(),
+                task_system: FlowTaskSystem::Legacy,
             })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(20).unwrap(),

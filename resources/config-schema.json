@@ -804,9 +804,22 @@
           "description": "Minimal time between two runs of the same flow",
           "format": "int64",
           "type": "integer"
+        },
+        "taskSystem": {
+          "$ref": "#/$defs/FlowTaskSystemConfig",
+          "default": "Legacy",
+          "description": "Which task system runs the tasks of flows"
         }
       },
       "type": "object"
+    },
+    "FlowTaskSystemConfig": {
+      "description": "`Legacy` runs every flow task in the legacy task system. `New` runs the\nkinds that support it as `Task` resources, and the others in the legacy\ntask system",
+      "enum": [
+        "Legacy",
+        "New"
+      ],
+      "type": "string"
     },
     "FrontendConfig": {
       "additionalProperties": false,
@@ -1496,7 +1509,8 @@
       "default": {
         "awaitingStepSecs": 1,
         "defaultRetryPolicies": {},
-        "mandatoryThrottlingPeriodSecs": 60
+        "mandatoryThrottlingPeriodSecs": 60,
+        "taskSystem": "Legacy"
       },
       "description": "Configuration for flow system"
     },

@@ -16,6 +16,7 @@ mod flow_query_service_impl;
 mod flow_run_service_impl;
 mod flow_scheduling_service;
 mod flow_scheduling_service_impl;
+mod flow_task_service;
 
 pub(crate) use flow_abort_helper::*;
 pub use flow_agent_impl::*;
@@ -26,3 +27,4 @@ pub use flow_query_service_impl::*;
 pub use flow_run_service_impl::*;
 pub use flow_scheduling_service::*;
 pub(crate) use flow_scheduling_service_impl::*;
+pub(crate) use flow_task_service::*;

@@ -41,12 +41,32 @@ pub trait FlowController: Send + Sync {
         flow: &FlowState,
     ) -> Result<ts::LogicalPlan, InternalError>;
 
+    /// The task of the flow as a `Task` resource, or `None` if it can run only
+    /// in the legacy task system
+    async fn build_task_resource(
+        &self,
+        _flow: &FlowState,
+    ) -> Result<Option<FlowTaskResource>, InternalError> {
+        Ok(None)
+    }
+
     async fn propagate_success(
         &self,
         success_flow_state: &FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
     ) -> Result<(), InternalError>;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The `Task` resource to create for a flow
+#[derive(Debug, Clone)]
+pub struct FlowTaskResource {
+    /// The account the task belongs to: the one owning its target, for a task
+    /// that has a target
+    pub account: odf::ResourceOwnerHandle,
+    pub spec: ts::TaskResourceSpecInput,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
