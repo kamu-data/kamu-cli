@@ -13,6 +13,13 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
+## [Unreleased]
+### Changed
+- The core now always follows the multi-tenant design: every dataset belongs to an account.
+  As a result, some errors and messages that used to show only the dataset name may now show it
+  as `<account_name>/<dataset_name>`, even in a single-tenant workspaces
+- GraphQL: `Dataset.alias` now always includes the account name
+
 ## [0.274.0] - 2026-12-10
 ### Added
 - Prometheus metrics of `kamu system api-server`'s background agents: `background_agent_running`,
