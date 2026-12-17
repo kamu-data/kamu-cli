@@ -1,7 +1,8 @@
 # Task Resources — Architecture
 
-> **Status:** in progress; so far only the test kind `Probe` has a worker. The flow system still runs its
-> work as the tasks of [task-system.md](task-system.md).
+> **Status:** in progress; so far only the test kind `Probe` has a worker. The flow system runs its
+> work as the tasks of [task-system.md](task-system.md), except for system flows in the `New` mode of
+> [`flowSystem.taskSystem`](flow-system.md#activation).
 > Type names and paths below are drawn from source — when they drift, treat the source as canonical
 > and update this page.
 
