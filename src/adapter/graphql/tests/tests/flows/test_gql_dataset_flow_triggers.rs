@@ -8,10 +8,21 @@
 // by the Apache License, Version 2.0.
 
 use async_graphql::value;
+use chrono::{Duration, Utc};
 use indoc::indoc;
 use kamu_accounts::CurrentAccountSubject;
+use kamu_adapter_flow_dataset::{FLOW_TYPE_DATASET_COMPACT, FlowScopeDataset};
 use kamu_auth_rebac::{AccountToDatasetRelation, RebacService};
 use kamu_core::TenancyConfig;
+use kamu_flow_system::{
+    FlowBinding,
+    FlowScopeRemovalHandler,
+    FlowTriggerRule,
+    FlowTriggerService,
+    FlowTriggerStopPolicy,
+    Schedule,
+    ScheduleTimeDelta,
+};
 use kamu_flow_system_services::FlowTriggerServiceImpl;
 use pretty_assertions::assert_eq;
 
@@ -1063,6 +1074,7 @@ async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
     ] {
         request.execute(&schema, &harness.catalog_authorized).await;
     }
+    harness.set_paused_compaction_trigger(&bar_id).await;
 
     // A maintainer of the transform who may not read its input
     let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
@@ -1097,14 +1109,15 @@ async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
     ] {
         let response = request.execute(&schema, &maintainer_catalog).await;
         assert_eq!(
-            response
-                .errors
-                .iter()
-                .map(|error| error.message.as_str())
-                .collect::<Vec<_>>(),
+            FlowTriggerHarness::error_messages(&response),
             [FlowTriggerHarness::UNREADABLE_FOO]
         );
-        assert!(harness.is_transform_paused(&schema, &bar_id).await);
+        for flow_type in ["EXECUTE_TRANSFORM", "HARD_COMPACTION"] {
+            assert_eq!(
+                harness.is_paused(&schema, &bar_id, flow_type).await,
+                Some(true)
+            );
+        }
     }
 
     // Whoever may read the input resumes it
@@ -1112,7 +1125,63 @@ async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
         .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
         .execute(&schema, &harness.catalog_authorized)
         .await;
-    assert!(!harness.is_transform_paused(&schema, &bar_id).await);
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        Some(false)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_unreadable_inputs_is_not_revived_with_its_scope() {
+    let harness = FlowTriggerHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let schema = kamu_adapter_graphql::schema_quiet();
+    harness
+        .set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false)
+        .execute(&schema, &harness.catalog_authorized)
+        .await;
+
+    // The dataset was removed, and is back under the same ID
+    harness.remove_flow_scope(&bar_id).await;
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        None
+    );
+
+    let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+    let response = harness
+        .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+        .expect_error()
+        .execute(&schema, &maintainer_catalog)
+        .await;
+    assert_eq!(
+        FlowTriggerHarness::error_messages(&response),
+        [FlowTriggerHarness::UNREADABLE_FOO]
+    );
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        None
+    );
+
+    // Whoever may read the input revives it
+    harness
+        .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+        .execute(&schema, &harness.catalog_authorized)
+        .await;
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        Some(false)
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1178,18 +1247,65 @@ impl FlowTriggerHarness {
         self.catalog_for_subject(maintainer)
     }
 
-    async fn is_transform_paused(
+    /// `None` when the dataset shows no trigger of the type
+    async fn is_paused(
         &self,
         schema: &kamu_adapter_graphql::Schema,
         dataset_id: &odf::DatasetID,
-    ) -> bool {
-        let response = Self::query_flow_trigger(dataset_id, "EXECUTE_TRANSFORM")
+        flow_type: &str,
+    ) -> Option<bool> {
+        let response = Self::query_flow_trigger(dataset_id, flow_type)
             .execute(schema, &self.catalog_authorized)
             .await;
         response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["triggers"]["byType"]
             ["paused"]
             .as_bool()
+    }
+
+    /// A paused schedule of hard compaction, set past the API, which allows a
+    /// derived dataset no trigger but that of its transform
+    async fn set_paused_compaction_trigger(&self, dataset_id: &odf::DatasetID) {
+        let flow_trigger_service = self
+            .catalog_authorized
+            .get_one::<dyn FlowTriggerService>()
+            .unwrap();
+        let flow_binding = FlowBinding::new(
+            FLOW_TYPE_DATASET_COMPACT,
+            FlowScopeDataset::make_scope(dataset_id),
+        );
+        flow_trigger_service
+            .set_trigger(
+                Utc::now(),
+                flow_binding.clone(),
+                FlowTriggerRule::Schedule(Schedule::TimeDelta(ScheduleTimeDelta {
+                    every: Duration::hours(1),
+                })),
+                FlowTriggerStopPolicy::default(),
+            )
+            .await
+            .unwrap();
+        flow_trigger_service
+            .pause_flow_trigger(Utc::now(), &flow_binding)
+            .await
+            .unwrap();
+    }
+
+    /// What deleting the dataset does to its triggers
+    async fn remove_flow_scope(&self, dataset_id: &odf::DatasetID) {
+        self.catalog_authorized
+            .get_one::<FlowTriggerServiceImpl>()
             .unwrap()
+            .handle_flow_scope_removal(&FlowScopeDataset::make_scope(dataset_id))
+            .await
+            .unwrap();
+    }
+
+    fn error_messages(response: &async_graphql::Response) -> Vec<&str> {
+        response
+            .errors
+            .iter()
+            .map(|error| error.message.as_str())
+            .collect()
     }
 
     fn extract_time_delta_from_response(response_json: &serde_json::Value) -> (u64, &str) {

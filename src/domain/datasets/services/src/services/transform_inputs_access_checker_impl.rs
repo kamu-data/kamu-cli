@@ -6,7 +6,7 @@
 // As of the Change Date specified in that file, in accordance with
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::iter::once;
 use std::sync::Arc;
 
@@ -48,20 +48,19 @@ impl TransformInputsAccessCheckerImpl {
     fn distinct_inputs(
         set_transform: &odf::metadata::SetTransform,
     ) -> Vec<(&odf::DatasetRef, String)> {
-        let mut inputs: Vec<(&odf::DatasetRef, String)> = Vec::new();
-        for input in &set_transform.inputs {
-            if inputs
-                .iter()
-                .all(|(dataset_ref, _)| **dataset_ref != input.dataset_ref)
-            {
+        let mut seen = HashSet::new();
+        set_transform
+            .inputs
+            .iter()
+            .filter(|input| seen.insert(&input.dataset_ref))
+            .map(|input| {
                 let name = input
                     .alias
                     .clone()
                     .unwrap_or_else(|| input.dataset_ref.to_string());
-                inputs.push((&input.dataset_ref, name));
-            }
-        }
-        inputs
+                (&input.dataset_ref, name)
+            })
+            .collect()
     }
 }
 

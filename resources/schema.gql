@@ -8951,7 +8951,8 @@ type Task {
 	"""
 	ranAt: DateTime
 	"""
-	Time when cancellation of task was requested
+	Time when cancellation of task was requested. For a task of a flow that
+	runs as a `Task` resource, the time it finished as cancelled
 	"""
 	cancellationRequestedAt: DateTime
 	"""
