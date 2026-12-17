@@ -27,7 +27,13 @@ use time_source::SystemTimeSource;
 use tracing::Instrument as _;
 use wakeup_listener::{WakeHint, WakeupListener, WakeupListenerConfig};
 
-use crate::{FlowAbortHelper, FlowAgentMetrics, FlowCompletionMetrics, FlowSchedulingServiceImpl};
+use crate::{
+    FlowAbortHelper,
+    FlowAgentMetrics,
+    FlowCompletionMetrics,
+    FlowSchedulingServiceImpl,
+    FlowTaskService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -440,11 +446,52 @@ impl FlowAgentImpl {
         let flow_controller =
             get_flow_controller_from_catalog(&target_catalog, &flow.flow_binding.flow_type)?;
 
-        // Controller should create a logical plan that corresponds to the flow type
-        let logical_plan = flow_controller
-            .build_task_logical_plan(flow)
-            .await
+        let maybe_task_resource = match self.agent_config.task_system {
+            FlowTaskSystem::Legacy => None,
+            FlowTaskSystem::New => flow_controller.build_task_resource(flow).await?,
+        };
+        let (task_id, maybe_task_resource_id) = match maybe_task_resource {
+            Some(task_resource) => {
+                let flow_task_service = target_catalog.get_one::<FlowTaskService>().unwrap();
+                let (task_id, task_resource_id) = flow_task_service
+                    .create_task(flow.flow_id, task_resource)
+                    .await?;
+                (task_id, Some(task_resource_id))
+            }
+            None => {
+                let task_id =
+                    Self::create_legacy_task(&target_catalog, flow_controller.as_ref(), flow)
+                        .await?;
+                (task_id, None)
+            }
+        };
+
+        flow.set_relevant_start_condition(
+            schedule_time,
+            FlowStartCondition::Executor(FlowStartConditionExecutor { task_id }),
+        )
+        .int_err()?;
+
+        flow.on_task_scheduled(schedule_time, task_id, maybe_task_resource_id)
             .int_err()?;
+
+        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
+        flow.save(flow_event_store.as_ref())
+            .await
+            .map_err(|e| match e {
+                SaveError::ConcurrentModification(_) => ActivateFlowError::ConcurrentModification,
+                e @ SaveError::Internal(_) => ActivateFlowError::Internal(e.int_err()),
+            })?;
+
+        Ok(task_id)
+    }
+
+    async fn create_legacy_task(
+        target_catalog: &Catalog,
+        flow_controller: &dyn FlowController,
+        flow: &FlowState,
+    ) -> Result<TaskID, InternalError> {
+        let logical_plan = flow_controller.build_task_logical_plan(flow).await?;
 
         let task_scheduler = target_catalog.get_one::<dyn TaskScheduler>().unwrap();
         let task = task_scheduler
@@ -457,26 +504,6 @@ impl FlowAgentImpl {
             )
             .await
             .int_err()?;
-
-        flow.set_relevant_start_condition(
-            schedule_time,
-            FlowStartCondition::Executor(FlowStartConditionExecutor {
-                task_id: task.task_id,
-            }),
-        )
-        .int_err()?;
-
-        flow.on_task_scheduled(schedule_time, task.task_id, None)
-            .int_err()?;
-
-        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
-        flow.save(flow_event_store.as_ref())
-            .await
-            .map_err(|e| match e {
-                SaveError::ConcurrentModification(_) => ActivateFlowError::ConcurrentModification,
-                e @ SaveError::Internal(_) => ActivateFlowError::Internal(e.int_err()),
-            })?;
-
         Ok(task.task_id)
     }
 

@@ -35,7 +35,8 @@ each with its own owner:
 
 | Topic | Owner |
 | --- | --- |
-| The tasks the flow system creates: the `Task` aggregate, its agent, planners and runners | [task-system.md](task-system.md) |
+| The legacy tasks of the flow system: the `Task` aggregate, its agent, planners and runners | [task-system.md](task-system.md) |
+| When a flow runs as a `Task` resource, and how it is created | [flow-system.md](flow-system.md#activation) |
 | What `Task` shares with every resource type: apply, conditions, controllers, retention, the CLI | [resources-framework.md](resources-framework.md) |
 | How agents sleep and wake when a queue changes | [wakeup-listeners.md](wakeup-listeners.md) |
 | How agents are hosted and restarted | [background-agents.md](background-agents.md) |

@@ -100,7 +100,8 @@ links** from each upstream flow to the downstream flows it started.
 The flow system owns **when and why** work happens: schedules, reactions to upstream changes,
 manual runs, batching, throttling, retries, and the health of each recurring job. It never touches
 datasets or sends HTTP requests itself; that is the [task system](task-system.md)'s job, reached only
-through `TaskScheduler::create_task` / `cancel_task` and `TaskProgressMessage`.
+through `TaskScheduler::create_task` / `cancel_task` and `TaskProgressMessage`, or, if
+configured, by creating [`Task` resources](#activation).
 
 Covered elsewhere:
 
@@ -155,7 +156,7 @@ flowchart TD
     SVC -- implements --> TRAITS
     INFRA -- implements --> TRAITS
     ADP -- "controllers/sensors via dill metadata" --> TRAITS
-    SVC -- "create_task / cancel_task" --> TASKS
+    SVC -- "create_task / cancel_task,<br/>apply of Task resources" --> TASKS
     TASKS -. "TaskProgressMessage (outbox)" .-> SVC
 ```
 
@@ -430,10 +431,27 @@ fires when a flow's `scheduled_for_activation_at` moves (details in
 
 ### Activation
 
-`activate_flows` → `schedule_flow_task` finds the controller for the flow type, calls
-`build_task_logical_plan`, creates the task with `METADATA_TASK_FLOW_ID`, sets the `Executor`
-start condition and records `TaskScheduled`. A concurrent modification of the flow rolls back the
-whole activation, including the task.
+`activate_flows` → `schedule_flow_task` finds the controller for the flow type, creates the task,
+sets the `Executor` start condition and records `TaskScheduled`. A concurrent modification of the flow
+rolls back the whole activation, including the task.
+
+`flowSystem.taskSystem` in the CLI config chooses the task system, per task:
+
+| Mode | The controller builds a `Task` resource | It does not |
+| --- | --- | --- |
+| `Legacy` (default) | Legacy task | Legacy task |
+| `New` | `Task` resource | Legacy task |
+
+- **A legacy task** comes from `build_task_logical_plan` and names its flow in the metadata
+  `METADATA_TASK_FLOW_ID`.
+- **A `Task` resource** comes from `FlowController::build_task_resource`, which gives its spec and account.
+  `None`, the default, means that the flow runs only in the legacy task system, and every controller
+  returns it so far. `FlowTaskService` applies the resource on behalf of the node, with the
+  [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID comes from the
+  sequence of the legacy tasks, so one history can hold both. A rejected apply fails the activation.
+
+**Nothing reports the progress of a `Task` resource to its flow yet**, and cancelling such a flow fails,
+as `FlowAbortHelper` looks for a legacy task.
 
 ### Consumed messages
 
@@ -898,7 +916,8 @@ Wakeup channels and their SQLite polling equivalents are in
 4. **Configuration rule**, if the flow needs options: `flow_config_struct!` with a stable
    `TYPE_ID`. `from_flow_config` does not check the type, so check `rule_type` before decoding.
 5. **Controller**: a dill component implementing `FlowController` with `FlowControllerMeta`.
-   `build_task_logical_plan` reads the scope and the config snapshot; `propagate_success`
+   `build_task_logical_plan` reads the scope and the config snapshot; `build_task_resource` does the
+   same for a task that can run as a `Task` resource ([§7](#activation)); `propagate_success`
    dispatches to sensors if others depend on this flow. Override `ensure_flow_sensor` if the type
    supports reactive triggers.
 6. **Sensor**, for reactive triggers: implement `FlowSensor`; keep it idempotent, since it is
