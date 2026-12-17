@@ -9,6 +9,8 @@
 
 use async_graphql::value;
 use indoc::indoc;
+use kamu_accounts::CurrentAccountSubject;
+use kamu_auth_rebac::{AccountToDatasetRelation, RebacService};
 use kamu_core::TenancyConfig;
 use kamu_flow_system_services::FlowTriggerServiceImpl;
 use pretty_assertions::assert_eq;
@@ -1086,6 +1088,71 @@ async fn test_anonymous_setters_fail() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
+    let harness = FlowTriggerHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let schema = kamu_adapter_graphql::schema_quiet();
+    for request in [
+        harness.set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false),
+        harness.pause_flow_trigger(&bar_id, "EXECUTE_TRANSFORM"),
+    ] {
+        request.execute(&schema, &harness.catalog_authorized).await;
+    }
+
+    // A maintainer of the transform who may not read its input
+    let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+
+    let response = harness
+        .set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false)
+        .execute(&schema, &maintainer_catalog)
+        .await;
+    assert_eq!(
+        response.data,
+        value!({
+            "datasets": {
+                "byId": {
+                    "flows": {
+                        "triggers": {
+                            "setTrigger": {
+                                "__typename": "FlowPreconditionsNotMet",
+                                "message": FlowTriggerHarness::UNREADABLE_FOO,
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    );
+
+    for request in [
+        harness
+            .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+            .expect_error(),
+        harness.resume_all_flow_triggers(&bar_id).expect_error(),
+    ] {
+        let response = request.execute(&schema, &maintainer_catalog).await;
+        assert_eq!(
+            response
+                .errors
+                .iter()
+                .map(|error| error.message.as_str())
+                .collect::<Vec<_>>(),
+            [FlowTriggerHarness::UNREADABLE_FOO]
+        );
+        assert!(harness.is_transform_paused(&schema, &bar_id).await);
+    }
+
+    // Whoever may read the input resumes it
+    harness
+        .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+        .execute(&schema, &harness.catalog_authorized)
+        .await;
+    assert!(!harness.is_transform_paused(&schema, &bar_id).await);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseGQLFlowHarness, base_gql_flow_harness)]
 struct FlowTriggerHarness {
     base_gql_flow_harness: BaseGQLFlowHarness,
@@ -1093,8 +1160,12 @@ struct FlowTriggerHarness {
 
 impl FlowTriggerHarness {
     async fn make() -> Self {
+        Self::with_tenancy(TenancyConfig::SingleTenant).await
+    }
+
+    async fn with_tenancy(tenancy_config: TenancyConfig) -> Self {
         let base_gql_harness = BaseGQLDatasetHarness::builder()
-            .tenancy_config(TenancyConfig::SingleTenant)
+            .tenancy_config(tenancy_config)
             .build();
 
         let base_gql_flow_catalog =
@@ -1112,6 +1183,49 @@ impl FlowTriggerHarness {
         Self {
             base_gql_flow_harness,
         }
+    }
+
+    const UNREADABLE_FOO: &str =
+        "Flow didn't met preconditions: 'Some input dataset(s) are inaccessible: 'foo''";
+
+    /// Root `foo` and `bar` transforming it, both private; returns the ID of `bar`
+    async fn create_transform_of_foo(&self) -> odf::DatasetID {
+        let alias = |name| odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name));
+        self.create_root_dataset(alias("foo")).await;
+        self.create_derived_dataset(alias("bar"), &[alias("foo")])
+            .await
+            .dataset_handle
+            .id
+    }
+
+    /// Catalog of another account, a maintainer of the given dataset only
+    async fn maintainer_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
+        let maintainer = CurrentAccountSubject::new_test_with(&"maintainer");
+        self.catalog_authorized
+            .get_one::<dyn RebacService>()
+            .unwrap()
+            .set_account_dataset_relation(
+                maintainer.account_id(),
+                AccountToDatasetRelation::Maintainer,
+                dataset_id,
+            )
+            .await
+            .unwrap();
+        self.catalog_for_subject(maintainer)
+    }
+
+    async fn is_transform_paused(
+        &self,
+        schema: &kamu_adapter_graphql::Schema,
+        dataset_id: &odf::DatasetID,
+    ) -> bool {
+        let response = Self::query_flow_trigger(dataset_id, "EXECUTE_TRANSFORM")
+            .execute(schema, &self.catalog_authorized)
+            .await;
+        response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["triggers"]["byType"]
+            ["paused"]
+            .as_bool()
+            .unwrap()
     }
 
     fn extract_time_delta_from_response(response_json: &serde_json::Value) -> (u64, &str) {

@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::HashMap;
 use std::fmt::Display;
 
 use crate::*;
@@ -682,23 +681,6 @@ impl datasets::ExecuteTransformInput {
         } else {
             0
         }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// SetTransform
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl datasets::SetTransform {
-    pub fn as_dataset_ref_alias_map(
-        &self,
-    ) -> HashMap<&crate::datasets::legacy::DatasetRef, &String> {
-        self.inputs.iter().fold(HashMap::new(), |mut acc, input| {
-            if let Some(alias) = input.alias.as_ref() {
-                acc.insert(&input.dataset_ref, alias);
-            }
-            acc
-        })
     }
 }
 
