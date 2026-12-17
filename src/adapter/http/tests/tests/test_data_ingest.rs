@@ -16,7 +16,6 @@ use kamu::testing::DatasetDataHelper;
 use kamu::*;
 use kamu_adapter_http::platform::UploadServiceLocal;
 use kamu_datasets::{CreateDatasetResult, DatasetPermission, MockDatasetPermissionChecker};
-use kamu_datasets_services::DatasetOperationGuardImpl;
 use odf::metadata::testing::MetadataFactory;
 use serde_json::json;
 use url::Url;
@@ -818,7 +817,6 @@ impl DataIngestHarness {
             .add::<EngineProvisionerNull>()
             .add::<UploadServiceLocal>()
             .add::<PushIngestDataUseCaseImpl>()
-            .add::<DatasetOperationGuardImpl>()
             .add_value(FileUploadLimitConfig::new_in_bytes(1000))
             .build();
 

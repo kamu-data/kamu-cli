@@ -696,6 +696,8 @@ impl DependencyGraphHarness {
         .add::<DependencyGraphImmediateListener>()
         .add::<CreateDatasetFromSnapshotUseCaseImpl>()
         .add::<CommitDatasetEventUseCaseImpl>()
+        .add::<DatasetOperationGuardImpl>()
+        .add::<TransformInputsAccessCheckerImpl>()
         .add::<DeleteDatasetUseCaseImpl>()
         .add::<FakeConnectingDatasetEntryWriter>()
         .add::<CreateDatasetUseCaseHelper>()

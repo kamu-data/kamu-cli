@@ -1109,7 +1109,9 @@ impl GraphQLMetadataChainHarness {
         let base_catalog = {
             let mut b = dill::CatalogBuilder::new_chained(base_gql_harness.catalog());
 
-            b.add::<CommitDatasetEventUseCaseImpl>();
+            b.add::<CommitDatasetEventUseCaseImpl>()
+                .add::<DatasetOperationGuardImpl>()
+                .add::<TransformInputsAccessCheckerImpl>();
 
             b.build()
         };

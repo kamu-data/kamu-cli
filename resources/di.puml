@@ -218,6 +218,7 @@ interface "TaskQueueWakeupSource" <<i>>
 interface "TaskWorkerDescriptor" <<i>>
 interface "TaskWorkerWakeupSource" <<i>>
 interface "TransformExecutor" <<i>>
+interface "TransformInputsAccessChecker" <<i>>
 interface "TransformJob" <<i>>
 interface "TransformPlanner" <<i>>
 interface "TypedResourceQueryService<SecretSetResource>" <<i>>
@@ -574,6 +575,7 @@ class "TenancyConfig" <<singleton>>
 class "TransactionRef" <<singleton>>
 class "TransactionRefT<Sqlite>" <<singleton>>
 class "TransformExecutorImpl"
+class "TransformInputsAccessCheckerImpl"
 class "TransformJobImpl"
 class "TransformPlannerImpl"
 class "TypedResourceQueryServiceImpl<SecretSetResource>"
@@ -1145,6 +1147,9 @@ class "WsSmartTransferProtocolClient"
 "MessageConsumerT<DatasetReferenceMessage>" <|-- "DatasetStatisticsUpdateHandler"
 "DatasetStatisticsUpdateHandler"  --> "DatasetStatisticsRepository"
 "DatasetStatisticsUpdateHandler"  --> "DatasetRegistry"
+"TransformInputsAccessChecker" <|-- "TransformInputsAccessCheckerImpl"
+"TransformInputsAccessCheckerImpl"  --> "DatasetOperationGuard"
+"TransformInputsAccessCheckerImpl"  --> "DatasetRegistry"
 "FindCollectionEntriesUseCase" <|-- "FindCollectionEntriesUseCaseImpl"
 "FindCollectionEntriesUseCaseImpl"  --> "QueryService"
 "UpdateCollectionEntriesUseCase" <|-- "UpdateCollectionEntriesUseCaseImpl"
@@ -1155,7 +1160,9 @@ class "WsSmartTransferProtocolClient"
 "AppendDatasetMetadataBatchUseCase" <|-- "AppendDatasetMetadataBatchUseCaseImpl"
 "CommitDatasetEventUseCase" <|-- "CommitDatasetEventUseCaseImpl"
 "CommitDatasetEventUseCaseImpl"  --> "RebacDatasetRegistryFacade"
+"CommitDatasetEventUseCaseImpl"  --> "TransformInputsAccessChecker"
 "CommitDatasetEventUseCaseImpl"  --> "SystemTimeSource"
+"CommitDatasetEventUseCaseImpl"  --> "Principal"
 "CreateDatasetFromSnapshotUseCase" <|-- "CreateDatasetFromSnapshotUseCaseImpl"
 "CreateDatasetFromSnapshotUseCaseImpl"  --> "DidSecretKeyRepository"
 "CreateDatasetFromSnapshotUseCaseImpl" "lazy" --> "RebacService"
