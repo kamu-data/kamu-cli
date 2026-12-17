@@ -862,9 +862,8 @@ async fn leaves_exact_selectors_untouched_without_a_label_filter() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn resolves_exact_name_to_every_resource_holding_it_when_including_deleting() {
+async fn resolves_exact_name_to_every_resource_the_lookup_finds() {
     let mut harness = ResourceSelectionResolutionHarness::new();
-    // A live resource, then one being deleted, which keeps its name
     let handles = vec![
         harness.variableset_handle("vars-a"),
         harness.variableset_handle("vars-a"),
@@ -893,6 +892,49 @@ async fn resolves_exact_name_to_every_resource_holding_it_when_including_deletin
     assert_eq!(
         harness.get_handles_visibilities(),
         vec![ResourceVisibility::IncludeDeleting]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn exact_name_counts_towards_max_results_only_when_matching_several() {
+    let resolve_names = async |names: &[&str], handles: &[&str]| {
+        let mut harness = ResourceSelectionResolutionHarness::new();
+        let handles = handles
+            .iter()
+            .map(|name| harness.variableset_handle(name))
+            .collect();
+        harness.expect_get_handles_of_one_ref(handles);
+        harness
+            .resolve(
+                names
+                    .iter()
+                    .map(|name| harness.exact_selection_item(name))
+                    .collect(),
+                ResourceSelectionResolutionOptions {
+                    visibility: ResourceVisibility::IncludeDeleting,
+                    max_expanded_results: Some(1),
+                    ..ResourceSelectionResolutionHarness::default_options()
+                },
+            )
+            .await
+            .map(|resolution| resolution.targets.len())
+    };
+
+    let error = resolve_names(&["vars-a"], &["vars-a", "vars-a"])
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("matched more than 1 resources"),
+        "{error}"
+    );
+
+    assert_eq!(
+        resolve_names(&["vars-a", "vars-b"], &["vars-a", "vars-b"])
+            .await
+            .unwrap(),
+        2
     );
 }
 
@@ -955,19 +997,18 @@ async fn labelled_exact_name_lists_resources_in_name_lookup_order() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn any_type_exact_name_lists_live_resource_first_when_including_deleting() {
+async fn any_type_exact_name_selects_live_resource_over_those_being_deleted() {
     let mut harness = ResourceSelectionResolutionHarness::new();
     harness.expect_list_supported_resource_types(vec![harness.variableset_type_descriptor()]);
     let being_deleted = harness.variableset_handle("vars-a");
     let live = harness.variableset_handle("vars-a");
 
-    // A search orders by last update, which may put the one being deleted
-    // first
+    // A search returns every match, the lookup of the name only the live one
     harness.expect_search_handles_by_visibility([(
         ResourceVisibility::IncludeDeleting,
         vec![being_deleted.clone(), live.clone()],
     )]);
-    harness.expect_get_handles_of_one_ref(vec![live.clone(), being_deleted.clone()]);
+    harness.expect_get_handles_of_one_ref(vec![live.clone()]);
 
     let result = harness
         .resolve(
@@ -975,6 +1016,47 @@ async fn any_type_exact_name_lists_live_resource_first_when_including_deleting()
                 selector_input: "%/vars-a".to_string(),
                 resource_ref: ExactResourceRef::ByName("vars-a".parse().unwrap()),
             }],
+            ResourceSelectionResolutionOptions {
+                visibility: ResourceVisibility::IncludeDeleting,
+                // Counts what the name selects, not what the search returns
+                max_expanded_results: Some(1),
+                ..ResourceSelectionResolutionHarness::default_options()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result
+            .targets
+            .iter()
+            .map(|target| target.id)
+            .collect::<Vec<_>>(),
+        vec![live.id]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn any_type_exact_name_covered_by_earlier_selector_is_found() {
+    let mut harness = ResourceSelectionResolutionHarness::new();
+    harness.expect_list_supported_resource_types(vec![harness.variableset_type_descriptor()]);
+    let live = harness.variableset_handle("vars-a");
+    let being_deleted = harness.variableset_handle("vars-a");
+    harness.expect_search_handles(1, vec![being_deleted, live.clone()]);
+    // Once for each of the two selectors
+    harness.expect_get_handles(2, vec![live.clone()]);
+
+    let result = harness
+        .resolve(
+            vec![
+                harness.exact_selection_item("vars-a"),
+                ResourceSelectionItem::AnyTypeExactRef {
+                    selector_input: "%/vars-a".to_string(),
+                    resource_ref: ExactResourceRef::ByName("vars-a".parse().unwrap()),
+                },
+            ],
             ResourceSelectionResolutionOptions {
                 visibility: ResourceVisibility::IncludeDeleting,
                 ..ResourceSelectionResolutionHarness::default_options()
@@ -989,8 +1071,38 @@ async fn any_type_exact_name_lists_live_resource_first_when_including_deleting()
             .iter()
             .map(|target| target.id)
             .collect::<Vec<_>>(),
-        vec![live.id, being_deleted.id]
+        vec![live.id]
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn labelled_exact_name_does_not_select_past_live_resource_without_label() {
+    let mut harness = ResourceSelectionResolutionHarness::new();
+    let live_unlabelled = harness.variableset_handle("vars-a");
+    let being_deleted = harness.variableset_handle("vars-a");
+    harness.expect_search_handles_by_visibility([(
+        ResourceVisibility::IncludeDeleting,
+        vec![being_deleted],
+    )]);
+    harness.expect_get_handles_of_one_ref(vec![live_unlabelled]);
+
+    let result = harness
+        .resolve(
+            vec![harness.exact_selection_item("vars-a")],
+            ResourceSelectionResolutionOptions {
+                visibility: ResourceVisibility::IncludeDeleting,
+                label_filter: Some(environment_label_filter()),
+                ignore_not_found: true,
+                ..ResourceSelectionResolutionHarness::default_options()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(result.targets.is_empty());
+    assert_eq!(result.ignored_selectors.len(), 1);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -283,9 +283,9 @@ pub trait ResourceRepository: Send + Sync {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ResourceVisibility {
     /// Resources whose deletion was not requested
-    #[default]
     Active,
     /// Also resources whose deletion is in progress
+    #[default]
     IncludeDeleting,
     /// Resources in any state
     IncludeDeleted,

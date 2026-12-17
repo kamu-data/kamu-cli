@@ -526,7 +526,9 @@ their counts take a `ResourceVisibility`:
   partial index, `idx_resources_deletion_time`, serves the `DeletedOnly` listing of one account and
   type in order; wider listings are sorted.
 - A name may resolve to several IDs unless only live resources are visible: the live one first, then
-  those being deleted, oldest request first, then the deleted ones, newest deletion first.
+  those being deleted, oldest request first, then the deleted ones, newest deletion first. The
+  facade narrows this for `IncludeDeleting`, the default of the CLI and GraphQL
+  ([§10](#10-facade-kamu-resources-facade)).
 - `find_resource_id_by_name` and `find_resource_ids_by_schema_and_label(_any_account)` see live
   resources only; label filters in a search follow its visibility.
 - **A read by id does not tell that a resource still exists.** Code that acts on the resource checks
@@ -1286,10 +1288,13 @@ pub trait ResourceFacade: Send + Sync {
 }
 ```
 
-**Resources whose deletion was requested are hidden unless asked for** ([visibility](#repository)).
-Unless only live resources are visible, a ref by name may match several: each is a success at the
-same `request_index`, the live resource first. A ref by id finds a resource in any state; only
-`DeletedOnly` hides live ones from it.
+**The caller chooses which resources names and searches see** ([visibility](#repository)). The CLI
+and GraphQL default to `IncludeDeleting`, so a cleanup that is slow or stuck shows. A search then
+returns a live resource and those being deleted that had its name, but a ref by name finds the live
+one alone, and those being deleted only when the caller may read no live one: reusing a name does
+not make it ambiguous. With `IncludeDeleted` and `DeletedOnly` a ref by name finds every match: each
+is a success at the same `request_index`, the live resource first. A ref by id finds a resource in
+any state; only `DeletedOnly` hides live ones from it.
 
 `delete` takes no visibility: a name finds the live resource only, a resource being deleted is
 deleted again by its id, and a deleted one is not found. Deleting again posts the message again,
@@ -1467,7 +1472,7 @@ Every resolver delegates to `ResourceFacade`.
 `handlesByRefs`, `bySelectors` / `handlesBySelectors`, `renderManifests`. Each ref-keyed
 query takes `[ResourceRefInput!]!` — there are no single-ref variants, matching the facade. The
 `opts: SpecViewOptsInput` argument (`{ revealed: bool }`) maps to the facade's `SpecViewOpts`.
-`visibility: ResourceVisibility! = ACTIVE`, on the ref-keyed queries and on
+`visibility: ResourceVisibility! = INCLUDE_DELETING`, on the ref-keyed queries and on
 `SearchResourcesInput`, maps to the domain enum.
 
 **Mutations (`ResourcesMut`):** `apply_manifest(manifest, format, dry_run?)`,
@@ -1586,8 +1591,8 @@ implementation files carry `_resource(s)_` names:
 | Subcommand | Implementation file | Purpose |
 | --- | --- | --- |
 | `kamu apply` | `apply_command.rs` | Discover manifests (files/dir/stdin) and apply/plan them as a single all-or-nothing batch by default; `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error`. |
-| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleting`, `--include-deleted` and `--deleted` choose the visibility; a list of ids alone finds resources in any state, unless `--deleted` is given. |
-| `kamu get` | `get_resource_command.rs` | Get resource(s) by selector(s); names or full manifest; `--spec`, `--revealed`, `--include-deleting`, `--include-deleted`, `--deleted`. |
+| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. |
+| `kamu get` | `get_resource_command.rs` | Get resource(s) by selector(s); names or full manifest; `--spec`, `--revealed`, `--include-deleted`. |
 | `kamu delete` | `delete_resources_command.rs` | Request deletion by selector(s), printing `Deleting` or `Deleted` per resource; `--force`, `--ignore-not-found`, `--dry-run`. |
 
 **Context commands** (manage which server/workspace resources target): `kamu context add` / `list` /
@@ -1638,8 +1643,8 @@ themselves are agnostic. Selector grammar is specified below, after the semantic
 | Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner` | `--force`, `--ignore-not-found`, `--dry-run`, `--label`/`-l` |
 | Label filtering | n/a | `-l` narrows the selector expansion | `-l` narrows the listing (incl. `list %`) | `-l` narrows what `--all`/patterns resolve to |
 | Filtering by owner | n/a | `--owner` narrows the selector expansion, exact names and ids included | `--owner` narrows the listing; refused for `datasets` | n/a |
-| Resources being deleted | a manifest taking the name of one creates a new resource and warns | hidden; `--include-deleting` shows them, and a name may then match several; an id finds them | hidden; `--include-deleting` lists them, as does a list of ids alone | names select live resources only; an id selects a resource being deleted again |
-| Deleted resources | a manifest taking the name of one creates a new resource | hidden; `--include-deleted` shows them, `--deleted` only them and those being deleted; an id finds them; `--revealed` is refused | as `get`; `--include-deleted` lists the live ones by name, then the others newest deletion first | never selected |
+| Resources being deleted | a manifest taking the name of one creates a new resource and warns | shown; a name finds them only when no live resource holds it | listed | names select live resources only; an id selects a resource being deleted again |
+| Deleted resources | a manifest taking the name of one creates a new resource | hidden; `--include-deleted` shows them, and a name may then match several; an id finds them; `--revealed` is refused | as `get`; `--include-deleted` lists the live ones by name, then the others newest deletion first | never selected |
 | Flag semantics | default: whole batch is one transaction, a rejection/failure rolls back every manifest including earlier successes; `--continue-on-error`: apply each manifest independently so earlier successes survive a later failure; `--dry-run`: plan only, no writes | `--ignore-not-found`: skip missing selectors instead of erroring | — | `--force`: skip confirmation prompt; `--ignore-not-found`: exit OK if absent; `--dry-run`: preview resolved deletions |
 | Local vs remote | identical behavior; chosen by context (`--context` to override) | identical | identical | identical |
 

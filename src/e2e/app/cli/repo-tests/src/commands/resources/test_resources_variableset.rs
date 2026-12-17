@@ -112,19 +112,10 @@ pub async fn test_resources_variableset_lifecycle(ctx: ResourceCtx) {
     )
     .await;
 
-    // ── 11. list is now empty ─────────────────────────────────────────────────
-    let list_after_delete = ctx.stdout(["list", "variablesets"]).await;
-    assert!(
-        !list_after_delete.contains(resource_name),
-        "`list variablesets` after delete should not contain '{resource_name}', \
-         got:\n{list_after_delete}"
-    );
+    // ── 11. get and list do not show it ───────────────────────────────────────
+    ctx.assert_resource_absent("vs", resource_name).await;
 
-    // ── 12. get --ignore-not-found succeeds (empty) ───────────────────────────
-    ctx.assert_success(["get", "vs", resource_name, "--ignore-not-found"], None)
-        .await;
-
-    // ── 13. Apply surfaces lint warnings but still succeeds ──────────────────
+    // ── 12. Apply surfaces lint warnings but still succeeds ──────────────────
     //
     // A manifest without a `description` annotation applies successfully
     // (resource is created, `0 failed`) yet emits the non-fatal

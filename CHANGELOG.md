@@ -15,8 +15,8 @@ Recommendation: for ease of reading, use the following format:
 
 ## [Unreleased]
 ### Added
-- Deleted resources can be queried: `kamu list` and `kamu get` take `--include-deleted` and
-  `--deleted`, and `kamu summary` shows a `Deleted` column
+- Deleted resources can be queried: `kamu list` and `kamu get` take `--include-deleted`, and
+  `kamu summary` shows a `Deleted` column
 - Resource manifests may carry `ownerReferences`, which `kamu get` shows in every manifest form.
   `kamu list` and `kamu get` take `--owner` to select the resources of one owner, and GraphQL
   `SearchResourcesInput` takes `owner`
@@ -36,9 +36,13 @@ Recommendation: for ease of reading, use the following format:
 - `kamu get` by ID and `kamu list <type>/<id>` show a deleted resource, with phase `Deleted`,
   without `--include-deleted`. `Total` in `kamu summary` (GraphQL `totalCount`) includes deleted
   resources
-- Breaking: the GraphQL resource queries take `visibility: ResourceVisibility` (`ACTIVE` by
-  default) instead of `includeDeleting`. The CLI and the server of its remote context must both
-  be on this version, or both before it
+- Breaking: `kamu list` and `kamu get` show resources whose deletion is in progress, with phase
+  `Deleting`, and `--include-deleting` is removed. `kamu get` by name returns such a resource only
+  when no live resource has the name
+- Breaking: the GraphQL resource queries take `visibility: ResourceVisibility` instead of
+  `includeDeleting`. By default (`INCLUDE_DELETING`) they return live resources and those whose
+  deletion is in progress. The CLI and the server of its remote context must both be on this
+  version, or both before it
 - A resource manifest with an `id` and without a name updates that resource and keeps its name. A
   manifest without either is refused as `InvalidHeaders` with the code `MISSING_NAME`, instead of
   as a parse error

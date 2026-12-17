@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::time::Duration;
+
 use kamu_cli_e2e_common::{KamuApiServerClient, KamuApiServerClientExt};
 use kamu_cli_puppet::KamuCliPuppet;
 use kamu_cli_puppet::extensions::KamuCliPuppetExt;
@@ -489,29 +491,28 @@ impl ResourceCtx {
     }
 
     /// Assert a resource is not present: `get <type> <name> --ignore-not-found`
-    /// succeeds and its name does not appear in `list <type>`.
+    /// and `list <type>` do not show its name.
     pub async fn assert_resource_absent(&self, type_selector: &str, name: &str) {
-        let get_stdout = self
-            .stdout([
-                "get".to_string(),
-                type_selector.to_string(),
-                name.to_string(),
-                "--ignore-not-found".to_string(),
-            ])
+        self.wait_until_not_shown(&["get", type_selector, name, "--ignore-not-found"], name)
             .await;
-        assert!(
-            !get_stdout.contains(name),
-            "expected resource '{name}' to be absent, but `get` output mentioned it:\n{get_stdout}"
-        );
+        self.wait_until_not_shown(&["list", type_selector], name)
+            .await;
+    }
 
-        let list_stdout = self
-            .stdout(["list".to_string(), type_selector.to_string()])
-            .await;
-        assert!(
-            !list_stdout.contains(name),
-            "expected resource '{name}' absent from `list {type_selector}`, but it \
-             appeared:\n{list_stdout}"
-        );
+    /// Waits until the output of the command does not mention `name`: a server
+    /// cleans up after its response to the delete command, and shows the
+    /// resource as `Deleting` until then
+    pub async fn wait_until_not_shown<S: AsRef<str>>(&self, args: &[S], name: &str) {
+        let args = args.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+        let mut stdout = String::new();
+        for _ in 0..60 {
+            stdout = self.stdout(args.iter().copied()).await;
+            if !stdout.contains(name) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        panic!("`{}` still shows '{name}':\n{stdout}", args.join(" "));
     }
 
     /// Assert that the active resource context is exactly `local`.

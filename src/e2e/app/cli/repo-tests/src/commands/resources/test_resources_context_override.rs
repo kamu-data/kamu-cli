@@ -85,16 +85,14 @@ pub async fn test_resources_context_override_isolation(mut client: KamuApiServer
     )
     .await;
 
-    let remote_after_delete = ctx
-        .stdout(ctx.args_with_context(
+    ctx.wait_until_not_shown(
+        &ctx.args_with_context(
             ["get", "vs", resource_name, "--ignore-not-found"],
             prod_context,
-        ))
-        .await;
-    assert!(
-        !remote_after_delete.contains(resource_name),
-        "remote resource should be gone after delete, got:\n{remote_after_delete}"
-    );
+        ),
+        resource_name,
+    )
+    .await;
 
     // The local copy is untouched by the remote delete: still present, still
     // carrying the local value.

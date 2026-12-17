@@ -7996,7 +7996,8 @@ enum ResourceVisibility {
 	"""
 	ACTIVE
 	"""
-	Also resources whose deletion is in progress
+	Also resources whose deletion is in progress. A reference by name finds
+	them only when no live resource holds the name
 	"""
 	INCLUDE_DELETING
 	"""
@@ -8029,18 +8030,18 @@ type Resources {
 	"""
 	byRefs(		resourceRefs: [ResourceRefInput!]!,		opts: SpecViewOptsInput! = {revealed: false},
 		"""
-		Which resources to find. A name may match several: the live resource comes first, then those being deleted, then the deleted ones. An ID finds a resource in any state; only `DELETED_ONLY` hides live ones from it
+		Which resources to find. By default a name finds the live resource, or else those being deleted. With `INCLUDE_DELETED` it finds all: the live resource first, then those being deleted, then the deleted ones. An ID finds a resource in any state; only `DELETED_ONLY` hides live ones from it
 		"""
-		visibility: ResourceVisibility! = ACTIVE
+		visibility: ResourceVisibility! = INCLUDE_DELETING
 	): BatchResourcesOutcome!
 	"""
 	Returns resource handles by refs
 	"""
 	handlesByRefs(		resourceRefs: [ResourceRefInput!]!,
 		"""
-		Which resources to find. A name may match several: the live resource comes first, then those being deleted, then the deleted ones. An ID finds a resource in any state; only `DELETED_ONLY` hides live ones from it
+		Which resources to find. By default a name finds the live resource, or else those being deleted. With `INCLUDE_DELETED` it finds all: the live resource first, then those being deleted, then the deleted ones. An ID finds a resource in any state; only `DELETED_ONLY` hides live ones from it
 		"""
-		visibility: ResourceVisibility! = ACTIVE
+		visibility: ResourceVisibility! = INCLUDE_DELETING
 	): BatchResourceHandlesOutcome!
 	"""
 	Returns resources matching the given selectors, which act as a logical
@@ -8056,9 +8057,9 @@ type Resources {
 	"""
 	renderManifests(		resourceRefs: [ResourceRefInput!]!,		format: ResourceManifestFormat!,		opts: SpecViewOptsInput! = {revealed: false},
 		"""
-		Which resources to find. A name may match several: the live resource comes first, then those being deleted, then the deleted ones. An ID finds a resource in any state; only `DELETED_ONLY` hides live ones from it
+		Which resources to find. By default a name finds the live resource, or else those being deleted. With `INCLUDE_DELETED` it finds all: the live resource first, then those being deleted, then the deleted ones. An ID finds a resource in any state; only `DELETED_ONLY` hides live ones from it
 		"""
-		visibility: ResourceVisibility! = ACTIVE
+		visibility: ResourceVisibility! = INCLUDE_DELETING
 	): BatchResourceManifestsOutcome!
 }
 
@@ -8288,7 +8289,7 @@ input SearchResourcesInput {
 	"""
 	Which resources to match
 	"""
-	visibility: ResourceVisibility! = ACTIVE
+	visibility: ResourceVisibility! = INCLUDE_DELETING
 }
 
 """

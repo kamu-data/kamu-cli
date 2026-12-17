@@ -202,6 +202,7 @@ pub async fn test_resources_label_filter_delete(ctx: ResourceCtx) {
         &["VariableSet/stage-vars"],
     )
     .await;
+    ctx.assert_resource_absent("vs", "stage-vars").await;
 
     assert_eq!(
         ctx.list_names("vs").await,

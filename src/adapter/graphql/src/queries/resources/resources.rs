@@ -113,7 +113,8 @@ impl Resources {
         #[graphql(default)] opts: SpecViewOptsInput,
         #[graphql(
             default,
-            desc = "Which resources to find. A name may match several: the live resource comes \
+            desc = "Which resources to find. By default a name finds the live resource, or else \
+                    those being deleted. With `INCLUDE_DELETED` it finds all: the live resource \
                     first, then those being deleted, then the deleted ones. An ID finds a \
                     resource in any state; only `DELETED_ONLY` hides live ones from it"
         )]
@@ -149,7 +150,8 @@ impl Resources {
         resource_refs: Vec<ResourceRefInput>,
         #[graphql(
             default,
-            desc = "Which resources to find. A name may match several: the live resource comes \
+            desc = "Which resources to find. By default a name finds the live resource, or else \
+                    those being deleted. With `INCLUDE_DELETED` it finds all: the live resource \
                     first, then those being deleted, then the deleted ones. An ID finds a \
                     resource in any state; only `DELETED_ONLY` hides live ones from it"
         )]
@@ -281,7 +283,8 @@ impl Resources {
         #[graphql(default)] opts: SpecViewOptsInput,
         #[graphql(
             default,
-            desc = "Which resources to find. A name may match several: the live resource comes \
+            desc = "Which resources to find. By default a name finds the live resource, or else \
+                    those being deleted. With `INCLUDE_DELETED` it finds all: the live resource \
                     first, then those being deleted, then the deleted ones. An ID finds a \
                     resource in any state; only `DELETED_ONLY` hides live ones from it"
         )]

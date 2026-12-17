@@ -53,10 +53,13 @@ use crate::{
 /// one transaction per manifest), not to the facade.
 ///
 /// Name lookups and searches see the resources their [`ResourceVisibility`]
-/// includes. A name may then resolve to several resources: the live one first,
-/// then those being deleted, then the deleted ones, each reported as a success
-/// at the same `request_index`. A lookup by id finds a resource in any state;
-/// only [`ResourceVisibility::DeletedOnly`] hides live ones from it.
+/// includes. With [`ResourceVisibility::IncludeDeleting`] a name resolves to
+/// those being deleted only when the caller finds no live resource under it.
+/// With the visibilities that include deleted resources it resolves to every
+/// match: the live one first, then those being deleted, then the deleted ones.
+/// Several matches are successes at the same `request_index`. A lookup by id
+/// finds a resource in any state; only [`ResourceVisibility::DeletedOnly`]
+/// hides live ones from it.
 ///
 /// `delete` resolves names to live resources only. Deleting or applying by the
 /// id of a deleted resource does not find it. The spec of a deleted resource is

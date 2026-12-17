@@ -242,10 +242,9 @@ pub async fn test_resources_bare_id_selector(ctx: ResourceCtx) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Scenario: `--include-deleting`, `--include-deleted` and `--deleted`
+// Scenario: `--include-deleted`
 //
-// Deletions are completed before the checks, so `--include-deleting` alone shows
-// no deleted resource.
+// Deletions are completed before the checks, so nothing is shown as `Deleting`.
 //
 // IMPORTANT: this scenario applies a `SecretSet` resource, so it must be wired
 // with `Options::with_kamu_config(fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG)`.
@@ -259,7 +258,6 @@ pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
     ctx.apply_variable_set(live, "one").await;
     ctx.apply_variable_set(reused, "two").await;
     ctx.apply_variable_set(gone, "three").await;
-    let live_id = ctx.resource_id("vs", live).await;
     let reused_id = ctx.resource_id("vs", reused).await;
     let gone_id = ctx.resource_id("vs", gone).await;
 
@@ -279,18 +277,14 @@ pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
     let new_id = ctx.resource_id("vs", reused).await;
 
     // -- 1. A name finds deleted resources only when asked for ----------------
-    for args in [
-        ["get", "vs", gone].as_slice(),
-        &["get", "vs", gone, "--include-deleting"],
-    ] {
-        ctx.assert_failure(
-            args.iter().copied(),
-            Some(&[&format!(
-                "Resource '{gone}' of type 'VariableSet' was not found"
-            )]),
-        )
-        .await;
-    }
+    ctx.assert_failure(
+        ["get", "vs", gone],
+        Some(&[&format!(
+            "Resource '{gone}' of type 'VariableSet' was not found"
+        )]),
+    )
+    .await;
+    assert_eq!(ctx.resource_id("vs", reused).await, new_id);
     assert_eq!(
         ctx.get_ids_and_phases(&["vs", gone, "--include-deleted"])
             .await,
@@ -304,10 +298,6 @@ pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
         [&new_id, &reused_id],
         "the live resource comes first"
     );
-    assert_eq!(
-        ctx.get_ids_and_phases(&["vs", reused, "--deleted"]).await,
-        [(reused_id.clone(), "Deleted".to_string())]
-    );
 
     // -- 2. An id finds a resource in any state -------------------------------
     for args in [vec![gone_id.as_str()], vec!["vs", gone_id.as_str()]] {
@@ -317,36 +307,32 @@ pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
         );
     }
     ctx.assert_failure(
-        ["get", &live_id, "--deleted"],
-        Some(&[r"Resource with id .+ was not found"]),
-    )
-    .await;
-    ctx.assert_failure(
         ["delete", &gone_id, "--force"],
         Some(&[r"Resource with id .+ was not found"]),
     )
     .await;
 
-    // -- 3. Listings of deleted resources run newest deletion first -----------
+    // -- 3. Deleted resources are listed last, newest deletion first ----------
+    let expected = [(live, false), (reused, false), (reused, true), (gone, true)];
+    for (args, expected) in [
+        (["%", "--include-deleted"].as_slice(), expected.as_slice()),
+        (
+            &["vs", "--include-deleted", "--max-results", "3"],
+            &expected[..3],
+        ),
+    ] {
+        let listed = ctx.list_names_and_phases(args).await;
+        assert_eq!(
+            listed
+                .iter()
+                .map(|(name, phase)| (name.as_str(), phase == "Deleted"))
+                .collect::<Vec<_>>(),
+            expected,
+            "{args:?}"
+        );
+    }
     assert_eq!(
-        ctx.list_names_and_phases(&["vs", "--deleted"]).await,
-        [(reused, "Deleted"), (gone, "Deleted")].map(to_owned_pair)
-    );
-    assert_eq!(
-        ctx.list_names_and_phases(&["vs", "--deleted", "--max-results", "1"])
-            .await,
-        [(reused, "Deleted")].map(to_owned_pair)
-    );
-    assert_eq!(
-        ctx.list_names_and_phases(&["%", "--include-deleted"])
-            .await
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect::<Vec<_>>(),
-        [live, reused, reused, gone]
-    );
-    assert_eq!(
-        ctx.list_names_and_phases(&["vs", "--include-deleting"])
+        ctx.list_names_and_phases(&["vs"])
             .await
             .into_iter()
             .map(|(name, _)| name)
@@ -363,25 +349,14 @@ pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
     let summary = ctx.stdout(["summary", "-o", "table"]).await;
     assert_output_contains_all(&summary, &["Deleting", "Deleted"], "summary -o table");
 
-    // -- 5. The options exclude each other ------------------------------------
-    for command in ["get", "list"] {
-        ctx.assert_failure(
-            [command, "vs", "--include-deleted", "--deleted"],
-            Some(&["cannot be used with"]),
-        )
-        .await;
-    }
+    // -- 5. Datasets do not take the option -----------------------------------
+    ctx.assert_failure(
+        ["list", "datasets", "--include-deleted"],
+        Some(&["--include-deleted is supported only when listing resources"]),
+    )
+    .await;
 
-    // -- 6. Datasets do not take them -----------------------------------------
-    for option in ["--include-deleting", "--include-deleted", "--deleted"] {
-        ctx.assert_failure(
-            ["list", "datasets", option],
-            Some(&["supported only when listing resources"]),
-        )
-        .await;
-    }
-
-    // -- 7. Deleted secrets are not revealed ----------------------------------
+    // -- 6. Deleted secrets are not revealed ----------------------------------
     let secrets = "gone-secrets";
     ctx.apply_secret_set(secrets, "some-token", "some-password")
         .await;

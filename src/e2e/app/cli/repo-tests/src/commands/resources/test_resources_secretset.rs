@@ -126,11 +126,7 @@ pub async fn test_resources_secretset_lifecycle(ctx: ResourceCtx) {
     .await;
 
     // ── 10. Gone: list empty, get fails ──────────────────────────────────────
-    let list_after_delete = ctx.stdout(["list", "ss"]).await;
-    assert!(
-        !list_after_delete.contains(resource_name),
-        "`list ss` after delete should not contain '{resource_name}', got:\n{list_after_delete}"
-    );
+    ctx.assert_resource_absent("ss", resource_name).await;
     ctx.assert_failure(
         ["get", "ss", resource_name],
         Some(&[r#"Resource 'app-secrets' of type 'SecretSet' was not found"#]),
