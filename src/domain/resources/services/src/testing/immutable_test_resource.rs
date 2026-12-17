@@ -88,8 +88,6 @@ impl ResourceStateModel for ImmutableTestResourceStateModel {
     type Spec = ImmutableTestResourceSpec;
     type SpecInput = ImmutableTestResourceSpec;
     type State = ImmutableTestResourceState;
-
-    const SPEC_MUTABILITY: SpecMutability = SpecMutability::Immutable;
 }
 
 pub type ImmutableTestResourceState = EventSourcedResourceState<ImmutableTestResourceStateModel>;
@@ -116,7 +114,7 @@ pub enum ImmutableTestResourceLifecycleError {
     DeletionInProgress(#[from] ResourceDeletionInProgressError),
 
     #[error(transparent)]
-    SpecImmutable(#[from] ResourceSpecImmutableError),
+    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
 }
 
 kamu_resources::impl_resource_lifecycle_error!(
@@ -149,6 +147,13 @@ impl DeclarativeResource for ImmutableTestResource {
     type Spec = ImmutableTestResourceSpec;
     type SpecInput = ImmutableTestResourceSpec;
     type ResourceState = ImmutableTestResourceState;
+
+    fn validate_spec_change(
+        _current: &Self::Spec,
+        _new: &Self::Spec,
+    ) -> Result<(), ResourceSpecChangeRejectedError> {
+        Err(ResourceSpecChangeRejectedError::immutable())
+    }
 }
 
 impl ResourceStatusRules for ImmutableTestResource {}

@@ -78,13 +78,7 @@ async fn test_changed_spec_is_rejected_along_with_changed_headers() {
         rejection.category,
         ApplyResourceRejectionCategory::ImmutableFieldChanged
     );
-    assert_eq!(
-        rejection.message,
-        format!(
-            "Spec of resource {} is immutable and cannot be changed",
-            created.id
-        )
-    );
+    assert_eq!(rejection.message, "Spec cannot be changed: it is immutable");
 
     let snapshot = harness.get_snapshot_by_id(&created.id).await.unwrap();
     assert_eq!(snapshot.headers.generation, 1);

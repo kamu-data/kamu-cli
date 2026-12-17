@@ -106,7 +106,7 @@ pub enum TestResourceLifecycleError {
     DeletionInProgress(#[from] ResourceDeletionInProgressError),
 
     #[error(transparent)]
-    SpecImmutable(#[from] ResourceSpecImmutableError),
+    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
 }
 
 kamu_resources::impl_resource_lifecycle_error!(TestResourceLifecycleError, TestResourceState);
@@ -169,6 +169,9 @@ impl TestResource {
     /// `TestStage` condition
     const STAGED_VALUE_PREFIX: &'static str = "staged:";
 
+    /// A spec value with this prefix may only be changed to another one with it
+    const LOCKED_VALUE_PREFIX: &'static str = "locked:";
+
     /// The `TestStage` a resource never leaves, as a task never leaves
     /// `Finished`
     pub const FINAL_STAGE: &'static str = "done";
@@ -190,6 +193,18 @@ impl DeclarativeResource for TestResource {
     type ResourceState = TestResourceState;
 
     const GENERATES_NAMES: bool = true;
+
+    fn validate_spec_change(
+        current: &Self::Spec,
+        new: &Self::Spec,
+    ) -> Result<(), ResourceSpecChangeRejectedError> {
+        if current.value.starts_with(Self::LOCKED_VALUE_PREFIX)
+            && !new.value.starts_with(Self::LOCKED_VALUE_PREFIX)
+        {
+            return Err(ResourceSpecChangeRejectedError::new("value is locked"));
+        }
+        Ok(())
+    }
 }
 
 impl ResourceStatusRules for TestResource {

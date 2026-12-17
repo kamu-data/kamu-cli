@@ -63,7 +63,7 @@ make clippy
   - [5. Domain model (`kamu-resources`)](#5-domain-model-kamu-resources)
     - [Core traits](#core-traits)
     - [Preparing a spec](#preparing-a-spec)
-    - [Immutable specs](#immutable-specs)
+    - [Spec changes](#spec-changes)
     - [Owner references](#owner-references)
     - [Events](#events)
     - [Creation provenance](#creation-provenance)
@@ -307,8 +307,8 @@ step (see below). `VariableSet` and `SecretSet` declare `SpecInput` as a separat
 field-identical to `Spec`, so validation and linting attach to the write-path type. `Storage` uses
 one type for both, with the identity conversion from `declare_identity_resource_spec_from_input!`.
 
-**Validating an update.** A create runs `ResourceValidateSpec::validate`; an update of a mutable spec
-runs `validate_update(current)`, where `current` is the stored spec in input form. Its default is
+**Validating an update.** A create runs `ResourceValidateSpec::validate`; an update that
+[changes the spec](#spec-changes) runs `validate_update(current)`, where `current` is the stored spec in input form. Its default is
 `validate`. A type whose rules can get stricter than data already stored overrides it, so that an
 old entry does not block every later write to its resource: `VariableSetSpecInput` and
 `SecretSetSpecInput` skip the name rule for names `current` already has, skip the value rules for
@@ -386,20 +386,32 @@ gets the account and the current spec, and it may reject.
   moves the resource to another account, and again in an apply that loses a race for its name.
 - **Defaults are filled here, never in `ResourceSpecFromInput::from_input`.** That runs on every
   replay, so changing a default there would change specs already stored.
-- **A default of a type with an [immutable spec](#immutable-specs) never changes.** Applying again a
-  manifest that omits the field would be rejected as a change.
+- **A default of a field the type does not allow to [change](#spec-changes) never changes.** Applying
+  again a manifest that omits the field would be rejected.
 
-### Immutable specs
+### Spec changes
 
-`ResourceStateModel::SPEC_MUTABILITY` says what applying a different spec to an existing resource
-does. `Mutable`, the default, updates the spec. `Immutable` rejects the apply as a whole, headers
-included, with the category `ImmutableFieldChanged`, in plan and apply alike.
+`DeclarativeResource::validate_spec_change(current, new)` is the rule of a type for changing the
+spec of an existing resource. It allows every change by default. A type may refuse some changes, such
+as those of one field, or all of them, which makes its spec immutable
+(`ResourceSpecChangeRejectedError::immutable`). An apply with a changed spec takes these steps, in
+plan and apply alike (`try_update_resource_spec`):
 
-- The prepared spec is compared with the stored one, and an equal one is a no-op. It is not
-  validated again: rules added after the resource was created do not concern it.
-- Headers stay mutable, and changing them bumps the generation as for any other type.
-- The projector refuses a `SpecUpdated` event of an immutable type, so such a stream does not load.
-  A type whose specs were ever updated therefore cannot become immutable.
+1. The prepared spec is compared with the stored one. An equal one is a no-op, and is not validated
+   again: rules added since it was accepted do not concern it.
+2. The type's rule decides. A refusal rejects the apply as a whole, headers included, with the
+   category `ImmutableFieldChanged` and the type's reason.
+3. `validate_update` checks the new spec (see "Validating an update" under [Core traits](#core-traits)).
+
+- Headers of a type with an immutable spec stay mutable, and changing them bumps the generation as
+  for any other type.
+- The rule sees the two specs only. A check that needs a service belongs in the
+  [preparation](#preparing-a-spec). The rule itself does not: for some types preparation runs before
+  access is checked, so a refusal there could reveal something about the current spec.
+- It is the type's rule and not its controller's: a controller runs after the apply has committed, so
+  it could not refuse it, and a plan must give the same answer.
+- The projector does not apply the rule to stored events, so a type may become stricter while
+  resources changed before still load.
 
 ### Owner references
 
@@ -884,7 +896,7 @@ Concrete conflict cases:
 | Update by name where another account has the same name | **No conflict** — the account disambiguates; each `(account, schema, name)` is independent. |
 | Apply re-using the name of a resource being deleted | **Create** — the resource being deleted gave up its name. The outcome carries a `replaces_resource_being_deleted` warning naming its id. |
 | Apply re-using the name of a deleted resource | **Create** — the deleted resource gave up its name when its deletion was requested. No warning, unlike one still being deleted. |
-| Different spec for a type with an [immutable spec](#immutable-specs) | **Reject** — `ResourceSpecImmutableError`, an `ImmutableFieldChanged` rejection. |
+| A [spec change](#spec-changes) the type does not allow | **Reject** — `ResourceSpecChangeRejectedError`, an `ImmutableFieldChanged` rejection. |
 | `id` of a resource being deleted | **Reject** — `ResourceDeletionInProgressError`, a `LifecycleRuleConflict` rejection. |
 | `id` of a deleted resource | **Not found** — `ResourceIDNotFoundError`, although reads by id find it. |
 | Apply with no real change | **`Untouched`** — no generation bump, no events, no reconcile. |
@@ -2384,9 +2396,9 @@ catalog_builder.add::<VariableSetReconcilerImpl>();
    `ResourcePresentationDefinition::new`: the canonical one is the schema `TypeName`, the aliases
    the plural lowercase form and a short code; the singular already matches the canonical name). No `status.rs` is needed — status is inherited automatically
    via the shared `ResourceStatus`/`ResourceStatusExt`, written through the generic
-   `StatusUpdated` event by the type's controller. Declare in `state.rs` whether the spec is
-   [immutable](#immutable-specs), and add a [`ResourceSpecPreApply`](#preparing-a-spec) to the
-   services crate if the spec has defaults or references.
+   `StatusUpdated` event by the type's controller. Override `validate_spec_change` if not every
+   [spec change](#spec-changes) is allowed, and add a [`ResourceSpecPreApply`](#preparing-a-spec) to
+   the services crate if the spec has defaults or references.
 2. **Implement a `SimpleResourceReconciler<R>`** in `configuration/services/src/reconcilers/`
    (no-op projection is fine if there's nothing to do; transform the spec here if needed — see
    `SecretSet`).

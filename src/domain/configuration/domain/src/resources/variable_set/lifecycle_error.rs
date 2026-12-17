@@ -11,7 +11,7 @@ use event_sourcing::ProjectionError;
 use kamu_resources::{
     ResourceDeletionInProgressError,
     ResourceHeadersValidationError,
-    ResourceSpecImmutableError,
+    ResourceSpecChangeRejectedError,
     ResourceStatusConflictError,
 };
 use thiserror::Error;
@@ -38,7 +38,7 @@ pub enum VariableSetLifecycleError {
     DeletionInProgress(#[from] ResourceDeletionInProgressError),
 
     #[error(transparent)]
-    SpecImmutable(#[from] ResourceSpecImmutableError),
+    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

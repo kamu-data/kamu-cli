@@ -16,7 +16,7 @@ use crate::{ApplyResourceRejection, DeclarativeResource};
 /// Prepares a spec before it is planned, so before the first event holds it:
 /// fills defaults, resolves references to identities, encrypts secrets.
 ///
-/// An implementation keeps these rules, whatever the type's `SpecMutability`:
+/// An implementation keeps these rules, whatever changes of the spec the type allows:
 ///
 /// - What is equivalent to the current spec is returned as the current spec has it, or applying the
 ///   same manifest again would change the resource. The type decides what is equivalent. A
@@ -27,8 +27,8 @@ use crate::{ApplyResourceRejection, DeclarativeResource};
 ///   another account, and again in an apply that loses a race for its name.
 /// - Defaults are filled here and not in [`ResourceSpecFromInput`](crate::ResourceSpecFromInput),
 ///   which runs on every replay: a changed default would change specs already stored.
-/// - A default of a type with an immutable spec never changes: applying again a manifest that omits
-///   the field would be rejected as a change.
+/// - A default of a field the type does not allow to change never changes either: applying again a
+///   manifest that omits the field would be rejected.
 /// - Its rejections and errors reach a principal who may not be allowed to read the account: a type
 ///   with a guard or a placement of its own is prepared before access is checked. They say nothing
 ///   about the current spec or other objects the principal could not read otherwise.

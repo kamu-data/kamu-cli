@@ -14,7 +14,7 @@ use crate::{
     ResourceCleanupError,
     ResourceDeletionInProgressError,
     ResourceReconcileError,
-    ResourceSpecImmutableError,
+    ResourceSpecChangeRejectedError,
     ResourceStatus,
     ResourceStatusRules,
     StatusConflictOf,
@@ -32,7 +32,7 @@ pub trait ManagedResource: DeclarativeResource + ResourceStatusRules {
     type ReconcileError: ResourceReconcileError;
     type LifecycleError: StatusConflictOf
         + From<ResourceDeletionInProgressError>
-        + From<ResourceSpecImmutableError>;
+        + From<ResourceSpecChangeRejectedError>;
 
     /// A resource being deleted never needs reconciliation.
     fn needs_reconciliation(&self) -> bool {
