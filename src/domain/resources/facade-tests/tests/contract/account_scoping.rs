@@ -9,6 +9,7 @@
 
 use kamu_configuration::VariableSetResource;
 use kamu_resources::{
+    NODE_RESOURCE_OWNER,
     ResourceID,
     ResourceOwnerRef,
     ResourceRef,
@@ -24,6 +25,7 @@ use kamu_resources_facade::{
     ListResourcesError,
     ResourceAccountResolutionError,
     ResourceAccountResolutionProblemCode,
+    ResourceLookupProblem,
     ResourceManifestFormat,
     ResourcesSummaryRequest,
     SpecViewOpts,
@@ -37,6 +39,7 @@ use crate::helpers::{
     VARIABLE_SET_SCHEMA_STR,
     apply_manifest_and_get_id,
     assert_access_denied,
+    assert_single_batch_problem,
     assert_single_batch_success,
     create_variable_set,
     get_resource,
@@ -774,6 +777,34 @@ async fn test_admin_may_use_batch_refs_to_another_account() {
     }
     let deleted = assert_single_batch_success(admin.delete(refs[1..].to_vec()).await.unwrap());
     assert_eq!(deleted.id, bob_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-219
+#[test_log::test(tokio::test)]
+async fn test_only_an_admin_may_use_a_resource_of_the_node() {
+    let h = LocalFacadeHarness::new().await;
+    let id = h.create_variable_set_of_node("of-node").await;
+    let resource_ref = variable_set_ref_by_id(id);
+
+    let problem = assert_single_batch_problem(
+        h.facade_for(TestAccount::Alice)
+            .get(
+                vec![resource_ref.clone()],
+                SpecViewOpts::ENCRYPTED,
+                ResourceVisibility::Active,
+            )
+            .await
+            .unwrap(),
+    );
+    assert_matches!(problem, ResourceLookupProblem::IDNotFound(_));
+
+    let admin = h.facade_for_admin();
+    let resource = get_resource(admin.as_ref(), resource_ref.clone()).await;
+    assert_eq!(resource.headers.account, *NODE_RESOURCE_OWNER);
+    let deleted = assert_single_batch_success(admin.delete(vec![resource_ref]).await.unwrap());
+    assert_eq!(deleted.id, id);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

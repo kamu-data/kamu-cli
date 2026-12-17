@@ -14,6 +14,7 @@ use internal_error::InternalError;
 use thiserror::Error;
 
 use crate::{
+    NODE_RESOURCE_OWNER,
     ResourceDueForPurge,
     ResourceHandle,
     ResourceHeaders,
@@ -574,11 +575,17 @@ pub struct ResourceDuplicateError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn user_account_handle(
+/// The account of a stored resource. The node has no row to read its name and
+/// ID from
+fn stored_account_handle(
     did: odf::AccountID,
     resource_id: uuid::Uuid,
     name: &str,
 ) -> odf::ResourceOwnerHandle {
+    if did == NODE_RESOURCE_OWNER.did {
+        return NODE_RESOURCE_OWNER.clone();
+    }
+
     odf::ResourceOwnerHandle {
         // TODO: Support Org accounts
         r#type: odf::metadata::auth::User::type_uri().cheap_clone(),
@@ -605,7 +612,7 @@ pub struct ResourceHandleRow {
 
 impl ResourceHandleRow {
     pub fn account_handle(&self) -> odf::ResourceOwnerHandle {
-        user_account_handle(
+        stored_account_handle(
             self.account_id.clone(),
             self.account_resource_id,
             &self.account_name,
@@ -669,7 +676,7 @@ pub struct ResourceSnapshotRow {
 impl ResourceSnapshotRow {
     pub fn into_snapshot(self) -> ResourceSnapshot {
         let id = ResourceID::new(self.id);
-        let account = user_account_handle(
+        let account = stored_account_handle(
             self.account_id,
             self.account_resource_id,
             &self.account_name,

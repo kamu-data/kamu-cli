@@ -854,6 +854,8 @@ resolves account selectors; who may act on a resolved account is decided per typ
   (`CurrentAccountSubject`) and checks access for the `Principal` the CLI catalog registers beside
   it ([identity](identity.md#who-registers-it)); the same rules apply for cross-account targeting.
   Background work runs as `Principal::Node`, which the default rule lets target any account.
+- **Resources of the node** belong to the [node as an owner](identity.md#the-principal), not to an
+  account, so no selector finds them. Administrators reach them by UID; others get not-found.
 - **UID belonging to a different account.** A ref with a UID and no account finds the resource in
   any account, for get, render, handles and delete. Then the operation guard decides whether the
   principal may read it there ([below](#per-type-guard-and-placement)), before its type or name is

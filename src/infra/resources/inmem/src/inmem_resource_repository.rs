@@ -20,6 +20,7 @@ use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::AccountRepository;
 use kamu_resources::{
     CreateResourceError,
+    NODE_RESOURCE_OWNER,
     ResourceDueForPurge,
     ResourceDuplicateError,
     ResourceHandleRow,
@@ -146,12 +147,7 @@ impl InMemoryResourceRepository {
                 let (resource_id, name) = identity_by_did
                     .get(&snapshot.headers.account.did)
                     .cloned()
-                    .unwrap_or_else(|| {
-                        (
-                            deleted_account_resource_id_sentinel(),
-                            deleted_account_name_sentinel(),
-                        )
-                    });
+                    .unwrap_or_else(|| identity_without_account(&snapshot.headers.account.did));
                 set_account_identity(&mut snapshot, resource_id, name);
                 snapshot
             })
@@ -175,12 +171,7 @@ impl InMemoryResourceRepository {
 
         account
             .map(|account| (account.resource_id, account.account_name))
-            .unwrap_or_else(|| {
-                (
-                    deleted_account_resource_id_sentinel(),
-                    deleted_account_name_sentinel(),
-                )
-            })
+            .unwrap_or_else(|| identity_without_account(account_did))
     }
 
     /// Resources of `schema` carrying the label, oldest first, of one account
@@ -908,6 +899,22 @@ fn resource_name_matches_pattern(name: &str, pattern: &str) -> bool {
     }
 
     pattern.ends_with('%') || remaining_name.is_empty()
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The identity of an owner without an account: the node, or else an account
+/// deleted meanwhile
+fn identity_without_account(did: &odf::AccountID) -> (odf::ResourceID, odf::AccountName) {
+    let node = &*NODE_RESOURCE_OWNER;
+    if *did == node.did {
+        (node.id, node.name.clone())
+    } else {
+        (
+            deleted_account_resource_id_sentinel(),
+            deleted_account_name_sentinel(),
+        )
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

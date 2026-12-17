@@ -2762,6 +2762,54 @@ pub async fn test_deleted_account_falls_back_to_sentinel_name(catalog: &Catalog)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+pub async fn test_resources_of_the_node_are_read_with_its_identity(catalog: &Catalog) {
+    let node = NODE_RESOURCE_OWNER.clone();
+    let harness = ResourceRepositoryHarness::of_owner(catalog, node.clone());
+    let created = harness.create("of-node").await;
+
+    let snapshot = harness
+        .repo
+        .find_resource_snapshot_by_id(&created.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshots = harness
+        .repo
+        .find_resource_snapshots_by_ids(&node.did, &[created.id])
+        .await
+        .unwrap();
+    let rows = harness
+        .repo
+        .find_resource_handles_by_ids(None, &[created.id])
+        .await
+        .unwrap();
+    let found_rows = harness
+        .repo
+        .search_resource_handles(
+            &node.did,
+            &ResourceScope::any_type(),
+            ResourceVisibility::Active,
+            &ResourceSearchFilter::default(),
+            PaginationOpts::from_max_results(10),
+        )
+        .await
+        .unwrap();
+
+    let owners = snapshots
+        .into_iter()
+        .chain([snapshot])
+        .map(|snapshot| snapshot.headers.account)
+        .chain(
+            rows.iter()
+                .chain(&found_rows)
+                .map(ResourceHandleRow::account_handle),
+        )
+        .collect::<Vec<_>>();
+    assert_eq!(owners, vec![node; 4]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_find_unsettled_resource_ids_selects_by_lifecycle(catalog: &Catalog) {
     let harness = ResourceRepositoryHarness::new(catalog);
 
