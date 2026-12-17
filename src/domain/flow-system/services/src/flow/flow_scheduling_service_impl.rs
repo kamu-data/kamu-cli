@@ -182,6 +182,9 @@ impl FlowSchedulingServiceImpl {
                     }
 
                     let maybe_next_activation_time = match trigger_context {
+                        // Activated already: too late to move or to configure it
+                        _ if flow.awaited_task_id().is_some() => None,
+
                         FlowTriggerContext::Reactive(reactive_rule) => {
                             // Is this rule still waited?
                             if matches!(flow.start_condition, Some(FlowStartCondition::Reactive(_)))
