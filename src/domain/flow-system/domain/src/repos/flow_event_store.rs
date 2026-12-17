@@ -22,6 +22,19 @@ pub trait FlowEventStore: EventStore<FlowState> {
     /// Generates new unique flow identifier
     async fn new_flow_id(&self) -> Result<FlowID, InternalError>;
 
+    /// The permanent resource ID of a flow, which is not stored as a resource.
+    /// Assigned when the flow is first saved
+    async fn find_resource_id_of_flow(
+        &self,
+        flow_id: FlowID,
+    ) -> Result<Option<odf::ResourceID>, InternalError>;
+
+    /// The flow with the given resource ID
+    async fn find_flow_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<FlowID>, InternalError>;
+
     /// Attempts to access the pending (unfinished) flow ID for the given
     /// binding
     async fn try_get_pending_flow(

@@ -791,7 +791,7 @@ owns, and the row goes with the owned resource.
 | How | Tables |
 | --- | --- |
 | By the purge itself | `resource_events` |
-| They outlive the resource, with the reason | `accounts`, `dataset_entries`: the permanent resource IDs of accounts and datasets, which are not stored as resources |
+| They outlive the resource, with the reason | `accounts`, `dataset_entries`, `flows`: the permanent resource IDs of accounts, datasets and flows, which are not stored as resources |
 
 Both lists and the contract test are in the storage tests
 ([`resource_keyed_table.rs`](/src/infra/resources/repo-tests/src/resource_keyed_table.rs)). The

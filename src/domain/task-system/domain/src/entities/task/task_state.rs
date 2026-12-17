@@ -29,16 +29,6 @@ pub struct TaskState {
 }
 
 impl TaskState {
-    /// Computes the time when task recently started running, if it did
-    pub fn ran_at(&self) -> Option<DateTime<Utc>> {
-        self.timing.ran_at
-    }
-
-    /// Computes the time when task finished, if it did
-    pub fn finished_at(&self) -> Option<DateTime<Utc>> {
-        self.timing.finished_at
-    }
-
     /// Computes the outcome of the task
     pub fn outcome(&self) -> Option<&TaskOutcome> {
         self.outcome.as_ref()

@@ -18,6 +18,7 @@ use kamu_adapter_flow_dataset::{
     DatasetUpdateSource,
     FLOW_TYPE_DATASET_INGEST,
 };
+use kamu_adapter_graphql::schema_quiet;
 use kamu_adapter_task_dataset::*;
 use kamu_core::{
     CompactionResult,
@@ -31,6 +32,7 @@ use kamu_flow_system::*;
 use kamu_task_system::{self as ts, TaskError};
 use odf::dataset::MetadataChainIncrementInterval;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::utils::{
     BaseGQLFlowRunsHarness,
@@ -3196,6 +3198,95 @@ async fn test_history_of_completed_ingest_flow() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_history_shows_details_of_a_finished_legacy_task() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, flow_id.to_string())]);
+    let task_id = harness
+        .mimic_flow_scheduled(&flow_id.to_string(), times.created_at)
+        .await;
+    harness
+        .mimic_task_running(task_id, task_metadata.clone(), times.ran_at)
+        .await;
+    harness
+        .mimic_task_completed(
+            task_id,
+            task_metadata,
+            times.finished_at,
+            ts::TaskOutcome::Success(ts::TaskResult::empty()),
+        )
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.succeeded_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_details_of_a_finished_task_resource() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, task_id| {
+            let outcome = ts::TaskOutcome::Success(ts::TaskResult::empty());
+            flow.on_task_finished(times.finished_at, task_id, outcome)
+                .unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.succeeded_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_details_of_a_cancelled_task_resource() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, task_id| {
+            flow.on_task_finished(times.finished_at, task_id, ts::TaskOutcome::Cancelled)
+                .unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.cancelled_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_the_task_resource_of_an_aborted_flow_as_cancelled() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, _| {
+            flow.abort(times.finished_at).unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.cancelled_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_history_of_completed_transform_flow() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides {
         dataset_changes_mock: None,
@@ -5170,6 +5261,118 @@ impl FlowRunsHarness {
         GraphQLQueryRequest::new(query_code, vars)
     }
 
+    /// With an ingest flow of dataset `foo` waiting to run
+    async fn with_ingest_flow() -> (Self, odf::DatasetID, FlowID) {
+        let harness = Self::with_overrides(FlowRunsHarnessOverrides::default()).await;
+        let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+        let flow_id = harness.trigger_ingest_flow(&foo_id).await;
+        (harness, foo_id, flow_id)
+    }
+
+    async fn trigger_ingest_flow(&self, dataset_id: &odf::DatasetID) -> FlowID {
+        let response = self
+            .trigger_ingest_flow_mutation(dataset_id)
+            .execute(&schema_quiet(), &self.catalog_authorized)
+            .await;
+        let response_json = response.data.into_json().unwrap();
+        let flow_id =
+            self.extract_flow_id_from_trigger_response(&response_json, "triggerIngestFlow");
+        FlowID::new(flow_id.parse().unwrap())
+    }
+
+    /// The flow runs a task the legacy task system does not know, until `end`
+    async fn mimic_task_resource(
+        &self,
+        flow_id: FlowID,
+        times: &TaskTimes,
+        end: impl FnOnce(&mut Flow, ts::TaskID),
+    ) -> ts::TaskID {
+        let flow_event_store = self
+            .catalog_authorized
+            .get_one::<dyn FlowEventStore>()
+            .unwrap();
+        let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
+            .await
+            .unwrap();
+
+        let task_id = ts::TaskID::new(100);
+        let task_resource_id = odf::ResourceID::new(uuid::Uuid::new_v4());
+        let waiting = FlowStartCondition::Executor(FlowStartConditionExecutor { task_id });
+        flow.set_relevant_start_condition(times.created_at, waiting)
+            .unwrap();
+        flow.on_task_scheduled(times.created_at, task_id, Some(task_resource_id))
+            .unwrap();
+        flow.on_task_running(times.ran_at, task_id).unwrap();
+        end(&mut flow, task_id);
+
+        flow.save(flow_event_store.as_ref()).await.unwrap();
+        task_id
+    }
+
+    /// The task named by the latest task event of the flow, with all its fields
+    async fn last_task_in_history(
+        &self,
+        dataset_id: &odf::DatasetID,
+        flow_id: FlowID,
+    ) -> serde_json::Value {
+        let query_code = indoc!(
+            r#"
+            query($datasetId: DatasetID!, $flowId: String!) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                getFlow(flowId: $flowId) {
+                                    ... on GetFlowSuccess {
+                                        flow {
+                                            history {
+                                                ... on FlowEventTaskChanged {
+                                                    task {
+                                                        taskId
+                                                        status
+                                                        cancellationRequested
+                                                        outcome {
+                                                            __typename
+                                                        }
+                                                        createdAt
+                                                        ranAt
+                                                        cancellationRequestedAt
+                                                        finishedAt
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+        let response = GraphQLQueryRequest::new(
+            query_code,
+            async_graphql::Variables::from_value(value!({
+                "datasetId": dataset_id.to_string(),
+                "flowId": flow_id.to_string(),
+            })),
+        )
+        .execute(&schema_quiet(), &self.catalog_authorized)
+        .await;
+        assert!(response.is_ok(), "{response:?}");
+
+        let response_json = response.data.into_json().unwrap();
+        response_json["datasets"]["byId"]["flows"]["runs"]["getFlow"]["flow"]["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|event| event.get("task"))
+            .cloned()
+            .unwrap()
+    }
+
     fn flow_history_query(&self, id: &odf::DatasetID, flow_id: &str) -> GraphQLQueryRequest {
         // Note: avoid extracting time-based properties in test
         let query_code = indoc!(
@@ -5306,6 +5509,53 @@ impl FlowRunsHarness {
                 "flowId": flow_id
             })),
         )
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// When a task of a test went through its states
+struct TaskTimes {
+    created_at: DateTime<Utc>,
+    ran_at: DateTime<Utc>,
+    finished_at: DateTime<Utc>,
+}
+
+impl TaskTimes {
+    fn starting_at(created_at: DateTime<Utc>) -> Self {
+        Self {
+            created_at,
+            ran_at: created_at + Duration::seconds(1),
+            finished_at: created_at + Duration::seconds(2),
+        }
+    }
+
+    fn succeeded_task(&self, task_id: ts::TaskID) -> serde_json::Value {
+        self.finished_task(task_id, "TaskOutcomeSuccess", None)
+    }
+
+    /// Its cancellation was requested at the moment it finished
+    fn cancelled_task(&self, task_id: ts::TaskID) -> serde_json::Value {
+        self.finished_task(task_id, "TaskOutcomeCancelled", Some(self.finished_at))
+    }
+
+    /// The fields [`FlowRunsHarness::last_task_in_history`] reads
+    fn finished_task(
+        &self,
+        task_id: ts::TaskID,
+        outcome: &str,
+        cancellation_requested_at: Option<DateTime<Utc>>,
+    ) -> serde_json::Value {
+        json!({
+            "taskId": task_id.to_string(),
+            "status": "FINISHED",
+            "cancellationRequested": cancellation_requested_at.is_some(),
+            "outcome": { "__typename": outcome },
+            "createdAt": self.created_at.to_rfc3339(),
+            "ranAt": self.ran_at.to_rfc3339(),
+            "cancellationRequestedAt": cancellation_requested_at.map(|at| at.to_rfc3339()),
+            "finishedAt": self.finished_at.to_rfc3339(),
+        })
     }
 }
 

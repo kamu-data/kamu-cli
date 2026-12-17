@@ -18,6 +18,7 @@ use database_common_macros::transactional_method1;
 use dill::{Catalog, CatalogBuilder};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_flow_system::*;
+use kamu_flow_system_repo_tests::make_task_scheduled_event;
 use kamu_flow_system_sqlite::{SqliteFlowActivationWakeupSource, SqliteFlowEventStore};
 use kamu_task_system::{TaskError, TaskID, TaskOutcome, TaskResult};
 use kamu_wakeup_listener_sqlite::SqlitePollingHub;
@@ -204,13 +205,7 @@ impl SqliteFlowActivationWakeupHarness {
     async fn schedule_task(&self, flow_id: FlowID, task_id: TaskID) {
         self.save_event(
             flow_id,
-            FlowEventTaskScheduled {
-                event_time: Utc::now(),
-                flow_id,
-                flow_binding: self.flow_binding.clone(),
-                task_id,
-            }
-            .into(),
+            make_task_scheduled_event(Utc::now(), flow_id, self.flow_binding.clone(), task_id),
         )
         .await;
     }

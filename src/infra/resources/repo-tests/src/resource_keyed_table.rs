@@ -51,6 +51,12 @@ pub const RESOURCE_KEYED_TABLES_WITHOUT_CASCADE: &[ResourceKeyedTable] = &[
             "the permanent resource ID of a dataset, which is not stored as a resource",
         ),
     },
+    ResourceKeyedTable {
+        table: "flows",
+        purge: ResourceKeyedTablePurge::Outlives(
+            "the permanent resource ID of a flow, which is not stored as a resource",
+        ),
+    },
 ];
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

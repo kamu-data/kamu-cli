@@ -152,12 +152,14 @@ impl Flow {
         &mut self,
         now: DateTime<Utc>,
         task_id: TaskID,
+        task_resource_id: Option<odf::ResourceID>,
     ) -> Result<(), ProjectionError<FlowState>> {
         let event = FlowEventTaskScheduled {
             event_time: now,
             flow_id: self.flow_id,
             flow_binding: self.flow_binding.clone(),
             task_id,
+            task_resource_id,
         };
         self.apply(event)
     }

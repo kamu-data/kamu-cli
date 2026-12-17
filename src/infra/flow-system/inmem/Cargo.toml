@@ -43,6 +43,9 @@ strum = { version = "0.28", features = [
 tokio = { version = "1", default-features = false, features = [
 ] }
 tracing = { version = "0.1", default-features = false }
+uuid = { version = "1", default-features = false, features = [
+    "v4",
+] }
 
 
 [dev-dependencies]

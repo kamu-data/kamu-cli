@@ -57,6 +57,23 @@ pub struct FlowTimingRecords {
 }
 
 impl FlowState {
+    /// A flow just initiated by polling
+    #[cfg(feature = "testing")]
+    pub fn new_test(flow_binding: FlowBinding) -> Self {
+        let now = Utc::now();
+        let initiated = FlowEventInitiated {
+            event_time: now,
+            flow_id: FlowID::new(1),
+            flow_binding,
+            activation_cause: FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+                activation_time: now,
+            }),
+            config_snapshot: None,
+            retry_policy: None,
+        };
+        Self::apply(None, initiated.into()).unwrap()
+    }
+
     /// Nothing but the schedule asked for this flow
     pub fn is_activated_by_schedule_only(&self) -> bool {
         self.activation_causes

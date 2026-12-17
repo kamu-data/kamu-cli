@@ -213,6 +213,13 @@ stateDiagram-v2
     Finished --> [*]
 ```
 
+### Resource ID of a flow
+
+A flow is not stored as a resource, but has a permanent resource ID by which the tasks it owns refer
+to it ([owner references](resources-framework.md#owner-references)). `FlowEventStore` assigns it when
+the flow is first saved and finds either ID by the other. It is kept only in the `flows` row, not in
+the events.
+
 ### Events
 
 | Event | Effect |
@@ -223,7 +230,7 @@ stateDiagram-v2
 | `ScheduledForActivation` | Sets the planned activation time. Rejected once a task awaits an executor |
 | `ConfigSnapshotModified` | Replaces the snapshot: a forced configuration merged into a pending flow, or a configuration change before the flow has a task |
 | `RetryPolicyModified` | Replaces the retry policy after a configuration change. Rejected once the flow has a task |
-| `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time |
+| `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time. Also names the `Task` resource that runs the task, or none for a task of the legacy task system |
 | `TaskRunning` | Sets `running_since`, clears the start condition |
 | `TaskFinished` | Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed` |
 | `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes |
@@ -809,7 +816,7 @@ errors become GraphQL errors.
 | `FlowStatus` | `scalars/flow_scalars.rs` | `WAITING`, `RUNNING`, `RETRYING`, `FINISHED` |
 | `FlowDescription` union | `queries/flows/flow_description.rs` | per scope and flow type: polling ingest, push ingest, transform, hard compaction, reset, reset to metadata, unknown; system GC; webhook deliver (target URL, label, event type). Successful task results appear here ([task-system.md](task-system.md#11-graphql-api)) |
 | `FlowOutcome` union | `queries/flows/flow_outcome.rs` | `Success`, `Failed { reason: TaskFailureReason }`, `Aborted` |
-| `FlowEvent` interface | `queries/flows/flow_event.rs` | one per domain event; `TaskScheduled`, `TaskRunning` and `TaskFinished` fold into `FlowEventTaskChanged { taskStatus, nextAttemptAt, task }`; `FlowEventCompleted.downstreamFlows` lists the flows the completion activated |
+| `FlowEvent` interface | `queries/flows/flow_event.rs` | one per domain event; `TaskScheduled`, `TaskRunning` and `TaskFinished` fold into `FlowEventTaskChanged { taskStatus, nextAttemptAt, task }` ([task details](#task-details-in-the-history)); `FlowEventCompleted.downstreamFlows` lists the flows the completion activated |
 | `FlowDownstreamLink` | `queries/flows/flow_downstream_link.rs` | an activation link ([§9](#flow-activation-links)), also reachable as `Flow.downstreamFlows`: `flowId`, `activatedAt`, `datasetId` from the downstream scope, `dataset` as a `DatasetAccessResult` (`NotAccessible { id }` when deleted or unreadable), and `flow`, null unless the caller can read the dataset — and, for a webhook delivery, which exposes the target URL, maintain it |
 | `FlowActivationCause` union | `queries/flows/flow_activation_cause.rs` | `Manual { initiator }`, `AutoPolling`, `DatasetUpdate { datasetId, dataset, source }`, `IterationFinished`; `dataset` is null when deleted or unreadable |
 | `FlowStartCondition` union | `queries/flows/flow_start_condition.rs` | `Schedule`, `Throttling`, `Reactive` (batching rule, deadline, accumulated records, watermark change), `Executor { taskId }` |
@@ -817,6 +824,13 @@ errors become GraphQL errors.
 | `FlowConfiguration`, `FlowConfigRule`, config inputs | `scalars/flow_configuration.rs` | ingest, compaction, reset (`custom { newHeadHash }` or `toSeed`, plus `oldHeadHash`) |
 | `FlowRetryPolicy`, `FlowRetryPolicyInput` | `scalars/flow_retry_policy.rs` | max attempts, minimum delay, backoff type |
 | `FlowProcessSummary`, `FlowProcessGroupRollup` | `scalars/flow_process_summary.rs`, `scalars/flow_process_group_rollup.rs` | `FlowProcessState`, rollups |
+
+#### Task details in the history
+
+`FlowEventTaskChanged.task` reads a task of the legacy task system from its own events. A task that
+runs as a `Task` resource may have been purged, so its details come from the flow's events
+(`FlowTaskRecord`). A flow does not follow its task once it is aborted: a task unfinished by then
+shows as cancelled at that moment. A cancellation request that did not stop the task is not shown.
 
 `Dataset.permissions.flows` (`scalars/dataset/dataset_permissions.rs`) tells the UI what the caller
 may do: `canView` (logged in with read access) and `canRun` (maintain access).
@@ -844,7 +858,7 @@ and `base_gql_flow_runs_harness.rs`.
 
 | Store | Postgres table(s) | Notes |
 | --- | --- | --- |
-| `FlowEventStore` | `flow_events`, `flows` | `flows` is a denormalized row per flow: type, scope, initiator, status, `last_event_id`, `scheduled_for_activation_at` |
+| `FlowEventStore` | `flow_events`, `flows` | `flows` is a denormalized row per flow: type, scope, initiator, status, `last_event_id`, `scheduled_for_activation_at`, and its permanent `resource_id` ([resource ID](#resource-id-of-a-flow)) |
 | `FlowTriggerEventStore` | `flow_trigger_events` | keyed by flow type + scope; the first event of each saved batch stores the event it was based on (`prev_event_id`, 0 for none), unique per binding, so concurrent writers collide |
 | `FlowConfigurationEventStore` | `flow_configuration_events` | keyed by flow type + scope; the first event of each saved batch stores the event it was based on (`prev_event_id`, 0 for none), unique per binding, so concurrent writers collide |
 | `FlowSystemEventBridge` | view `flow_system_events`, `flow_system_projected_offsets` | union of the three event tables; per-projector watermark |

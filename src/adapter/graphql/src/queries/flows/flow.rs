@@ -164,9 +164,15 @@ impl Flow {
             .await
             .int_err()?;
 
+        let task_records =
+            fs::FlowTaskRecord::from_flow_events(flow_events.iter().map(|(_, event)| event));
+
         let mut history = Vec::new();
         for (event_id, flow_event) in flow_events {
-            history.push(FlowEvent::build(event_id, flow_event, &self.flow_state, ctx).await?);
+            history.push(
+                FlowEvent::build(event_id, flow_event, &self.flow_state, &task_records, ctx)
+                    .await?,
+            );
         }
         Ok(history)
     }

@@ -18,6 +18,7 @@ use database_common::PaginationOpts;
 use dill::*;
 use kamu_flow_system::*;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use uuid::Uuid;
 
 use crate::flow_event_data_helper::FlowEventDataHelper;
 use crate::{FLOW_ACTIVATION_SCHEDULED_CHANNEL, InMemoryFlowSystemEventBridge};
@@ -40,6 +41,8 @@ struct State {
     all_flows: Vec<FlowID>,
     flow_search_index: HashMap<FlowID, FlowIndexEntry>,
     flow_binding_by_flow_id: HashMap<FlowID, FlowBinding>,
+    resource_id_by_flow_id: HashMap<FlowID, odf::ResourceID>,
+    flow_id_by_resource_id: HashMap<odf::ResourceID, FlowID>,
     flows_by_scheduled_for_activation_time: BTreeMap<DateTime<Utc>, BTreeSet<FlowID>>,
     scheduled_for_activation_time_by_flow_id: HashMap<FlowID, DateTime<Utc>>,
 }
@@ -160,6 +163,10 @@ impl InMemoryFlowEventStore {
             state
                 .flow_binding_by_flow_id
                 .insert(e.flow_id, e.flow_binding.clone());
+
+            let resource_id = odf::ResourceID::new(Uuid::new_v4());
+            state.resource_id_by_flow_id.insert(e.flow_id, resource_id);
+            state.flow_id_by_resource_id.insert(resource_id, e.flow_id);
 
             state
                 .all_flows_by_scope
@@ -468,6 +475,24 @@ impl EventStore<FlowState> for InMemoryFlowEventStore {
 impl FlowEventStore for InMemoryFlowEventStore {
     async fn new_flow_id(&self) -> Result<FlowID, InternalError> {
         Ok(self.inner.as_state().lock().unwrap().next_flow_id())
+    }
+
+    async fn find_resource_id_of_flow(
+        &self,
+        flow_id: FlowID,
+    ) -> Result<Option<odf::ResourceID>, InternalError> {
+        let state = self.inner.as_state();
+        let g = state.lock().unwrap();
+        Ok(g.resource_id_by_flow_id.get(&flow_id).copied())
+    }
+
+    async fn find_flow_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<FlowID>, InternalError> {
+        let state = self.inner.as_state();
+        let g = state.lock().unwrap();
+        Ok(g.flow_id_by_resource_id.get(resource_id).copied())
     }
 
     async fn try_get_pending_flow(
