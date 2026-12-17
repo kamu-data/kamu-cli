@@ -184,13 +184,12 @@ impl TaskExecution {
         // Says no more than that, with no typed error as no worker classified
         // it: the agent logs the details, which are not for the readers of the
         // task
-        let outcome = odf::metadata::tasks::TaskOutcome::Failed(
-            odf::metadata::tasks::TaskOutcomeFailed {
+        let outcome =
+            odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
                 message: error.to_string(),
                 recoverable: true,
                 error: None,
-            },
-        );
+            });
         self.end(outcome, OnCancellation::Finish).await
     }
 

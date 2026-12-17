@@ -23,11 +23,7 @@ use kamu_resources::{
     ResourceID,
     ResourcePhase,
 };
-use kamu_task_system::{
-    ExecutionAttemptsExhausted,
-    TaskErrorPayload,
-    TaskWorkersConfig,
-};
+use kamu_task_system::{ExecutionAttemptsExhausted, TaskErrorPayload, TaskWorkersConfig};
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
 use kamu_task_system_services::{
     OnCancellation,
