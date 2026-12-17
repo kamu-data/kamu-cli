@@ -715,9 +715,7 @@ entry, so one bad event never blocks the projector; only internal errors make it
 **Backfill.** The migration `*_flow_activation_links_backfill.sql` (both engines) derives links
 from the stored flow events with the same rules in SQL, then seeds the projector's watermark at
 the newest event, so the projector starts there without a replay. That SQL encodes today's serde
-shape of `FlowEvent`, `FlowActivationCause` and `DatasetUpdateSource`;
-`FlowActivationLinksBackfillScenario` in `kamu-flow-system-repo-tests` pins it against events
-written by the real event store. The projector's name is persisted with that watermark and must
+shape of `FlowEvent`, `FlowActivationCause` and `DatasetUpdateSource`. The projector's name is persisted with that watermark and must
 not change.
 
 ---
