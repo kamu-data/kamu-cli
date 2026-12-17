@@ -11,7 +11,6 @@ use chrono::{DateTime, Utc};
 use event_sourcing::{Projection, ProjectionError};
 
 use crate::{
-    DeclarativeResourceState,
     EventSourcedResource,
     IllegalStatusTransitionError,
     ResourceCleanupError,
@@ -23,13 +22,11 @@ use crate::{
     ResourcePhase,
     ResourceReconcileError,
     ResourceSpecFromInput,
-    ResourceSpecImmutableError,
     ResourceStatus,
     ResourceStatusConflictError,
     ResourceStatusExt,
     ResourceValidateHeaders,
     ResourceValidateSpec,
-    SpecMutability,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -52,7 +49,7 @@ pub trait StatusConflictOf: From<ResourceStatusConflictError> {
 /// [`IntoApplyResourceRejection`](crate::IntoApplyResourceRejection) for a
 /// lifecycle error enum with the variants `HeadersValidation`,
 /// `SpecValidation`, `InvariantViolation`, `StatusConflict`,
-/// `DeletionInProgress` and `SpecImmutable`.
+/// `DeletionInProgress` and `SpecChangeRejected`.
 #[macro_export]
 macro_rules! impl_resource_lifecycle_error {
     ($lifecycle_error:ty, $state:ty) => {
@@ -75,7 +72,7 @@ macro_rules! impl_resource_lifecycle_error {
                     Self::DeletionInProgress(err) => {
                         Handling::rejected(Category::LifecycleRuleConflict, err)
                     }
-                    Self::SpecImmutable(err) => {
+                    Self::SpecChangeRejected(err) => {
                         Handling::rejected(Category::ImmutableFieldChanged, err)
                     }
                 }
@@ -170,39 +167,20 @@ where
 {
     ensure_not_being_deleted(resource)?;
 
-    match R::ResourceState::SPEC_MUTABILITY {
-        // Not validated: the spec is either the one accepted at creation, which
-        // newer rules do not concern, or refused whatever it holds
-        SpecMutability::Immutable => {
-            return if is_same_spec(resource, &new_spec) {
-                Ok(())
-            } else {
-                Err(ResourceSpecImmutableError { id: *resource.id() }.into())
-            };
-        }
-        SpecMutability::Mutable => {
-            new_spec.validate_update(&resource.spec().clone().into_input())?;
-            if is_same_spec(resource, &new_spec) {
-                return Ok(());
-            }
-        }
+    // Compares what would be stored, so an equivalent input counts as the same
+    // even if its written form differs. The same spec is not validated: rules
+    // added since it was accepted do not concern it
+    let current_spec = resource.spec();
+    let new_stored_spec = R::Spec::from_input(new_spec.clone());
+    if current_spec == &new_stored_spec {
+        return Ok(());
     }
+
+    R::validate_spec_change(current_spec, &new_stored_spec)?;
+    new_spec.validate_update(&current_spec.clone().into_input())?;
 
     let event = resource.make_spec_updated_event(now, new_spec, new_generation);
     resource.apply_event(event)
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Compares what would be stored, so an equivalent input counts as the same
-/// even if its written form differs
-fn is_same_spec<R>(resource: &R, new_spec: &R::SpecInput) -> bool
-where
-    R: EventSourcedResource,
-    R::SpecInput: Clone,
-    R::Spec: ResourceSpecFromInput<R::SpecInput> + PartialEq,
-{
-    resource.spec() == &R::Spec::from_input(new_spec.clone())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

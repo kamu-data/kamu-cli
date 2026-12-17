@@ -14,9 +14,9 @@ use crate::{
     ResourceID,
     ResourceRetentionPolicy,
     ResourceSnapshot,
+    ResourceSpecChangeRejectedError,
     ResourceStatus,
     ResourceStatusConflictError,
-    SpecMutability,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -44,6 +44,17 @@ pub trait DeclarativeResource:
     /// The type's retention policy, which the node's configuration may
     /// override; `None` takes the node's default
     const RETENTION_POLICY: Option<ResourceRetentionPolicy> = None;
+
+    /// Decides whether an apply may change the spec of an existing resource
+    /// from `current` to `new`, which always differ. `new` is prepared but not
+    /// validated yet. Stored events are not checked again, so the rule may
+    /// become stricter later.
+    fn validate_spec_change(
+        _current: &Self::Spec,
+        _new: &Self::Spec,
+    ) -> Result<(), ResourceSpecChangeRejectedError> {
+        Ok(())
+    }
 
     fn id(&self) -> &ResourceID {
         self.as_ref().id()
@@ -79,10 +90,6 @@ pub trait DeclarativeResource:
 
 pub trait DeclarativeResourceState: Send + Sync + std::fmt::Debug {
     type Spec: std::fmt::Debug + Send + Sync;
-
-    /// Declared by the type's
-    /// [`ResourceStateModel`](crate::ResourceStateModel::SPEC_MUTABILITY)
-    const SPEC_MUTABILITY: SpecMutability;
 
     fn id(&self) -> &ResourceID;
 

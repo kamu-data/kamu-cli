@@ -75,13 +75,26 @@ pub struct ResourceDeletionInProgressError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The resource is of a type with
-/// [`SpecMutability::Immutable`](crate::SpecMutability::Immutable) and its spec
-/// differs from the given one.
-#[derive(thiserror::Error, Debug, Clone, Copy, PartialEq, Eq)]
-#[error("Spec of resource {id} is immutable and cannot be changed")]
-pub struct ResourceSpecImmutableError {
-    pub id: ResourceID,
+/// The type of the resource refuses to have its spec replaced by the given
+/// one, see
+/// [`DeclarativeResource::validate_spec_change`](crate::DeclarativeResource::validate_spec_change)
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+#[error("Spec cannot be changed: {reason}")]
+pub struct ResourceSpecChangeRejectedError {
+    pub reason: String,
+}
+
+impl ResourceSpecChangeRejectedError {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+
+    /// For a type that allows no change at all
+    pub fn immutable() -> Self {
+        Self::new("it is immutable")
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
