@@ -21,6 +21,7 @@ mod odf;
 mod quota_defaults_config;
 mod refs;
 mod statistics;
+mod transform_inputs_access_checker_impl;
 
 pub use account_quota_checker_storage_impl::*;
 pub use blocks::*;
@@ -36,3 +37,4 @@ pub use odf::*;
 pub use quota_defaults_config::*;
 pub use refs::*;
 pub use statistics::*;
+pub use transform_inputs_access_checker_impl::*;
