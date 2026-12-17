@@ -164,28 +164,41 @@ impl Flow {
         self.apply(event)
     }
 
-    /// Task running
+    /// Task running. Returns `false`, changing nothing, if the flow already
+    /// knows or no longer waits for this task
     pub fn on_task_running(
         &mut self,
         now: DateTime<Utc>,
         task_id: TaskID,
-    ) -> Result<(), ProjectionError<FlowState>> {
+    ) -> Result<bool, ProjectionError<FlowState>> {
+        let is_running_already =
+            self.task_ids.last() == Some(&task_id) && self.timing.running_since.is_some();
+        if is_running_already || self.is_past_task(task_id) {
+            return Ok(false);
+        }
+
         let event = FlowEventTaskRunning {
             event_time: now,
             flow_id: self.flow_id,
             flow_binding: self.flow_binding.clone(),
             task_id,
         };
-        self.apply(event)
+        self.apply(event)?;
+        Ok(true)
     }
 
-    /// Task finished
+    /// Task finished, which it may do without having run. Returns `false`,
+    /// changing nothing, if the flow no longer waits for this task
     pub fn on_task_finished(
         &mut self,
         now: DateTime<Utc>,
         task_id: TaskID,
         task_outcome: TaskOutcome,
-    ) -> Result<(), ProjectionError<FlowState>> {
+    ) -> Result<bool, ProjectionError<FlowState>> {
+        if self.is_past_task(task_id) {
+            return Ok(false);
+        }
+
         // Compute if there will be a next attempt and when
         let next_attempt_at = if task_outcome.is_recoverable_failure()
             && let Some(retry_policy) = &self.retry_policy
@@ -217,7 +230,17 @@ impl Flow {
             })?;
         }
 
-        Ok(())
+        Ok(true)
+    }
+
+    /// Whether the flow has moved on from the task: it has its outcome, a newer
+    /// task, or the finish of this one. A task it never scheduled is no such
+    /// case, and is left for the projection to reject
+    fn is_past_task(&self, task_id: TaskID) -> bool {
+        self.task_ids.contains(&task_id)
+            && (self.outcome.is_some()
+                || self.task_ids.last() != Some(&task_id)
+                || self.timing.awaiting_executor_since.is_none())
     }
 
     /// Abort flow
@@ -236,6 +259,155 @@ impl Flow {
         } else {
             Ok(())
         }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use std::assert_matches;
+
+    use chrono::TimeDelta;
+    use event_sourcing::Projection;
+    use kamu_task_system::{TaskError, TaskResult};
+
+    use super::*;
+
+    #[test]
+    fn test_progress_the_flow_is_past_changes_nothing() {
+        let success = TaskOutcome::Success(TaskResult::empty());
+
+        let mut running = flow_with_first_task();
+        assert!(running.on_task_running(at(1), first_task()).unwrap());
+        assert!(!running.on_task_running(at(2), first_task()).unwrap());
+        assert_eq!(running.timing.running_since, Some(at(1)));
+
+        let mut retrying = running;
+        assert!(finish(&mut retrying, first_task(), recoverable_failure()));
+        assert_past(&mut retrying, first_task(), FlowStatus::Retrying);
+
+        let mut with_second_task = retrying;
+        schedule_task(&mut with_second_task, second_task());
+        assert_past(&mut with_second_task, first_task(), FlowStatus::Retrying);
+
+        let mut completed = with_second_task;
+        assert!(finish(&mut completed, second_task(), success));
+        assert_past(&mut completed, second_task(), FlowStatus::Finished);
+
+        let mut aborted = flow_with_first_task();
+        aborted.abort(at(1)).unwrap();
+        assert_past(&mut aborted, first_task(), FlowStatus::Finished);
+    }
+
+    #[test]
+    fn test_task_may_finish_without_running() {
+        let error = TaskError::empty_unrecoverable();
+        let cases = [
+            (
+                TaskOutcome::Success(TaskResult::empty()),
+                FlowOutcome::Success(TaskResult::empty()),
+            ),
+            (
+                TaskOutcome::Failed(error.clone()),
+                FlowOutcome::Failed(error),
+            ),
+            (TaskOutcome::Cancelled, FlowOutcome::Aborted),
+        ];
+
+        for (task_outcome, flow_outcome) in cases {
+            let mut flow = flow_with_first_task();
+            assert!(finish(&mut flow, first_task(), recoverable_failure()));
+            assert_eq!(flow.status(), FlowStatus::Retrying);
+
+            schedule_task(&mut flow, second_task());
+            assert!(finish(&mut flow, second_task(), task_outcome));
+
+            assert_eq!(flow.outcome, Some(flow_outcome));
+            assert_eq!(flow.timing.running_since, None);
+            assert_eq!(flow.start_condition, None);
+        }
+    }
+
+    #[test]
+    fn test_progress_of_a_task_never_scheduled_is_an_error() {
+        let mut flow = flow_with_first_task();
+        assert_matches!(flow.on_task_running(at(1), second_task()), Err(_));
+        flow.on_task_running(at(1), first_task()).unwrap();
+
+        assert_matches!(flow.on_task_running(at(2), second_task()), Err(_));
+        assert_matches!(
+            flow.on_task_finished(at(2), second_task(), TaskOutcome::Cancelled),
+            Err(_)
+        );
+    }
+
+    #[test]
+    fn test_stored_history_may_hold_a_repeated_run() {
+        let mut flow = flow_with_first_task();
+        flow.on_task_running(at(1), first_task()).unwrap();
+
+        let repeated = FlowEventTaskRunning {
+            event_time: at(2),
+            flow_id: flow.flow_id,
+            flow_binding: flow.flow_binding.clone(),
+            task_id: first_task(),
+        };
+        let state = FlowState::apply(Some((*flow).clone()), repeated.into()).unwrap();
+
+        assert_eq!(state.timing.running_since, Some(at(2)));
+    }
+
+    fn first_task() -> TaskID {
+        TaskID::new(1)
+    }
+
+    fn second_task() -> TaskID {
+        TaskID::new(2)
+    }
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::UNIX_EPOCH + TimeDelta::minutes(minutes)
+    }
+
+    fn recoverable_failure() -> TaskOutcome {
+        TaskOutcome::Failed(TaskError::empty_recoverable())
+    }
+
+    /// A flow that retries once, waiting for its first task to run
+    fn flow_with_first_task() -> Flow {
+        let mut flow = Flow::new(
+            at(0),
+            FlowID::new(1),
+            FlowBinding::new("dev.kamu.flow.test", FlowScope::make_system_scope()),
+            FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+                activation_time: at(0),
+            }),
+            None,
+            Some(RetryPolicy::new(1, 0, RetryBackoffType::Fixed)),
+        );
+        flow.schedule_for_activation(at(0), at(0)).unwrap();
+        schedule_task(&mut flow, first_task());
+        flow
+    }
+
+    fn schedule_task(flow: &mut Flow, task_id: TaskID) {
+        let executor = FlowStartCondition::Executor(FlowStartConditionExecutor { task_id });
+        flow.set_relevant_start_condition(at(0), executor).unwrap();
+        flow.on_task_scheduled(at(0), task_id, None).unwrap();
+    }
+
+    fn finish(flow: &mut Flow, task_id: TaskID, outcome: TaskOutcome) -> bool {
+        flow.on_task_finished(at(3), task_id, outcome).unwrap()
+    }
+
+    /// Neither a run nor a finish of the task is recorded any more
+    fn assert_past(flow: &mut Flow, task_id: TaskID, status: FlowStatus) {
+        let timing = flow.timing;
+        assert!(!flow.on_task_running(at(9), task_id).unwrap());
+        assert!(!finish(flow, task_id, TaskOutcome::Cancelled));
+        assert_eq!(flow.status(), status);
+        assert_eq!(flow.timing, timing);
     }
 }
 

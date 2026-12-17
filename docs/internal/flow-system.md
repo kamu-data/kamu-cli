@@ -215,6 +215,9 @@ stateDiagram-v2
     Finished --> [*]
 ```
 
+A `Task` resource can finish without having run, for example when it is rejected or cancelled in the
+queue. `TaskFinished` then applies to a `Waiting` or `Retrying` flow as it does to a `Running` one.
+
 ### Resource ID of a flow
 
 A flow is not stored as a resource, but has a permanent resource ID by which the tasks it owns refer
@@ -233,8 +236,8 @@ the events.
 | `ConfigSnapshotModified` | Replaces the snapshot: a forced configuration merged into a pending flow, or a configuration change before the flow has a task |
 | `RetryPolicyModified` | Replaces the retry policy after a configuration change. Rejected once the flow has a task |
 | `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time. Also names the `Task` resource that runs the task, or none for a task of the legacy task system |
-| `TaskRunning` | Sets `running_since`, clears the start condition |
-| `TaskFinished` | Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed` |
+| `TaskRunning` | Sets `running_since`, clears the start condition. Recorded once per task |
+| `TaskFinished` | Clears the start condition. Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed`. Rejected unless a task awaits or has an executor |
 | `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes |
 | `Aborted` | Outcome `Aborted`; idempotent; rejected after success |
 
@@ -459,18 +462,19 @@ task.
 `FlowTaskProgressService` moves the flow on for both task systems: it records the task's event, and when
 that completes the flow, calls [`propagate_success`](#propagation) for a success with a non-empty result
 and records the completion metrics.
-A flow that already finished ignores the progress. Each task system has its own consumer in front:
+`Flow` itself decides [which progress it ignores](#repeated-and-skipped-states). Each task system has
+its own consumer in front:
 
 | | Legacy task | `Task` resource |
 | --- | --- | --- |
 | Consumer | `FlowAgentImpl` | `FlowTaskMessageConsumer` |
-| Message | `TaskProgressMessage` | `ResourceLifecycleMessage::StatusUpdated` that sets `TaskStatus` to `Running` or `Finished` |
+| Message | `TaskProgressMessage` | `ResourceLifecycleMessage::StatusUpdated` that sets `TaskStatus` |
 | Finds the flow by | `METADATA_TASK_FLOW_ID` | The `FlowRun` owner reference |
 | On a concurrent change of the flow | Stops at the message | Processes the message again, in a new transaction |
 
 `FlowTaskMessageConsumer` takes everything from the message and never reads the resource, so a flow
 completes even if its task was purged meanwhile. It ignores a task that is not the latest of the flow
-(`FlowState::last_task_resource_id`), and one whose flow does not exist. The flow records the outcome as:
+(`FlowState::last_task_resource_id`). The flow records the outcome as:
 
 | Outcome of the resource | Outcome on the flow |
 | --- | --- |
@@ -478,8 +482,25 @@ completes even if its task was purged meanwhile. It ignores a task that is not t
 | `Failed` | `Failed` with `TaskError::general`, which keeps the message |
 | `Cancelled` | `Cancelled` |
 
-**The consumer expects a task to run once and then finish.** A finish without a run, or a second finish
-before the next attempt, is a projection error and stops it.
+#### Repeated and skipped states
+
+A task can be queued again after its worker stopped, can finish without running, and its messages can
+be delivered again:
+
+| Progress | Effect |
+| --- | --- |
+| `Pending`, `Queued` | None; a flow whose task is queued again stays `Running` |
+| `Running` again | Ignored; `running_since` keeps the first start |
+| `Finished` without `Running` | The outcome is recorded, without a running time |
+| `Finished` again, also while the flow waits for its retry | Ignored |
+| Any, of an earlier task or after the flow has its outcome | Ignored |
+| Any, of a task the flow never scheduled | Error for a legacy task; a `Task` resource is ignored |
+
+`Flow::on_task_running` and `on_task_finished` ignore progress before they record an event, and return
+`false`. The projection accepts a repeated `TaskRunning`, as stored histories contain them.
+
+A `Task` resource whose flow does not exist has nobody to report to: `FlowTaskMessageConsumer` requests
+its deletion, which cancels it, unless it already finished.
 
 ### Consumed messages
 

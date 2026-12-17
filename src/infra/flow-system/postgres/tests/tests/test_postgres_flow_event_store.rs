@@ -259,6 +259,15 @@ database_transactional_test!(
 database_transactional_test!(
     storage = postgres,
     fixture =
+        kamu_flow_system_repo_tests::test_flow_event_store::test_flow_with_cancelled_task_is_not_pending,
+    harness = PostgresFlowEventStoreHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = postgres,
+    fixture =
         kamu_flow_system_repo_tests::test_flow_event_store::test_event_store_concurrent_modification,
     harness = PostgresFlowEventStoreHarness
 );
