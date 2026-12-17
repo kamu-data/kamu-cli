@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT task_id AS \"task_id!: uuid::Uuid\",\n                   task_kind AS \"task_kind!\",\n                   concurrency_key AS \"concurrency_key?\",\n                   sequence AS \"sequence!\",\n                   enqueued_at AS \"enqueued_at!: DateTime<Utc>\",\n                   reschedule_attempts AS \"reschedule_attempts!: i32\",\n                   claim_token AS \"claim_token?: uuid::Uuid\",\n                   worker_id AS \"worker_id?\",\n                   claimed_at AS \"claimed_at?: DateTime<Utc>\"\n                FROM task_queue\n                WHERE task_kind = $1 AND claim_token IS NOT NULL\n                ORDER BY sequence\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id!: uuid::Uuid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "task_kind!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_kind"
+          }
+        }
+      },
+      {
+        "name": "concurrency_key?",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "concurrency_key"
+          }
+        }
+      },
+      {
+        "name": "sequence!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "sequence"
+          }
+        }
+      },
+      {
+        "name": "enqueued_at!: DateTime<Utc>",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "enqueued_at"
+          }
+        }
+      },
+      {
+        "name": "reschedule_attempts!: i32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "reschedule_attempts"
+          }
+        }
+      },
+      {
+        "name": "claim_token?: uuid::Uuid",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "claim_token"
+          }
+        }
+      },
+      {
+        "name": "worker_id?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "claimed_at?: DateTime<Utc>",
+        "ordinal": 8,
+        "type_info": "Null",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "claimed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "eef2d46379d37e1136ce2c19b583d42bb51f2a4424e9282c350b8e3f7e56af29"
+}

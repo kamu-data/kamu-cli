@@ -10,8 +10,14 @@
 // Re-exports
 pub use kamu_task_system as domain;
 
+mod dependencies;
 mod sqlite_task_event_store;
+mod sqlite_task_queue_repository;
 mod sqlite_task_queue_wakeup_source;
+mod sqlite_task_worker_wakeup_source;
 
+pub use dependencies::*;
 pub use sqlite_task_event_store::*;
+pub use sqlite_task_queue_repository::*;
 pub use sqlite_task_queue_wakeup_source::*;
+pub use sqlite_task_worker_wakeup_source::*;

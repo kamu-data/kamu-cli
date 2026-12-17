@@ -16,7 +16,7 @@ use internal_error::{InternalError, ResultIntoInternal};
 use kamu::domain::*;
 use kamu_datasets::{DatasetRegistry, ResolvedDataset};
 
-use super::{CLIError, Command, common};
+use super::{CLIError, Command};
 use crate::output::*;
 use crate::{NotInMultiTenantWorkspace, accounts};
 
@@ -73,10 +73,11 @@ impl ListDatasetsCommand {
             .get_by_kind(RemoteAliasKind::Pull)
             .next()
             .is_some();
+        let kind: &str = target.get_kind().into();
         Ok(if is_remote {
-            format!("Remote({:?})", target.get_kind())
+            format!("Remote({kind})")
         } else {
-            format!("{:?}", target.get_kind())
+            kind.to_string()
         })
     }
 
@@ -100,34 +101,34 @@ impl ListDatasetsCommand {
             // pulled
             ColumnFormat::new()
                 .with_style_spec("c")
-                .with_value_fmt_t(common::humanize_relative_date),
+                .with_value_fmt_t(Humanize::relative_date),
         );
         cols.push(
             // records
             ColumnFormat::new()
                 .with_style_spec("r")
-                .with_value_fmt_t(common::humanize_quantity),
+                .with_value_fmt_t(Humanize::quantity),
         );
         if self.detail_level > 0 {
             cols.push(
                 // blocks
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity),
+                    .with_value_fmt_t(Humanize::quantity),
             );
         }
         cols.push(
             // size
             ColumnFormat::new()
                 .with_style_spec("r")
-                .with_value_fmt_t(common::humanize_data_size),
+                .with_value_fmt_t(Humanize::data_size),
         );
         if self.detail_level > 0 {
             cols.push(
                 // watermark
                 ColumnFormat::new()
                     .with_style_spec("c")
-                    .with_value_fmt_t(common::humanize_relative_date),
+                    .with_value_fmt_t(Humanize::relative_date),
             );
         }
         cols

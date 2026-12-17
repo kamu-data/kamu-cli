@@ -19,6 +19,7 @@ pub fn register_dependencies(b: &mut CatalogBuilder) {
     b.add::<SqliteResourceRepository>();
     b.add::<SqliteResourceLabelProjectionRepository>();
     b.add::<SqliteResourceOwnerProjectionRepository>();
+    b.add::<SqliteResourceTargetProjectionRepository>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

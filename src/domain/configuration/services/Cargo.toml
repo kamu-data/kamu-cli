@@ -27,7 +27,6 @@ default = [
 testing = [
     "dep:kamu-configuration-inmem",
     "dep:kamu-datasets-inmem",
-    "dep:kamu-resources-inmem",
     "dep:oop",
     "kamu-resources-services/testing",
 ]
@@ -35,8 +34,6 @@ testing = [
 
 [dependencies]
 crypto-utils = { workspace = true }
-database-common = { workspace = true }
-event-sourcing = { workspace = true }
 internal-error = { workspace = true }
 kamu-accounts = { workspace = true }
 kamu-configuration = { workspace = true }
@@ -46,29 +43,19 @@ kamu-configuration-inmem = { workspace = true, optional = true }
 kamu-datasets = { workspace = true }
 kamu-datasets-inmem = { workspace = true, optional = true }
 kamu-resources = { workspace = true }
-kamu-resources-inmem = { workspace = true, optional = true }
 kamu-resources-services = { workspace = true }
 messaging-outbox = { workspace = true }
 odf = { workspace = true }
 time-source = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
-base64 = { version = "0.23", default-features = false, features = [
-    "std",
-] }
 chrono = { version = "0.4", default-features = false, features = [
     "clock",
 ] }
 dill = { version = "0.18", default-features = false }
 oop = { version = "0.0.2", optional = true }
 secrecy = { version = "0.10", default-features = false }
-serde = { version = "1.0", features = [
-    "derive",
-] }
 serde_json = { version = "1.0", default-features = false }
-thiserror = { version = "2", default-features = false, features = [
-    "std",
-] }
 tracing = { version = "0.1", default-features = false }
 uuid = { version = "1", default-features = false, features = [
     "v4",
@@ -76,6 +63,7 @@ uuid = { version = "1", default-features = false, features = [
 
 
 [dev-dependencies]
+event-sourcing = { workspace = true }
 init-on-startup = { workspace = true }
 kamu-accounts-services = { workspace = true }
 kamu-configuration-services = { workspace = true, features = [

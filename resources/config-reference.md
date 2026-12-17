@@ -41,7 +41,12 @@
     &quot;maxDelay&quot;: &quot;1m&quot;,
     &quot;minDelay&quot;: &quot;1s&quot;
   },
-  &quot;shutdownTimeout&quot;: &quot;10s&quot;
+  &quot;shutdownTimeout&quot;: &quot;10s&quot;,
+  &quot;taskWorkers&quot;: {
+    &quot;concurrency&quot;: 1,
+    &quot;concurrencyByKind&quot;: {},
+    &quot;maxRescheduleAttempts&quot;: 3
+  }
 }</code></pre></td>
 <td>Background agents configuration (outbox, flow system events, tasks)</td>
 </tr>
@@ -549,6 +554,16 @@ on a shutdown, before they are aborted
 
 </td>
 </tr>
+<tr>
+<td><code>taskWorkers</code></td>
+<td><a href="#backgroundagentstaskworkersconfig"><code>BackgroundAgentsTaskWorkersConfig</code></a></td>
+<td><pre><code class="language-json">{
+  &quot;concurrency&quot;: 1,
+  &quot;concurrencyByKind&quot;: {},
+  &quot;maxRescheduleAttempts&quot;: 3
+}</code></pre></td>
+<td>Agents running queued tasks, one per task kind, in the API server</td>
+</tr>
 </tbody>
 </table>
 
@@ -570,6 +585,43 @@ on a shutdown, before they are aborted
 
 Purge of deleted resources whose retention (`resources.retention`)
 ended
+
+</td>
+</tr>
+</tbody>
+</table>
+
+## `BackgroundAgentsTaskWorkersConfig`
+
+<table>
+<thead><tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr>
+<td><code>concurrency</code></td>
+<td><code>integer</code></td>
+<td><code class="language-json">1</code></td>
+<td>
+
+Tasks of one kind running at once, unless `concurrencyByKind` names
+the kind. 0 is treated as 1
+
+</td>
+</tr>
+<tr>
+<td><code>concurrencyByKind</code></td>
+<td><code>object</code></td>
+<td><code class="language-json">{}</code></td>
+<td>Tasks running at once, by task kind. 0 is treated as 1</td>
+</tr>
+<tr>
+<td><code>maxRescheduleAttempts</code></td>
+<td><code>integer</code></td>
+<td><code class="language-json">3</code></td>
+<td>
+
+How many times a task goes back to the queue after its execution
+crashed or was cut off. The next crash fails the task; 0 fails it on
+its first crash. A graceful shutdown does not count
 
 </td>
 </tr>

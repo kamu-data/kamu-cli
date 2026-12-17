@@ -10,16 +10,28 @@
 // Re-exports
 pub use kamu_task_system as domain;
 
+mod controllers;
 mod dependencies;
 mod probe_task_planner;
 mod probe_task_runner;
+mod resource_extension_schemas;
+mod resources;
+mod services;
 mod task_agent_impl;
 mod task_agent_metrics;
 mod task_scheduler_impl;
+#[cfg(feature = "testing")]
+pub mod testing;
+mod workers;
 
+pub use controllers::*;
 pub use dependencies::*;
 pub use probe_task_planner::*;
 pub use probe_task_runner::*;
+pub(crate) use resource_extension_schemas::*;
+pub use resources::*;
+pub use services::*;
 pub use task_agent_impl::*;
 pub use task_agent_metrics::*;
 pub use task_scheduler_impl::*;
+pub use workers::*;

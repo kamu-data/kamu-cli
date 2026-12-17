@@ -10,8 +10,16 @@
 // Re-exports
 pub use kamu_task_system as domain;
 
+mod dependencies;
 mod inmem_task_event_store;
+mod inmem_task_queue_repository;
+mod inmem_task_queue_state;
 mod inmem_task_queue_wakeup_source;
+mod inmem_task_worker_wakeup_source;
 
+pub use dependencies::*;
 pub use inmem_task_event_store::*;
+pub use inmem_task_queue_repository::*;
+pub use inmem_task_queue_state::*;
 pub use inmem_task_queue_wakeup_source::*;
+pub use inmem_task_worker_wakeup_source::*;

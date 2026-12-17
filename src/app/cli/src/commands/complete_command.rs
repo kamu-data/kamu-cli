@@ -19,14 +19,9 @@ use internal_error::ResultIntoInternal;
 use kamu::domain::*;
 use kamu_datasets::DatasetRegistry;
 
-use super::complete_command_plan::{
-    Completion,
-    PositionalKind,
-    plan_completion,
-    resolve_active_command,
-};
 use super::{CLIError, Command};
 use crate::WorkspaceService;
+use crate::completion::{ActiveCommand, Completion, CompletionPlan, PositionalKind};
 use crate::config::ConfigService;
 use crate::resource_context::{LOCAL_CONTEXT_NAME, ResourceContextRegistryService};
 use crate::resources::{ANY_SELECTOR, DATASET_TARGET, DATASETS_TARGET, ResourceTypeLookupService};
@@ -82,8 +77,11 @@ impl CompleteCommand {
         if let Some(registry) = self.dataset_registry.as_ref() {
             let mut datasets = registry.all_dataset_handles();
             while let Some(dataset_handle) = datasets.try_next().await.int_err()? {
-                if dataset_handle.alias.dataset_name.starts_with(prefix) {
-                    writeln!(output, "{}", dataset_handle.alias).int_err()?;
+                let alias = dataset_handle.alias.to_string();
+                if dataset_handle.alias.dataset_name.starts_with(prefix)
+                    || alias.starts_with(prefix)
+                {
+                    writeln!(output, "{alias}").int_err()?;
                 }
             }
         }
@@ -246,12 +244,12 @@ impl CompleteCommand {
             return Ok(());
         };
 
-        // `complete_command_plan` decides what to offer; this only fetches it.
-        let plan = plan_completion(&args, self.current);
+        // `CompletionPlan` decides what to offer; this only fetches it.
+        let plan = CompletionPlan::new(&args, self.current);
         let to_complete = plan.to_complete.as_str();
 
         let cli = crate::cli::Cli::command();
-        let last_cmd = resolve_active_command(&cli, &args, self.current);
+        let last_cmd = ActiveCommand::find(&cli, &args, self.current).command;
 
         for completion in &plan.completions {
             match completion {
@@ -269,6 +267,7 @@ impl CompleteCommand {
                     "VAR" => self.complete_env_var(output, to_complete)?,
                     "FILE" => self.complete_path(output, to_complete)?,
                     "CONTEXT_NAME" => self.complete_context_name(output, to_complete)?,
+                    "DATASET" => self.complete_dataset(output, to_complete).await?,
                     _ => (),
                 },
 

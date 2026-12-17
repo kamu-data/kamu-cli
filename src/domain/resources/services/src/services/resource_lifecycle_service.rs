@@ -24,14 +24,12 @@ use crate::domain::{
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
-    ResourceBatchTransition,
-    ResourceCleanupFailure,
+    ResourceCleanupError,
     ResourceConditionPatchChange,
     ResourceConditionPatchError,
     ResourceConditionUpdateError,
     ResourceConditions,
     ResourceConditionsPatch,
-    ResourceDeletionCompletion,
     ResourceExtensionKind,
     ResourceID,
     ResourceLifecycleMessage,
@@ -46,10 +44,7 @@ use crate::domain::{
     ResourceSchemaId,
     ResourceSchemaProvider,
     ResourceStatus,
-    ResourceTransitionSkip,
-    ResourceTransitionSkipReason,
     ResourceVersion,
-    StatusConflictOf,
     TypeRef,
     TypeUri,
     resource_type_name,
@@ -108,58 +103,6 @@ where
             .await?;
 
         Ok(resource.into())
-    }
-
-    /// Applies `transition` to every resource still awaiting its cleanup and
-    /// saves the changed ones in one batch. `transition` gets the index of the
-    /// resource in `ids`. Also returns the status each transitioned resource
-    /// had before
-    async fn transition_awaiting_cleanup(
-        &self,
-        ids: &[ResourceID],
-        transition: impl Fn(&mut R, usize) -> Result<(), TransitionStep<R>>,
-    ) -> TransitionResult<(ResourceBatchTransition<R>, Vec<ResourceStatus>), R> {
-        let mut batch = ResourceBatchTransition {
-            transitioned: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let mut old_statuses = Vec::new();
-        if ids.is_empty() {
-            return Ok((batch, old_statuses));
-        }
-
-        for (index, mut resource) in self.load_many(ids).await?.into_iter().enumerate() {
-            let id = *resource.id();
-            if !resource.needs_cleanup() {
-                batch.skipped.push(ResourceTransitionSkip {
-                    id,
-                    reason: ResourceTransitionSkipReason::NotAwaitingCleanup,
-                });
-                continue;
-            }
-
-            let old_status = resource.status().clone();
-            match transition(&mut resource, index) {
-                Ok(()) => {
-                    batch.transitioned.push(resource);
-                    old_statuses.push(old_status);
-                }
-                Err(TransitionStep::Skip(reason)) => {
-                    batch.skipped.push(ResourceTransitionSkip { id, reason });
-                }
-                Err(TransitionStep::Fail(err)) => {
-                    return Err(ResourceLifecycleTransitionError::Lifecycle(err));
-                }
-            }
-        }
-
-        if !batch.transitioned.is_empty() {
-            self.resource_persistence_service
-                .save_many(&mut batch.transitioned)
-                .await?;
-        }
-
-        Ok((batch, old_statuses))
     }
 
     /// Saves a status write of `resource` and announces it
@@ -255,27 +198,35 @@ where
         Ok(changes)
     }
 
-    /// A set condition must be registered for the resource type; its value is
-    /// valid by construction. A removed one only needs to be outside the
-    /// framework's own conditions, so a condition whose schema is no longer
-    /// registered can still be removed
+    /// A set condition must be registered for the resource type and fit its
+    /// size limit; its value is valid by construction. Persistence checks the
+    /// size of every write too: checking here gives the writer a typed error.
+    /// A removed one only needs to be outside the framework's own conditions,
+    /// so a condition whose schema is no longer registered can still be
+    /// removed
     fn check_condition_patch(
         &self,
         patch: &ResourceConditionsPatch,
         resource_schema: &ResourceSchemaId,
-    ) -> Result<(), ResourceConditionPatchError> {
+    ) -> Result<(), ResourceConditionUpdateError<R>> {
         for (key, change) in patch.changes() {
             if FRAMEWORK_OWNED_CONDITIONS.contains(&key.as_str()) {
-                return Err(ResourceConditionPatchError::FrameworkOwned { key: key.clone() });
+                return Err(
+                    ResourceConditionPatchError::FrameworkOwned { key: key.clone() }.into(),
+                );
             }
 
             match change {
-                ResourceConditionPatchChange::Set(_) => {
-                    self.extension_schema_registry.resolve_uri(
-                        ResourceExtensionKind::Condition,
-                        key,
-                        resource_schema,
-                    )?;
+                ResourceConditionPatchChange::Set(value) => {
+                    let registration = self
+                        .extension_schema_registry
+                        .resolve_uri(ResourceExtensionKind::Condition, key, resource_schema)
+                        .map_err(ResourceConditionPatchError::from)?;
+                    if let Some(condition) = registration.condition() {
+                        condition
+                            .check_serialized_size(key, &value.extension_to_json().int_err()?)
+                            .map_err(ResourceConditionPatchError::from)?;
+                    }
                 }
                 ResourceConditionPatchChange::Remove => {}
             }
@@ -345,37 +296,23 @@ where
             .collect()
     }
 
-    fn into_states(
-        transition: ResourceBatchTransition<R>,
-    ) -> ResourceBatchTransition<R::ResourceState> {
-        ResourceBatchTransition {
-            transitioned: transition
-                .transitioned
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            skipped: transition.skipped,
-        }
-    }
-
-    /// Starts the retention of the resources whose deletion completed
-    async fn set_purge_deadlines(&self, resources: &[R]) -> Result<(), InternalError> {
+    /// Starts the retention of a resource whose deletion completed
+    async fn set_purge_deadline(&self, resource: &R) -> Result<(), InternalError> {
+        let Some(deleted_at) = resource.headers().deleted_at else {
+            return Ok(());
+        };
         let policy = self
             .retention_config
             .policy_for(&resource_type_name(R::type_uri())?, R::RETENTION_POLICY);
-        let deadlines = resources
-            .iter()
-            .filter_map(|resource| {
-                let purge_at = policy.purge_at(resource.headers().deleted_at?)?;
-                Some(ResourcePurgeDeadline {
-                    id: *resource.id(),
-                    purge_at,
-                })
-            })
-            .collect::<Vec<_>>();
+        let Some(purge_at) = policy.purge_at(deleted_at) else {
+            return Ok(());
+        };
 
         self.resource_repository
-            .set_purge_deadlines(&deadlines)
+            .set_purge_deadlines(&[ResourcePurgeDeadline {
+                id: *resource.id(),
+                purge_at,
+            }])
             .await
     }
 
@@ -481,73 +418,58 @@ where
 
     async fn complete_deletion(
         &self,
-        completions: &[ResourceDeletionCompletion],
-    ) -> TransitionResult<ResourceBatchTransition<R::ResourceState>, R> {
-        let now = self.time_source.now();
-        let ids = completions
-            .iter()
-            .map(|completion| completion.id)
-            .collect::<Vec<_>>();
-
-        let (transition, _) = self
-            .transition_awaiting_cleanup(&ids, |resource, index| {
-                if let Some(expected) = completions[index].expected_status_generation
-                    && let Some(conflict) = resource.status_conflict(expected)
-                {
-                    return Err(TransitionStep::Skip(
-                        ResourceTransitionSkipReason::StatusConflict(conflict),
-                    ));
-                }
-                resource
-                    .try_complete_deletion(now)
-                    .map_err(TransitionStep::from_lifecycle_error)
-            })
-            .await?;
-
-        self.set_purge_deadlines(&transition.transitioned).await?;
-
-        let deleted = transition
-            .transitioned
-            .iter()
-            .filter(|resource| resource.headers().deleted_at.is_some())
-            .map(EventSourcedResource::make_resource_snapshot)
-            .collect::<Result<Vec<_>, _>>()?;
-        if !deleted.is_empty() {
-            self.post(ResourceLifecycleMessage::deleted(now, deleted))
-                .await?;
+        id: &ResourceID,
+        expected_status_generation: Option<u64>,
+    ) -> TransitionResult<Option<R::ResourceState>, R> {
+        let mut resource = self.load(id).await?;
+        if !resource.needs_cleanup() {
+            return Ok(None);
+        }
+        if let Some(expected) = expected_status_generation
+            && resource.status_conflict(expected).is_some()
+        {
+            return Err(ResourceLifecycleTransitionError::ConcurrentModification(
+                ConcurrentModificationError {},
+            ));
         }
 
-        Ok(Self::into_states(transition))
+        let now = self.time_source.now();
+        resource
+            .try_complete_deletion(now)
+            .map_err(ResourceLifecycleTransitionError::from_lifecycle_error)?;
+        self.resource_persistence_service
+            .save(&mut resource)
+            .await?;
+        self.set_purge_deadline(&resource).await?;
+        self.post(ResourceLifecycleMessage::deleted(
+            now,
+            vec![resource.make_resource_snapshot()?],
+        ))
+        .await?;
+
+        Ok(Some(resource.into()))
     }
 
     async fn record_cleanup_failure(
         &self,
-        failures: &[ResourceCleanupFailure],
-    ) -> TransitionResult<ResourceBatchTransition<R::ResourceState>, R> {
-        let now = self.time_source.now();
-        let ids = failures
-            .iter()
-            .map(|failure| failure.id)
-            .collect::<Vec<_>>();
-
-        let (transition, old_statuses) = self
-            .transition_awaiting_cleanup(&ids, |resource, index| {
-                let failure = &failures[index];
-                resource
-                    .try_mark_cleanup_failed(
-                        now,
-                        failure.expected_status_generation,
-                        &failure.error,
-                    )
-                    .map_err(TransitionStep::from_lifecycle_error)
-            })
-            .await?;
-
-        for (resource, old_status) in transition.transitioned.iter().zip(&old_statuses) {
-            self.post_status_updated(now, resource, old_status).await?;
+        id: &ResourceID,
+        expected_status_generation: u64,
+        error: &ResourceCleanupError,
+    ) -> TransitionResult<Option<R::ResourceState>, R> {
+        let mut resource = self.load(id).await?;
+        if !resource.needs_cleanup() {
+            return Ok(None);
         }
 
-        Ok(Self::into_states(transition))
+        let old_status = resource.status().clone();
+        let now = self.time_source.now();
+        resource
+            .try_mark_cleanup_failed(now, expected_status_generation, error)
+            .map_err(ResourceLifecycleTransitionError::from_lifecycle_error)?;
+        self.save_status_write(now, &mut resource, &old_status)
+            .await?;
+
+        Ok(Some(resource.into()))
     }
 
     async fn update_conditions(
@@ -586,23 +508,6 @@ where
             .await?;
 
         Ok(resource.into())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Why one resource of a batch was not transitioned
-enum TransitionStep<R: EventSourcedResource> {
-    Skip(ResourceTransitionSkipReason),
-    Fail(R::LifecycleError),
-}
-
-impl<R: EventSourcedResource> TransitionStep<R> {
-    fn from_lifecycle_error(err: R::LifecycleError) -> Self {
-        match err.as_status_conflict() {
-            Some(conflict) => Self::Skip(ResourceTransitionSkipReason::StatusConflict(*conflict)),
-            None => Self::Fail(err),
-        }
     }
 }
 

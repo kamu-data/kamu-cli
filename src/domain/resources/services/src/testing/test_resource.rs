@@ -30,6 +30,15 @@ pub struct TestResourceSpec {
     pub value: String,
 }
 
+impl TestResourceSpec {
+    /// The values of the `<token>:<value>` words of the spec value
+    pub(crate) fn token_values<'a>(&'a self, token: &'a str) -> impl Iterator<Item = &'a str> {
+        self.value
+            .split_whitespace()
+            .filter_map(move |word| word.strip_prefix(token)?.strip_prefix(':'))
+    }
+}
+
 kamu_resources::declare_identity_resource_spec_from_input!(TestResourceSpec);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -88,28 +97,11 @@ pub type TestResourceState = EventSourcedResourceState<TestResourceStateModel>;
 // TestResourceLifecycleError
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, thiserror::Error)]
-pub enum TestResourceLifecycleError {
-    #[error(transparent)]
-    HeadersValidation(#[from] ResourceHeadersValidationError),
-
-    #[error(transparent)]
-    SpecValidation(#[from] TestResourceSpecValidationError),
-
-    #[error("resource invariant violation: {0}")]
-    InvariantViolation(Box<ProjectionError<TestResourceState>>),
-
-    #[error(transparent)]
-    StatusConflict(#[from] ResourceStatusConflictError),
-
-    #[error(transparent)]
-    DeletionInProgress(#[from] ResourceDeletionInProgressError),
-
-    #[error(transparent)]
-    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
-}
-
-kamu_resources::impl_resource_lifecycle_error!(TestResourceLifecycleError, TestResourceState);
+kamu_resources::declare_resource_lifecycle_error!(
+    TestResourceLifecycleError,
+    TestResourceSpecValidationError,
+    TestResourceState
+);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // TestResourceReconcileError
@@ -193,6 +185,12 @@ impl DeclarativeResource for TestResource {
     type ResourceState = TestResourceState;
 
     const GENERATES_NAMES: bool = true;
+
+    /// The DID of a `target:` token
+    const TARGET_DATASET_ID: Option<TargetDatasetIdFn<TestResourceSpec>> = Some(|spec| {
+        let did = spec.token_values("target").next()?;
+        Some(odf::DatasetID::from_did_str(did).expect("a `target:` token holds a dataset DID"))
+    });
 
     fn validate_spec_change(
         current: &Self::Spec,

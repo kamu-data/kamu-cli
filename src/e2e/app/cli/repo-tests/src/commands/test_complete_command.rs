@@ -69,6 +69,9 @@ pub async fn test_complete_resource_type(kamu: KamuCliPuppet) {
         "Storage",
         "storages",
         "st",
+        "Task",
+        "tasks",
+        "tk",
         "%",
     ] {
         assert!(

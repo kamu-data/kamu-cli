@@ -1,0 +1,30 @@
+{
+  "$schema": "https://opendatafabric.org/schemas/resources/v1alpha1/meta/ResourceCondition",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TaskTiming",
+  "title": "Task timing",
+  "description": "When a task passed the steps of its lifecycle. Written together with the TaskStatus transition each time records; a time once set never changes.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [],
+  "properties": {
+    "queuedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "First admission into the queue"
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "First claim by a worker"
+    },
+    "finishedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "cancellationRequestedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Deletion requested before the task finished"
+    }
+  }
+}

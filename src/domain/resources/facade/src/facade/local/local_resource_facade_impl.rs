@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -198,10 +199,11 @@ impl ResourceFacade for LocalResourceFacadeImpl {
         &self,
         request: SearchResourcesRequest,
     ) -> Result<SearchResourcesResponse, ListResourcesError> {
+        let with_total_count = request.with_total_count;
         let Some(prepared) = self.prepare_search(request).await? else {
             return Ok(SearchResourcesResponse {
                 items: Vec::new(),
-                total_count: 0,
+                total_count: with_total_count.then_some(0),
             });
         };
 
@@ -214,7 +216,7 @@ impl ResourceFacade for LocalResourceFacadeImpl {
                 &prepared.account_id,
                 &prepared.scope,
                 prepared.visibility,
-                prepared.owner_id,
+                &prepared.filter,
                 prepared.pagination,
             )
             .await?;
@@ -231,10 +233,11 @@ impl ResourceFacade for LocalResourceFacadeImpl {
         &self,
         request: SearchResourcesRequest,
     ) -> Result<SearchResourceHandlesResponse, ListResourcesError> {
+        let with_total_count = request.with_total_count;
         let Some(prepared) = self.prepare_search(request).await? else {
             return Ok(SearchResourceHandlesResponse {
                 items: Vec::new(),
-                total_count: 0,
+                total_count: with_total_count.then_some(0),
             });
         };
 
@@ -244,7 +247,7 @@ impl ResourceFacade for LocalResourceFacadeImpl {
                 &prepared.account_id,
                 &prepared.scope,
                 prepared.visibility,
-                prepared.owner_id,
+                &prepared.filter,
                 prepared.pagination,
             )
             .await?;
@@ -418,7 +421,7 @@ impl ResourceFacade for LocalResourceFacadeImpl {
 
             let rows_by_id = self
                 .generic_resource_query_service
-                .find_resource_handles_by_ids(&group.account.did, &ids)
+                .find_resource_handles_by_ids(Some(&group.account.did), &ids)
                 .await?
                 .into_iter()
                 .map(|row| (row.id, row))
@@ -480,7 +483,7 @@ impl ResourceFacade for LocalResourceFacadeImpl {
             // response
             let being_deleted = self
                 .generic_resource_query_service
-                .find_resource_handles_by_ids(&group.account.did, &ids_to_delete)
+                .find_resource_handles_by_ids(Some(&group.account.did), &ids_to_delete)
                 .await?
                 .into_iter()
                 .filter(|row| row.deleted_at.is_none())
@@ -617,7 +620,7 @@ impl LocalResourceFacadeImpl {
 
         let rows = self
             .generic_resource_query_service
-            .find_resource_handles_by_ids(account_id, &[id])
+            .find_resource_handles_by_ids(Some(account_id), &[id])
             .await?;
 
         Ok(match rows.into_iter().next() {
@@ -643,6 +646,9 @@ impl LocalResourceFacadeImpl {
     /// returned alongside the groups for the caller to merge by request index.
     /// Because all three pipelines share this function, they inherit type-less
     /// refs together rather than one at a time.
+    ///
+    /// A ref with an ID and no account finds its resource in any account. There
+    /// a denial is that ref's problem too, reported as not found.
     async fn group_refs_by_target(
         &self,
         resource_refs: Vec<ResourceRef>,
@@ -668,12 +674,33 @@ impl LocalResourceFacadeImpl {
         // default rule on its account first
         let mut default_rule_checked = HashSet::new();
 
+        let foreign_handles = self
+            .find_foreign_handles(&resource_refs, &account_refs, &resolved_accounts)
+            .await?;
+        // Refs that name no account, found by ID in another one
+        let mut foreign_indexes = HashSet::new();
+
         for (request_index, resource_ref) in resource_refs.into_iter().enumerate() {
             let account_position = account_refs
                 .iter()
                 .position(|account| account == &resource_ref.account)
                 .expect("every ref's account is in the deduplicated list");
             let account = resolved_accounts[account_position].clone();
+
+            if resource_ref.account.is_none()
+                && let Some(id) = resource_ref.id
+                && let Some(handle) = foreign_handles.get(&id)
+            {
+                let schema = match resource_ref.r#type.as_ref() {
+                    Some(r#type) => {
+                        resolve_schema_in_descriptors::<BatchResourceError>(&descriptors, r#type)?
+                    }
+                    None => handle.r#type.clone(),
+                };
+                foreign_indexes.insert(request_index);
+                entries.push((request_index, resource_ref, handle.account.clone(), schema));
+                continue;
+            }
 
             if resource_ref.r#type.is_none() && default_rule_checked.insert(account.did.clone()) {
                 self.resource_account_resolver
@@ -700,14 +727,70 @@ impl LocalResourceFacadeImpl {
                 .dispatcher_factory
                 .crud_dispatcher_for_trusted_schema(group.schema.as_str())?
                 .check_account_access(&self.principal.handle()?, &group.account, operation)
-                .await
-                .map_err(|err| {
-                    ResolveManifestAccountError::from_operation_error(&group.account, err)
-                })?;
-            groups.push((group, access));
+                .await;
+            match access {
+                Ok(access) => groups.push((group, access)),
+                // The caller named no account, so being denied one only means
+                // that they do not see the resource
+                Err(ResourceOperationError::Access(_) | ResourceOperationError::NotFound(_))
+                    if group
+                        .entries
+                        .iter()
+                        .all(|(index, _)| foreign_indexes.contains(index)) =>
+                {
+                    problems.extend(group.entries.into_iter().filter_map(
+                        |(request_index, resource_ref)| {
+                            Some(BatchResourceProblem {
+                                request_index,
+                                error: id_not_found(resource_ref.id?),
+                            })
+                        },
+                    ));
+                }
+                Err(err) => {
+                    return Err(ResolveManifestAccountError::from_operation_error(
+                        &group.account,
+                        err,
+                    )
+                    .into());
+                }
+            }
         }
 
         Ok((groups, problems))
+    }
+
+    /// The resources named by ID, without an account, that are in another
+    /// account than the principal's own. An ID is globally unique, so it names
+    /// them all the same; whether the principal sees them is for the guard.
+    async fn find_foreign_handles(
+        &self,
+        resource_refs: &[ResourceRef],
+        account_refs: &[Option<ResourceOwnerRef>],
+        resolved_accounts: &[odf::ResourceOwnerHandle],
+    ) -> Result<HashMap<ResourceID, ResourceHandle>, InternalError> {
+        let Some(own_account) = account_refs
+            .iter()
+            .position(Option::is_none)
+            .map(|position| &resolved_accounts[position])
+        else {
+            return Ok(HashMap::new());
+        };
+
+        let ids = resource_refs
+            .iter()
+            .filter(|resource_ref| resource_ref.account.is_none())
+            .filter_map(|resource_ref| resource_ref.id)
+            .collect::<Vec<_>>();
+
+        Ok(self
+            .generic_resource_query_service
+            .find_resource_handles_by_ids(None, &ids)
+            .await?
+            .into_iter()
+            .filter(|row| row.account_id != own_account.did)
+            .map(|row| (ResourceID::new(row.id), row.into_handle()))
+            .collect())
     }
 
     /// Resolves a group's refs to IDs and keeps those the principal may run
@@ -782,7 +865,7 @@ impl LocalResourceFacadeImpl {
 
         let live_ids = self
             .generic_resource_query_service
-            .find_resource_handles_by_ids(&account.did, &ambiguous_ids)
+            .find_resource_handles_by_ids(Some(&account.did), &ambiguous_ids)
             .await?
             .into_iter()
             .filter(|row| row.deletion_requested_at.is_none())
@@ -827,7 +910,7 @@ impl LocalResourceFacadeImpl {
         // deleted again, so its guard is not asked to.
         let checkable = self
             .generic_resource_query_service
-            .find_resource_handles_by_ids(&account.did, &ids)
+            .find_resource_handles_by_ids(Some(&account.did), &ids)
             .await?
             .into_iter()
             .filter(|row| row.schema == schema.as_str())
@@ -898,6 +981,23 @@ impl LocalResourceFacadeImpl {
         Ok(permitted)
     }
 
+    fn schemas_with_target_datasets(
+        &self,
+        descriptors: &[ResourceTypeDescriptor],
+    ) -> Result<Vec<TypeUri>, InternalError> {
+        let mut schemas = Vec::new();
+        for descriptor in descriptors {
+            let dispatcher = self
+                .dispatcher_factory
+                .crud_dispatcher_for_trusted_schema(descriptor.schema.as_str())
+                .int_err()?;
+            if dispatcher.has_target_datasets() {
+                schemas.push(descriptor.schema.clone());
+            }
+        }
+        Ok(schemas)
+    }
+
     /// A selector of a type is checked by the type's guard; one without a
     /// type by the default rule. Each check runs once per call: `checked`
     /// holds those already passed
@@ -905,13 +1005,10 @@ impl LocalResourceFacadeImpl {
         &self,
         account: &odf::ResourceOwnerHandle,
         schema: Option<&TypeUri>,
-        scope: &ResourceListScope,
-        checked: &mut Vec<ListCheck>,
+        targets: Option<&ResourceListTargets>,
+        checked: &mut HashSet<ListCheck>,
     ) -> Result<(), ResolveManifestAccountError> {
-        let check = (
-            account.did.clone(),
-            schema.map(|schema| (schema.clone(), scope.clone())),
-        );
+        let check = (account.did.clone(), schema.cloned());
         if checked.contains(&check) {
             return Ok(());
         }
@@ -926,7 +1023,7 @@ impl LocalResourceFacadeImpl {
                 self.dispatcher_factory
                     .crud_dispatcher_for_trusted_schema(schema.as_str())
                     .int_err()?
-                    .check_list(&self.principal.handle()?, account, scope)
+                    .check_list(&self.principal.handle()?, account, targets)
                     .await
                     .map_err(|err| {
                         ResolveManifestAccountError::from_operation_error(account, err)
@@ -934,7 +1031,7 @@ impl LocalResourceFacadeImpl {
             }
         }
 
-        checked.push(check);
+        checked.insert(check);
         Ok(())
     }
 
@@ -977,7 +1074,8 @@ impl LocalResourceFacadeImpl {
             .collect()
     }
 
-    /// Resolves a search's account, owner and scope, and counts its matches.
+    /// Resolves a search's account, owner, target and scope, and counts its matches
+    /// if asked to.
     /// `None` when the scope is vacuous, so nothing can match.
     async fn prepare_search(
         &self,
@@ -998,31 +1096,51 @@ impl LocalResourceFacadeImpl {
             .resolve_target_account(&self.principal, None)
             .await?;
 
-        let owner = self.resolve_owner(request.owner).await?;
-        let scope = self
-            .resolve_scope(request.selectors, owner, request.visibility)
-            .await?;
-        let owner_id = owner.map(ResourceListOwner::id);
+        let owner_id = self.resolve_owner_id(request.owner).await?;
+        let (selectors, targets) = match request.targets {
+            Some(targets) => {
+                let (selectors, targets) =
+                    Self::select_by_targets(request.selectors, &targets, &target_account.name);
+                (selectors, Some(targets))
+            }
+            None => (request.selectors, None),
+        };
+        let scope = self.resolve_scope(selectors, targets.as_ref()).await?;
+        let filter = ResourceSearchFilter {
+            owner_id,
+            target_dataset_ids: targets.map(|targets| targets.dataset_ids),
+        };
 
-        // Empty exact-name/id queries are vacuous.
-        if scope.is_vacuous() {
+        // Empty exact-name/id queries are vacuous, as are target patterns that
+        // match no dataset.
+        if scope.is_vacuous()
+            || filter
+                .target_dataset_ids
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+        {
             return Ok(None);
         }
 
-        let total_count = self
-            .generic_resource_query_service
-            .count_search_resource_handles(
-                &target_account.did,
-                &scope,
-                request.visibility,
-                owner_id,
-            )
-            .await?;
+        let total_count = if request.with_total_count {
+            let count = self
+                .generic_resource_query_service
+                .count_search_resource_handles(
+                    &target_account.did,
+                    &scope,
+                    request.visibility,
+                    &filter,
+                )
+                .await?;
+            Some(count)
+        } else {
+            None
+        };
 
         Ok(Some(PreparedSearch {
             account_id: target_account.did,
             scope,
-            owner_id,
+            filter,
             visibility: request.visibility,
             pagination: request.pagination,
             total_count,
@@ -1031,10 +1149,10 @@ impl LocalResourceFacadeImpl {
 
     /// Resolves the owner that narrows a search. One given by ID need not exist
     /// any more, but if it does, the other parts of the reference must match.
-    async fn resolve_owner(
+    async fn resolve_owner_id(
         &self,
         maybe_owner: Option<ResourceRef>,
-    ) -> Result<Option<ResourceListOwner>, ListResourcesError> {
+    ) -> Result<Option<ResourceID>, ListResourcesError> {
         let Some(owner) = maybe_owner else {
             return Ok(None);
         };
@@ -1045,7 +1163,7 @@ impl LocalResourceFacadeImpl {
             .await?;
 
         if let Some(owner) = response.successes.into_iter().next() {
-            return Ok(Some(ResourceListOwner::Found(owner.item.id)));
+            return Ok(Some(owner.item.id));
         }
 
         let Some(problem) = response.problems.into_iter().next() else {
@@ -1055,9 +1173,7 @@ impl LocalResourceFacadeImpl {
         };
 
         match (problem.error, owner_id) {
-            (ResourceLookupProblem::IDNotFound(_), Some(owner_id)) => {
-                Ok(Some(ResourceListOwner::NotFound(owner_id)))
-            }
+            (ResourceLookupProblem::IDNotFound(_), Some(owner_id)) => Ok(Some(owner_id)),
             (
                 error @ (ResourceLookupProblem::IDNotFound(_)
                 | ResourceLookupProblem::NameNotFound(_)
@@ -1072,6 +1188,52 @@ impl LocalResourceFacadeImpl {
         }
     }
 
+    /// Points the selectors naming no account at the accounts of the target
+    /// datasets' owners, where resources working on them are placed
+    fn select_by_targets(
+        selectors: Vec<ResourceSelector>,
+        targets: &ResourceSearchTargets,
+        own_account_name: &odf::AccountName,
+    ) -> (Vec<ResourceSelector>, ResourceListTargets) {
+        // `None` is the principal's own account
+        let mut accounts = targets
+            .readable
+            .iter()
+            .map(|handle| {
+                handle
+                    .alias
+                    .account_name
+                    .clone()
+                    .filter(|name| name != own_account_name)
+            })
+            .chain(targets.unreadable_ids.iter().map(|_| None))
+            .collect::<Vec<_>>();
+        accounts.sort();
+        accounts.dedup();
+
+        let selectors = selectors
+            .into_iter()
+            .flat_map(|selector| {
+                if selector.account.is_some() || accounts.is_empty() {
+                    return vec![selector];
+                }
+                accounts
+                    .iter()
+                    .map(|account| ResourceSelector {
+                        account: account.clone().map(ResourceOwnerRef::from),
+                        ..selector.clone()
+                    })
+                    .collect()
+            })
+            .collect();
+
+        let targets = ResourceListTargets {
+            all_readable: targets.unreadable_ids.is_empty(),
+            dataset_ids: targets.dataset_ids().cloned().collect(),
+        };
+        (selectors, targets)
+    }
+
     /// Resolves a request's selectors into a repository scope, each carrying
     /// its own resolved label pairs.
     ///
@@ -1081,8 +1243,7 @@ impl LocalResourceFacadeImpl {
     async fn resolve_scope(
         &self,
         selectors: Vec<ResourceSelector>,
-        owner: Option<ResourceListOwner>,
-        visibility: ResourceVisibility,
+        targets: Option<&ResourceListTargets>,
     ) -> Result<ResourceScope, ListResourcesError> {
         // A lone type-less, unnarrowed, account-less, unlabelled selector needs
         // no schemas at all, so it can answer before touching the catalog or
@@ -1132,10 +1293,12 @@ impl LocalResourceFacadeImpl {
             .map(|descriptor| ResourceSchemaId::try_from(&descriptor.schema).int_err())
             .collect::<Result<Vec<_>, _>>()?;
 
+        let target_schemas = targets
+            .map(|_| self.schemas_with_target_datasets(&descriptors))
+            .transpose()?;
+
         let mut applicable = Vec::with_capacity(selectors.len());
-        // A scope holds label pairs, which cannot be hashed; a request has
-        // few selectors
-        let mut list_checks = Vec::new();
+        let mut list_checks = HashSet::new();
 
         for (selector, account) in selectors.into_iter().zip(accounts) {
             let schema = selector
@@ -1146,11 +1309,25 @@ impl LocalResourceFacadeImpl {
                 })
                 .transpose()?;
 
+            // A search by target only finds types that have targets, so there
+            // a type-less selector stands for each of those, and their guards
+            // decide. Otherwise it stays type-less: `None`.
+            let schemas = match (schema, &target_schemas) {
+                (Some(schema), _) => vec![Some(schema)],
+                (None, Some(target_schemas)) => target_schemas.iter().cloned().map(Some).collect(),
+                (None, None) => vec![None],
+            };
+
             // A typed selector resolves its labels against its own schema; a
-            // type-less one against every registered schema.
-            let candidate_schema_ids = match &schema {
-                Some(schema) => vec![ResourceSchemaId::try_from(schema).int_err()?],
-                None => all_schema_ids.clone(),
+            // type-less one against every schema it may match.
+            let candidate_schema_ids = if schemas.contains(&None) {
+                all_schema_ids.clone()
+            } else {
+                schemas
+                    .iter()
+                    .flatten()
+                    .map(|schema| ResourceSchemaId::try_from(schema).int_err())
+                    .collect::<Result<Vec<_>, _>>()?
             };
 
             // Resolution can drop schemas that cannot carry this selector's
@@ -1163,28 +1340,16 @@ impl LocalResourceFacadeImpl {
                 &candidate_schema_ids,
             )?;
 
-            // What a type's guard sees of the selector
-            let list_scope = |label_pairs| ResourceListScope {
-                id: selector.id,
-                name_pattern: selector.name.clone(),
-                label_pairs,
-                owner,
-                visibility,
-            };
+            if let Some(account) = &account {
+                for schema in &schemas {
+                    self.ensure_can_list(account, schema.as_ref(), targets, &mut list_checks)
+                        .await?;
+                }
+            }
 
             // This selector's schema cannot carry its labels, so it can never
-            // match. Drop it rather than widening the scope, once the caller
-            // may list the account at all, judged without the labels.
+            // match. Drop it rather than widening the scope.
             if applicable_schema_ids.is_empty() {
-                if let Some(account) = &account {
-                    self.ensure_can_list(
-                        account,
-                        schema.as_ref(),
-                        &list_scope(Vec::new()),
-                        &mut list_checks,
-                    )
-                    .await?;
-                }
                 continue;
             }
 
@@ -1201,26 +1366,18 @@ impl LocalResourceFacadeImpl {
                     .map(|(key, value)| (key.clone(), value.to_owned()))
                     .collect::<Vec<_>>();
 
-            if let Some(account) = &account {
-                self.ensure_can_list(
-                    account,
-                    schema.as_ref(),
-                    &list_scope(label_pairs.clone()),
-                    &mut list_checks,
-                )
-                .await?;
+            for schema in schemas {
+                applicable.push(ResolvedSelector {
+                    schema,
+                    id: selector.id,
+                    // Authored selector names are `LIKE` patterns by definition;
+                    // an exact name arrives as a `ResourceRef`, not here.
+                    name: None,
+                    name_pattern: selector.name.clone(),
+                    account_id: account.as_ref().map(|account| account.did.clone()),
+                    label_pairs: label_pairs.clone(),
+                });
             }
-
-            applicable.push(ResolvedSelector {
-                schema,
-                id: selector.id,
-                // Authored selector names are `LIKE` patterns by definition;
-                // an exact name arrives as a `ResourceRef`, not here.
-                name: None,
-                name_pattern: selector.name,
-                account_id: account.map(|account| account.did),
-                label_pairs,
-            });
         }
 
         // `None` means nothing can match, which the repository expresses as an
@@ -1370,7 +1527,7 @@ impl LocalResourceFacadeImpl {
 
         let rows_by_id = self
             .generic_resource_query_service
-            .find_resource_handles_by_ids(account_id, &ids)
+            .find_resource_handles_by_ids(Some(account_id), &ids)
             .await?
             .into_iter()
             .map(|row| (row.id, row))
@@ -1445,11 +1602,14 @@ impl LocalResourceFacadeImpl {
         let mut viewed = Vec::with_capacity(resources.len());
 
         for mut resource in resources {
-            let maybe_dispatcher = dispatchers
-                .entry(resource.item.schema.clone())
-                .or_insert_with(|| {
-                    self.try_resolve_spec_view_dispatcher(&resource.item.schema, spec_view)
-                });
+            let maybe_dispatcher = match dispatchers.entry(resource.item.schema.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let dispatcher =
+                        self.try_resolve_spec_view_dispatcher(entry.key(), spec_view)?;
+                    entry.insert(dispatcher)
+                }
+            };
 
             if let Some(d) = maybe_dispatcher {
                 if resource.item.headers.deleted_at.is_some() {
@@ -1574,11 +1734,11 @@ impl LocalResourceFacadeImpl {
         &self,
         schema: &TypeUri,
         spec_view: SpecViewOpts,
-    ) -> Option<Arc<dyn ResourceSpecViewDispatcher>> {
+    ) -> Result<Option<Arc<dyn ResourceSpecViewDispatcher>>, InternalError> {
         if spec_view.revealed {
             self.dispatcher_factory.spec_view_dispatcher(schema)
         } else {
-            None
+            Ok(None)
         }
     }
 }
@@ -1601,17 +1761,17 @@ struct PreparedApplyManifest {
 struct PreparedSearch {
     account_id: odf::AccountID,
     scope: ResourceScope,
-    owner_id: Option<ResourceID>,
+    filter: ResourceSearchFilter,
     visibility: ResourceVisibility,
     pagination: PaginationOpts,
-    total_count: usize,
+    total_count: Option<usize>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A list check that passed: the account, and the type with the selector's
-/// scope, or none for the default rule
-type ListCheck = (odf::AccountID, Option<(TypeUri, ResourceListScope)>);
+/// A list check that passed: the account and the type, or none for the default
+/// rule
+type ListCheck = (odf::AccountID, Option<TypeUri>);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

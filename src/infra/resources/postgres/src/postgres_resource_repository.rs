@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use database_common::{PaginationOpts, TransactionRefT, sql_like_escape_pattern};
@@ -29,9 +28,9 @@ use kamu_resources::{
     ResourcePurgeDeadline,
     ResourceQuery,
     ResourceRawEventQuery,
-    ResourceRemovalListener,
     ResourceRepository,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceSnapshotRow,
     ResourceSnapshotStream,
@@ -53,7 +52,6 @@ use odf::metadata::AsStackString;
 #[interface(dyn ResourceRepository)]
 pub struct PostgresResourceRepository {
     transaction: TransactionRefT<sqlx::Postgres>,
-    removal_listeners: Vec<Arc<dyn ResourceRemovalListener>>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -99,8 +97,8 @@ macro_rules! with_visibility_sql {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Runs a search over `resources r LEFT JOIN accounts a` with the given row type
-/// and `SELECT` list: the scope, visibility and owner filters, the listing order
-/// and the page. `$then` receives the built query as `$query`.
+/// and `SELECT` list: the scope, visibility, owner and target filters, the
+/// listing order and the page. `$then` receives the built query as `$query`.
 ///
 /// An owner takes a query text of its own: made conditional by an OR, the
 /// subquery can't become a join, which starts at the few rows of the owner.
@@ -111,6 +109,7 @@ macro_rules! search_resources_query {
         $flat:ident,
         $visibility:ident,
         $owner_id:ident,
+        $target_dataset_ids:ident,
         $limit:ident,
         $offset:ident,
         |$query:ident| $then:expr
@@ -119,12 +118,13 @@ macro_rules! search_resources_query {
             Some(owner_id) => with_visibility_sql!(
                 $visibility,
                 search_resources_query!(
-                    @query $row, $select, $flat, $limit, $offset, |$query| $then,
+                    @query $row, $select, $flat, $target_dataset_ids, $limit, $offset,
+                    |$query| $then,
                     "AND EXISTS (
                         SELECT 1
                         FROM resource_owners_projection ro
                         WHERE ro.resource_id = r.resource_id
-                          AND ro.owner_id = $14
+                          AND ro.owner_id = $15
                     )",
                     [owner_id],
                 )
@@ -132,13 +132,15 @@ macro_rules! search_resources_query {
             None => with_visibility_sql!(
                 $visibility,
                 search_resources_query!(
-                    @query $row, $select, $flat, $limit, $offset, |$query| $then, "", [],
+                    @query $row, $select, $flat, $target_dataset_ids, $limit, $offset,
+                    |$query| $then, "", [],
                 )
             ),
         }
     };
     (
-        @query $row:ident, $select:tt, $flat:ident, $limit:ident, $offset:ident,
+        @query $row:ident, $select:tt, $flat:ident, $target_dataset_ids:ident,
+        $limit:ident, $offset:ident,
         |$query:ident| $then:expr,
         $owner_condition:tt, [$($owner_id:expr)?], $visibility_predicate:tt, $order:tt
     ) => {{
@@ -155,6 +157,13 @@ macro_rules! search_resources_query {
               AND r.account_id = ANY($1::text[])
               AND ($12::text IS NULL OR r.account_id = $12)
               AND ($13::text IS NULL OR r.resource_schema = $13)
+              -- The resources of the targets are read once, from their index. When
+              -- no targets are given the condition is gone from the plan.
+              AND ($14::text[] IS NULL OR r.resource_id = ANY(ARRAY(
+                  SELECT td.resource_id
+                  FROM resource_target_datasets_projection td
+                  WHERE td.dataset_id = ANY($14)
+              )))
               "# + $owner_condition + r#"
               -- Each type carries its own query, account and label pairs,
               -- re-paired here. A NULL schema array means "every type", in
@@ -211,6 +220,7 @@ macro_rules! search_resources_query {
             $offset,
             $flat.only_account_id(),
             $flat.only_schema(),
+            $target_dataset_ids.as_deref(),
             $($owner_id,)?
         );
         $then
@@ -496,7 +506,7 @@ impl ResourceRepository for PostgresResourceRepository {
 
     async fn find_resource_handles_by_ids(
         &self,
-        account_id: &odf::AccountID,
+        account_id: Option<&odf::AccountID>,
         ids: &[ResourceID],
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         if ids.is_empty() {
@@ -506,7 +516,7 @@ impl ResourceRepository for PostgresResourceRepository {
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
-        let account_id_stack = account_id.as_stack_string();
+        let account_id = account_id.map(ToString::to_string);
         let ids = ids.iter().map(|id| *id.as_ref()).collect::<Vec<_>>();
 
         let rows = sqlx::query_as!(
@@ -526,14 +536,14 @@ impl ResourceRepository for PostgresResourceRepository {
                 r.deleted_at
             FROM resources r
             LEFT JOIN accounts a ON a.id = r.account_id
-            WHERE r.account_id = $1
+            WHERE ($1::text IS NULL OR r.account_id = $1)
               AND r.resource_id = ANY($2)
             -- Request order, matching the in-memory backend: callers pair the
             -- result back to the IDs they asked for. Without this the row order
             -- is whatever the scan happens to produce.
             ORDER BY array_position($2, r.resource_id)
             "#,
-            account_id_stack.as_str(),
+            account_id.as_deref(),
             &ids,
             DELETED_ACCOUNT_NAME_SENTINEL,
         )
@@ -680,11 +690,12 @@ impl ResourceRepository for PostgresResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         let flat = FlatScope::new(scope, account_id);
-        let owner_id = owner_id.map(|id| *id.as_ref());
+        let owner_id = filter.owner_id.map(|id| *id.as_ref());
+        let target_dataset_ids = filter.target_dataset_id_strings();
         if flat.vacuous {
             return Ok(Vec::new());
         }
@@ -712,6 +723,7 @@ impl ResourceRepository for PostgresResourceRepository {
             flat,
             visibility,
             owner_id,
+            target_dataset_ids,
             limit,
             offset,
             |query| query.fetch_all(connection_mut).await.int_err()
@@ -723,10 +735,11 @@ impl ResourceRepository for PostgresResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
     ) -> Result<usize, InternalError> {
         let flat = FlatScope::new(scope, account_id);
-        let owner_id = owner_id.map(|id| *id.as_ref());
+        let owner_id = filter.owner_id.map(|id| *id.as_ref());
+        let target_dataset_ids = filter.target_dataset_id_strings();
         if flat.vacuous {
             return Ok(0);
         }
@@ -749,6 +762,11 @@ impl ResourceRepository for PostgresResourceRepository {
                       AND r.account_id = ANY($1::text[])
                       AND ($9::text IS NULL OR r.account_id = $9)
                       AND ($10::text IS NULL OR r.resource_schema = $10)
+                      AND ($11::text[] IS NULL OR r.resource_id = ANY(ARRAY(
+                          SELECT td.resource_id
+                          FROM resource_target_datasets_projection td
+                          WHERE td.dataset_id = ANY($11)
+                      )))
                       "# + $owner_condition + r#"
                       -- Each type carries its own query, account and label pairs,
                       -- re-paired here. See `search_resources_query!` for the shape.
@@ -794,6 +812,7 @@ impl ResourceRepository for PostgresResourceRepository {
                     flat.label_values(),
                     flat.only_account_id(),
                     flat.only_schema(),
+                    target_dataset_ids.as_deref(),
                     $($owner_id,)?
                 )
                 .fetch_one(connection_mut)
@@ -811,7 +830,7 @@ impl ResourceRepository for PostgresResourceRepository {
                         SELECT 1
                         FROM resource_owners_projection ro
                         WHERE ro.resource_id = r.resource_id
-                          AND ro.owner_id = $11
+                          AND ro.owner_id = $12
                     )",
                     [owner_id],
                 )
@@ -1170,11 +1189,12 @@ impl ResourceRepository for PostgresResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> ResourceSnapshotStream<'_> {
         let flat = FlatScope::new(scope, account_id);
-        let owner_id = owner_id.map(|id| *id.as_ref());
+        let owner_id = filter.owner_id.map(|id| *id.as_ref());
+        let target_dataset_ids = filter.target_dataset_id_strings();
 
         Box::pin(async_stream::stream! {
             if flat.vacuous {
@@ -1218,6 +1238,7 @@ impl ResourceRepository for PostgresResourceRepository {
                 flat,
                 visibility,
                 owner_id,
+                target_dataset_ids,
                 limit,
                 offset,
                 |query| query.fetch(connection_mut)
@@ -1414,10 +1435,6 @@ impl ResourceRepository for PostgresResourceRepository {
     async fn purge_resources(&self, ids: &[ResourceID]) -> Result<(), InternalError> {
         if ids.is_empty() {
             return Ok(());
-        }
-
-        for listener in &self.removal_listeners {
-            listener.on_resources_removed(ids).await?;
         }
 
         let mut tr = self.transaction.lock().await;

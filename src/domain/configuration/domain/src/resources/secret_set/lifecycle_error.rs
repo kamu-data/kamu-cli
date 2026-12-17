@@ -7,41 +7,14 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use event_sourcing::ProjectionError;
-use kamu_resources::{
-    ResourceDeletionInProgressError,
-    ResourceHeadersValidationError,
-    ResourceSpecChangeRejectedError,
-    ResourceStatusConflictError,
-};
-
 use crate::{SecretSetSpecValidationError, SecretSetState};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, thiserror::Error)]
-pub enum SecretSetLifecycleError {
-    #[error(transparent)]
-    HeadersValidation(#[from] ResourceHeadersValidationError),
-
-    #[error(transparent)]
-    SpecValidation(#[from] SecretSetSpecValidationError),
-
-    #[error("resource invariant violation: {0}")]
-    InvariantViolation(Box<ProjectionError<SecretSetState>>),
-
-    #[error(transparent)]
-    StatusConflict(#[from] ResourceStatusConflictError),
-
-    #[error(transparent)]
-    DeletionInProgress(#[from] ResourceDeletionInProgressError),
-
-    #[error(transparent)]
-    SpecChangeRejected(#[from] ResourceSpecChangeRejectedError),
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-kamu_resources::impl_resource_lifecycle_error!(SecretSetLifecycleError, SecretSetState);
+kamu_resources::declare_resource_lifecycle_error!(
+    SecretSetLifecycleError,
+    SecretSetSpecValidationError,
+    SecretSetState
+);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

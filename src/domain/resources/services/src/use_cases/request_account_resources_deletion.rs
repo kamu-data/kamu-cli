@@ -18,6 +18,7 @@ use kamu_resources::{
     ResourceCrudDispatcherDeletionRequest,
     ResourceID,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceVisibility,
 };
@@ -51,7 +52,7 @@ impl RequestAccountResourcesDeletionUseCaseImpl {
                     account_id,
                     &ResourceScope::default(),
                     ResourceVisibility::IncludeDeleting,
-                    None,
+                    &ResourceSearchFilter::default(),
                     pagination,
                 )
                 .await

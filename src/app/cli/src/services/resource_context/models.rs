@@ -117,6 +117,16 @@ pub enum ResolvedResourceContext {
     RemoteWorkspace { name: String, backend_url: Url },
 }
 
+impl ResolvedResourceContext {
+    /// Resolves to this context again, whichever is the current one by then
+    pub fn name(&self) -> &str {
+        match self {
+            Self::LocalWorkspace => LOCAL_CONTEXT_NAME,
+            Self::RemoteWorkspace { name, .. } => name,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

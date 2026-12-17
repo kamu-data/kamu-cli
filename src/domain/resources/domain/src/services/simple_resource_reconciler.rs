@@ -12,9 +12,9 @@ use crate::{ManagedResource, ResourceCleanupError};
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The callbacks of a resource type whose reconciliation and cleanup each fit
-/// in a single step. `SimpleResourceController` runs them on the controller
-/// runtime and records their outcomes; a transient reconcile error
-/// and a failed cleanup are retried with a backoff.
+/// in a single step. `SimpleResourceController` runs them as it consumes the
+/// resource lifecycle messages, and records their outcomes. A transient
+/// reconcile error and a failed cleanup are retried at the next start.
 #[async_trait::async_trait]
 pub trait SimpleResourceReconciler<R: ManagedResource>: Send + Sync {
     /// Brings the entities the reconciler manages in line with the current

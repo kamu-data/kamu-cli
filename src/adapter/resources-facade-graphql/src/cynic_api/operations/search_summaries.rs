@@ -16,6 +16,7 @@ use crate::cynic_api::fragments::{
     ResourceConnection,
     ResourceInvalidLabelFilterProblem,
     ResourceOwnerLookupProblem,
+    ResourceTargetLookupProblem,
     ResourceUnsupportedSelectorProblem,
 };
 use crate::cynic_api::inputs::SearchResourcesInput;
@@ -39,12 +40,14 @@ pub(crate) struct SearchResources {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::InlineFragments, Debug, Clone)]
+#[cynic(variables = "SearchVariables")]
 pub(crate) enum ResourceListOutcome {
     ResourceConnection(ResourceConnection),
     ResourceUnsupportedSelectorProblem(ResourceUnsupportedSelectorProblem),
     ResourceAccountResolutionProblem(ResourceAccountResolutionProblem),
     ResourceInvalidLabelFilterProblem(ResourceInvalidLabelFilterProblem),
     ResourceOwnerLookupProblem(ResourceOwnerLookupProblem),
+    ResourceTargetLookupProblem(ResourceTargetLookupProblem),
     #[cynic(fallback)]
     Unknown,
 }
@@ -56,15 +59,17 @@ pub(crate) struct SearchVariables {
     pub query: SearchResourcesInput,
     pub page: i32,
     pub per_page: i32,
+    pub with_total_count: bool,
 }
 
 impl SearchVariables {
     pub(crate) fn new(request: &SearchResourcesRequest) -> Result<Self, InternalError> {
         let (page, per_page) = request.pagination.as_page_params(Self::DEFAULT_PAGE_SIZE)?;
         Ok(Self {
-            query: request.try_into()?,
+            query: request.into(),
             page,
             per_page,
+            with_total_count: request.with_total_count,
         })
     }
 

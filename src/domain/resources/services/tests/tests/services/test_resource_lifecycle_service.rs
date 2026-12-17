@@ -9,27 +9,31 @@
 
 use std::assert_matches;
 use std::collections::BTreeMap;
+use std::error::Error as _;
 use std::future::Future;
 use std::sync::Arc;
 
 use database_common::testing::{in_committed_transaction, in_rolled_back_transaction};
 use dill::Catalog;
+use event_sourcing::{AggregateAccess, EventStore};
 use internal_error::InternalError;
 use kamu_resources::{
+    ApplyResourceApplicationDecision,
     ApplyResourceParams,
+    ApplyResourceUseCaseError,
     DeclarativeResource,
     DeclarativeResourceState,
+    EventSourcedResource,
     ManagedResource,
+    RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
+    RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
-    ResourceBatchTransition,
     ResourceCleanupError,
-    ResourceCleanupFailure,
     ResourceConditionPatchError,
     ResourceConditionUpdateError,
     ResourceConditionsPatch,
-    ResourceDeletionCompletion,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
     ResourceID,
@@ -40,9 +44,9 @@ use kamu_resources::{
     ResourceLifecycleTransitionError,
     ResourcePhase,
     ResourceRawEventStore,
+    ResourceRepository,
     ResourceSchemaProvider,
-    ResourceTransitionSkip,
-    ResourceTransitionSkipReason,
+    ResourceSnapshotUpdate,
     ResourceVersion,
     TypeRef,
     TypeUri,
@@ -267,49 +271,34 @@ async fn test_request_deletion_posts_one_message_for_the_batch() {
 }
 
 #[test_log::test(tokio::test)]
-async fn test_complete_deletion_skips_resources_not_awaiting_cleanup() {
+async fn test_complete_deletion_of_a_resource_not_awaiting_cleanup_does_nothing() {
     let harness = LifecycleServiceHarness::new().await;
-    let deleting = harness.apply_and_request_deletion("res-a").await;
-    let live = harness.apply("res-b").await;
+    let live = harness.apply("res-a").await;
     let mark = harness.message_count().await;
 
-    let transition = harness
-        .commit(|p| async move {
-            p.complete_deletion(&[completion(deleting, None), completion(live, None)])
-                .await
-        })
+    let deleted = harness
+        .commit(|p| async move { p.complete_deletion(&live, None).await })
         .await
         .unwrap();
 
-    pretty_assertions::assert_eq!(transitioned_ids(&transition), [deleting]);
-    pretty_assertions::assert_eq!(
-        transition.skipped,
-        [ResourceTransitionSkip {
-            id: live,
-            reason: ResourceTransitionSkipReason::NotAwaitingCleanup,
-        }]
-    );
-    pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, ["Deleted(1)"]);
+    assert!(deleted.is_none());
+    pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, [] as [&str; 0]);
 }
 
 #[test_log::test(tokio::test)]
-async fn test_complete_deletion_with_stale_status_generation_is_skipped() {
+async fn test_complete_deletion_with_stale_status_generation_is_refused() {
     let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let stale = harness.version(&id).await.status_generation + 1;
     let mark = harness.message_count().await;
 
-    let transition = harness
-        .commit(|p| async move { p.complete_deletion(&[completion(id, Some(stale))]).await })
-        .await
-        .unwrap();
+    let result = harness
+        .commit(|p| async move { p.complete_deletion(&id, Some(stale)).await })
+        .await;
 
     assert_matches!(
-        transition.skipped.as_slice(),
-        [ResourceTransitionSkip {
-            reason: ResourceTransitionSkipReason::StatusConflict(_),
-            ..
-        }]
+        result,
+        Err(ResourceLifecycleTransitionError::ConcurrentModification(_))
     );
     pretty_assertions::assert_eq!(harness.phase(&id).await, ResourcePhase::Deleting);
     pretty_assertions::assert_eq!(harness.message_kinds_since(mark).await, [] as [&str; 0]);
@@ -322,15 +311,15 @@ async fn test_record_cleanup_failure_keeps_deletion_in_progress() {
     let status_generation = harness.version(&id).await.status_generation;
     let mark = harness.message_count().await;
 
-    let transition = harness
+    let recorded = harness
         .commit(|p| async move {
-            p.record_cleanup_failure(&[cleanup_failure(id, status_generation)])
+            p.record_cleanup_failure(&id, status_generation, &cleanup_error())
                 .await
         })
         .await
         .unwrap();
 
-    pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
+    assert!(recorded.is_some());
     harness.assert_cleanup_failed(&id).await;
     pretty_assertions::assert_eq!(
         harness.message_kinds_since(mark).await,
@@ -339,25 +328,18 @@ async fn test_record_cleanup_failure_keeps_deletion_in_progress() {
 }
 
 #[test_log::test(tokio::test)]
-async fn test_record_cleanup_failure_with_stale_status_generation_is_skipped() {
+async fn test_record_cleanup_failure_with_stale_status_generation_is_refused() {
     let harness = LifecycleServiceHarness::new().await;
     let id = harness.apply_and_request_deletion("res-a").await;
     let stale = harness.version(&id).await.status_generation + 1;
 
-    let transition = harness
-        .commit(|p| async move {
-            p.record_cleanup_failure(&[cleanup_failure(id, stale)])
-                .await
-        })
-        .await
-        .unwrap();
+    let result = harness
+        .commit(|p| async move { p.record_cleanup_failure(&id, stale, &cleanup_error()).await })
+        .await;
 
     assert_matches!(
-        transition.skipped.as_slice(),
-        [ResourceTransitionSkip {
-            reason: ResourceTransitionSkipReason::StatusConflict(_),
-            ..
-        }]
+        result,
+        Err(ResourceLifecycleTransitionError::ConcurrentModification(_))
     );
 }
 
@@ -525,7 +507,7 @@ async fn test_status_write_over_the_event_size_limit_changes_nothing() {
     assert_matches!(
         &result,
         Err(ResourceConditionUpdateError::Internal(err))
-            if std::error::Error::source(err)
+            if err.source()
                 .is_some_and(|source| source.to_string().contains("more than the limit"))
     );
     pretty_assertions::assert_eq!(harness.version(&id).await, version);
@@ -569,6 +551,131 @@ async fn test_spec_over_the_status_event_size_limit_is_saved() {
         .await;
 
     assert!(harness.version(&id).await.generation > version.generation);
+}
+
+#[test_log::test(tokio::test)]
+async fn test_condition_over_its_size_limit_changes_nothing() {
+    let cases = [
+        (
+            payload_patch(
+                serde_json::json!({ "data": "x".repeat(2 * RESOURCE_STATUS_EVENT_MAX_SIZE) }),
+            ),
+            TEST_PAYLOAD_CONDITION_URI,
+            2 * RESOURCE_STATUS_EVENT_MAX_SIZE,
+        ),
+        (
+            TestStageCondition::patch(&"x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE)),
+            TEST_STAGE_CONDITION_URI,
+            RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE,
+        ),
+    ];
+
+    for (patch, key, limit) in cases {
+        let harness = LifecycleServiceHarness::new().await;
+        let id = harness.apply("res-a").await;
+        let version = harness.version(&id).await;
+        let events = harness.event_count().await;
+        let messages = harness.message_count().await;
+
+        let result = harness
+            .update_conditions(id, version.status_generation, patch)
+            .await;
+
+        assert_matches!(
+            &result,
+            Err(ResourceConditionUpdateError::InvalidPatch(ResourceConditionPatchError::TooLarge(
+                error
+            ))) if error.key == uri(key) && error.limit == limit && error.size > limit,
+            "{key}"
+        );
+        pretty_assertions::assert_eq!(harness.version(&id).await, version, "{key}");
+        pretty_assertions::assert_eq!(harness.event_count().await, events, "{key}");
+        pretty_assertions::assert_eq!(harness.message_count().await, messages, "{key}");
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn test_condition_at_its_size_limit_is_recorded() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let version = harness.version(&id).await;
+    // A string condition: its value and two quotes
+    let stage = "x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE - 2);
+
+    let result = harness
+        .update_conditions(
+            id,
+            version.status_generation,
+            TestStageCondition::patch(&stage),
+        )
+        .await;
+
+    assert_matches!(result, Ok(_));
+}
+
+#[test_log::test(tokio::test)]
+async fn test_initial_condition_over_its_size_limit_fails_the_apply() {
+    let harness = LifecycleServiceHarness::new().await;
+    let events = harness.event_count().await;
+
+    let result = harness
+        .apply_with_value(
+            "res-a",
+            &format!(
+                "staged:{}",
+                "x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE)
+            ),
+        )
+        .await;
+
+    assert_matches!(
+        &result,
+        Err(ApplyResourceUseCaseError::Internal(err))
+            if err.source()
+                .is_some_and(|source| source.to_string().contains("more than its limit"))
+    );
+    pretty_assertions::assert_eq!(harness.event_count().await, events);
+}
+
+#[test_log::test(tokio::test)]
+async fn test_stored_condition_over_its_size_limit_still_loads_and_takes_patches() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply("res-a").await;
+    let stage = "x".repeat(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE);
+    harness
+        .write_condition_unchecked(&id, TestStageCondition::new(&stage))
+        .await;
+    let version = harness.version(&id).await;
+
+    let result = harness
+        .update_conditions(
+            id,
+            version.status_generation,
+            payload_patch(serde_json::json!({ "data": "small" })),
+        )
+        .await;
+
+    assert_matches!(result, Ok(_));
+    pretty_assertions::assert_eq!(
+        harness.conditions(&id).await[&condition_key(TEST_STAGE_CONDITION_URI)],
+        serde_json::json!(stage)
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn test_long_failure_message_is_truncated_to_fit() {
+    let harness = LifecycleServiceHarness::new().await;
+    let id = harness.apply_and_begin("res-a").await;
+    let version = harness.version(&id).await;
+    let error = TestResourceReconcileError::Rejected(
+        "x".repeat(2 * RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE),
+    );
+
+    harness
+        .commit(|p| async move { p.fail_reconciliation(&id, version, &error).await })
+        .await
+        .unwrap();
+    harness.assert_truncated_reconciliation_error(&id).await;
 }
 
 #[test_log::test(tokio::test)]
@@ -718,7 +825,7 @@ async fn test_conditions_are_patched_while_deleting_but_not_once_deleted() {
     );
 
     harness
-        .commit(|p| async move { p.complete_deletion(&[completion(id, None)]).await })
+        .commit(|p| async move { p.complete_deletion(&id, None).await })
         .await
         .unwrap();
     let deleted = harness.version(&id).await;
@@ -819,18 +926,18 @@ impl Transition {
                 lifecycle_service.request_deletion(&[id]).await.unwrap();
             }
             Self::CompleteDeletion => {
-                let transition = lifecycle_service
-                    .complete_deletion(&[completion(id, None)])
+                let deleted = lifecycle_service
+                    .complete_deletion(&id, None)
                     .await
                     .unwrap();
-                pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
+                assert!(deleted.is_some());
             }
             Self::RecordCleanupFailure => {
-                let transition = lifecycle_service
-                    .record_cleanup_failure(&[cleanup_failure(id, version.status_generation)])
+                let recorded = lifecycle_service
+                    .record_cleanup_failure(&id, version.status_generation, &cleanup_error())
                     .await
                     .unwrap();
-                pretty_assertions::assert_eq!(transitioned_ids(&transition), [id]);
+                assert!(recorded.is_some());
             }
             Self::UpdateConditions => {
                 lifecycle_service
@@ -850,24 +957,8 @@ fn reconcile_error() -> TestResourceReconcileError {
     TestResourceReconcileError::Internal(InternalError::new("reconcile failed"))
 }
 
-fn completion(
-    id: ResourceID,
-    expected_status_generation: Option<u64>,
-) -> ResourceDeletionCompletion {
-    ResourceDeletionCompletion {
-        id,
-        expected_status_generation,
-    }
-}
-
-fn cleanup_failure(id: ResourceID, expected_status_generation: u64) -> ResourceCleanupFailure {
-    ResourceCleanupFailure {
-        id,
-        expected_status_generation,
-        error: Arc::new(ResourceCleanupError::Internal(InternalError::new(
-            "cleanup failed",
-        ))),
-    }
+fn cleanup_error() -> ResourceCleanupError {
+    ResourceCleanupError::Internal(InternalError::new("cleanup failed"))
 }
 
 fn uri(uri: &str) -> TypeUri {
@@ -880,14 +971,6 @@ fn condition_key(uri: &str) -> TypeRef {
 
 fn payload_patch(payload: serde_json::Value) -> ResourceConditionsPatch {
     ResourceConditionsPatch::new().set(TestPayloadCondition::new(payload))
-}
-
-fn transitioned_ids(transition: &ResourceBatchTransition<TestResourceState>) -> Vec<ResourceID> {
-    transition
-        .transitioned
-        .iter()
-        .map(|resource| *resource.id())
-        .collect()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1026,6 +1109,61 @@ impl LifecycleServiceHarness {
             .unwrap();
     }
 
+    async fn apply_with_value(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<
+        ApplyResourceApplicationDecision<TestResource>,
+        ApplyResourceUseCaseError<TestResource>,
+    > {
+        self.apply_test_uc()
+            .apply(BaseResourceServiceHarness::make_apply_params(
+                self.account.clone(),
+                Some(name),
+                TestResourceSpec {
+                    value: value.to_string(),
+                },
+            ))
+            .await
+    }
+
+    /// Sets a condition the way an older version of a schema allowed: the
+    /// write skips the checks persistence makes
+    async fn write_condition_unchecked(
+        &self,
+        id: &ResourceID,
+        condition: impl odf::metadata::resources::ResourceConditionType,
+    ) {
+        let mut resource = self.load(id).await;
+        let mut new_status = resource.status().clone();
+        new_status.conditions.set(condition);
+        let status_generation = resource.headers().status_generation;
+        resource
+            .try_update_status(self.time_source().now(), status_generation, new_status)
+            .unwrap();
+
+        let expected_last_event_id = resource.aggregate().last_stored_event_id();
+        let event_store = self
+            .catalog()
+            .get_one::<dyn EventStore<TestResourceState>>()
+            .unwrap();
+        resource
+            .aggregate_mut()
+            .save(event_store.as_ref())
+            .await
+            .unwrap();
+        self.catalog()
+            .get_one::<dyn ResourceRepository>()
+            .unwrap()
+            .update_resources(&[ResourceSnapshotUpdate {
+                snapshot: resource.make_resource_snapshot().unwrap(),
+                expected_last_event_id,
+            }])
+            .await
+            .unwrap();
+    }
+
     async fn update_conditions(
         &self,
         id: ResourceID,
@@ -1066,6 +1204,13 @@ impl LifecycleServiceHarness {
             resource.status(),
             Some("cleanup-failed"),
         );
+    }
+
+    async fn assert_truncated_reconciliation_error(&self, id: &ResourceID) {
+        let error = &self.conditions(id).await
+            [&condition_key(RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI)];
+        assert!(error.to_string().len() <= RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE);
+        assert!(error["message"].as_str().unwrap().ends_with('…'), "{error}");
     }
 
     async fn event_count(&self) -> usize {

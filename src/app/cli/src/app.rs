@@ -354,7 +354,7 @@ pub async fn run(workspace_layout: WorkspaceLayout, args: cli::Cli) -> Result<()
         for action in post_command_actions.take() {
             transaction!(
                 #[catalog(cli_catalog)]
-                #[when(is_transactional)]
+                #[when(is_transactional && action.needs_transaction())]
                 |catalog| {
                     action.run(catalog).await?;
                 }
@@ -511,6 +511,8 @@ pub fn configure_base_catalog(
 
     b.add::<PushRequestPlannerImpl>();
 
+    b.add::<ReadableDatasetsLookup>();
+
     b.add::<SetWatermarkPlannerImpl>();
     b.add::<SetWatermarkExecutorImpl>();
 
@@ -583,6 +585,7 @@ pub fn configure_base_catalog(
     kamu_resources_services::register_dependencies(&mut b);
     kamu_configuration_services::register_dependencies(&mut b);
     kamu_storage_services::register_dependencies(&mut b);
+    kamu_task_system_services::register_dependencies(&mut b);
 
     kamu_auth_rebac_services::register_dependencies(&mut b, workspace_status.is_indexing_needed());
 
@@ -686,7 +689,7 @@ pub fn configure_server_catalog(
     kamu_adapter_task_dataset::register_dependencies(&mut b);
     kamu_adapter_task_webhook::register_dependencies(&mut b);
 
-    kamu_task_system_services::register_dependencies(&mut b);
+    kamu_task_system_services::register_server_dependencies(&mut b);
 
     kamu_flow_system_services::register_dependencies(&mut b);
 
@@ -950,6 +953,7 @@ pub fn register_config_in_catalog(
     // Background agents configuration
     catalog_builder.add_value(config.background_agents.background_agent_host_config());
     catalog_builder.add_value(config.background_agents.housekeeping.into_system()?);
+    catalog_builder.add_value(config.background_agents.task_workers.into_system()?);
     catalog_builder.add_value(config.background_agents.wakeup_listener_config());
     catalog_builder.add_value(config.background_agents.outbox_agent_config());
     catalog_builder.add_value(config.background_agents.flow_system_event_agent_config());
@@ -1266,8 +1270,12 @@ fn configure_output_format(args: &cli::Cli, workspace_svc: &WorkspaceService) ->
         None
     };
 
-    let format = args.tabular_output_format().unwrap_or(if is_tty {
+    let tabular_output = args.tabular_output();
+    let format = tabular_output.format.unwrap_or(if is_tty {
         OutputFormat::Table
+    } else if tabular_output.is_growing {
+        // A JSON array has no end while the watch runs
+        OutputFormat::NdJson
     } else {
         OutputFormat::Json
     });

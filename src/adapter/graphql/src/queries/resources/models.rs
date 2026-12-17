@@ -9,6 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use database_common::PaginationOpts;
+use kamu_resources_facade::ResourceSearchTargets;
 
 use crate::prelude::*;
 use crate::scalars::{AccountDid, AccountName, ResourcePhase, TypeName, UInt64};
@@ -246,15 +247,28 @@ pub struct SearchResourcesInput {
     /// Matches only the resources this one owns. By ID the owner may be in any
     /// state, even purged; by name it must be live.
     pub owner: Option<ResourceRefInput>,
+    /// Matches only the resources that work on one of these datasets, such as
+    /// their tasks. Selectors naming no account then search the accounts of the
+    /// datasets' owners. Reading the datasets is enough to list their tasks
+    /// there. A pattern matches existing datasets the caller may read, of the
+    /// caller's own account unless it names another. An empty list matches
+    /// nothing. An ID of a dataset the caller cannot read, such as a deleted
+    /// one, is searched for in the caller's own account only: together with
+    /// datasets of other accounts it fails the search, so search for it
+    /// separately
+    pub targets: Option<Vec<DatasetRefPattern<'static>>>,
     /// Which resources to match
     #[graphql(default)]
     pub visibility: ResourceVisibility,
 }
 
 impl SearchResourcesInput {
+    /// `targets` are the looked up [`Self::targets`]
     pub fn into_facade_request(
         self,
+        targets: Option<ResourceSearchTargets>,
         pagination: PaginationOpts,
+        with_total_count: bool,
     ) -> Result<kamu_resources_facade::SearchResourcesRequest, GqlError> {
         Ok(kamu_resources_facade::SearchResourcesRequest {
             selectors: match self.selectors {
@@ -262,8 +276,10 @@ impl SearchResourcesInput {
                 None => vec![any_resource_selector()],
             },
             owner: self.owner.map(TryInto::try_into).transpose()?,
+            targets,
             visibility: self.visibility.into(),
             pagination,
+            with_total_count,
         })
     }
 }
@@ -663,6 +679,26 @@ impl From<kamu_resources_facade::ResourceLookupProblem> for ResourceOwnerLookupP
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The caller can read no dataset of the given name to search by
+#[derive(SimpleObject, Debug, Clone)]
+pub struct ResourceTargetLookupProblem {
+    /// Reference to the dataset as supplied by the caller
+    pub dataset_ref: DatasetRef<'static>,
+    /// Human-readable explanation
+    pub message: String,
+}
+
+impl From<odf::DatasetNotFoundError> for ResourceTargetLookupProblem {
+    fn from(value: odf::DatasetNotFoundError) -> Self {
+        Self {
+            message: value.to_string(),
+            dataset_ref: value.dataset_ref.into(),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// A selector's `labels` could not be resolved into a matchable filter.
 #[derive(SimpleObject, Debug, Clone)]
 pub struct ResourceInvalidLabelFilterProblem {
@@ -955,6 +991,8 @@ pub enum ResourceListColumnDataType {
     UInt64,
     /// Boolean value, read from `boolValue`
     Bool,
+    /// Point in time, read from `dateTimeValue`
+    DateTime,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1008,22 +1046,28 @@ pub struct ResourceListColumnValueView {
     pub uint64_value: Option<UInt64>,
     /// Value of a `BOOL` column, null otherwise
     pub bool_value: Option<bool>,
+    /// Value of a `DATE_TIME` column, null otherwise
+    pub date_time_value: Option<DateTime<Utc>>,
 }
 
 impl From<kamu_resources::ResourceListColumnValueView> for ResourceListColumnValueView {
     fn from(value: kamu_resources::ResourceListColumnValueView) -> Self {
-        let (string_value, uint64_value, bool_value) = match value.value {
-            kamu_resources::ResourceListColumnValue::String(value) => (Some(value), None, None),
-            kamu_resources::ResourceListColumnValue::UInt64(value) => (None, Some(value), None),
-            kamu_resources::ResourceListColumnValue::Bool(value) => (None, None, Some(value)),
-        };
+        use kamu_resources::ResourceListColumnValue as V;
 
-        Self {
+        let mut view = Self {
             key: value.key,
-            string_value,
-            uint64_value: uint64_value.map(Into::into),
-            bool_value,
+            string_value: None,
+            uint64_value: None,
+            bool_value: None,
+            date_time_value: None,
+        };
+        match value.value {
+            V::String(value) => view.string_value = Some(value),
+            V::UInt64(value) => view.uint64_value = Some(value.into()),
+            V::Bool(value) => view.bool_value = Some(value),
+            V::DateTime(value) => view.date_time_value = Some(value),
         }
+        view
     }
 }
 

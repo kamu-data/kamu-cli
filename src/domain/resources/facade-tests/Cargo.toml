@@ -25,6 +25,7 @@ doctest = false
 background-agent-host = { workspace = true }
 database-common = { workspace = true }
 init-on-startup = { workspace = true }
+kamu = { workspace = true }
 kamu-accounts = { workspace = true, features = [
     "testing",
 ] }
@@ -32,13 +33,17 @@ kamu-accounts-inmem = { workspace = true }
 kamu-accounts-services = { workspace = true }
 kamu-adapter-graphql = { workspace = true }
 kamu-adapter-resources-facade-graphql = { workspace = true }
-kamu-auth-rebac = { workspace = true }
 kamu-auth-rebac-inmem = { workspace = true }
 kamu-auth-rebac-services = { workspace = true }
 kamu-configuration = { workspace = true }
 kamu-configuration-inmem = { workspace = true }
 kamu-configuration-services = { workspace = true }
-kamu-datasets = { workspace = true }
+kamu-core = { workspace = true }
+kamu-datasets = { workspace = true, features = [
+    "testing",
+] }
+kamu-datasets-inmem = { workspace = true }
+kamu-datasets-services = { workspace = true }
 kamu-messaging-outbox-inmem = { workspace = true }
 kamu-resources = { workspace = true }
 kamu-resources-facade = { workspace = true }
@@ -59,6 +64,7 @@ async-graphql = { version = "7", default-features = false, features = [
 async-graphql-axum = "7"
 async-trait = { version = "0.1", default-features = false }
 axum = { version = "0.8" }
+chrono = { version = "0.4", default-features = false }
 dill = { version = "0.18", default-features = false }
 indoc = "2"
 pretty_assertions = { version = "1" }

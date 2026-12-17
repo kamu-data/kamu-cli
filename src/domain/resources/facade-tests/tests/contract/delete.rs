@@ -853,7 +853,7 @@ pub async fn test_label_selectors_find_deleted_resources(h: &impl FacadeContract
             .collect::<Vec<_>>(),
         vec![labelled_id]
     );
-    assert_eq!(found.total_count, 1);
+    assert_eq!(found.total_count, Some(1));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

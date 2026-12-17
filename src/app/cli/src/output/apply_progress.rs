@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::output::Spinner;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Clone)]
@@ -84,7 +86,7 @@ pub struct ApplyProgress {
 impl ApplyProgress {
     fn new(source: impl Into<String>, multi_progress: &Arc<indicatif::MultiProgress>) -> Self {
         let source = source.into();
-        let progress_bar = multi_progress.add(Self::new_spinner());
+        let progress_bar = multi_progress.add(Spinner::start(""));
         let progress = Self {
             source,
             progress_bar,
@@ -92,16 +94,6 @@ impl ApplyProgress {
 
         progress.begin();
         progress
-    }
-
-    fn new_spinner() -> indicatif::ProgressBar {
-        let progress_bar = indicatif::ProgressBar::hidden();
-        let style = indicatif::ProgressStyle::default_spinner()
-            .template("{spinner:.cyan} {msg}")
-            .unwrap();
-        progress_bar.set_style(style);
-        progress_bar.enable_steady_tick(Duration::from_millis(100));
-        progress_bar
     }
 
     fn begin(&self) {

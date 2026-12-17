@@ -7,196 +7,99 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::LazyLock;
-
 use database_common::testing::{in_committed_transaction, in_rolled_back_transaction};
 use dill::Catalog;
-use kamu_resources::{ResourceID, ResourceLabelProjectionRepository, ResourceRepository, TypeUri};
 
-use crate::resource_repository_test_suite::make_test_snapshot;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-static TEST_KIND: LazyLock<TypeUri> = LazyLock::new(|| TypeUri::new_unchecked("TestKind"));
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-// resource_labels_projection has a FK to resources(resource_id), so every
-// entry here is projected for a resource actually created through
-// ResourceRepository first — same as real usage via the persistence
-// controller, which always writes the resources row before the projection.
-async fn create_test_resource(catalog: &Catalog, name: &str) -> ResourceID {
-    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-
-    let account = odf::ResourceOwnerHandle::new_test("test-account");
-    let snapshot = make_test_snapshot(&account, &TEST_KIND, name);
-    let id = snapshot.id;
-
-    repo.create_resource(&snapshot).await.unwrap();
-
-    id
-}
+use crate::ResourceProjectionHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_no_entries_initially(catalog: &Catalog) {
-    let repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceProjectionHarness::new(catalog);
+    let id = harness.create_resource("no-entries").await;
 
-    let id = create_test_resource(catalog, "no-entries").await;
-
-    assert_eq!(repo.find_entries(&id).await.unwrap(), vec![]);
+    harness.assert_labels(id, &[]).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_replace_entries_then_find(catalog: &Catalog) {
-    let repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceProjectionHarness::new(catalog);
+    let id = harness.create_resource("replace-then-find").await;
 
-    let id = create_test_resource(catalog, "replace-then-find").await;
+    let labels = [("env", "prod"), ("team", "platform")];
+    harness.replace_labels(id, &labels).await;
 
-    repo.replace_entries(
-        &id,
-        &[
-            ("env".to_string(), "prod".to_string()),
-            ("team".to_string(), "platform".to_string()),
-        ],
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        repo.find_entries(&id).await.unwrap(),
-        vec![
-            ("env".to_string(), "prod".to_string()),
-            ("team".to_string(), "platform".to_string()),
-        ]
-    );
+    harness.assert_labels(id, &labels).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_replace_entries_overwrites_previous_set(catalog: &Catalog) {
-    let repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceProjectionHarness::new(catalog);
+    let id = harness.create_resource("replace-overwrites").await;
+    harness
+        .replace_labels(id, &[("env", "prod"), ("team", "platform")])
+        .await;
 
-    let id = create_test_resource(catalog, "replace-overwrites").await;
+    // Changes a value, drops a key, adds a key
+    let labels = [("env", "staging"), ("owner", "alice")];
+    harness.replace_labels(id, &labels).await;
 
-    repo.replace_entries(
-        &id,
-        &[
-            ("env".to_string(), "prod".to_string()),
-            ("team".to_string(), "platform".to_string()),
-        ],
-    )
-    .await
-    .unwrap();
-
-    // change a value, drop a key, add a key
-    repo.replace_entries(
-        &id,
-        &[
-            ("env".to_string(), "staging".to_string()),
-            ("owner".to_string(), "alice".to_string()),
-        ],
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        repo.find_entries(&id).await.unwrap(),
-        vec![
-            ("env".to_string(), "staging".to_string()),
-            ("owner".to_string(), "alice".to_string()),
-        ]
-    );
+    harness.assert_labels(id, &labels).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_replace_entries_with_empty_slice_clears(catalog: &Catalog) {
-    let repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceProjectionHarness::new(catalog);
+    let id = harness.create_resource("replace-empty-clears").await;
+    harness.replace_labels(id, &[("env", "prod")]).await;
+    harness.assert_labels(id, &[("env", "prod")]).await;
 
-    let id = create_test_resource(catalog, "replace-empty-clears").await;
+    harness.replace_labels(id, &[]).await;
 
-    repo.replace_entries(&id, &[("env".to_string(), "prod".to_string())])
-        .await
-        .unwrap();
-    assert_eq!(repo.find_entries(&id).await.unwrap().len(), 1);
-
-    repo.replace_entries(&id, &[]).await.unwrap();
-
-    assert_eq!(repo.find_entries(&id).await.unwrap(), vec![]);
+    harness.assert_labels(id, &[]).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_entries_isolated_by_resource_id(catalog: &Catalog) {
-    let repo = catalog
-        .get_one::<dyn ResourceLabelProjectionRepository>()
-        .unwrap();
+    let harness = ResourceProjectionHarness::new(catalog);
+    let id_a = harness.create_resource("isolated-a").await;
+    let id_b = harness.create_resource("isolated-b").await;
 
-    let id_a = create_test_resource(catalog, "isolated-a").await;
-    let id_b = create_test_resource(catalog, "isolated-b").await;
+    harness.replace_labels(id_a, &[("env", "prod")]).await;
+    harness.replace_labels(id_b, &[("env", "staging")]).await;
 
-    repo.replace_entries(&id_a, &[("env".to_string(), "prod".to_string())])
-        .await
-        .unwrap();
-    repo.replace_entries(&id_b, &[("env".to_string(), "staging".to_string())])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        repo.find_entries(&id_a).await.unwrap(),
-        vec![("env".to_string(), "prod".to_string())]
-    );
-    assert_eq!(
-        repo.find_entries(&id_b).await.unwrap(),
-        vec![("env".to_string(), "staging".to_string())]
-    );
+    harness.assert_labels(id_a, &[("env", "prod")]).await;
+    harness.assert_labels(id_b, &[("env", "staging")]).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_rolled_back_replace_keeps_previous_entries(catalog: &Catalog) {
     let id = in_committed_transaction(catalog, |catalog| async move {
-        let id = create_test_resource(&catalog, "rolled-back-labels").await;
-        catalog
-            .get_one::<dyn ResourceLabelProjectionRepository>()
-            .unwrap()
-            .replace_entries(&id, &[("env".to_string(), "prod".to_string())])
-            .await
-            .unwrap();
+        let harness = ResourceProjectionHarness::new(&catalog);
+        let id = harness.create_resource("rolled-back-labels").await;
+        harness.replace_labels(id, &[("env", "prod")]).await;
         id
     })
     .await;
 
     in_rolled_back_transaction(catalog, |catalog| async move {
-        catalog
-            .get_one::<dyn ResourceLabelProjectionRepository>()
-            .unwrap()
-            .replace_entries(&id, &[])
-            .await
-            .unwrap();
+        ResourceProjectionHarness::new(&catalog)
+            .replace_labels(id, &[])
+            .await;
     })
     .await;
 
-    let entries = in_committed_transaction(catalog, |catalog| async move {
-        catalog
-            .get_one::<dyn ResourceLabelProjectionRepository>()
-            .unwrap()
-            .find_entries(&id)
-            .await
-            .unwrap()
+    in_committed_transaction(catalog, |catalog| async move {
+        ResourceProjectionHarness::new(&catalog)
+            .assert_labels(id, &[("env", "prod")])
+            .await;
     })
     .await;
-    assert_eq!(entries, vec![("env".to_string(), "prod".to_string())]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

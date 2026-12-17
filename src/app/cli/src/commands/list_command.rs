@@ -14,23 +14,25 @@ use kamu::domain::*;
 use kamu_datasets::DatasetRegistry;
 use kamu_resources::{ResourceQuery, ResourceVisibility};
 
-use super::{CLIError, Command, ListDatasetsCommand, ListResourcesCommand, ListResourcesScope};
-use crate::accounts;
-use crate::output::OutputConfig;
+use super::{CLIError, Command, ListDatasetsCommand, ListResourcesCommand};
+use crate::output::{OutputConfig, RecordsFormat};
 use crate::resource_context::{ResourceContextReporter, ResourceContextResolver};
 use crate::resources::{
     ANY_SELECTOR,
     DATASETS_TARGET,
+    ListResourcesScope,
     ResourceFacadeFactory,
     ResourceLabelSelectorParser,
     ResourceSelectionScanner,
     ResourceSelectionSyntaxService,
+    ResourceTargetLookupService,
     ResourceTypeLookupErrorOptions,
     ResourceTypeLookupService,
     is_dataset_target,
     is_resource_id,
     usage_error_at,
 };
+use crate::{PostCommandActions, accounts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -44,9 +46,11 @@ pub struct ListCommand {
     rebac_service: Arc<dyn kamu_auth_rebac::RebacService>,
     resource_facade_factory: Arc<dyn ResourceFacadeFactory>,
     resource_selection_syntax_service: Arc<dyn ResourceSelectionSyntaxService>,
+    resource_target_lookup_service: Arc<ResourceTargetLookupService>,
     resource_type_lookup_service: Arc<dyn ResourceTypeLookupService>,
     resource_context_resolver: Arc<ResourceContextResolver>,
     resource_context_reporter: Arc<ResourceContextReporter>,
+    post_command_actions: Arc<PostCommandActions>,
 
     #[dill::component(explicit)]
     current_account: accounts::CurrentAccountIndication,
@@ -79,7 +83,13 @@ pub struct ListCommand {
     owner: Option<String>,
 
     #[dill::component(explicit)]
+    target_datasets: Vec<odf::DatasetRefPattern>,
+
+    #[dill::component(explicit)]
     visibility: ResourceVisibility,
+
+    #[dill::component(explicit)]
+    watch: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -253,6 +263,7 @@ impl ListCommand {
 
         Ok(ListResourcesCommand::new(
             resource_facade,
+            self.resource_target_lookup_service.clone(),
             self.resource_context_reporter.clone(),
             resolved_context,
             self.related_account.clone(),
@@ -266,7 +277,10 @@ impl ListCommand {
             },
             ResourceLabelSelectorParser::parse(&self.label_selectors)?,
             owner,
+            self.target_datasets.clone(),
             self.visibility,
+            self.watch,
+            self.post_command_actions.clone(),
         ))
     }
 
@@ -310,9 +324,21 @@ impl Command for ListCommand {
                     ));
                 }
 
+                if !self.target_datasets.is_empty() {
+                    return Err(CLIError::usage_error(
+                        "--target is supported only when listing resources",
+                    ));
+                }
+
                 if self.visibility != ResourceVisibility::IncludeDeleting {
                     return Err(CLIError::usage_error(
                         "--include-deleted is supported only when listing resources",
+                    ));
+                }
+
+                if self.watch {
+                    return Err(CLIError::usage_error(
+                        "--watch is supported only when listing resources",
                     ));
                 }
 
@@ -323,6 +349,11 @@ impl Command for ListCommand {
                     return Err(CLIError::usage_error(
                         "Listing resources does not support --target-account or --all-accounts",
                     ));
+                }
+
+                if self.watch {
+                    self.output_config
+                        .get_streaming_records_writer(RecordsFormat::new())?;
                 }
 
                 Ok(())

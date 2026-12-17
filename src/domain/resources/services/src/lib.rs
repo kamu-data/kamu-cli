@@ -22,6 +22,7 @@ mod resources;
 mod retention;
 mod services;
 mod use_cases;
+mod utils;
 
 pub use controllers::*;
 pub use crud_dispatchers::*;
@@ -33,3 +34,4 @@ pub use resources::*;
 pub use retention::*;
 pub use services::*;
 pub use use_cases::*;
+pub use utils::*;

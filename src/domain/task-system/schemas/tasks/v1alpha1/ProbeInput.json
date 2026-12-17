@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ProbeInput",
+  "canonicalType": "https://kamu.dev/schemas/tasks/v1alpha1/Probe",
+  "title": "Probe task",
+  "description": "Test kind: waits and finishes with the requested outcome.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpecInput#/$defs/Transform"
+    }
+  ],
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "https://kamu.dev/schemas/tasks/v1alpha1/Probe"
+    },
+    "target": false,
+    "duration": {
+      "type": "string",
+      "examples": [
+        "20s"
+      ],
+      "description": "How long the probe runs"
+    },
+    "outcome": {
+      "enum": [
+        "Success",
+        "Failed",
+        "NoOp"
+      ],
+      "default": "Success"
+    },
+    "recoverable": {
+      "type": "boolean",
+      "default": false,
+      "description": "For `Failed`: whether the failure is marked recoverable"
+    },
+    "concurrencyKey": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Concurrency key, for tests of one running task per key"
+    }
+  },
+  "unevaluatedProperties": false
+}

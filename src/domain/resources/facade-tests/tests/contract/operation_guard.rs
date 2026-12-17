@@ -14,21 +14,18 @@ use kamu_resources::{
     ApplyResourceRejectionCategory,
     Resource,
     ResourceID,
+    ResourceIDNotFoundError,
     ResourcePresentation,
     ResourceRef,
-    ResourceSchemaProvider,
     ResourceSelector,
     ResourceVisibility,
-    TypeName,
-    TypeRef,
 };
 use kamu_resources_facade::{
     ApplyManifestError,
-    ApplyManifestRequest,
     BatchResourceError,
+    BatchResourceProblem,
     ListResourcesError,
     ResourceLookupProblem,
-    ResourceManifestFormat,
     SearchResourcesRequest,
     SpecViewOpts,
 };
@@ -41,10 +38,15 @@ use crate::contract_test;
 use crate::harness::{FacadeContractHarness, LocalFacadeHarnessOpts, TestAccount};
 use crate::helpers::{
     VARIABLE_SET_CANONICAL_SELECTOR,
+    apply_test_resource,
     assert_access_denied,
     assert_plan_and_apply_rejected,
     assert_single_batch_problem,
+    create_test_resource,
     create_variable_set,
+    ref_by_id,
+    test_resource_manifest_request,
+    test_resource_type,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -65,7 +67,7 @@ pub async fn test_placement_puts_a_non_owners_resource_in_the_placed_account(
     // Without an account, and naming the placed one
     for account in [None, Some(&bob)] {
         let name = format!("placed-{}", account.is_some());
-        let result = apply(h, TestAccount::Alice, account, &name, &value).await;
+        let result = apply_test_resource(h, TestAccount::Alice, account, &name, &value).await;
 
         let ApplyManifestApplicationDecision::Applied(result) = result.unwrap() else {
             panic!("expected the apply to be applied");
@@ -75,12 +77,12 @@ pub async fn test_placement_puts_a_non_owners_resource_in_the_placed_account(
         assert_eq!(get(h, TestAccount::Bob, None, &name).await.len(), 1);
 
         // Applied again, the manifest finds the resource in the placed account
-        let reapplied = apply(h, TestAccount::Alice, account, &name, &value)
+        let reapplied = apply_test_resource(h, TestAccount::Alice, account, &name, &value)
             .await
             .unwrap()
             .expect_applied();
         assert_eq!(reapplied.outcome, ApplyResourceOutcome::Untouched);
-        let updated = apply(
+        let updated = apply_test_resource(
             h,
             TestAccount::Alice,
             account,
@@ -111,7 +113,8 @@ pub async fn test_manifest_naming_another_account_than_the_placement_is_rejected
     let alice = h.account_name(TestAccount::Alice);
     let value = format!("place:{}", h.account_name(TestAccount::Bob));
 
-    let result = apply(h, TestAccount::Alice, Some(&alice), "misplaced", &value).await;
+    let result =
+        apply_test_resource(h, TestAccount::Alice, Some(&alice), "misplaced", &value).await;
 
     let ApplyManifestApplicationDecision::Rejected(rejection) = result.unwrap() else {
         panic!("expected the apply to be rejected");
@@ -134,7 +137,7 @@ contract_test!(
 pub async fn test_guard_decides_create_in_another_account(h: &impl FacadeContractHarness) {
     let bob = h.account_name(TestAccount::Bob);
 
-    let result = apply(h, TestAccount::Alice, Some(&bob), "unplaced", "plain").await;
+    let result = apply_test_resource(h, TestAccount::Alice, Some(&bob), "unplaced", "plain").await;
 
     assert_apply_access_denied(&result.unwrap_err());
 
@@ -143,7 +146,7 @@ pub async fn test_guard_decides_create_in_another_account(h: &impl FacadeContrac
     let variable_set = create_variable_set(h, TestAccount::Bob, "variables").await;
     let facade = h.facade_for(TestAccount::Alice);
     for id in [ResourceID::new(Uuid::new_v4()), variable_set] {
-        let request = manifest_request(
+        let request = test_resource_manifest_request(
             Some(&bob),
             "unplaced",
             "plain",
@@ -170,7 +173,7 @@ pub async fn test_guard_hiding_a_create_denies_it_as_another_account(
     h: &impl FacadeContractHarness,
 ) {
     let bob = h.account_name(TestAccount::Bob);
-    let request = manifest_request(
+    let request = test_resource_manifest_request(
         Some(&bob),
         "hidden",
         &format!("hide:{bob}"),
@@ -196,18 +199,19 @@ contract_test!(
 pub async fn test_guard_decides_update_by_the_current_resource(h: &impl FacadeContractHarness) {
     let bob = h.account_name(TestAccount::Bob);
     let placed_value = format!("place:{bob}");
-    create(h, TestAccount::Bob, "unplaced", "plain").await;
-    let placed = create(h, TestAccount::Bob, "placed", &placed_value).await;
+    create_test_resource(h, TestAccount::Bob, "unplaced", "plain").await;
+    let placed = create_test_resource(h, TestAccount::Bob, "placed", &placed_value).await;
 
     // The new spec alone would be allowed
-    let denied = apply(h, TestAccount::Alice, Some(&bob), "unplaced", &placed_value).await;
+    let denied =
+        apply_test_resource(h, TestAccount::Alice, Some(&bob), "unplaced", &placed_value).await;
     assert_apply_access_denied(&denied.unwrap_err());
     assert_eq!(
         get(h, TestAccount::Bob, None, "unplaced").await[0].spec,
         serde_json::json!({ "value": "plain" })
     );
 
-    let updated = apply(
+    let updated = apply_test_resource(
         h,
         TestAccount::Alice,
         Some(&bob),
@@ -235,7 +239,7 @@ pub async fn test_placement_rejection_rejects_plan_and_apply(h: &impl FacadeCont
 
     let message = assert_plan_and_apply_rejected(
         facade.as_ref(),
-        manifest_request(None, "unplaceable", "place:nobody", serde_json::json!({})),
+        test_resource_manifest_request(None, "unplaceable", "place:nobody", serde_json::json!({})),
         ApplyResourceRejectionCategory::ReferencedObjectMissing,
     )
     .await;
@@ -259,8 +263,9 @@ contract_test!(
 pub async fn test_get_in_another_account_is_decided_per_resource(h: &impl FacadeContractHarness) {
     let alice = h.account_name(TestAccount::Alice);
     let bob = h.account_name(TestAccount::Bob);
-    let shared = create(h, TestAccount::Bob, "shared", &format!("read:{alice}")).await;
-    let private = create(h, TestAccount::Bob, "private", "plain").await;
+    let shared =
+        create_test_resource(h, TestAccount::Bob, "shared", &format!("read:{alice}")).await;
+    let private = create_test_resource(h, TestAccount::Bob, "private", "plain").await;
 
     // One resource named twice is checked once and answered for both refs
     let response = h
@@ -359,9 +364,10 @@ pub async fn test_delete_in_another_account_is_decided_per_resource(
 ) {
     let alice = h.account_name(TestAccount::Alice);
     let bob = h.account_name(TestAccount::Bob);
-    create(h, TestAccount::Bob, "deletable", &format!("delete:{alice}")).await;
-    let readable = create(h, TestAccount::Bob, "readable", &format!("read:{alice}")).await;
-    create(h, TestAccount::Bob, "private", "plain").await;
+    create_test_resource(h, TestAccount::Bob, "deletable", &format!("delete:{alice}")).await;
+    let readable =
+        create_test_resource(h, TestAccount::Bob, "readable", &format!("read:{alice}")).await;
+    create_test_resource(h, TestAccount::Bob, "private", "plain").await;
 
     let mut response = h
         .facade_for(TestAccount::Alice)
@@ -423,56 +429,40 @@ pub async fn test_delete_in_another_account_is_decided_per_resource(
 
 // RF-205
 contract_test!(
-    listing_another_account_needs_the_guards_filter,
-    super::test_listing_another_account_needs_the_guards_filter,
+    listing_another_account_is_refused_by_the_guard,
+    super::test_listing_another_account_is_refused_by_the_guard,
     opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
 );
 
-pub async fn test_listing_another_account_needs_the_guards_filter(h: &impl FacadeContractHarness) {
+pub async fn test_listing_another_account_is_refused_by_the_guard(h: &impl FacadeContractHarness) {
     let bob = h.account_name(TestAccount::Bob);
-    create(h, TestAccount::Bob, "public-listed", "plain").await;
-    create(h, TestAccount::Bob, "private", "plain").await;
+    let alice = h.account_name(TestAccount::Alice);
+    // Readable on its own, but a listing may find others beside it
+    create_test_resource(h, TestAccount::Bob, "readable", &format!("read:{alice}")).await;
 
-    let facade = h.facade_for(TestAccount::Alice);
-    let search = |selector: ResourceSelector| {
-        facade.search(SearchResourcesRequest::new(
-            vec![ResourceSelector {
-                account: Some(bob.clone().into()),
-                ..selector
-            }],
-            PaginationOpts::from_max_results(100),
-        ))
-    };
-
-    // A selector without a type keeps the default rule. A pattern that may
-    // match what the caller may not read is refused
+    // A selector without a type keeps the default rule
     for selector in [
         ResourceSelector::of_type(test_resource_type()),
         ResourceSelector::default(),
-        ResourceSelector::name_pattern(test_resource_type(), "%"),
+        ResourceSelector::name_pattern(test_resource_type(), "readable"),
     ] {
-        let err = search(selector).await.unwrap_err();
+        let err = h
+            .facade_for(TestAccount::Alice)
+            .search(SearchResourcesRequest::new(
+                vec![ResourceSelector {
+                    account: Some(bob.clone().into()),
+                    ..selector
+                }],
+                PaginationOpts::from_max_results(100),
+            ))
+            .await
+            .unwrap_err();
         assert_matches!(
             err,
             ListResourcesError::AccountAccess(_) | ListResourcesError::RemoteRequest(_)
         );
         assert_access_denied(&err);
     }
-
-    let listed = search(ResourceSelector::name_pattern(
-        test_resource_type(),
-        "public-%",
-    ))
-    .await
-    .unwrap();
-    assert_eq!(
-        listed
-            .items
-            .iter()
-            .map(|item| item.name.as_str())
-            .collect::<Vec<_>>(),
-        ["public-listed"]
-    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -493,11 +483,12 @@ pub async fn test_name_matching_hidden_resources_answers_only_with_readable_ones
     let alice = h.account_name(TestAccount::Alice);
     let bob = h.account_name(TestAccount::Bob);
     // While a resource is being deleted, its name can find a new one too
-    let readable = create(h, TestAccount::Bob, "twin", &format!("read:{alice}")).await;
+    let readable =
+        create_test_resource(h, TestAccount::Bob, "twin", &format!("read:{alice}")).await;
     delete(h, TestAccount::Bob, readable).await;
-    create(h, TestAccount::Bob, "twin", "plain").await;
+    create_test_resource(h, TestAccount::Bob, "twin", "plain").await;
     for _ in 0..2 {
-        let hidden = create(h, TestAccount::Bob, "hidden", "plain").await;
+        let hidden = create_test_resource(h, TestAccount::Bob, "hidden", "plain").await;
         delete(h, TestAccount::Bob, hidden).await;
     }
 
@@ -553,13 +544,14 @@ contract_test!(
 pub async fn test_owners_the_caller_may_not_read_are_not_found(h: &impl FacadeContractHarness) {
     let alice = h.account_name(TestAccount::Alice);
     let bob = h.account_name(TestAccount::Bob);
-    let shared = create(h, TestAccount::Bob, "shared", &format!("read:{alice}")).await;
-    let private = create(h, TestAccount::Bob, "private", "plain").await;
-    let deleted = create(h, TestAccount::Bob, "deleted", "plain").await;
+    let shared =
+        create_test_resource(h, TestAccount::Bob, "shared", &format!("read:{alice}")).await;
+    let private = create_test_resource(h, TestAccount::Bob, "private", "plain").await;
+    let deleted = create_test_resource(h, TestAccount::Bob, "deleted", "plain").await;
     delete(h, TestAccount::Bob, deleted).await;
     let facade = h.facade_for(TestAccount::Alice);
     let owned_request = |owner_references: serde_json::Value| {
-        manifest_request(
+        test_resource_manifest_request(
             Some(&bob),
             "owned",
             &format!("place:{bob}"),
@@ -642,6 +634,167 @@ pub async fn test_owners_the_caller_may_not_read_are_not_found(h: &impl FacadeCo
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-214
+contract_test!(
+    id_without_an_account_finds_resources_of_any_account,
+    super::test_id_without_an_account_finds_resources_of_any_account,
+    opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
+);
+
+pub async fn test_id_without_an_account_finds_resources_of_any_account(
+    h: &impl FacadeContractHarness,
+) {
+    let alice = h.account_name(TestAccount::Alice);
+    let bob = h.account_name(TestAccount::Bob);
+    let own = create_test_resource(h, TestAccount::Alice, "own", "plain").await;
+    let shared =
+        create_test_resource(h, TestAccount::Bob, "shared", &format!("read:{alice}")).await;
+    let hidden = create_test_resource(h, TestAccount::Bob, "hidden", "plain").await;
+    // Of a type whose guard refuses the whole account
+    let variables = create_variable_set(h, TestAccount::Bob, "variables").await;
+    let missing = ResourceID::new(Uuid::new_v4());
+
+    let typed = |id| ResourceRef {
+        account: None,
+        ..by_id(&bob, id)
+    };
+    let refs = vec![
+        typed(own),
+        ref_by_id(shared),
+        typed(shared),
+        ref_by_id(hidden),
+        typed(hidden),
+        ref_by_id(variables),
+        typed(variables),
+        ref_by_id(missing),
+    ];
+    let expected_found = [(0, own), (1, shared), (2, shared)];
+    let expected_missing = [
+        (3, hidden),
+        (4, hidden),
+        (5, variables),
+        (6, variables),
+        (7, missing),
+    ]
+    .map(|(index, id)| {
+        (
+            index,
+            ResourceLookupProblem::IDNotFound(ResourceIDNotFoundError(id)).to_string(),
+        )
+    });
+
+    let facade = h.facade_for(TestAccount::Alice);
+    let describe = |problems: Vec<BatchResourceProblem<ResourceLookupProblem>>| {
+        problems
+            .into_iter()
+            .map(|problem| (problem.request_index, problem.error.to_string()))
+            .collect::<Vec<_>>()
+    };
+
+    let got = facade
+        .get(
+            refs.clone(),
+            SpecViewOpts::ENCRYPTED,
+            ResourceVisibility::Active,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        got.successes
+            .iter()
+            .map(|success| (success.request_index, success.item.headers.id))
+            .collect::<Vec<_>>(),
+        expected_found
+    );
+    assert_eq!(got.successes[1].item.headers.account.name, bob);
+    assert_eq!(describe(got.problems), expected_missing);
+
+    let handles = facade
+        .get_handles(refs, ResourceVisibility::Active)
+        .await
+        .unwrap();
+    assert_eq!(
+        handles
+            .successes
+            .iter()
+            .map(|success| (success.request_index, success.item.id))
+            .collect::<Vec<_>>(),
+        expected_found
+    );
+    assert_eq!(describe(handles.problems), expected_missing);
+
+    // A name is checked against what the caller may read only
+    let misnamed = |id| ResourceRef {
+        name: Some("another".parse().unwrap()),
+        ..typed(id)
+    };
+    let problems = get_problems(
+        h,
+        TestAccount::Alice,
+        vec![misnamed(shared), misnamed(hidden)],
+    )
+    .await;
+    assert_matches!(
+        &problems[..],
+        [
+            (0, ResourceLookupProblem::NameMismatch(_)),
+            (1, ResourceLookupProblem::IDNotFound(_)),
+        ]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-215
+contract_test!(
+    delete_by_id_without_an_account_follows_the_guard,
+    super::test_delete_by_id_without_an_account_follows_the_guard,
+    opts = super::LocalFacadeHarnessOpts::with_guarded_test_resources()
+);
+
+pub async fn test_delete_by_id_without_an_account_follows_the_guard(
+    h: &impl FacadeContractHarness,
+) {
+    let alice = h.account_name(TestAccount::Alice);
+    let deletable =
+        create_test_resource(h, TestAccount::Bob, "deletable", &format!("delete:{alice}")).await;
+    let readable =
+        create_test_resource(h, TestAccount::Bob, "readable", &format!("read:{alice}")).await;
+    let hidden = create_test_resource(h, TestAccount::Bob, "hidden", "plain").await;
+
+    let response = h
+        .facade_for(TestAccount::Alice)
+        .delete([deletable, readable, hidden].map(ref_by_id).to_vec())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response
+            .successes
+            .iter()
+            .map(|success| (success.request_index, success.item.id))
+            .collect::<Vec<_>>(),
+        [(0, deletable)]
+    );
+    assert_matches!(
+        &response.problems[..],
+        [
+            BatchResourceProblem {
+                request_index: 1,
+                error: ResourceLookupProblem::Access(_),
+            },
+            BatchResourceProblem {
+                request_index: 2,
+                error: ResourceLookupProblem::IDNotFound(_),
+            },
+        ]
+    );
+    assert_eq!(get(h, TestAccount::Bob, None, "hidden").await.len(), 1);
+    assert_eq!(get(h, TestAccount::Bob, None, "readable").await.len(), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Helpers
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -653,17 +806,6 @@ fn assert_apply_access_denied(err: &ApplyManifestError) {
         ApplyManifestError::AccountAccess(_) | ApplyManifestError::RemoteRequest(_)
     );
     assert_access_denied(err);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn test_resource_type() -> TypeRef {
-    TestResource::PRESENTATION
-        .canonical_selector
-        .as_str()
-        .parse::<TypeName>()
-        .unwrap()
-        .into()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -688,67 +830,6 @@ fn by_id(account: &odf::AccountName, id: ResourceID) -> ResourceRef {
         did: None,
         name: None,
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A manifest of `TestResource`, with `extra_headers` added to its headers
-fn manifest_request(
-    account: Option<&odf::AccountName>,
-    name: &str,
-    value: &str,
-    extra_headers: serde_json::Value,
-) -> ApplyManifestRequest {
-    let mut headers = extra_headers;
-    headers["name"] = serde_json::json!(name);
-    if let Some(account) = account {
-        headers["account"] = serde_json::json!({ "name": account.as_str() });
-    }
-
-    ApplyManifestRequest {
-        format: ResourceManifestFormat::Json,
-        manifest: serde_json::json!({
-            "$schema": TestResource::SCHEMA_STR,
-            "headers": headers,
-            "spec": { "value": value },
-        })
-        .to_string(),
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn apply(
-    h: &impl FacadeContractHarness,
-    actor: TestAccount,
-    account: Option<&odf::AccountName>,
-    name: &str,
-    value: &str,
-) -> Result<ApplyManifestApplicationDecision, ApplyManifestError> {
-    h.facade_for(actor)
-        .apply_manifest(manifest_request(
-            account,
-            name,
-            value,
-            serde_json::json!({}),
-        ))
-        .await
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn create(
-    h: &impl FacadeContractHarness,
-    owner: TestAccount,
-    name: &str,
-    value: &str,
-) -> ResourceID {
-    let ApplyManifestApplicationDecision::Applied(result) =
-        apply(h, owner, None, name, value).await.unwrap()
-    else {
-        panic!("expected {name} to be created");
-    };
-    result.resource.headers.id
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

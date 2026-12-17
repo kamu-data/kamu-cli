@@ -35,16 +35,21 @@ where
     use ResourceEvent as E;
 
     match (state, event) {
-        (None, E::Created(e)) => Ok(ResourceState::new(
-            e.id,
-            ResourceHeaders::from_input(e.event_time, e.id, e.headers),
-            TModel::Spec::from_input(e.spec),
-            new_pending_resource_status_with(
-                e.initial_conditions
-                    .unwrap_or_else(empty_resource_conditions),
-            ),
-        )
-        .into()),
+        (None, E::Created(e)) => {
+            let Some(spec) = spec_from_input::<TModel>(&e.spec) else {
+                return Err(ProjectionError::new(None, E::Created(e)));
+            };
+            Ok(ResourceState::new(
+                e.id,
+                ResourceHeaders::from_input(e.event_time, e.id, e.headers),
+                spec,
+                new_pending_resource_status_with(
+                    e.initial_conditions
+                        .unwrap_or_else(empty_resource_conditions),
+                ),
+            )
+            .into())
+        }
 
         (Some(s), event) if s.headers().deleted_at.is_some() => {
             Err(ProjectionError::new(Some(s), event))
@@ -76,7 +81,10 @@ where
         (Some(mut s), E::SpecUpdated(e)) => {
             assert_eq!(s.id(), &e.id);
 
-            *s.spec_mut() = TModel::Spec::from_input(e.new_spec);
+            let Some(spec) = spec_from_input::<TModel>(&e.new_spec) else {
+                return Err(ProjectionError::new(Some(s), E::SpecUpdated(e)));
+            };
+            *s.spec_mut() = spec;
             s.headers_mut().generation = e.new_generation;
             s.headers_mut().updated_at = e.event_time;
             align_phase(&mut s);
@@ -130,6 +138,20 @@ where
 fn align_phase<TState: DeclarativeResourceState>(state: &mut TState) {
     let headers = state.headers().clone();
     state.status_mut().align_phase(&headers);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Logs why a stored spec does not convert: the projection error that follows
+/// carries only the event
+fn spec_from_input<TModel>(input: &TModel::SpecInput) -> Option<TModel::Spec>
+where
+    TModel: ResourceStateModel,
+    TModel::Spec: ResourceSpecFromInput<TModel::SpecInput>,
+{
+    TModel::Spec::try_from_input(input.clone())
+        .inspect_err(|e| tracing::error!(error = ?e, "Stored resource spec does not convert"))
+        .ok()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

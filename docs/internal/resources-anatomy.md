@@ -194,7 +194,9 @@ The behaviorally-significant consequences of adopting these shapes:
   defensively because the downstream event-sourced projector is pure/sync and cannot resolve
   accounts.
 - **Two built-in conditions.** Kamu's `CreationProvenance` records the creator of every new
-  resource ([creation provenance](resources-framework.md#creation-provenance)). ODF
+  resource ([creation provenance](resources-framework.md#creation-provenance)). A condition schema
+  a type registers declares its `max_serialized_size` or takes the 16 KiB default
+  ([size limits](resources-framework.md#condition-size-limits)). ODF
   `ReconciliationError`
   (`https://opendatafabric.org/schemas/resources/v1alpha1/ReconciliationError`, with `code` and
   `message`) is present while the latest reconciliation or cleanup of the resource has failed;

@@ -233,6 +233,36 @@ END $$;
 
 
 --
+-- Name: notify_task_queue_changed(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_task_queue_changed() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    changed_key TEXT;
+BEGIN
+    IF TG_OP <> 'DELETE' THEN
+        PERFORM pg_notify('task_queue_' || NEW.task_kind, '');
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        changed_key := OLD.concurrency_key;
+    ELSIF TG_OP = 'UPDATE' THEN
+        changed_key := NEW.concurrency_key;
+    END IF;
+
+    IF changed_key IS NOT NULL THEN
+        PERFORM pg_notify('task_queue_' || kinds.task_kind, '')
+            FROM (
+                SELECT DISTINCT task_kind FROM task_queue WHERE concurrency_key = changed_key
+            ) AS kinds;
+    END IF;
+    RETURN NULL;
+END $$;
+
+
+--
 -- Name: notify_tasks_queued(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -890,6 +920,16 @@ CREATE TABLE public.resource_owners_projection (
 
 
 --
+-- Name: resource_target_datasets_projection; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.resource_target_datasets_projection (
+    resource_id uuid NOT NULL,
+    dataset_id character varying(100) NOT NULL
+);
+
+
+--
 -- Name: resources; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -949,6 +989,38 @@ CREATE SEQUENCE public.task_id_seq
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
+
+
+--
+-- Name: task_queue; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.task_queue (
+    task_id uuid NOT NULL,
+    task_kind text NOT NULL,
+    concurrency_key text,
+    sequence bigint NOT NULL,
+    enqueued_at timestamp with time zone NOT NULL,
+    reschedule_attempts integer DEFAULT 0 NOT NULL,
+    claim_token uuid,
+    worker_id text,
+    claimed_at timestamp with time zone,
+    CONSTRAINT task_queue_claim_columns_together CHECK ((((claim_token IS NULL) = (worker_id IS NULL)) AND ((claim_token IS NULL) = (claimed_at IS NULL))))
+);
+
+
+--
+-- Name: task_queue_sequence_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.task_queue ALTER COLUMN sequence ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.task_queue_sequence_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -1233,6 +1305,14 @@ ALTER TABLE ONLY public.resource_owners_projection
 
 
 --
+-- Name: resource_target_datasets_projection resource_target_datasets_projection_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.resource_target_datasets_projection
+    ADD CONSTRAINT resource_target_datasets_projection_pkey PRIMARY KEY (resource_id);
+
+
+--
 -- Name: resources resources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1246,6 +1326,22 @@ ALTER TABLE ONLY public.resources
 
 ALTER TABLE ONLY public.task_events
     ADD CONSTRAINT task_events_pkey PRIMARY KEY (event_id);
+
+
+--
+-- Name: task_queue task_queue_claim_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_queue
+    ADD CONSTRAINT task_queue_claim_token_key UNIQUE (claim_token);
+
+
+--
+-- Name: task_queue task_queue_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_queue
+    ADD CONSTRAINT task_queue_pkey PRIMARY KEY (task_id);
 
 
 --
@@ -1761,6 +1857,13 @@ CREATE INDEX idx_resource_owners_projection_owner_id ON public.resource_owners_p
 
 
 --
+-- Name: idx_resource_target_datasets_projection_dataset_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_resource_target_datasets_projection_dataset_id ON public.resource_target_datasets_projection USING btree (dataset_id, resource_id);
+
+
+--
 -- Name: idx_resources_account_schema_name_any_visibility; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1821,6 +1924,27 @@ CREATE INDEX idx_resources_summary_projection ON public.resources USING btree (a
 --
 
 CREATE INDEX idx_task_events_task_id ON public.task_events USING btree (task_id);
+
+
+--
+-- Name: idx_task_queue_claim_candidates; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_task_queue_claim_candidates ON public.task_queue USING btree (task_kind, sequence) WHERE (claim_token IS NULL);
+
+
+--
+-- Name: idx_task_queue_claimed_concurrency_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_task_queue_claimed_concurrency_key ON public.task_queue USING btree (concurrency_key) WHERE (claim_token IS NOT NULL);
+
+
+--
+-- Name: idx_task_queue_concurrency_key_sequence; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_task_queue_concurrency_key_sequence ON public.task_queue USING btree (concurrency_key, sequence) WHERE (concurrency_key IS NOT NULL);
 
 
 --
@@ -1912,6 +2036,27 @@ CREATE TRIGGER fte_notify AFTER INSERT ON public.flow_trigger_events REFERENCING
 --
 
 CREATE TRIGGER outbox_notify AFTER INSERT ON public.outbox_messages REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.notify_outbox_messages();
+
+
+--
+-- Name: task_queue task_queue_delete_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_queue_delete_notify AFTER DELETE ON public.task_queue FOR EACH ROW EXECUTE FUNCTION public.notify_task_queue_changed();
+
+
+--
+-- Name: task_queue task_queue_insert_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_queue_insert_notify AFTER INSERT ON public.task_queue FOR EACH ROW EXECUTE FUNCTION public.notify_task_queue_changed();
+
+
+--
+-- Name: task_queue task_queue_requeue_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_queue_requeue_notify AFTER UPDATE OF claim_token ON public.task_queue FOR EACH ROW WHEN (((old.claim_token IS NOT NULL) AND (new.claim_token IS NULL))) EXECUTE FUNCTION public.notify_task_queue_changed();
 
 
 --
@@ -2022,6 +2167,14 @@ ALTER TABLE ONLY public.resource_labels_projection
 
 ALTER TABLE ONLY public.resource_owners_projection
     ADD CONSTRAINT fk_resource_owners_projection_resource_id FOREIGN KEY (resource_id) REFERENCES public.resources(resource_id) ON DELETE CASCADE;
+
+
+--
+-- Name: resource_target_datasets_projection fk_resource_target_datasets_projection_resource_id; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.resource_target_datasets_projection
+    ADD CONSTRAINT fk_resource_target_datasets_projection_resource_id FOREIGN KEY (resource_id) REFERENCES public.resources(resource_id) ON DELETE CASCADE;
 
 
 --

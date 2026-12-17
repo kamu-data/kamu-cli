@@ -1,6 +1,6 @@
 # Wakeup Listeners — Architecture
 
-> **Status:** stable, used by the outbox, flow system event, task and flow agents.
+> **Status:** stable, used by the outbox, flow system event, task, task worker and flow agents.
 > Type names and paths below are drawn from source — when they drift, treat the source as canonical
 > and update this page.
 
@@ -207,14 +207,15 @@ Agent-specific metrics and recommended alerts are in [metrics.md](metrics.md).
 | Outbox (`OutboxAgentImpl`) | `outbox_messages_ready` | `outbox_messages` → `outbox_notify` (statement-level, `AFTER INSERT`) | `SELECT MAX(message_id) FROM outbox_messages` | `InMemoryOutboxMessageBridge` on commit, or on push outside a transaction |
 | Flow system events (`FlowSystemEventAgentImpl`) | `flow_system_events_ready` | `flow_events` → `fe_notify`, `flow_trigger_events` → `fte_notify`, `flow_configuration_events` → `fce_notify` (statement-level, `AFTER INSERT`) | `SELECT MAX(event_id) FROM flow_system_events` | `InMemoryFlowSystemEventBridge::save_events` |
 | Task queue (`TaskAgentImpl`) | `tasks_queued` | `tasks` → `tasks_insert_notify` (statement-level, `AFTER INSERT`), `tasks_requeue_notify` (row-level, `AFTER UPDATE OF task_status WHEN NEW = 'queued'`) | latest `event_id` among `TaskEventCreated` / `TaskEventRequeued` in `task_events` | `InMemoryTaskEventStore::save_events` when a task becomes `Queued` |
+| Task workers, per kind | `task_queue_<kind>` | `task_queue` → `task_queue_insert_notify`, `task_queue_requeue_notify` (`AFTER UPDATE OF claim_token WHEN` cleared), `task_queue_delete_notify` (all row-level) | `change_id` of the kind's row in `task_queue_wakeups`, bumped by triggers on `task_queue` | `InMemoryTaskQueueRepository` on enqueue, requeue, `complete` and `remove` |
 | Flow activation (`FlowAgentImpl`) | `flow_activation_scheduled` | `flows` → `flows_activation_notify` (row-level, `AFTER UPDATE OF scheduled_for_activation_at WHEN` set to a new non-NULL value) | latest `event_id` among `FlowEventScheduledForActivation` and `FlowEventTaskFinished` with a `next_attempt_at` in `flow_events` | `InMemoryFlowEventStore::save_events` when an event sets an activation time |
 
 Resource controllers have no wakeup source of their own: they are outbox consumers, woken by the
 outbox agent ([resources-framework.md](resources-framework.md#resource-controllers)).
 
 Each agent obtains its handle through a domain-level trait exposing `new_wakeup_listener()`:
-`OutboxMessageBridge`, `FlowSystemEventBridge`, `TaskQueueWakeupSource` and
-`FlowActivationWakeupSource`.
+`OutboxMessageBridge`, `FlowSystemEventBridge`, `TaskQueueWakeupSource`,
+`TaskWorkerWakeupSource` (which also takes the task kind) and `FlowActivationWakeupSource`.
 Every call returns an independent handle, labelled with the agent the source serves.
 
 Notes:
@@ -224,6 +225,11 @@ Notes:
   cheap regardless of table size. The same holds for the flow activation query: nearly every flow
   emits `FlowEventScheduledForActivation`, and the `next_attempt_at` JSON check runs only on
   `FlowEventTaskFinished` rows within that short window.
+- A task worker channel is per kind, and a deletion or requeue also signals every kind with an
+  entry left on the entry's concurrency key ([task-resources.md](task-resources.md#wakeups)). Hubs take
+  static channel names, so each kind's channel name and SQLite query are built once and kept; there
+  are only a few kinds. The SQLite query wraps its lookup in a scalar subquery, since the hub reads
+  exactly one row and a kind has no counter row before its first enqueue.
 - The flow activation trigger fires on the `flows` projection: every flow update rewrites
   `scheduled_for_activation_at`, and the `WHEN` clause drops resets to NULL and unchanged values.
 
@@ -352,6 +358,10 @@ backgroundAgents:
     flowActivations: 20     # FlowAgentActivationConfig::batch_size
   concurrency:
     outboxConsumers: 1      # OutboxAgentConfig::consumer_concurrency
+  taskWorkers:              # TaskWorkersConfig, see task-resources.md
+    concurrency: 1
+    concurrencyByKind: {}
+    maxRescheduleAttempts: 3
   housekeeping:             # HousekeepingConfig, see housekeeping.md
     resourceRetention:
       enabled: true
@@ -379,6 +389,8 @@ backgroundAgents:
   concurrency, not batching).
 - `batching.outboxMessages` and `concurrency.outboxConsumers` — see
   [outbox.md](outbox.md#8-configuration--metrics).
+- `taskWorkers` — the agents of the `Task` resource's workers: how many tasks of a kind run at once,
+  and how often a crashed one is run again ([task-resources.md](task-resources.md#5-worker-runtime)).
 - `housekeeping` — the housekeeping jobs, which have no wakeup listener: each sleeps until its
   next deadline, at most its `interval` ([housekeeping.md](housekeeping.md#6-configuration)).
 - `restartBackoff` and `shutdownTimeout` — the agent host: the delay before an agent that failed is
@@ -434,7 +446,7 @@ backgroundAgents:
 | Postgres hub: shared connection, routing, late subscription, connection loss | `src/infra/wakeup-listener/postgres/tests/tests/test_postgres_notification_hub.rs` |
 | SQLite hub: routing, late subscriber, backoff reset, failing query | `src/infra/wakeup-listener/sqlite/tests/tests/test_sqlite_polling_hub.rs` |
 | In-memory hub: routing, coalescing, late subscriber; waits recorded per agent, also when dropped | `src/infra/wakeup-listener/inmem/tests/tests/test_inmem_wakeup_hub.rs` |
-| Task queue triggers / SQLite query filter | `src/infra/task-system/{postgres,sqlite}/tests/tests/test_*_task_queue_wakeup_source.rs` |
+| Task queue triggers / SQLite query filter | `src/infra/task-system/repo-tests/src/task_queue_wakeup_source_test_suite.rs` |
 | Agent wakes on a queued task, not on timeout | `src/domain/task-system/services/tests/tests/test_task_agent_impl.rs` |
 | Flow activation triggers / SQLite query filter | `src/infra/flow-system/{postgres,sqlite}/tests/tests/test_*_flow_activation_wakeup_source.rs` |
 | Flow agent: earlier activation wakes it, failing flow doesn't block others | `src/domain/flow-system/services/tests/tests/test_flow_agent/`: `test_pending_flow_updates.rs` (`test_flow_scheduled_earlier_than_awaited_activation`), `test_scheduling.rs` (`test_flow_failing_to_schedule_does_not_block_later_flows`) |

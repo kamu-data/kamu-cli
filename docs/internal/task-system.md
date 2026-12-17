@@ -8,7 +8,11 @@
 
 ## Agent / newcomer quick-start
 
-**One-paragraph mental model.** A **task** is one unit of work — update a dataset, compact it,
+This page covers the tasks the flow system creates, which carry all flow work. The declarative `Task`
+resources, with a queue and workers of their own, are a separate system that will replace them:
+[task-resources.md](task-resources.md).
+
+**Mental model.** A **task** is one unit of work — update a dataset, compact it,
 reset it, deliver a webhook — kept as an event-sourced aggregate in the `tasks` / `task_events`
 tables. A producer (the flow system is the only one) asks the `TaskScheduler` to **create** a task from
 a serializable **logical plan**; the task enters the queue. A single **task agent** per process
@@ -19,8 +23,7 @@ for the definition type. The runner calls core domain services to do the work an
 **task outcome** — success with a typed result, failure with a typed error marked recoverable or
 not, or cancelled. The agent records the outcome and posts a `TaskProgressMessage::Finished`; the
 flow agent consumes it to advance, retry or complete the flow. Planners and runners are plain dill
-components discovered by metadata, so the task-system crates know nothing about datasets or
-webhooks.
+components discovered by metadata, so the task-system crates know nothing about datasets or webhooks.
 
 **Where to start reading, by intent:**
 
@@ -55,6 +58,7 @@ adapters with the core services they call. Out of scope, each with its own owner
 | How `TaskProgressMessage` is stored and delivered | [outbox.md](outbox.md) |
 | Task agent metrics and alerts | [metrics.md](metrics.md#task-agent) |
 | Flow scheduling, retry policies, flow outcomes | [flow-system.md](flow-system.md) |
+| `Task` resources: their controller, queue and workers, in the same crates | [task-resources.md](task-resources.md) |
 
 ---
 
@@ -309,7 +313,7 @@ heavy work runs between them. This keeps long ingests from holding a database tr
 | Take a task + post `Running` | one per attempt | a `transaction!` block in `take_task`, around `take_next_task` |
 | Plan the task | the planner's choice — dataset planners open their own | a `transactional_method*` macro in each dataset planner |
 | Run the task | the runner's choice — dataset runners run a job, which opens its own ([§7](#7-task-types)) | runner |
-| Record outcome + post `Finished` | one | a `transaction!` block in `run_task_iteration`, around `finish_task` |
+| Record outcome + post `Finished` | one | a `transaction!` block in `run_taken_task`, around `finish_task` |
 
 Since the progress messages are posted in the same transaction as the event that causes them, a
 task is `Running` if and only if its `Running` message exists, and likewise for `Finished`
@@ -755,7 +759,7 @@ changes and failure reasons in flow histories, with the harness in
 | `TaskScheduler`, `TaskAgent`, `TaskDefinitionPlanner`, `TaskRunner` | `src/domain/task-system/domain/src/services/` |
 | Scheduler, agent, metrics, probe planner and runner | `src/domain/task-system/services/src/` |
 | Store and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
-| Store test suite | `src/infra/task-system/repo-tests/src/task_system_repository_test_suite.rs` |
+| Store test suite | `src/infra/task-system/repo-tests/src/` |
 | Schema | `migrations/{postgres,sqlite}/*_persistent_tasks.sql`, `*_last_stored_event_id.sql`, `migrations/postgres/*_tasks_listen_notify.sql` |
 | Dataset task types | `src/adapter/task-dataset/src/` |
 | Webhook task type | `src/adapter/task-webhook/src/` |

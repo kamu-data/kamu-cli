@@ -184,6 +184,7 @@ pub fn summary_column_pairs(view: &ResourceSummaryView) -> Vec<String> {
             ResourceListColumnValue::String(value) => format!("{}={value}", column.key),
             ResourceListColumnValue::UInt64(value) => format!("{}={value}", column.key),
             ResourceListColumnValue::Bool(value) => format!("{}={value}", column.key),
+            ResourceListColumnValue::DateTime(value) => format!("{}={value}", column.key),
         })
         .collect::<Vec<_>>();
     pairs.sort();

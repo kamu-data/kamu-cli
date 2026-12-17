@@ -248,19 +248,83 @@ pub struct SearchResourcesRequest {
     /// Only the resources this one owns, among those the selectors match. By ID
     /// it may be in any state, even purged; by name it must be live.
     pub owner: Option<ResourceRef>,
+    /// Only the resources that work on one of these datasets, among those the
+    /// selectors match
+    pub targets: Option<ResourceSearchTargets>,
     pub visibility: ResourceVisibility,
     pub pagination: PaginationOpts,
+    /// Counting reads every match, however small the page is
+    pub with_total_count: bool,
 }
 
 impl SearchResourcesRequest {
-    /// A search of active resources, of any owner
+    /// A search of active resources, of any owner, with their total count
     pub fn new(selectors: Vec<ResourceSelector>, pagination: PaginationOpts) -> Self {
         Self {
             selectors,
             owner: None,
+            targets: None,
             visibility: ResourceVisibility::Active,
             pagination,
+            with_total_count: true,
         }
+    }
+
+    /// The searches that together find what this one asks for. A search with
+    /// unreadable targets is let into the principal's own account only, so the
+    /// readable ones take a search of their own
+    pub fn split_by_target_access(self) -> Vec<Self> {
+        match self.targets {
+            Some(ResourceSearchTargets {
+                readable,
+                unreadable_ids,
+            }) if !readable.is_empty() && !unreadable_ids.is_empty() => [
+                ResourceSearchTargets {
+                    readable,
+                    ..Default::default()
+                },
+                ResourceSearchTargets {
+                    unreadable_ids,
+                    ..Default::default()
+                },
+            ]
+            .map(|targets| Self {
+                targets: Some(targets),
+                selectors: self.selectors.clone(),
+                owner: self.owner.clone(),
+                ..self
+            })
+            .into(),
+            targets => vec![Self { targets, ..self }],
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The datasets a search filters by, looked up for the principal by whoever
+/// calls the facade.
+///
+/// Selectors naming no account search the accounts of the owners of the
+/// `readable` ones, and the principal's own for the `unreadable_ids`.
+#[derive(Debug, Clone, Default)]
+pub struct ResourceSearchTargets {
+    pub readable: Vec<odf::DatasetHandle>,
+    /// Datasets the principal named by ID and may not read. Each may be a
+    /// deleted one of their own
+    pub unreadable_ids: Vec<odf::DatasetID>,
+}
+
+impl ResourceSearchTargets {
+    pub fn is_empty(&self) -> bool {
+        self.readable.is_empty() && self.unreadable_ids.is_empty()
+    }
+
+    pub fn dataset_ids(&self) -> impl Iterator<Item = &odf::DatasetID> {
+        self.readable
+            .iter()
+            .map(|handle| &handle.id)
+            .chain(&self.unreadable_ids)
     }
 }
 
@@ -269,8 +333,9 @@ impl SearchResourcesRequest {
 #[derive(Debug, Clone)]
 pub struct SearchResourcesResponse {
     pub items: Vec<ResourceSummaryView>,
-    /// Total matching the selectors, ignoring pagination.
-    pub total_count: usize,
+    /// Total matching the request, ignoring pagination. `None` if it was not
+    /// asked for
+    pub total_count: Option<usize>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -278,7 +343,8 @@ pub struct SearchResourcesResponse {
 #[derive(Debug, Clone)]
 pub struct SearchResourceHandlesResponse {
     pub items: Vec<ResourceHandle>,
-    pub total_count: usize,
+    /// As in [`SearchResourcesResponse::total_count`]
+    pub total_count: Option<usize>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

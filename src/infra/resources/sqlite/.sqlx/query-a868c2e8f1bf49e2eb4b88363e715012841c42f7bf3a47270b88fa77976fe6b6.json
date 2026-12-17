@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT dataset_id as \"dataset_id: odf::DatasetID\"\n            FROM resource_target_datasets_projection\n            WHERE resource_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "dataset_id: odf::DatasetID",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "resource_target_datasets_projection",
+            "name": "dataset_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a868c2e8f1bf49e2eb4b88363e715012841c42f7bf3a47270b88fa77976fe6b6"
+}

@@ -285,6 +285,9 @@ impl GqlError {
         Self::gql_extended(message, |_| {})
     }
 
+    /// The `code` extension of the error when the caller is unknown
+    pub(crate) const UNAUTHENTICATED_CODE: &str = "UNAUTHENTICATED";
+
     pub fn gql_extended(
         message: impl Into<String>,
         callback: impl FnOnce(&mut ErrorExtensionValues),
@@ -318,7 +321,7 @@ impl From<GqlError> for async_graphql::Error {
             GqlError::Access(err) => {
                 let code = match &err {
                     odf::AccessError::ReadOnly(_) => "READ_ONLY",
-                    odf::AccessError::Unauthenticated(_) => "UNAUTHENTICATED",
+                    odf::AccessError::Unauthenticated(_) => GqlError::UNAUTHENTICATED_CODE,
                     odf::AccessError::Unauthorized(_) => "UNAUTHORIZED",
                 };
                 async_graphql::Error::new_with_source(err).extend_with(|_, ex| ex.set("code", code))

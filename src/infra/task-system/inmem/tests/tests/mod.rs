@@ -8,3 +8,4 @@
 // by the Apache License, Version 2.0.
 
 mod test_inmem_task_event_store;
+mod test_inmem_task_queue_repository;

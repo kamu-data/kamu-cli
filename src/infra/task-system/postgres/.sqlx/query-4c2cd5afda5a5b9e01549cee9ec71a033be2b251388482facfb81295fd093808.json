@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT task_kind,\n                   COUNT(*) FILTER (WHERE claim_token IS NULL) AS \"queued!\",\n                   COUNT(*) FILTER (WHERE claim_token IS NOT NULL) AS \"claimed!\",\n                   MIN(enqueued_at) FILTER (WHERE claim_token IS NULL) AS oldest_queued_at\n                FROM task_queue\n                GROUP BY task_kind\n                -- Byte order, as SQLite and the in-memory repository sort\n                ORDER BY task_kind COLLATE \"C\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "task_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_queue",
+            "name": "task_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "claimed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "oldest_queued_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4c2cd5afda5a5b9e01549cee9ec71a033be2b251388482facfb81295fd093808"
+}

@@ -10,6 +10,7 @@
 use std::any::Any;
 
 use chrono::{DateTime, Utc};
+use console::Alignment;
 use datafusion::arrow::array::ArrayRef;
 use datafusion::arrow::datatypes::{DataType, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
@@ -153,16 +154,20 @@ impl RecordsFormat {
 
     fn format_str(v: &str, fmt: &ColumnFormatRef) -> String {
         let max_len = fmt.max_len.unwrap_or(usize::MAX);
-
-        if v.len() <= max_len {
-            v.to_string()
-        } else {
-            // TODO: Account for UTF
-            let half_len = max_len / 2;
-            let head = &v[..half_len];
-            let tail = &v[usize::max(half_len, v.len() - half_len)..];
-            format!("{head}…{tail}")
+        // Counting bytes first is enough for most values
+        if v.len() <= max_len || v.chars().count() <= max_len {
+            return v.to_string();
         }
+
+        let half_len = max_len / 2;
+        let byte_index = |char_index| {
+            v.char_indices()
+                .nth(char_index)
+                .map_or(v.len(), |(byte_index, _)| byte_index)
+        };
+        let head = &v[..byte_index(half_len)];
+        let tail = &v[byte_index(v.chars().count() - half_len)..];
+        format!("{head}…{tail}")
     }
 
     fn format_binary(v: &[u8], fmt: &ColumnFormatRef) -> String {
@@ -327,6 +332,17 @@ pub struct ColumnFormatRef<'a> {
     value_fmt: Option<&'a ValueFormatterCallback>,
 }
 
+impl ColumnFormatRef<'_> {
+    /// The alignment letter of the `prettytable` style
+    pub(super) fn alignment(&self) -> Alignment {
+        match self.style_spec.and_then(|spec| spec.chars().next_back()) {
+            Some('c') => Alignment::Center,
+            Some('r') => Alignment::Right,
+            _ => Alignment::Left,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TableWriter<W> {
@@ -416,3 +432,39 @@ where
         Ok(())
     }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::output::outcome_records;
+
+    #[test]
+    fn test_long_values_are_cut_between_characters() {
+        let format = RecordsFormat::new().with_column_formats(vec![
+            ColumnFormat::new().with_max_len(5),
+            ColumnFormat::new(),
+        ]);
+        for (value, expected) in [
+            ("ééééé", "ééééé"),
+            ("abcdefg", "ab…fg"),
+            ("éàüöîçñ", "éà…çñ"),
+            ("a日本語🙂éz", "a日…éz"),
+        ] {
+            let records = outcome_records(&[(value, None)]);
+            assert_eq!(format.format(0, 0, records.column(0)), expected);
+        }
+
+        // Over the default limit in bytes only, then also in characters
+        for (length, is_cut) in [(46, false), (91, true)] {
+            let records = outcome_records(&[("a", Some(&"é".repeat(length)))]);
+            let value = format.format(0, 1, records.column(1));
+            assert_eq!(value.contains('…'), is_cut, "{value}");
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

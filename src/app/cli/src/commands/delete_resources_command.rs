@@ -10,34 +10,35 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use internal_error::{BoxedError, InternalError, ResultIntoInternal};
+use internal_error::{BoxedError, InternalError};
 use kamu_resources::{
-    ResourceID,
     ResourceLabelFilterInput,
     ResourcePhase,
     ResourceRef,
-    ResourceSelectorName,
     ResourceVisibility,
     TypeUri,
 };
 use kamu_resources_facade::{
     BatchResourceError,
+    BatchResourceResponse,
     ResourceDeletion,
     ResourceFacade,
     ResourceLookupProblem,
-    SpecViewOpts,
 };
+use setty::types::DurationString;
 
-use super::{BatchError, CLIError, Command};
-use crate::output::OutputConfig;
+use crate::output::{DeleteResourcesPrinter, OutputConfig};
 use crate::resource_context::{ResolvedResourceContext, ResourceContextReporter};
 use crate::resources::{
+    DeleteResourceTarget,
+    DeleteResourcesSummary,
+    ReportDeletionPhases,
     ResourceSelectionResolutionOptions,
     ResourceSelectionResolutionService,
     ResourceSelectionSyntax,
-    ResourceTarget,
+    WaitForRemoteDeletions,
 };
-use crate::{Interact, PostCommandAction, PostCommandActions};
+use crate::{BatchError, CLIError, Command, Interact, PostCommandActions};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -55,6 +56,7 @@ pub struct DeleteResourcesCommand {
     force: bool,
     ignore_not_found: bool,
     dry_run: bool,
+    wait_timeout: Option<DurationString>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -73,6 +75,7 @@ impl DeleteResourcesCommand {
         force: bool,
         ignore_not_found: bool,
         dry_run: bool,
+        wait_timeout: Option<DurationString>,
     ) -> Self {
         Self {
             resource_facade,
@@ -87,6 +90,7 @@ impl DeleteResourcesCommand {
             force,
             ignore_not_found,
             dry_run,
+            wait_timeout,
         }
     }
 
@@ -125,12 +129,12 @@ impl DeleteResourcesCommand {
         })
     }
 
-    pub(super) async fn validate_and_prepare(&self) -> Result<PreparedDeleteTargets, CLIError> {
+    pub(crate) async fn validate_and_prepare(&self) -> Result<PreparedDeleteTargets, CLIError> {
         self.validate_args().await?;
         self.prepare_targets().await
     }
 
-    pub(super) async fn run_prepared(
+    pub(crate) async fn run_prepared(
         &self,
         prepared: PreparedDeleteTargets,
     ) -> Result<(), CLIError> {
@@ -190,13 +194,26 @@ impl DeleteResourcesCommand {
             .execute_delete_phase(targets, &mut summary, &mut errors)
             .await;
 
-        if errors.is_empty() && !deletions.is_empty() && self.phases_known_after_command() {
-            self.post_command_actions.add(ReportDeletionPhases {
-                deletions,
-                summary,
-                output_config: self.output_config.clone(),
-            });
-            return Ok(());
+        if errors.is_empty() && !deletions.is_empty() {
+            if self.phases_known_after_command() {
+                self.post_command_actions.add(ReportDeletionPhases {
+                    deletions,
+                    summary,
+                    output_config: self.output_config.clone(),
+                    wait: self.wait_timeout.is_some(),
+                });
+                return Ok(());
+            }
+            if let Some(timeout) = self.wait_timeout {
+                self.post_command_actions.add(WaitForRemoteDeletions {
+                    resource_facade: self.resource_facade.clone(),
+                    deletions,
+                    summary,
+                    output_config: self.output_config.clone(),
+                    timeout,
+                });
+                return Ok(());
+            }
         }
 
         let rolled_back = !errors.is_empty() && self.errors_roll_back_deletions();
@@ -249,7 +266,10 @@ impl DeleteResourcesCommand {
 
         let listed_resources = targets
             .iter()
-            .map(|target| format!("  {}", target.display_name()))
+            .map(|target| match &target.account_to_confirm {
+                Some(account) => format!("  {} (account {account})", target.display_name()),
+                None => format!("  {}", target.display_name()),
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -342,10 +362,7 @@ impl DeleteResourcesCommand {
     fn handle_delete_result(
         &self,
         entries: &[(usize, DeleteResourceTarget)],
-        response: kamu_resources_facade::BatchResourceResponse<
-            ResourceDeletion,
-            ResourceLookupProblem,
-        >,
+        response: BatchResourceResponse<ResourceDeletion, ResourceLookupProblem>,
         deletions: &mut Vec<(DeleteResourceTarget, ResourcePhase)>,
         summary: &mut DeleteResourcesSummary,
         errors: &mut Vec<(BoxedError, String)>,
@@ -379,7 +396,7 @@ impl DeleteResourcesCommand {
             DeleteResourcesPrinter::print_failed(&target.display_name(), &message, false);
 
             errors.push((
-                Box::<dyn std::error::Error + Send + Sync>::from(error),
+                BoxedError::from(error),
                 format!("Failed to delete resource {}", target.display_name()),
             ));
         }
@@ -401,9 +418,7 @@ impl DeleteResourcesCommand {
             DeleteResourcesPrinter::print_failed(&target.display_name(), &error_message, false);
 
             errors.push((
-                Box::<dyn std::error::Error + Send + Sync>::from(InternalError::new(
-                    error_message.clone(),
-                )),
+                BoxedError::from(InternalError::new(error_message.clone())),
                 format!("Failed to delete resource {}", target.display_name()),
             ));
         }
@@ -426,309 +441,10 @@ impl Command for DeleteResourcesCommand {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Reports the phase each resource reached once its controllers had the chance
-/// to clean up
-struct ReportDeletionPhases {
-    deletions: Vec<(DeleteResourceTarget, ResourcePhase)>,
-    summary: DeleteResourcesSummary,
-    output_config: Arc<OutputConfig>,
-}
-
-impl ReportDeletionPhases {
-    /// A resource that cannot be read again keeps the phase its deletion
-    /// request returned: the deletion has already committed.
-    async fn reached_phases(&self, resource_facade: &dyn ResourceFacade) -> Vec<ResourcePhase> {
-        let requested_phases = self.deletions.iter().map(|(_, phase)| *phase);
-        let resource_refs = self
-            .deletions
-            .iter()
-            .map(|(target, _)| target.resource_ref())
-            .collect();
-
-        let response = match resource_facade
-            .get(
-                resource_refs,
-                SpecViewOpts::ENCRYPTED,
-                ResourceVisibility::Active,
-            )
-            .await
-        {
-            Ok(response) => response,
-            Err(err) => {
-                tracing::warn!(error = ?err, "Failed to read deleted resources again");
-                return requested_phases.collect();
-            }
-        };
-
-        let mut reached_phases = requested_phases.collect::<Vec<_>>();
-        for success in response.successes {
-            reached_phases[success.request_index] = success.item.status.phase;
-        }
-        for problem in response.problems {
-            if let Some(phase) = phase_when_not_found(&problem.error) {
-                reached_phases[problem.request_index] = phase;
-            }
-        }
-        reached_phases
-    }
-}
-
-#[async_trait::async_trait]
-impl PostCommandAction for ReportDeletionPhases {
-    async fn run(self: Box<Self>, catalog: dill::Catalog) -> Result<(), CLIError> {
-        let resource_facade = catalog.get_one::<dyn ResourceFacade>().int_err()?;
-        let reached_phases = self.reached_phases(resource_facade.as_ref()).await;
-
-        let mut summary = self.summary;
-        for ((target, _), phase) in self.deletions.iter().zip(reached_phases) {
-            summary.record_success(phase);
-            DeleteResourcesPrinter::print_success(target, phase, self.output_config.as_ref());
-            // Controllers had their chance to clean up, so a resource still
-            // being deleted waits for its cleanup to be retried
-            if phase == ResourcePhase::Deleting {
-                DeleteResourcesPrinter::print_retry_hint(self.output_config.as_ref());
-            }
-        }
-        DeleteResourcesPrinter::print_summary(&summary, false);
-
-        Ok(())
-    }
-}
-
-/// A resource its id no longer finds was purged after its deletion completed
-fn phase_when_not_found(problem: &ResourceLookupProblem) -> Option<ResourcePhase> {
-    match problem {
-        ResourceLookupProblem::IDNotFound(_) => Some(ResourcePhase::Deleted),
-        ResourceLookupProblem::NameNotFound(_)
-        | ResourceLookupProblem::SchemaMismatch(_)
-        | ResourceLookupProblem::NameMismatch(_)
-        | ResourceLookupProblem::EmptyRef
-        | ResourceLookupProblem::UntypedName
-        | ResourceLookupProblem::DeletedNotRevealed(_)
-        | ResourceLookupProblem::Access(_) => None,
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 #[derive(Debug)]
-pub(super) struct PreparedDeleteTargets {
+pub(crate) struct PreparedDeleteTargets {
     targets: Vec<DeleteResourceTarget>,
     ignored_selectors: Vec<String>,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Clone)]
-struct DeleteResourceTarget {
-    canonical_selector: ResourceSelectorName,
-    schema: TypeUri,
-    id: ResourceID,
-    name: String,
-}
-
-impl DeleteResourceTarget {
-    fn from_resource_target(target: ResourceTarget) -> Self {
-        Self {
-            canonical_selector: target.canonical_selector,
-            schema: target.schema,
-            id: target.id,
-            name: target.name.to_string(),
-        }
-    }
-
-    fn display_name(&self) -> String {
-        format!("{}/{}", self.canonical_selector, self.name)
-    }
-
-    fn resource_ref(&self) -> ResourceRef {
-        ResourceRef {
-            account: None,
-            r#type: Some(self.schema.clone().into()),
-            id: Some(self.id),
-            did: None,
-            name: None,
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Default)]
-struct DeleteResourcesSummary {
-    total_items: usize,
-    deleted: usize,
-    deleting: usize,
-    ignored: usize,
-    failed: usize,
-    rolled_back: usize,
-}
-
-impl DeleteResourcesSummary {
-    fn record_deleted(&mut self) {
-        self.total_items += 1;
-        self.deleted += 1;
-    }
-
-    /// Controllers may still be cleaning up after the deletion was requested.
-    fn record_success(&mut self, phase: ResourcePhase) {
-        match phase {
-            ResourcePhase::Deleting => {
-                self.total_items += 1;
-                self.deleting += 1;
-            }
-            ResourcePhase::Pending
-            | ResourcePhase::Reconciling
-            | ResourcePhase::Ready
-            | ResourcePhase::Degraded
-            | ResourcePhase::Failed
-            | ResourcePhase::Deleted => self.record_deleted(),
-        }
-    }
-
-    fn record_ignored(&mut self) {
-        self.total_items += 1;
-        self.ignored += 1;
-    }
-
-    fn record_failed(&mut self) {
-        self.total_items += 1;
-        self.failed += 1;
-    }
-
-    fn record_rolled_back(&mut self) {
-        self.total_items += 1;
-        self.rolled_back += 1;
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-struct DeleteResourcesPrinter;
-
-impl DeleteResourcesPrinter {
-    fn print_success(
-        target: &DeleteResourceTarget,
-        phase: ResourcePhase,
-        output_config: &OutputConfig,
-    ) {
-        if output_config.quiet {
-            return;
-        }
-
-        let label = match phase {
-            ResourcePhase::Deleting => console::style("Deleting").yellow().bold(),
-            ResourcePhase::Pending
-            | ResourcePhase::Reconciling
-            | ResourcePhase::Ready
-            | ResourcePhase::Degraded
-            | ResourcePhase::Failed
-            | ResourcePhase::Deleted => console::style("Deleted").green().bold(),
-        };
-
-        eprintln!("{label}: {}", target.display_name());
-    }
-
-    fn print_retry_hint(output_config: &OutputConfig) {
-        if output_config.quiet {
-            return;
-        }
-
-        eprintln!(
-            "  {} its cleanup has not finished; a later command retries it once its backoff ends",
-            console::style("hint").yellow().bold(),
-        );
-    }
-
-    fn print_rolled_back(target: &DeleteResourceTarget, output_config: &OutputConfig) {
-        if output_config.quiet {
-            return;
-        }
-
-        eprintln!(
-            "{}: {}",
-            console::style("Not deleted (rolled back)").yellow().bold(),
-            target.display_name()
-        );
-    }
-
-    fn print_dry_run_success(target: &DeleteResourceTarget, output_config: &OutputConfig) {
-        if output_config.quiet {
-            return;
-        }
-
-        eprintln!(
-            "{}: {}",
-            console::style("Deleted (dry-run)").cyan().bold(),
-            target.display_name()
-        );
-    }
-
-    fn print_ignored(selector: &str, dry_run: bool, output_config: &OutputConfig) {
-        if output_config.quiet {
-            return;
-        }
-
-        let label = if dry_run {
-            "Ignored (dry-run)"
-        } else {
-            "Ignored"
-        };
-
-        eprintln!("{}: {}", console::style(label).yellow().bold(), selector);
-    }
-
-    fn print_failed(selector: &str, message: &str, dry_run: bool) {
-        let label = if dry_run {
-            "Failed (dry-run)"
-        } else {
-            "Failed"
-        };
-
-        eprintln!("{}: {selector}", console::style(label).red().bold());
-        eprintln!("  {} {}", console::style("error").red().bold(), message);
-    }
-
-    fn print_summary(summary: &DeleteResourcesSummary, dry_run: bool) {
-        let deleted_label = if dry_run {
-            "deleted (dry-run)"
-        } else {
-            "deleted"
-        };
-
-        let deleting = if summary.deleting > 0 {
-            format!(", {} deleting", summary.deleting)
-        } else {
-            String::new()
-        };
-        let rolled_back = if summary.rolled_back > 0 {
-            format!(", {} rolled back", summary.rolled_back)
-        } else {
-            String::new()
-        };
-
-        eprintln!(
-            "{} {} item(s): {} {}{deleting}, {} ignored, {} failed{rolled_back}",
-            console::style("Summary").bold(),
-            summary.total_items,
-            summary.deleted,
-            deleted_label,
-            summary.ignored,
-            summary.failed,
-        );
-    }
-
-    fn batch_failure_summary(error_count: usize, dry_run: bool) -> String {
-        format!(
-            "Failed to {} {} resource(s)",
-            if dry_run {
-                "preview deletion of"
-            } else {
-                "delete"
-            },
-            error_count
-        )
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

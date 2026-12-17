@@ -72,6 +72,7 @@ pub struct ResourceTarget {
     pub schema: TypeUri,
     pub id: ResourceID,
     pub name: ResourceName,
+    pub account: odf::ResourceOwnerHandle,
     pub selector_input: String,
 }
 

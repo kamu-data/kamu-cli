@@ -342,7 +342,8 @@ impl SecretSetPreApplyHarness {
         current_spec: SecretSetSpecInput,
         new_spec: SecretSetSpecInput,
     ) -> Result<SecretSetSpecInput, InternalError> {
-        let current_spec = SecretSetSpec::from_input(current_spec);
+        let current_spec = SecretSetSpec::try_from_input(current_spec).unwrap();
+        let provenance = BaseResourceServiceHarness::make_provenance();
         let outcome = self
             .base
             .catalog()
@@ -351,6 +352,7 @@ impl SecretSetPreApplyHarness {
             .pre_apply(
                 new_spec,
                 ResourceSpecPreApplyContext {
+                    principal: &provenance.principal,
                     account_id: &self.account.did,
                     maybe_current_spec: Some(&current_spec),
                 },

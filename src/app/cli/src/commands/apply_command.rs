@@ -29,11 +29,15 @@ use kamu_resources_facade::{
 };
 use thiserror::Error;
 
-use super::resource_manifest_diff::{ManifestDiffOptions, render_manifest_diff};
-use super::resource_manifest_rendering::render_resource_yaml;
 use super::{BatchError, CLIError, Command};
 use crate::cli::ResourceManifestFormat;
-use crate::output::{ApplyMultiProgress, OutputConfig};
+use crate::output::{
+    ApplyMultiProgress,
+    ManifestDiff,
+    ManifestDiffOptions,
+    OutputConfig,
+    ResourceManifestRenderer,
+};
 use crate::resource_context::{ResourceContextReporter, ResourceContextResolver};
 use crate::resources::{
     DiscoverResourceManifestsResult,
@@ -931,12 +935,9 @@ impl ApplyPrinter<'_> {
             ..Default::default()
         };
 
-        let rendered = render_manifest_diff(
-            result.documents.before.as_ref(),
-            &result.documents.after,
-            &opts,
-        )
-        .map_err(CLIError::critical)?;
+        let rendered = ManifestDiff::new(result.documents.before.as_ref(), &result.documents.after)
+            .render(&opts)
+            .map_err(CLIError::critical)?;
 
         if rendered.is_empty() {
             return Ok(());
@@ -954,7 +955,7 @@ impl ApplyPrinter<'_> {
         progress: Option<&ApplyMultiProgress>,
         resource: &Resource,
     ) -> Result<(), CLIError> {
-        let rendered = render_resource_yaml(resource)?;
+        let rendered = ResourceManifestRenderer::to_yaml(resource)?;
 
         self.print_line(
             progress,

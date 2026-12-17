@@ -16,6 +16,7 @@ use kamu::utils::docker_images;
 use kamu_accounts::*;
 use kamu_adapter_http::smart_protocol::SmartTransferProtocolServerConfig;
 use kamu_datasets::{SecretsEncryptionConfig, VersionedFilesConfig};
+use kamu_task_system::{TaskKind, TaskWorkersConfig};
 use setty::types::DurationString;
 use url::Url;
 
@@ -903,6 +904,10 @@ pub struct BackgroundAgentsConfig {
     #[config(default)]
     pub housekeeping: BackgroundAgentsHousekeepingConfig,
 
+    /// Agents running queued tasks, one per task kind, in the API server
+    #[config(default)]
+    pub task_workers: BackgroundAgentsTaskWorkersConfig,
+
     /// Delay before an agent that failed, panicked or returned early is
     /// restarted, growing with consecutive restarts. A run that lasted at
     /// least `maxDelay` resets the count
@@ -957,6 +962,51 @@ impl BackgroundAgentsHousekeepingConfig {
                 self.resource_retention
                     .into_system("backgroundAgents.housekeeping.resourceRetention")?,
             )]),
+        })
+    }
+}
+
+#[derive(setty::Config, setty::Default)]
+pub struct BackgroundAgentsTaskWorkersConfig {
+    /// Tasks of one kind running at once, unless `concurrencyByKind` names
+    /// the kind. 0 is treated as 1
+    #[config(default = 1)]
+    pub concurrency: usize,
+
+    /// Tasks running at once, by task kind. 0 is treated as 1
+    #[config(default, combine(merge))]
+    pub concurrency_by_kind: BTreeMap<String, usize>,
+
+    /// How many times a task goes back to the queue after its execution
+    /// crashed or was cut off. The next crash fails the task; 0 fails it on
+    /// its first crash. A graceful shutdown does not count
+    #[config(default = TaskWorkersConfig::DEFAULT_MAX_RESCHEDULE_ATTEMPTS)]
+    pub max_reschedule_attempts: u32,
+}
+
+impl BackgroundAgentsTaskWorkersConfig {
+    /// Fails with a usage error on a key that is not a task kind
+    pub fn into_system(&self) -> Result<TaskWorkersConfig, CLIError> {
+        let concurrency_by_kind = self
+            .concurrency_by_kind
+            .iter()
+            .map(|(task_kind, concurrency)| {
+                let task_kind = TaskKind::try_new(task_kind.clone()).map_err(|e| {
+                    CLIError::usage_error(format!(
+                        "backgroundAgents.taskWorkers.concurrencyByKind: '{task_kind}' is not a \
+                         task kind: {e}"
+                    ))
+                })?;
+                Ok((
+                    task_kind,
+                    NonZeroUsize::new(*concurrency).unwrap_or(NonZeroUsize::MIN),
+                ))
+            })
+            .collect::<Result<_, CLIError>>()?;
+        Ok(TaskWorkersConfig {
+            default_concurrency: NonZeroUsize::new(self.concurrency).unwrap_or(NonZeroUsize::MIN),
+            concurrency_by_kind,
+            max_reschedule_attempts: self.max_reschedule_attempts,
         })
     }
 }
@@ -1233,6 +1283,38 @@ mod tests {
     #[test]
     fn test_housekeeping_job_batch_size_zero_runs_batches_of_one() {
         assert_eq!(job_config(0, "5m").into_system(KEY).unwrap().batch_size, 1);
+    }
+
+    #[test]
+    fn test_task_workers_concurrency_by_kind() {
+        let config = BackgroundAgentsTaskWorkersConfig {
+            concurrency: 0,
+            concurrency_by_kind: BTreeMap::from([("Transform".to_string(), 4)]),
+            ..BackgroundAgentsTaskWorkersConfig::default()
+        };
+
+        let config = config.into_system().unwrap();
+
+        let concurrency_of = |task_kind: &str| {
+            config
+                .concurrency_of(&TaskKind::try_new(task_kind).unwrap())
+                .get()
+        };
+        assert_eq!(
+            (concurrency_of("Transform"), concurrency_of("Probe")),
+            (4, 1)
+        );
+    }
+
+    #[test]
+    fn test_task_workers_concurrency_by_invalid_kind() {
+        let config = BackgroundAgentsTaskWorkersConfig {
+            concurrency: 1,
+            concurrency_by_kind: BTreeMap::from([("Not a kind".to_string(), 2)]),
+            ..BackgroundAgentsTaskWorkersConfig::default()
+        };
+
+        assert!(config.into_system().is_err());
     }
 
     #[test]

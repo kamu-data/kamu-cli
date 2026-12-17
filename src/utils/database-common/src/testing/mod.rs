@@ -8,9 +8,11 @@
 // by the Apache License, Version 2.0.
 
 mod committed_transaction;
+mod open_transaction;
 mod racing_transactions;
 mod rolled_back_transaction;
 
 pub use committed_transaction::*;
+pub use open_transaction::*;
 pub use racing_transactions::*;
 pub use rolled_back_transaction::*;

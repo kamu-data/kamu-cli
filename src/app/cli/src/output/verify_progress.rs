@@ -9,9 +9,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use kamu::domain::*;
+
+use crate::output::Spinner;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -78,7 +79,7 @@ impl VerificationProgress {
     ) -> Self {
         Self {
             dataset_handle: dataset_handle.clone(),
-            curr_progress: multi_progress.add(Self::new_spinner("Initializing")),
+            curr_progress: multi_progress.add(Spinner::start("Initializing")),
             _multi_progress: multi_progress,
             state: Mutex::new(VerificationState {
                 block_hash: None,
@@ -89,17 +90,6 @@ impl VerificationProgress {
         }
     }
 
-    fn new_spinner(msg: &str) -> indicatif::ProgressBar {
-        let pb = indicatif::ProgressBar::hidden();
-        let style = indicatif::ProgressStyle::default_spinner()
-            .template("{spinner:.cyan} {msg}")
-            .unwrap();
-        pb.set_style(style);
-        pb.set_message(msg.to_owned());
-        pb.enable_steady_tick(Duration::from_millis(100));
-        pb
-    }
-
     fn spinner_message<T: std::fmt::Display>(
         &self,
         step: usize,
@@ -107,28 +97,23 @@ impl VerificationProgress {
         msg: T,
         block: Option<&odf::Multihash>,
     ) -> String {
-        let step_str = if out_of != 0 {
-            format!("[{step}/{out_of}]")
+        let (step, out_of) = if out_of != 0 {
+            (step.to_string(), out_of.to_string())
         } else {
-            "[-/-]".to_string()
+            ("-".to_string(), "-".to_string())
         };
 
         let dataset = if let Some(block) = block {
             format!(
-                "({} @ {})",
+                "{} @ {}",
                 self.dataset_handle.alias,
                 block.as_multibase().short()
             )
         } else {
-            format!("({})", self.dataset_handle.alias)
+            self.dataset_handle.alias.to_string()
         };
 
-        format!(
-            "{} {} {}",
-            console::style(step_str).bold().dim(),
-            msg,
-            console::style(dataset).dim(),
-        )
+        Spinner::step_message(step, out_of, msg, dataset)
     }
 
     fn save_state(

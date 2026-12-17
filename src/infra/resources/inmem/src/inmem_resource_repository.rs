@@ -32,9 +32,9 @@ use kamu_resources::{
     ResourcePurgeDeadline,
     ResourceQuery,
     ResourceRawEventQuery,
-    ResourceRemovalListener,
     ResourceRepository,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceSnapshotStream,
     ResourceSnapshotUpdate,
@@ -48,7 +48,7 @@ use kamu_resources::{
     string_label_entries,
 };
 
-use crate::{InMemoryResourceState, ResourceLookupKey, ResourceStateView};
+use crate::{InMemoryResourceState, ResourceLookupKey, ResourceRemovalListener, ResourceStateView};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -379,13 +379,15 @@ impl ResourceRepository for InMemoryResourceRepository {
 
     async fn find_resource_handles_by_ids(
         &self,
-        account_id: &odf::AccountID,
+        account_id: Option<&odf::AccountID>,
         ids: &[ResourceID],
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         Ok(self.state.read(self.transaction_id, |state| {
             ids.iter()
                 .filter_map(|id| state.snapshot(id))
-                .filter(|snapshot| snapshot.headers.account.did == *account_id)
+                .filter(|snapshot| {
+                    account_id.is_none_or(|account_id| snapshot.headers.account.did == *account_id)
+                })
                 .map(ResourceHandleRow::from)
                 .collect()
         }))
@@ -465,7 +467,7 @@ impl ResourceRepository for InMemoryResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         if scope.is_vacuous() {
@@ -474,7 +476,7 @@ impl ResourceRepository for InMemoryResourceRepository {
 
         let mut snapshots = {
             self.state.read(self.transaction_id, |state| {
-                filter_scoped_snapshots(state, account_id, scope, visibility, owner_id)
+                filter_scoped_snapshots(state, account_id, scope, visibility, filter)
             })
         };
 
@@ -493,14 +495,14 @@ impl ResourceRepository for InMemoryResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
     ) -> Result<usize, InternalError> {
         if scope.is_vacuous() {
             return Ok(0);
         }
 
         Ok(self.state.read(self.transaction_id, |state| {
-            filter_scoped_snapshots(state, account_id, scope, visibility, owner_id).len()
+            filter_scoped_snapshots(state, account_id, scope, visibility, filter).len()
         }))
     }
 
@@ -619,16 +621,17 @@ impl ResourceRepository for InMemoryResourceRepository {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> ResourceSnapshotStream<'_> {
         let account_id = account_id.clone();
         let scope = scope.clone();
+        let filter = filter.clone();
 
         let stream = futures::stream::once(async move {
             let mut snapshots_page: Vec<_> = {
                 self.state.read(self.transaction_id, |state| {
-                    filter_scoped_snapshots(state, &account_id, &scope, visibility, owner_id)
+                    filter_scoped_snapshots(state, &account_id, &scope, visibility, &filter)
                 })
             };
 
@@ -788,6 +791,10 @@ impl ResourceRepository for InMemoryResourceRepository {
                     }
                 }
             });
+        self.state
+            .write_target_datasets(self.transaction_id, |target_dataset_ids_by_id| {
+                target_dataset_ids_by_id.delete_where(|id| ids.contains(id));
+            });
 
         Ok(())
     }
@@ -925,7 +932,7 @@ fn filter_scoped_snapshots(
     account_id: &odf::AccountID,
     scope: &ResourceScope,
     visibility: ResourceVisibility,
-    owner_id: Option<ResourceID>,
+    filter: &ResourceSearchFilter,
 ) -> Vec<ResourceSnapshot> {
     state
         .snapshots()
@@ -940,8 +947,15 @@ fn filter_scoped_snapshots(
         // `account_id` is only the default for rows that do not.
         .filter(|snapshot| snapshot_matches_scope(snapshot, scope, account_id))
         .filter(|snapshot| {
-            owner_id.is_none_or(|owner_id| {
+            filter.owner_id.is_none_or(|owner_id| {
                 owner_ids(snapshot.headers.owner_references.as_ref()).contains(&owner_id)
+            })
+        })
+        .filter(|snapshot| {
+            filter.target_dataset_ids.as_ref().is_none_or(|targets| {
+                state
+                    .target_dataset_id(&snapshot.id)
+                    .is_some_and(|target| targets.contains(target))
             })
         })
         .cloned()

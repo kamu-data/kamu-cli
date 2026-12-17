@@ -700,8 +700,8 @@ async fn search(
                 .map(|summary| summary.name.to_string())
                 .collect::<BTreeSet<_>>();
             assert_eq!(summary_names, names);
-            assert_eq!(handles.total_count, names.len());
-            assert_eq!(summaries.total_count, names.len());
+            assert_eq!(handles.total_count, Some(names.len()));
+            assert_eq!(summaries.total_count, Some(names.len()));
             Ok(names)
         }
         (Err(handles_err), Err(summaries_err)) => {

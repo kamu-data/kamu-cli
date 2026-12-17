@@ -19,6 +19,7 @@ pub fn register_dependencies(b: &mut CatalogBuilder) {
     b.add::<PostgresResourceRepository>();
     b.add::<PostgresResourceLabelProjectionRepository>();
     b.add::<PostgresResourceOwnerProjectionRepository>();
+    b.add::<PostgresResourceTargetProjectionRepository>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

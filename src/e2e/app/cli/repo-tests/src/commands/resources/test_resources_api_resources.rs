@@ -40,6 +40,7 @@ pub async fn test_resources_api_resources_command(ctx: ResourceCtx) {
             ├─────────────┼─────────────────┼────────────────────────────────────────────────────────────────┤
             │ SecretSet   │ secretsets,ss   │ https://opendatafabric.org/schemas/config/v1alpha1/SecretSet   │
             │ Storage     │ storages,st     │ https://opendatafabric.org/schemas/storage/v1alpha1/Storage    │
+            │ Task        │ tasks,tk        │ https://opendatafabric.org/schemas/tasks/v1alpha1/Task         │
             │ VariableSet │ variablesets,vs │ https://opendatafabric.org/schemas/config/v1alpha1/VariableSet │
             └─────────────┴─────────────────┴────────────────────────────────────────────────────────────────┘
             "
@@ -51,7 +52,7 @@ pub async fn test_resources_api_resources_command(ctx: ResourceCtx) {
     // Row order is not incidental:
     // `LocalResourceFacadeImpl::list_resource_type_descriptors`
     // sorts descriptors by canonical Name (alphabetically ascending), so
-    // `SecretSet` < `Storage` < `VariableSet` deterministically.
+    // `SecretSet` < `Storage` < `Task` < `VariableSet` deterministically.
     let json_out = ctx
         .stdout_json(["context", "api-resources", "-o", "json"])
         .await;
@@ -67,6 +68,11 @@ pub async fn test_resources_api_resources_command(ctx: ResourceCtx) {
                 "Name": "Storage",
                 "Aliases": "storages,st",
                 "Schema": "https://opendatafabric.org/schemas/storage/v1alpha1/Storage",
+            },
+            {
+                "Name": "Task",
+                "Aliases": "tasks,tk",
+                "Schema": "https://opendatafabric.org/schemas/tasks/v1alpha1/Task",
             },
             {
                 "Name": "VariableSet",

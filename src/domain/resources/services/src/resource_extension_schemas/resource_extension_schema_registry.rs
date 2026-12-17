@@ -241,6 +241,14 @@ impl ResourceExtensionSchemaRegistry {
                     meta.schema_id
                 )))
             }
+            (ResourceExtensionKind::Condition, Some(condition))
+                if condition.max_serialized_size == Some(0) =>
+            {
+                Err(InternalError::new(format!(
+                    "Resource condition schema '{}' declares a maximum size of 0",
+                    meta.schema_id
+                )))
+            }
             (ResourceExtensionKind::Condition, Some(_))
             | (ResourceExtensionKind::Label | ResourceExtensionKind::Annotation, None) => Ok(()),
         }

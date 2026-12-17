@@ -38,8 +38,14 @@ Clippy sees unused private items only. Everything else is on whoever changes the
   goes, or an interface other crates used becomes internal, fold back what existed only to
   serve it: adapters, forwarding methods, helper types split out to keep a macro thin. They are
   still called, so neither a lint nor a grep finds them.
-- **Code a later stage needs is not dead:** check the plan before removing it, and say in its doc
-  comment what it is for.
+- **Build only what something needs now.** Code ahead of its use stays only when known planned work
+  will use it, and its doc comment says what for. "It may be useful later" is no such work, even when
+  a design mentions it: a field, column or option nothing sets to another value goes, and comes back
+  with the work that needs it.
+- **An interface needs a second implementation outside the tests,** or a boundary it keeps: a
+  storage backend, another crate's layer, a mock of a costly dependency. Otherwise call the concrete
+  type. Look again when the code behind an interface lands: one that let two parts be built apart may
+  have no reason once both exist.
 - Deduplication stops at a visible transaction block
   ([database-transactions.md §3.2](../../../docs/internal/database-transactions.md#32-inside-a-level)).
 
@@ -49,7 +55,7 @@ Clippy sees unused private items only. Everything else is on whoever changes the
 |---|---|
 | In-memory repository state: transactional reads and writes, `delete_where`, `overwrite`, `upsert` | `database_common` `in_memory/` (`InMemoryTransactionalMap`, `InMemoryMapWrite`) |
 | SQL helpers: placeholder lists, `LIKE` escaping, SQLite timestamps | `database_common` `helpers.rs` |
-| A resource type's boilerplate: lifecycle errors, event sourcing, spec newtypes | the `macro_rules!` in `kamu-resources` (`impl_resource_lifecycle_error!`, `impl_event_sourced_resource!`, `declare_rfc_spec_newtype!`) |
+| A resource type's boilerplate: lifecycle errors, event sourcing, spec newtypes | the `macro_rules!` in `kamu-resources` (`declare_resource_lifecycle_error!`, `impl_event_sourced_resource!`, `declare_rfc_spec_newtype!`) |
 | A GraphQL enum mirroring a domain enum | `#[graphql(remote = ...)]` ([`kamu-graphql-api`](../kamu-graphql-api/SKILL.md#enums)) |
 | A constant for a value the crate already names | `git grep` the literal in the same crate before adding one |
 | Test helpers | [`kamu-test-harness`](../kamu-test-harness/SKILL.md), Rule 3 |
@@ -225,21 +231,28 @@ A macro never generates a dill component: use one generic component instead
   macro the module exports.
 - One concept per file. A module that grows several independent concepts becomes a directory with
   a file per type, with its errors and its tests in files of their own.
+- In a domain crate, the role of a component decides its folder
+  ([`kamu-domain-design`, Component roles](../kamu-domain-design/SKILL.md#component-roles)).
+- In the CLI app, `src/app/cli/src/commands/` holds only types implementing `Command` and what is
+  private to one of them. What a command is split into goes where its role belongs: logic,
+  post-command actions and their errors to `services/`, printers and writers to `output/`.
 
 ### Types, methods and helpers
 
 Decompose by what the code is, not by how long it grew: a long file is split into modules, not
-into types.
+into types. What a type may be called, component or not, is in
+[`kamu-domain-design`, Names](../kamu-domain-design/SKILL.md#names).
 
 | The code | Write | Example |
 |---|---|---|
 | A concept: a contract a reader can state without its caller, and an algorithm worth reading and testing on its own | A type with methods, even with one caller | `UnsettledResourcesScan` pages through a controller's startup work, `ApplyResourcePlanner` plans an apply |
 | Several free functions working on the same data | That data as a type with methods | `ContentDigest::parse(header)?.verify(body)` |
 | A step of a type's work | A method of that type, never a struct that borrows its fields to host the step | `SimpleResourceController::process_deletion` |
-| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::log_skipped_outcomes` |
+| A private helper of a type's methods | An associated function of that type, not a free function beside it | `SimpleResourceController::cleanup` |
 | A section a function repeats | A named helper when the section is a coherent concept; a transaction block never is one ([rule](#leave-no-dead-or-duplicate-code)) | |
 | One call to a known API that adds no rule of its own | No wrapper, however many callers: a method on the type the call produces, with callers injecting what it needs | `EventSourcedResource::load(id, event_store)`, as `Flow::load` |
-| Logic that stands on its own, about no type of ours | A free function | |
+| Several helpers that belong together, though no type of ours owns them | A type named for what they share, with associated functions; a unit struct when they share no data | `Spinner::{start, step_message}` |
+| One helper that stands on its own, about no type of ours | A free function | `json_to_yaml_value` |
 
 ### Dividing lines
 
@@ -301,4 +314,4 @@ Do not re-propose these without new evidence.
 - Comments and doc comments: `kamu-prose-and-comments`.
 - Test structure and assertions: `kamu-test-harness`.
 - DI components and scopes: `kamu-dill-di`.
-- Error types and domain modelling: `kamu-domain-design`.
+- Component roles, error types and domain modelling: `kamu-domain-design`.

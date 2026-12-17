@@ -5,8 +5,10 @@ description: Ordered checklist for adding a new bounded context (domain) to Kamu
 
 # Adding A Bounded Context
 
-`webhooks` is the reference: it is small and has every layer. `configuration` and `resources` are
-larger examples of the same shape. Copy structure from them rather than inventing it.
+`webhooks` is the reference: it is small and has every layer. Copy its structure rather than inventing
+one. Not `configuration`, `storage` or `resources`: they are built around the resources framework.
+Which components the context needs, their names and folders:
+[`kamu-domain-design`, Component roles](../kamu-domain-design/SKILL.md#component-roles).
 
 Throughout, `<ctx>` is the context name (`webhooks`) and package names follow
 `kamu-<ctx>`, `kamu-<ctx>-services`, `kamu-<ctx>-{inmem,postgres,sqlite,repo-tests}`.
