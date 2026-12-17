@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::HashSet;
+
 use database_common::PaginationOpts;
 use kamu_resources::{
     ApplyManifestApplicationDecision,
@@ -449,27 +451,56 @@ pub async fn test_name_of_resource_being_deleted_can_be_reused(h: &impl FacadeCo
         )]
     );
 
-    // The live resource comes first
+    // The name finds the live resource alone, unless deleted ones are asked for
+    // too; a search returns both
+    let live = (0, new_id, ResourcePhase::Pending);
+    let deleting = (0, old_id, ResourcePhase::Deleting);
+    for (visibility, expected) in [
+        (ResourceVisibility::IncludeDeleting, vec![live]),
+        (ResourceVisibility::IncludeDeleted, vec![live, deleting]),
+    ] {
+        assert_eq!(
+            found_by_name(facade.as_ref(), "reused", visibility).await,
+            expected
+                .iter()
+                .map(|(index, id, _)| (*index, *id))
+                .collect::<Vec<_>>(),
+            "{visibility:?}"
+        );
+        assert_eq!(
+            got_by_name(facade.as_ref(), "reused", visibility).await,
+            expected,
+            "{visibility:?}"
+        );
+        // Rendered manifests carry no id: the variable value tells them apart
+        assert_eq!(
+            rendered_variable_by_name(facade.as_ref(), "reused", "K", visibility).await,
+            [(0, "v2".to_string()), (0, "v".to_string())][..expected.len()],
+            "{visibility:?}"
+        );
+    }
     assert_eq!(
-        found_by_name(
-            facade.as_ref(),
-            "reused",
-            ResourceVisibility::IncludeDeleting
+        searched_ids(facade.as_ref(), ResourceVisibility::IncludeDeleting)
+            .await
+            .into_iter()
+            .collect::<HashSet<_>>(),
+        HashSet::from([new_id, old_id])
+    );
+    // Each ref naming it gets the same answer
+    let repeated = facade
+        .get_handles(
+            vec![variable_set_ref_by_name("reused"); 2],
+            ResourceVisibility::IncludeDeleting,
         )
-        .await,
-        vec![(0, new_id), (0, old_id)]
-    );
+        .await
+        .unwrap();
     assert_eq!(
-        got_by_name(facade.as_ref(), "reused").await,
-        vec![
-            (0, new_id, ResourcePhase::Pending),
-            (0, old_id, ResourcePhase::Deleting)
-        ]
-    );
-    // Rendered manifests carry no id: the variable value tells them apart
-    assert_eq!(
-        rendered_variable_by_name(facade.as_ref(), "reused", "K").await,
-        vec![(0, "v2".to_string()), (0, "v".to_string())]
+        repeated
+            .successes
+            .iter()
+            .map(|success| (success.request_index, success.item.id))
+            .collect::<Vec<_>>(),
+        [(0, new_id), (1, new_id)]
     );
 
     h.settle().await;
@@ -516,6 +547,28 @@ pub async fn test_name_of_resource_being_deleted_can_be_reused(h: &impl FacadeCo
     assert_eq!(
         found_by_name(facade.as_ref(), "reused", ResourceVisibility::DeletedOnly).await,
         vec![(0, new_id), (0, old_id)]
+    );
+
+    // Without a live resource, the name finds each one being deleted
+    facade
+        .delete(vec![variable_set_ref_by_id(newest_id)])
+        .await
+        .unwrap();
+    let last_id = create_variable_set(h, TestAccount::Alice, "reused").await;
+    facade
+        .delete(vec![variable_set_ref_by_id(last_id)])
+        .await
+        .unwrap();
+    assert_eq!(
+        found_by_name(
+            facade.as_ref(),
+            "reused",
+            ResourceVisibility::IncludeDeleting
+        )
+        .await
+        .into_iter()
+        .collect::<HashSet<_>>(),
+        HashSet::from([(0, newest_id), (0, last_id)])
     );
 }
 
@@ -619,12 +672,13 @@ pub async fn test_apply_by_id_of_resource_being_deleted_is_rejected(
     );
 
     // The rejected apply leaves the resource being deleted, spec untouched
+    let visibility = ResourceVisibility::IncludeDeleting;
     assert_eq!(
-        rendered_variable_by_name(facade.as_ref(), "apply-deleting", "K").await,
+        rendered_variable_by_name(facade.as_ref(), "apply-deleting", "K", visibility).await,
         vec![(0, "v".to_string())]
     );
     assert_eq!(
-        got_by_name(facade.as_ref(), "apply-deleting").await,
+        got_by_name(facade.as_ref(), "apply-deleting", visibility).await,
         vec![(0, id, ResourcePhase::Deleting)]
     );
 }
@@ -850,17 +904,17 @@ async fn found_by_name(
         .collect()
 }
 
-/// `(request_index, id, phase)` of the resources a name resolves to, resources
-/// being deleted included
+/// `(request_index, id, phase)` of the resources a name resolves to
 async fn got_by_name(
     facade: &dyn ResourceFacade,
     name: &str,
+    visibility: ResourceVisibility,
 ) -> Vec<(usize, ResourceID, ResourcePhase)> {
     facade
         .get(
             vec![variable_set_ref_by_name(name)],
             SpecViewOpts::ENCRYPTED,
-            ResourceVisibility::IncludeDeleting,
+            visibility,
         )
         .await
         .unwrap()
@@ -877,18 +931,19 @@ async fn got_by_name(
 }
 
 /// `(request_index, value of the variable)` of the manifests rendered for a
-/// name, resources being deleted included
+/// name
 async fn rendered_variable_by_name(
     facade: &dyn ResourceFacade,
     name: &str,
     variable: &str,
+    visibility: ResourceVisibility,
 ) -> Vec<(usize, String)> {
     facade
         .render_manifests(
             vec![variable_set_ref_by_name(name)],
             ResourceManifestFormat::Json,
             SpecViewOpts::ENCRYPTED,
-            ResourceVisibility::IncludeDeleting,
+            visibility,
         )
         .await
         .unwrap()

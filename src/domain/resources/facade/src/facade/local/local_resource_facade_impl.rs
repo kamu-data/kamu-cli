@@ -414,11 +414,7 @@ impl ResourceFacade for LocalResourceFacadeImpl {
             let mut ids_to_delete = Vec::<ResourceID>::new();
             let mut deleted_entries = Vec::new();
 
-            let ids = resolution_response
-                .id_entries
-                .iter()
-                .map(|(_, _, id)| *id)
-                .collect::<Vec<_>>();
+            let ids = unique_entry_ids(&resolution_response.id_entries);
 
             let rows_by_id = self
                 .generic_resource_query_service
@@ -747,8 +743,63 @@ impl LocalResourceFacadeImpl {
                 &mut resolution_response.problems,
             )
             .await?;
+        resolution_response.id_entries = self
+            .prefer_live_resources(account, visibility, resolution_response.id_entries)
+            .await?;
 
         Ok((indexes, resolution_response))
+    }
+
+    /// With [`ResourceVisibility::IncludeDeleting`], a name that finds a live
+    /// resource does not find those being deleted as well, so reusing a name
+    /// does not make it ambiguous. Takes the entries the principal may access:
+    /// a live resource hidden from them must not show by hiding the others.
+    async fn prefer_live_resources(
+        &self,
+        account: &odf::ResourceOwnerHandle,
+        visibility: ResourceVisibility,
+        id_entries: BatchIdEntries,
+    ) -> Result<BatchIdEntries, InternalError> {
+        match visibility {
+            ResourceVisibility::IncludeDeleting => {}
+            ResourceVisibility::Active
+            | ResourceVisibility::IncludeDeleted
+            | ResourceVisibility::DeletedOnly => return Ok(id_entries),
+        }
+
+        let mut match_counts = HashMap::<usize, usize>::new();
+        for (request_index, _, _) in &id_entries {
+            *match_counts.entry(*request_index).or_default() += 1;
+        }
+        let ambiguous_ids = unique_entry_ids(
+            id_entries
+                .iter()
+                .filter(|(request_index, _, _)| match_counts[request_index] > 1),
+        );
+        if ambiguous_ids.is_empty() {
+            return Ok(id_entries);
+        }
+
+        let live_ids = self
+            .generic_resource_query_service
+            .find_resource_handles_by_ids(&account.did, &ambiguous_ids)
+            .await?
+            .into_iter()
+            .filter(|row| row.deletion_requested_at.is_none())
+            .map(|row| ResourceID::new(row.id))
+            .collect::<HashSet<_>>();
+        let indexes_with_live = id_entries
+            .iter()
+            .filter(|(_, _, id)| live_ids.contains(id))
+            .map(|(request_index, _, _)| *request_index)
+            .collect::<HashSet<_>>();
+
+        Ok(id_entries
+            .into_iter()
+            .filter(|(request_index, _, id)| {
+                live_ids.contains(id) || !indexes_with_live.contains(request_index)
+            })
+            .collect())
     }
 
     /// Keeps the entries whose resources the principal may run `operation`
@@ -770,7 +821,7 @@ impl LocalResourceFacadeImpl {
             ResourceAccountAccess::PerResource => {}
         }
 
-        let ids = id_entries.iter().map(|(_, _, id)| *id).collect::<Vec<_>>();
+        let ids = unique_entry_ids(&id_entries);
         // Only resources of the type in the account are checked; any other
         // ID names nothing the principal may see. A deleted resource cannot be
         // deleted again, so its guard is not asked to.
@@ -786,10 +837,9 @@ impl LocalResourceFacadeImpl {
             })
             .map(|row| ResourceID::new(row.id))
             .collect::<HashSet<_>>();
-        let mut seen_ids = HashSet::with_capacity(ids.len());
         let checked_ids = ids
             .into_iter()
-            .filter(|id| checkable.contains(id) && seen_ids.insert(*id))
+            .filter(|id| checkable.contains(id))
             .collect::<Vec<_>>();
 
         let checked = self
@@ -1217,11 +1267,7 @@ impl LocalResourceFacadeImpl {
                 }
             }));
 
-            let ids = resolution_response
-                .id_entries
-                .iter()
-                .map(|(_, _, id)| *id)
-                .collect::<Vec<_>>();
+            let ids = unique_entry_ids(&resolution_response.id_entries);
 
             let snapshots_by_id = self
                 .generic_resource_query_service
@@ -1320,7 +1366,7 @@ impl LocalResourceFacadeImpl {
         ),
         BatchResourceError,
     > {
-        let ids = id_entries.iter().map(|(_, _, id)| *id).collect::<Vec<_>>();
+        let ids = unique_entry_ids(&id_entries);
 
         let rows_by_id = self
             .generic_resource_query_service

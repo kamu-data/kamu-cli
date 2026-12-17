@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kamu_resources::{
     GenericResourceQueryService,
@@ -139,6 +139,21 @@ pub(crate) async fn resolve_batch_ids(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The IDs of the entries, each once: refs of one batch may name the same
+/// resources, and a query binds every ID it is given.
+pub(crate) fn unique_entry_ids<'a>(
+    entries: impl IntoIterator<Item = &'a (usize, ResourceRef, ResourceID)>,
+) -> Vec<ResourceID> {
+    let mut seen_ids = HashSet::new();
+    entries
+        .into_iter()
+        .map(|(_, _, id)| *id)
+        .filter(|id| seen_ids.insert(*id))
+        .collect()
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// UID not-found error for use after a batch UID fetch misses an entry.
 pub(crate) fn id_not_found(id: ResourceID) -> ResourceLookupProblem {
     ResourceLookupProblem::IDNotFound(ResourceIDNotFoundError(id))
@@ -163,6 +178,25 @@ pub(crate) fn ref_not_found(
             })
             .unwrap_or_else(|_| id_not_found(id)),
         _ => id_not_found(id),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn test_unique_entry_ids_keeps_first_occurrences_in_order() {
+        let first: ResourceID = "00000000-0000-4000-8000-000000000001".parse().unwrap();
+        let second: ResourceID = "00000000-0000-4000-8000-000000000002".parse().unwrap();
+        let entries = [(0, second), (0, first), (1, second), (1, first)]
+            .map(|(request_index, id)| (request_index, ResourceRef::default(), id));
+
+        assert_eq!(unique_entry_ids(&entries), vec![second, first]);
     }
 }
 

@@ -279,34 +279,20 @@ pub struct ResourceContextArgs {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Which resources to select by the state of their deletion; only live ones
-/// when none is given
+/// Which resources to select by the state of their deletion
 #[derive(Debug, clap::Args)]
-#[group(multiple = false)]
 pub struct ResourceVisibilityArgs {
-    /// Also include resources whose deletion is in progress
-    #[arg(long)]
-    pub include_deleting: bool,
-
-    /// Also include resources whose deletion is in progress or completed
+    /// Also include deleted resources, until they are purged
     #[arg(long)]
     pub include_deleted: bool,
-
-    /// Include only resources whose deletion is in progress or completed
-    #[arg(long)]
-    pub deleted: bool,
 }
 
 impl ResourceVisibilityArgs {
     pub fn visibility(&self) -> ResourceVisibility {
-        if self.deleted {
-            ResourceVisibility::DeletedOnly
-        } else if self.include_deleted {
+        if self.include_deleted {
             ResourceVisibility::IncludeDeleted
-        } else if self.include_deleting {
-            ResourceVisibility::IncludeDeleting
         } else {
-            ResourceVisibility::Active
+            ResourceVisibility::IncludeDeleting
         }
     }
 }
@@ -1466,7 +1452,9 @@ pub struct List {
     #[arg(long, short = 'w', action = ArgAction::Count)]
     pub wide: u8,
 
-    /// Maximum number of results to list
+    /// Maximum number of results to list. Resources are kept by last update,
+    /// newest first, and then sorted by name, so the limit may leave out the
+    /// live resource of a name in favor of one being deleted
     #[arg(long, value_name = "N", conflicts_with = "unbounded")]
     pub max_results: Option<NonZeroUsize>,
 

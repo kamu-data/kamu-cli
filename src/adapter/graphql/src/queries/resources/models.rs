@@ -275,9 +275,10 @@ impl SearchResourcesInput {
 #[graphql(remote = "kamu_resources::ResourceVisibility")]
 pub enum ResourceVisibility {
     /// Resources whose deletion was not requested
-    #[default]
     Active,
-    /// Also resources whose deletion is in progress
+    /// Also resources whose deletion is in progress. A reference by name finds
+    /// them only when no live resource holds the name
+    #[default]
     IncludeDeleting,
     /// Resources in any state. Listings return the live ones first, then the
     /// others, newest deletion first

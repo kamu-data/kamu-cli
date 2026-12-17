@@ -310,10 +310,9 @@ impl Command for ListCommand {
                     ));
                 }
 
-                if self.visibility != ResourceVisibility::Active {
+                if self.visibility != ResourceVisibility::IncludeDeleting {
                     return Err(CLIError::usage_error(
-                        "--include-deleting, --include-deleted and --deleted are supported only \
-                         when listing resources",
+                        "--include-deleted is supported only when listing resources",
                     ));
                 }
 
