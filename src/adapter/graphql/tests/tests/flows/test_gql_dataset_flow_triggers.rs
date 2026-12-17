@@ -831,7 +831,7 @@ async fn test_conditions_not_met_for_flows() {
                         "triggers": {
                             "setTrigger": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetTransform event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetTransform event defined'",
                             }
                         }
                     }
@@ -861,7 +861,7 @@ async fn test_conditions_not_met_for_flows() {
                         "triggers": {
                             "setTrigger": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetPollingSource event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetPollingSource event defined'",
                             }
                         }
                     }
@@ -1150,7 +1150,7 @@ impl FlowTriggerHarness {
     }
 
     const UNREADABLE_FOO: &str =
-        "Flow didn't met preconditions: 'Some input dataset(s) are inaccessible: 'foo''";
+        "Flow didn't meet preconditions: 'Some input dataset(s) are inaccessible: 'foo''";
 
     /// Root `foo` and `bar` transforming it, both private; returns the ID of `bar`
     async fn create_transform_of_foo(&self) -> odf::DatasetID {

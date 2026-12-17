@@ -1049,7 +1049,7 @@ pub async fn test_trigger_flow_ingest_no_polling_source(
             .trigger_ingest(&root_dataset_id)
             .await,
         FlowTriggerResponse::Error(message)
-            if message == "Flow didn't met preconditions: 'No SetPollingSource event defined'"
+            if message == "Flow didn't meet preconditions: 'No SetPollingSource event defined'"
     );
 }
 
@@ -1441,7 +1441,7 @@ pub async fn test_trigger_flow_execute_transform_no_set_transform(
             .trigger_transform(&derivative_dataset_id)
             .await,
         FlowTriggerResponse::Error(message)
-            if message == "Flow didn't met preconditions: 'No SetTransform event defined'"
+            if message == "Flow didn't meet preconditions: 'No SetTransform event defined'"
     );
 }
 

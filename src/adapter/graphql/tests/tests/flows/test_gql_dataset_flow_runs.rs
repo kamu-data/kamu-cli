@@ -585,7 +585,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
                         "runs": {
                             "triggerResetFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'New head hash not found'"
+                                "message": "Flow didn't meet preconditions: 'New head hash not found'"
                             }
                         }
                     }
@@ -622,7 +622,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
                         "runs": {
                             "triggerResetFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'Provided head hash is already a head block'"
+                                "message": "Flow didn't meet preconditions: 'Provided head hash is already a head block'"
                             }
                         }
                     }
@@ -2445,7 +2445,7 @@ async fn test_conditions_not_met_for_flows() {
                         "runs": {
                             "triggerIngestFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetPollingSource event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetPollingSource event defined'",
                             }
                         }
                     }
@@ -2470,7 +2470,7 @@ async fn test_conditions_not_met_for_flows() {
                         "runs": {
                             "triggerTransformFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetTransform event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetTransform event defined'",
                             }
                         }
                     }
@@ -4779,7 +4779,7 @@ async fn test_trigger_reset_to_seed_flow_checks_old_head() {
         response,
         serde_json::json!({
             "__typename": "FlowPreconditionsNotMet",
-            "message": "Flow didn't met preconditions: 'Expected old head hash is not the current head'",
+            "message": "Flow didn't meet preconditions: 'Expected old head hash is not the current head'",
         })
     );
 
@@ -4814,7 +4814,7 @@ async fn test_trigger_reset_flow_of_dataset_without_head() {
         response,
         serde_json::json!({
             "__typename": "FlowPreconditionsNotMet",
-            "message": "Flow didn't met preconditions: 'Dataset does not contain any blocks'",
+            "message": "Flow didn't meet preconditions: 'Dataset does not contain any blocks'",
         })
     );
 }

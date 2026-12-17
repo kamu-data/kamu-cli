@@ -247,7 +247,7 @@ pub struct FlowPreconditionsNotMet {
 
 impl FlowPreconditionsNotMet {
     fn text(&self) -> String {
-        format!("Flow didn't met preconditions: '{}'", self.preconditions)
+        format!("Flow didn't meet preconditions: '{}'", self.preconditions)
     }
 }
 
