@@ -26,7 +26,6 @@ use kamu_resources::{
 use kamu_task_system::{
     ExecutionAttemptsExhausted,
     TaskErrorPayload,
-    TaskInternalError,
     TaskWorkersConfig,
 };
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
@@ -186,14 +185,14 @@ async fn test_a_returned_error_fails_the_task() {
 
     harness.run_until_finished(&id).await;
 
-    harness
-        .assert_failed(
-            &id,
-            &TaskInternalError {
-                message: "Internal error".to_string(),
-            },
-        )
-        .await;
+    assert_eq!(
+        harness.failed_outcome(&id).await,
+        odf::metadata::tasks::TaskOutcomeFailed {
+            message: "Internal error".to_string(),
+            recoverable: true,
+            error: None,
+        }
+    );
     assert_eq!(harness.script().attempts().len(), 1);
     assert!(harness.queue_is_empty().await);
 }
@@ -650,13 +649,18 @@ impl TaskExecutionHarness {
             .unwrap()
     }
 
+    async fn failed_outcome(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcomeFailed {
+        let odf::metadata::tasks::TaskOutcome::Failed(failed) = self.outcome(id).await else {
+            panic!("task {id} did not fail");
+        };
+        failed
+    }
+
     async fn assert_failed<P>(&self, id: &ResourceID, expected: &P)
     where
         P: TaskErrorPayload + Debug + PartialEq,
     {
-        let odf::metadata::tasks::TaskOutcome::Failed(failed) = self.outcome(id).await else {
-            panic!("task {id} did not fail");
-        };
+        let failed = self.failed_outcome(id).await;
         assert!(failed.recoverable);
         let error = P::from_task_error(&failed.error.unwrap()).unwrap().unwrap();
         assert_eq!(error, *expected);

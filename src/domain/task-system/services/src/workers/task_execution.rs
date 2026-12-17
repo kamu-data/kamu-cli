@@ -20,7 +20,6 @@ use kamu_task_system::{
     ClaimedTaskQueueEntry,
     ExecutionAttemptsExhausted,
     TaskErrorPayload,
-    TaskInternalError,
     TaskResourceState,
 };
 use time_source::SystemTimeSource;
@@ -182,14 +181,17 @@ impl TaskExecution {
     /// Fails the task, recoverably, for an execution that returned an error: an
     /// answer, not a crash
     pub(crate) async fn fail(&self, error: &InternalError) -> Result<(), TaskExecutionError> {
-        // Says no more than that: the agent logs the details, which are not for
-        // the readers of the task
-        let message = error.to_string();
-        let payload = TaskInternalError {
-            message: message.clone(),
-        };
-        self.end(Self::failed(message, &payload)?, OnCancellation::Finish)
-            .await
+        // Says no more than that, with no typed error as no worker classified
+        // it: the agent logs the details, which are not for the readers of the
+        // task
+        let outcome = odf::metadata::tasks::TaskOutcome::Failed(
+            odf::metadata::tasks::TaskOutcomeFailed {
+                message: error.to_string(),
+                recoverable: true,
+                error: None,
+            },
+        );
+        self.end(outcome, OnCancellation::Finish).await
     }
 
     /// Queues the task again after its execution crashed, counting the attempt,
