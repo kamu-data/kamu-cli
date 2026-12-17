@@ -343,8 +343,7 @@ impl Projection for FlowState {
                         ..
                     }) => {
                         if !s.task_ids.contains(&task_id)
-                            || s.timing.running_since.is_none()
-                            || s.start_condition.is_some()
+                            || s.timing.awaiting_executor_since.is_none()
                         {
                             Err(ProjectionError::new(Some(s), event))
                         } else if s.outcome.is_some() {
@@ -354,6 +353,11 @@ impl Projection for FlowState {
                             let timing = FlowTimingRecords {
                                 last_attempt_finished_at: Some(event_time),
                                 ..s.timing
+                            };
+                            // Still set if the task never ran
+                            let s = FlowState {
+                                start_condition: None,
+                                ..s
                             };
                             match task_outcome {
                                 ts::TaskOutcome::Success(task_result) => Ok(FlowState {

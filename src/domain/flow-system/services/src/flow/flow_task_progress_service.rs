@@ -37,11 +37,10 @@ impl FlowTaskProgressService {
         task_id: TaskID,
         event_time: DateTime<Utc>,
     ) -> Result<(), SaveError> {
-        if Self::is_past_tasks(flow, task_id) {
+        if !flow.on_task_running(event_time, task_id).int_err()? {
+            Self::log_ignored_progress(flow, task_id);
             return Ok(());
         }
-
-        flow.on_task_running(event_time, task_id).int_err()?;
         flow.save(self.flow_event_store.as_ref()).await
     }
 
@@ -54,12 +53,13 @@ impl FlowTaskProgressService {
         event_time: DateTime<Utc>,
         outcome: &TaskOutcome,
     ) -> Result<(), SaveError> {
-        if Self::is_past_tasks(flow, task_id) {
+        if !flow
+            .on_task_finished(event_time, task_id, outcome.clone())
+            .int_err()?
+        {
+            Self::log_ignored_progress(flow, task_id);
             return Ok(());
         }
-
-        flow.on_task_finished(event_time, task_id, outcome.clone())
-            .int_err()?;
         flow.save(self.flow_event_store.as_ref()).await?;
 
         // The outcome might not be final in case of retrying flows.
@@ -97,19 +97,13 @@ impl FlowTaskProgressService {
         Ok(())
     }
 
-    /// Whether the flow already finished, so that its tasks no longer matter
-    fn is_past_tasks(flow: &Flow, task_id: TaskID) -> bool {
-        match flow.status() {
-            FlowStatus::Finished => {
-                tracing::info!(
-                    flow_id = %flow.flow_id,
-                    %task_id,
-                    "Finished flow ignores the progress of its task"
-                );
-                true
-            }
-            FlowStatus::Waiting | FlowStatus::Running | FlowStatus::Retrying => false,
-        }
+    fn log_ignored_progress(flow: &Flow, task_id: TaskID) {
+        tracing::info!(
+            flow_id = %flow.flow_id,
+            flow_status = %flow.status(),
+            %task_id,
+            "Flow ignores repeated or outdated progress of its task"
+        );
     }
 }
 

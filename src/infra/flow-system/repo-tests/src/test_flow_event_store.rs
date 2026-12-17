@@ -1264,6 +1264,59 @@ pub async fn test_pending_flow_dataset_single_type_crud(catalog: &Catalog) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+pub async fn test_flow_with_cancelled_task_is_not_pending(catalog: &Catalog) {
+    let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let flow_generator = DatasetFlowGenerator::new(&dataset_id, flow_event_store.clone());
+    let flow_id = flow_generator
+        .make_new_flow(
+            FLOW_TYPE_DATASET_INGEST,
+            FlowStatus::Running,
+            FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+                activation_time: Utc::now(),
+            }),
+            None,
+            None,
+        )
+        .await;
+
+    flow_generator
+        .finish_running_flow(flow_id, TaskOutcome::Cancelled)
+        .await;
+
+    assert_eq!(
+        flow_event_store
+            .try_get_pending_flow(&ingest_dataset_binding(&dataset_id))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        flow_event_store
+            .try_get_all_scope_pending_flows(&FlowScopeDataset::make_scope(&dataset_id))
+            .await
+            .unwrap(),
+        vec![]
+    );
+    let finished_flows = FlowFilters {
+        by_flow_statuses: Some(vec![FlowStatus::Finished]),
+        ..Default::default()
+    };
+    assert_eq!(
+        flow_event_store
+            .get_count_flows_matching_scope_query(
+                &FlowScopeDataset::query_for_single_dataset(&dataset_id),
+                &finished_flows,
+            )
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_pending_flow_dataset_multiple_types_crud(catalog: &Catalog) {
     let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
 

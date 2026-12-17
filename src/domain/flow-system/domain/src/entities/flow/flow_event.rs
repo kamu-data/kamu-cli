@@ -244,7 +244,11 @@ impl FlowEvent {
                 if e.next_attempt_at.is_some() {
                     Some(FlowStatus::Retrying)
                 } else {
-                    None
+                    match e.task_outcome {
+                        // No other event follows to finish the flow
+                        TaskOutcome::Cancelled => Some(FlowStatus::Finished),
+                        TaskOutcome::Success(_) | TaskOutcome::Failed(_) => None,
+                    }
                 }
             }
             FlowEvent::Completed(_) | FlowEvent::Aborted(_) => Some(FlowStatus::Finished),

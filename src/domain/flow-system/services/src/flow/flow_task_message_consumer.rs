@@ -9,13 +9,14 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use database_common::transaction;
 use dill::{component, interface, meta};
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_flow_system::{Flow, FlowEventStore, MESSAGE_CONSUMER_KAMU_FLOW_TASK, SaveError};
 use kamu_resources::{
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
+    RequestResourcesDeletionError,
+    RequestResourcesDeletionUseCase,
     ResourceID,
     ResourceLifecycleMessage,
     ResourceLifecycleMessageStatusUpdated,
@@ -89,12 +90,7 @@ impl MessageConsumerT<ResourceLifecycleMessage> for FlowTaskMessageConsumer {
         );
 
         ConflictRetry::run(&flow_resource_id, || {
-            self.process_step(
-                flow_resource_id,
-                updated.resource.id,
-                &progress,
-                updated.event_time,
-            )
+            self.process_step(flow_resource_id, updated, &progress)
         })
         .await
     }
@@ -117,12 +113,17 @@ impl FlowTaskMessageConsumer {
     async fn process_step(
         &self,
         flow_resource_id: ResourceID,
-        task_resource_id: ResourceID,
+        updated: &ResourceLifecycleMessageStatusUpdated,
         progress: &FlowTaskProgress,
-        event_time: DateTime<Utc>,
     ) -> Result<(), ResourceProcessingError> {
+        let task_resource_id = updated.resource.id;
+        let event_time = updated.event_time;
+
         transaction!(|flow_event_store: Arc<dyn FlowEventStore>,
-                      flow_task_progress_service: Arc<FlowTaskProgressService>|
+                      flow_task_progress_service: Arc<FlowTaskProgressService>,
+                      request_deletion_use_case: Arc<
+            dyn RequestResourcesDeletionUseCase<TaskResource>,
+        >|
          -> Result<_, ResourceProcessingError> {
             let Some(flow_id) = flow_event_store
                 .find_flow_by_resource_id(&flow_resource_id)
@@ -131,9 +132,19 @@ impl FlowTaskMessageConsumer {
                 tracing::warn!(
                     %flow_resource_id,
                     %task_resource_id,
-                    "Ignored the progress of a task resource whose flow does not exist"
+                    ?progress,
+                    "Flow of a task resource does not exist; the task is cancelled unless finished"
                 );
-                return Ok(());
+                return match progress {
+                    FlowTaskProgress::Waiting | FlowTaskProgress::Running => {
+                        let account_id = updated.resource.headers.account.did.clone();
+                        request_deletion_use_case
+                            .execute(account_id, vec![task_resource_id])
+                            .await
+                            .map_err(Self::deletion_error)
+                    }
+                    FlowTaskProgress::Finished(_) => Ok(()),
+                };
             };
             let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
                 .await
@@ -152,6 +163,7 @@ impl FlowTaskMessageConsumer {
             };
 
             let saved = match progress {
+                FlowTaskProgress::Waiting => Ok(()),
                 FlowTaskProgress::Running => {
                     flow_task_progress_service
                         .on_task_running(&mut flow, task_id, event_time)
@@ -169,6 +181,15 @@ impl FlowTaskMessageConsumer {
             })
         })
     }
+
+    fn deletion_error(err: RequestResourcesDeletionError) -> ResourceProcessingError {
+        use RequestResourcesDeletionError as E;
+
+        match err {
+            E::ConcurrentModification(_) => ResourceProcessingError::Interrupted,
+            E::Access(_) | E::Internal(_) => err.int_err().into(),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -176,13 +197,14 @@ impl FlowTaskMessageConsumer {
 /// What an update of a `Task` resource means for its flow
 #[derive(Debug)]
 enum FlowTaskProgress {
+    /// Not run yet, or queued again after its worker stopped
+    Waiting,
     Running,
     Finished(TaskOutcome),
 }
 
 impl FlowTaskProgress {
-    /// `None` when the update does not move the flow: the flow waits for an
-    /// executor until the task runs
+    /// `None` when the update does not set the status of the task
     fn from_update(
         updated: &ResourceLifecycleMessageStatusUpdated,
     ) -> Result<Option<Self>, InternalError> {
@@ -191,9 +213,9 @@ impl FlowTaskProgress {
         let Some(status) = updated.changed_condition::<S>().transpose().int_err()? else {
             return Ok(None);
         };
-        Ok(match status {
-            S::Pending | S::Queued => None,
-            S::Running => Some(Self::Running),
+        Ok(Some(match status {
+            S::Pending | S::Queued => Self::Waiting,
+            S::Running => Self::Running,
             S::Finished => {
                 let outcome = updated
                     .changed_condition()
@@ -205,9 +227,9 @@ impl FlowTaskProgress {
                             updated.resource.id
                         ))
                     })?;
-                Some(Self::Finished(Self::flow_task_outcome(outcome)))
+                Self::Finished(Self::flow_task_outcome(outcome))
             }
-        })
+        }))
     }
 
     /// The outcome as flows record it. A `Probe`, the only kind flows can run
