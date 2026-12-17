@@ -57,10 +57,14 @@ impl<'a> ResourceRepositoryHarness<'a> {
     }
 
     pub fn of_account(catalog: &'a Catalog, account_name: &str) -> Self {
+        Self::of_owner(catalog, odf::ResourceOwnerHandle::new_user_seeded(account_name))
+    }
+
+    pub fn of_owner(catalog: &'a Catalog, account: odf::ResourceOwnerHandle) -> Self {
         Self {
             catalog,
             repo: catalog.get_one().unwrap(),
-            account: odf::ResourceOwnerHandle::new_user_seeded(account_name),
+            account,
             projections: ResourceProjectionHarness::new(catalog),
         }
     }

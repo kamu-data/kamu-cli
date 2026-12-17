@@ -14,6 +14,7 @@ use internal_error::InternalError;
 use thiserror::Error;
 
 use crate::{
+    NODE_RESOURCE_OWNER,
     ResourceDueForPurge,
     ResourceHandle,
     ResourceHeaders,
@@ -574,6 +575,23 @@ pub struct ResourceDuplicateError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The account of a stored resource. The node has no row to read its name and
+/// ID from
+fn stored_account_handle(
+    id: ResourceID,
+    did: odf::AccountID,
+    name: odf::AccountName,
+) -> odf::ResourceOwnerHandle {
+    if did == NODE_RESOURCE_OWNER.did {
+        return NODE_RESOURCE_OWNER.clone();
+    }
+
+    // TODO: Support Org accounts
+    odf::ResourceOwnerHandle::new_user(id, did, name)
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
 pub struct ResourceHandleRow {
@@ -589,8 +607,7 @@ pub struct ResourceHandleRow {
 
 impl ResourceHandleRow {
     pub fn account_handle(&self) -> odf::ResourceOwnerHandle {
-        // TODO: Support Org accounts
-        odf::ResourceOwnerHandle::new_user(
+        stored_account_handle(
             ResourceID::new(self.account_resource_id),
             self.account_id.clone(),
             odf::AccountName::new_unchecked(&self.account_name),
@@ -654,8 +671,7 @@ pub struct ResourceSnapshotRow {
 impl ResourceSnapshotRow {
     pub fn into_snapshot(self) -> ResourceSnapshot {
         let id = ResourceID::new(self.id);
-        // TODO: Support Org accounts
-        let account = odf::ResourceOwnerHandle::new_user(
+        let account = stored_account_handle(
             ResourceID::new(self.account_resource_id),
             self.account_id,
             odf::AccountName::new_unchecked(&self.account_name),

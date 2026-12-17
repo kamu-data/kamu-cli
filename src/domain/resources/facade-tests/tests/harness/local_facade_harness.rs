@@ -47,9 +47,15 @@ use kamu_auth_rebac_services::{
     RebacServiceImpl,
     SetDatasetRebacPropertiesUseCaseImpl,
 };
+use kamu_configuration::VariableSetResource;
 use kamu_datasets::SecretsEncryptionConfig;
 use kamu_resources::{
+    ApplyResourceParams,
+    ApplyResourceUseCase,
     CreationOrigin,
+    NODE_RESOURCE_OWNER,
+    ResourceHeadersInput,
+    ResourceID,
     ResourceLifecycleMessage,
     ResourceOwnerRef,
     ResourceRetentionConfig,
@@ -61,6 +67,7 @@ use kamu_resources_facade::{
     ResourceSearchTargets,
     SearchResourcesRequest,
 };
+use kamu_resources_services::request_creation_provenance;
 use kamu_resources_services::testing::{
     register_immutable_test_resource,
     register_test_resource,
@@ -309,12 +316,41 @@ impl LocalFacadeHarness {
     pub fn facade_for_node(&self) -> Arc<dyn ResourceFacade> {
         let catalog = CatalogBuilder::new_chained(&self.base_catalog)
             .add_value(Principal::Node)
-            .add_value(RequestOrigin::Internal {
-                producer: NODE_TEST_PRODUCER.to_string(),
-                detail: None,
-            })
+            .add_value(Self::node_request_origin())
             .build();
         Self::facade_in(&catalog)
+    }
+
+    fn node_request_origin() -> RequestOrigin {
+        RequestOrigin::Internal {
+            producer: NODE_TEST_PRODUCER.to_string(),
+            detail: None,
+        }
+    }
+
+    /// Applies a variable set of the node itself, whose account no manifest can
+    /// name
+    pub async fn create_variable_set_of_node(&self, name: &str) -> ResourceID {
+        let headers = ResourceHeadersInput {
+            name: Some(name.parse().unwrap()),
+            account: Some(NODE_RESOURCE_OWNER.clone().into()),
+            ..Default::default()
+        };
+        let spec = serde_json::from_value(
+            serde_json::json!({ "variables": { "KEY": { "value": "value" } } }),
+        )
+        .unwrap();
+        let provenance =
+            request_creation_provenance(&Principal::Node, &Self::node_request_origin()).unwrap();
+
+        self.base_catalog
+            .get_one::<dyn ApplyResourceUseCase<VariableSetResource>>()
+            .unwrap()
+            .apply(ApplyResourceParams::new(headers, spec, provenance))
+            .await
+            .unwrap()
+            .expect_applied()
+            .id
     }
 
     /// Sorted names of the variable sets `facade` finds in `account`, or in
