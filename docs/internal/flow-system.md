@@ -880,8 +880,8 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerResetToMetadataFlow` | same | — |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
-| `triggers.pauseFlow(type)` / `resumeFlow(type)` | `pause_flow_trigger` / `resume_flow_trigger` | — |
-| `triggers.pauseFlows` / `resumeFlows` | `pause_/resume_flow_triggers_for_scopes` | — |
+| `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
+| `triggers.resumeFlow(type)` / `resumeFlows` | `resume_flow_trigger` / `resume_flow_triggers_for_scopes` | each paused or stopped trigger: flow preconditions; `resumeFlows` resumes none if one fails |
 | `configs.setIngestConfig(ingestConfigInput, retryPolicyInput?)` | `FlowConfigurationService::set_configuration` | root, flow preconditions |
 | `configs.setCompactionConfig(compactionConfigInput, retryPolicyInput?)` | same | root, config validated |
 
@@ -895,7 +895,11 @@ Expected failures are returned as typed results, all with a `message`: `TriggerF
 `SetFlowTriggerResult`, `SetFlowConfigResult`, `CancelFlowRunResult`, `GetFlowResult`, with variants
 such as `FlowIncompatibleDatasetKind`, `FlowPreconditionsNotMet`, `FlowTypeIsNotSupported`,
 `FlowInvalidRunConfigurations`, `FlowInvalidConfigInputError`, `FlowNotFound`. Only internal
-errors become GraphQL errors.
+errors and a refused resume become GraphQL errors: the resume mutations return a `Boolean`.
+
+The flow preconditions of a transform include `Read` on every input for the caller
+(`TransformInputsAccessChecker`, which also checks a `SetTransform` that `commitEvent` adds). It
+names every input that fails, missing or unreadable alike.
 
 ### Types
 

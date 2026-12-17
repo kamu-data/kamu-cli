@@ -8,7 +8,13 @@
 // by the Apache License, Version 2.0.
 
 use kamu_adapter_flow_dataset::FlowScopeDataset;
-use kamu_flow_system::{FlowBinding, FlowTriggerRule, FlowTriggerService, FlowTriggerStopPolicy};
+use kamu_flow_system::{
+    FlowBinding,
+    FlowTriggerRule,
+    FlowTriggerService,
+    FlowTriggerState,
+    FlowTriggerStopPolicy,
+};
 
 use super::{
     FlowIncompatibleDatasetKind,
@@ -134,7 +140,8 @@ impl<'a> DatasetFlowTriggersMut<'a> {
         Ok(true)
     }
 
-    /// Resumes the trigger of a flow type
+    /// Resumes the trigger of a flow type. Fails if the flow no longer meets
+    /// the preconditions of setting its trigger
     #[tracing::instrument(level = "info", name = DatasetFlowTriggersMut_resume_flow, skip_all)]
     #[graphql(guard = "LoggedInGuard::new()")]
     pub async fn resume_flow(
@@ -149,6 +156,9 @@ impl<'a> DatasetFlowTriggersMut<'a> {
             FlowScopeDataset::make_scope(self.dataset_request_state.dataset_id()),
         );
 
+        let maybe_trigger = flow_trigger_service.find_trigger(&flow_binding).await?;
+        self.ensure_resumable(ctx, maybe_trigger.iter()).await?;
+
         flow_trigger_service
             .resume_flow_trigger(utils::system_time_now(ctx), &flow_binding)
             .await?;
@@ -156,18 +166,47 @@ impl<'a> DatasetFlowTriggersMut<'a> {
         Ok(true)
     }
 
-    /// Resumes triggers of all flow types of the dataset
+    /// Resumes triggers of all flow types of the dataset. Fails, resuming
+    /// none, if one of them no longer meets the preconditions of setting it
     #[tracing::instrument(level = "info", name = DatasetFlowTriggersMut_resume_flows, skip_all)]
     #[graphql(guard = "LoggedInGuard::new()")]
     pub async fn resume_flows(&self, ctx: &Context<'_>) -> Result<bool> {
         let flow_trigger_service = from_catalog_n!(ctx, dyn FlowTriggerService);
 
         let flow_scope = FlowScopeDataset::make_scope(self.dataset_request_state.dataset_id());
+        let mut triggers = Vec::new();
+        for flow_type in unpack_all_dataset_flow_types() {
+            let flow_binding = FlowBinding::new(&flow_type, flow_scope.clone());
+            triggers.extend(flow_trigger_service.find_trigger(&flow_binding).await?);
+        }
+        self.ensure_resumable(ctx, triggers.iter()).await?;
+
         flow_trigger_service
             .resume_flow_triggers_for_scopes(utils::system_time_now(ctx), &[flow_scope])
             .await?;
 
         Ok(true)
+    }
+}
+
+impl DatasetFlowTriggersMut<'_> {
+    /// A paused or stopped trigger resumes only while its flow meets the
+    /// preconditions of setting it
+    async fn ensure_resumable(
+        &self,
+        ctx: &Context<'_>,
+        triggers: impl Iterator<Item = &FlowTriggerState>,
+    ) -> Result<()> {
+        for trigger in triggers.filter(|trigger| trigger.is_alive() && !trigger.is_active()) {
+            let dataset_flow_type = decode_dataset_flow_type(&trigger.flow_binding.flow_type);
+            if let Some(e) =
+                ensure_flow_preconditions(ctx, self.dataset_request_state, dataset_flow_type, None)
+                    .await?
+            {
+                return Err(e.into());
+            }
+        }
+        Ok(())
     }
 }
 

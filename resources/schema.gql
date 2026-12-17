@@ -2669,11 +2669,13 @@ type DatasetFlowTriggersMut {
 	"""
 	pauseFlows: Boolean!
 	"""
-	Resumes the trigger of a flow type
+	Resumes the trigger of a flow type. Fails if the flow no longer meets
+	the preconditions of setting its trigger
 	"""
 	resumeFlow(datasetFlowType: DatasetFlowType!): Boolean!
 	"""
-	Resumes triggers of all flow types of the dataset
+	Resumes triggers of all flow types of the dataset. Fails, resuming
+	none, if one of them no longer meets the preconditions of setting it
 	"""
 	resumeFlows: Boolean!
 }
