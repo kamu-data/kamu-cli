@@ -449,10 +449,11 @@ rolls back the whole activation, including the task.
 - **A legacy task** comes from `build_task_logical_plan` and names its flow in the metadata
   `METADATA_TASK_FLOW_ID`.
 - **A `Task` resource** comes from `FlowController::build_task_resource`, which gives its spec and account.
-  `None`, the default, means that the flow runs only in the legacy task system, and every controller
-  returns it so far. `FlowTaskService` applies the resource on behalf of the node, with the
-  [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID comes from the
-  sequence of the legacy tasks, so one history can hold both. A rejected apply fails the activation.
+  `None`, the default, means that the flow runs only in the legacy task system; which controllers
+  build one is in [Flow types](#10-flow-types). `FlowTaskService` applies the resource on behalf of the
+  node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID
+  comes from the sequence of the legacy tasks, so one history can hold both. A rejected apply fails the
+  activation.
 
 ### Progress of a task
 
@@ -720,7 +721,7 @@ not change.
 
 ## 10. Flow types
 
-| Flow type | Controller | Scope | Configuration rule | Task plan | Sensor |
+| Flow type | Controller | Scope | Configuration rule | Legacy task plan | Sensor |
 | --- | --- | --- | --- | --- | --- |
 | `dev.kamu.flow.dataset.ingest` | `FlowControllerIngest` | dataset | `FlowConfigRuleIngest` (`IngestRule`): `fetch_uncacheable`, `fetch_next_iteration` | `LogicalPlanDatasetUpdate` | — |
 | `dev.kamu.flow.dataset.transform` | `FlowControllerTransform` | dataset | — | `LogicalPlanDatasetUpdate { fetch_uncacheable: false }` | `DerivedDatasetFlowSensor` |
@@ -729,6 +730,10 @@ not change.
 | `dev.kamu.flow.dataset.reset_to_metadata` | `FlowControllerResetToMetadata` | dataset | — | `LogicalPlanDatasetResetToMetadata` | — |
 | `dev.kamu.flow.webhook.deliver` | `FlowControllerWebhookDeliver` | webhook subscription | — | `LogicalPlanWebhookDeliver` | `DatasetUpdatedWebhookSensor` |
 | `dev.kamu.flow.system.gc` | `FlowControllerSystemGC` | system | — | `LogicalPlanProbe` (a 20 s placeholder) | — |
+
+`FlowControllerSystemGC` also builds a `Task` resource: a `Probe` with the same 20 seconds, owned by the
+[node](identity.md#the-principal). The other controllers build none. No API sets a trigger for the GC
+flow.
 
 Flow type strings, scope attribute names and configuration `TYPE_ID`s are persisted in events;
 use the `kamu-renaming-a-concept` skill before changing any of them.
