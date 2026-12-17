@@ -21,6 +21,7 @@ use futures::TryStreamExt;
 use kamu_flow_system::*;
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Sqlite};
+use uuid::Uuid;
 
 use crate::helpers::*;
 
@@ -99,15 +100,17 @@ impl SqliteFlowEventStore {
             .map_or_else(|| SYSTEM_INITIATOR.to_string(), ToString::to_string);
 
         let flow_id: i64 = e.flow_id.try_into().unwrap();
+        let resource_id = Uuid::new_v4();
 
         let scope_json_str = serde_jcs::to_string(&e.flow_binding.scope).int_err()?;
 
         sqlx::query!(
             r#"
-            INSERT INTO flows (flow_id, flow_type, scope_data, initiator, flow_status, last_event_id)
-                VALUES ($1, $2, $3, $4, 'waiting', NULL)
+            INSERT INTO flows (flow_id, resource_id, flow_type, scope_data, initiator, flow_status, last_event_id)
+                VALUES ($1, $2, $3, $4, $5, 'waiting', NULL)
             "#,
             flow_id,
+            resource_id,
             e.flow_binding.flow_type,
             scope_json_str,
             initiator,
@@ -509,6 +512,52 @@ impl FlowEventStore for SqliteFlowEventStore {
         .int_err()?;
 
         Ok(FlowID::try_from(result.flow_id).unwrap())
+    }
+
+    #[tracing::instrument(level = "debug", skip_all, fields(%flow_id))]
+    async fn find_resource_id_of_flow(
+        &self,
+        flow_id: FlowID,
+    ) -> Result<Option<odf::ResourceID>, InternalError> {
+        let flow_id: i64 = flow_id.try_into().unwrap();
+
+        let mut tr = self.transaction.lock().await;
+        let connection_mut = tr.connection_mut().await?;
+
+        let maybe_resource_id = sqlx::query_scalar!(
+            r#"
+            SELECT resource_id AS "resource_id!: Uuid" FROM flows WHERE flow_id = $1
+            "#,
+            flow_id,
+        )
+        .fetch_optional(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(maybe_resource_id.map(odf::ResourceID::new))
+    }
+
+    #[tracing::instrument(level = "debug", skip_all, fields(%resource_id))]
+    async fn find_flow_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<FlowID>, InternalError> {
+        let resource_id = resource_id.as_ref();
+
+        let mut tr = self.transaction.lock().await;
+        let connection_mut = tr.connection_mut().await?;
+
+        let maybe_flow_id = sqlx::query_scalar!(
+            r#"
+            SELECT flow_id FROM flows WHERE resource_id = $1
+            "#,
+            resource_id,
+        )
+        .fetch_optional(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(maybe_flow_id.map(|flow_id| FlowID::try_from(flow_id).unwrap()))
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(?flow_binding))]

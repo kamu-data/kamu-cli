@@ -466,7 +466,7 @@ impl FlowAgentImpl {
         )
         .int_err()?;
 
-        flow.on_task_scheduled(schedule_time, task.task_id)
+        flow.on_task_scheduled(schedule_time, task.task_id, None)
             .int_err()?;
 
         let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();

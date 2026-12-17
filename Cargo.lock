@@ -9434,6 +9434,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 
@@ -9462,6 +9463,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 
@@ -9567,6 +9569,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 

@@ -193,7 +193,8 @@ impl HistoryWriter {
 
     async fn schedule_task(&self, flow: &mut Flow) {
         flow.schedule_for_activation(self.now, self.now).unwrap();
-        flow.on_task_scheduled(self.now, TaskID::new(1)).unwrap();
+        flow.on_task_scheduled(self.now, TaskID::new(1), None)
+            .unwrap();
         flow.save(self.flow_event_store.as_ref()).await.unwrap();
     }
 }
