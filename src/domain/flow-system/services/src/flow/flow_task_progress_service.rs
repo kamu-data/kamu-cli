@@ -25,6 +25,7 @@ use crate::FlowCompletionMetrics;
 pub(crate) struct FlowTaskProgressService {
     catalog: dill::Catalog,
     flow_event_store: Arc<dyn FlowEventStore>,
+    flow_trigger_service: Arc<dyn FlowTriggerService>,
     completion_metrics: Arc<FlowCompletionMetrics>,
 }
 
@@ -45,7 +46,8 @@ impl FlowTaskProgressService {
     }
 
     /// Completes the flow, or plans its next attempt. A completed flow passes
-    /// its success on to the flows that depend on it
+    /// its success on to the flows that depend on it. A cancelled task counts as
+    /// cancelling the flow, which also pauses its schedule
     pub(crate) async fn on_task_finished(
         &self,
         flow: &mut Flow,
@@ -78,6 +80,12 @@ impl FlowTaskProgressService {
                 flow_id = %flow.flow_id,
                 "Flow has reached a failed state after unrecoverable failure"
             );
+        }
+
+        if flow.outcome.as_ref().is_some_and(FlowOutcome::is_aborted) {
+            self.flow_trigger_service
+                .pause_active_schedule(event_time, &flow.flow_binding)
+                .await?;
         }
 
         // In case of success: propagate success and dispatch sensitive events

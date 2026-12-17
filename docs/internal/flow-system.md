@@ -454,9 +454,6 @@ rolls back the whole activation, including the task.
   [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID comes from the
   sequence of the legacy tasks, so one history can hold both. A rejected apply fails the activation.
 
-**Cancelling a flow that runs a `Task` resource fails for now**, as `FlowAbortHelper` looks for a legacy
-task.
-
 ### Progress of a task
 
 `FlowTaskProgressService` moves the flow on for both task systems: it records the task's event, and when
@@ -472,7 +469,7 @@ its own consumer in front:
 | Finds the flow by | `METADATA_TASK_FLOW_ID` | The `FlowRun` owner reference |
 | On a concurrent change of the flow | Stops at the message | Processes the message again, in a new transaction |
 
-`FlowTaskMessageConsumer` takes everything from the message and never reads the resource, so a flow
+`FlowTaskMessageConsumer` takes the progress from the message and never reads the resource, so a flow
 completes even if its task was purged meanwhile. It ignores a task that is not the latest of the flow
 (`FlowState::last_task_resource_id`). The flow records the outcome as:
 
@@ -502,21 +499,37 @@ be delivered again:
 A `Task` resource whose flow does not exist has nobody to report to: `FlowTaskMessageConsumer` requests
 its deletion, which cancels it, unless it already finished.
 
+#### Cancellation
+
+| Started by | Effect on the other side |
+| --- | --- |
+| Abort of the flow (`FlowAbortHelper::abort_flow`) | Cancels the task the flow still waits for (`FlowState::awaited_task_id`). Earlier tasks have finished |
+| Deletion of the `Task` resource | Once the task finishes as `Cancelled`, the flow is aborted and its active schedule paused, as if the flow was cancelled. If the worker completes its work anyway, the flow takes that outcome and the schedule goes on |
+
+A legacy task is cancelled in the transaction that aborts the flow. For a `Task` resource, the abort
+only says what happened to the flow: the projector of the [process state](#projector-reactions) posts
+`FlowProcessLifecycleMessage::FlowAborted`, and `FlowTaskMessageConsumer` requests the deletion of the
+flow's latest task (`FlowState::last_task_resource_id`). A worker may be writing to the resource at that
+moment: the consumer retries on such a conflict, while a conflict inside the abort would roll the abort
+back, and stop a consumer that started it.
+
 ### Consumed messages
 
 | Message | Handling |
 | --- | --- |
 | `TaskProgressMessage::{Running, Finished}` | `FlowTaskProgressService` moves the flow on ([progress of a task](#progress-of-a-task)) |
 | `FlowTriggerUpdatedMessage`, active | `activate_flow_trigger`: schedule → enqueue an auto-polling flow, or re-plan the pending one ([§6](#deciding-the-activation-time)); reactive → `ensure_flow_sensor`, then a pending flow still batching is re-evaluated under the new rule |
-| `FlowTriggerUpdatedMessage`, inactive | `FlowAbortHelper::deactivate_flow_trigger`: abort the pending flow (cancelling its tasks) and unregister the sensor |
+| `FlowTriggerUpdatedMessage`, inactive | `FlowAbortHelper::deactivate_flow_trigger`: abort the pending flow (cancelling its task) and unregister the sensor |
+| `FlowProcessLifecycleMessage::FlowAborted` | `FlowTaskMessageConsumer` cancels the `Task` resource of the flow ([cancellation](#cancellation)) |
 | `FlowConfigurationUpdatedMessage` | `apply_configuration_to_pending_flow`: `Flow::apply_configuration`: the pending flow takes the new rule and retry policy as described in [§4](#state). Posted by `FlowConfigurationServiceImpl::set_configuration` |
 
 ### Run, cancel, query
 
 `FlowRunServiceImpl`: `run_flow_manually` (a `Manual` cause, optional forced configuration),
 `run_flow_automatically` (used by sensors and the ingest controller), and `cancel_flow_run`, which
-aborts the flow via `FlowAbortHelper::abort_flow` (`Aborted` + `TaskScheduler::cancel_task` for each
-task) and, if the binding has an active schedule, **pauses** the trigger as a user pause.
+aborts the flow via `FlowAbortHelper::abort_flow` (`Aborted`, and [cancellation](#cancellation) of its
+unfinished task) and, if the binding has an active schedule, **pauses** the trigger as a user pause
+(`FlowTriggerService::pause_active_schedule`).
 
 `FlowQueryServiceImpl` is a thin read wrapper over `FlowEventStore`: list all flows with an order,
 list scoped flows with filters (type, status, initiator) and order, list initiators, filter scopes
@@ -642,6 +655,7 @@ stop policy, `consecutive_failures`, `last_success_at`, `last_failure_at`, `last
 | Flow `ScheduledForActivation` | `next_planned_at` (enabled only) | — |
 | Flow `TaskRunning` | `running_since` | — |
 | Flow `Completed` | while enabled: success resets failures (and self-heals an auto-stop); failure counts up unless already auto-stopped | see below |
+| Flow `Aborted`, or `TaskFinished` as cancelled | — | posts `FlowProcessLifecycleMessage::FlowAborted` |
 | Trigger `AutoStopped` / `ScopeRemoved`, configuration events | ignored | — |
 
 On `Completed`:
@@ -659,7 +673,8 @@ On `Completed`:
 So **the projector is not read-only**: periodic continuation and auto-stop both depend on the
 flow-system event agent running. Its writes produce new events that come back through it later.
 
-`FlowProcessLifecycleMessage` has no consumer in this repository.
+Of `FlowProcessLifecycleMessage`, this repository consumes only `FlowAborted`
+([cancellation](#cancellation)).
 
 ### Queries
 
@@ -753,7 +768,7 @@ dataset's webhook subscription scopes are not covered
 | --- | --- |
 | `FlowTriggerServiceImpl` | triggers → `ScopeRemoved` (no `FlowTriggerUpdatedMessage`) |
 | `FlowConfigurationServiceImpl` | configurations → `ScopeRemoved`: hidden from `find_configuration` and the active list until set again, which makes them active |
-| `FlowAbortHelper` | aborts pending flows in the scope, cancelling their tasks |
+| `FlowAbortHelper` | aborts pending flows in the scope, cancelling their unfinished tasks |
 | `FlowSensorDispatcherImpl` | drops the scope's sensor and its indexes |
 | `FlowProcessStateProjector` | deletes the scope's process states |
 
@@ -990,12 +1005,12 @@ Wakeup channels and their SQLite polling equivalents are in
 | Area | What happens |
 | --- | --- |
 | Throttling input | Throttling reads `last_attempt_at` from the asynchronous projection; if the projector lags or is stuck, throttling uses stale data |
-| Continuation depends on the projector | A stuck flow-system event agent stops periodic flows, late-cause flows and auto-stop, while flows already scheduled still run |
+| Continuation depends on the projector | A stuck flow-system event agent stops periodic flows, late-cause flows, auto-stop and the cancellation of `Task` resources of aborted flows, while flows already scheduled still run |
 | Activation links lag | Links appear only after the projector applies the downstream flow's events; a stuck projector leaves `downstreamFlows` incomplete |
 | Configuration changes | A pending flow takes a new rule and retry policy only until its first task is formed, so a retrying flow keeps both; a flow requested on demand keeps its rule even before that ([§4](#state)) |
 | Late causes | Dropped when a flow ends unsuccessfully with its trigger stopped, or is aborted ([§5](#5-life-of-a-flow)) |
 | Unconfigured bindings | Without a trigger, failures are not counted and nothing auto-stops |
-| Manual cancel | Cancelling a flow pauses the binding's schedule trigger as a user pause |
+| Manual cancel | Cancelling a flow, or deleting its `Task` resource, pauses the binding's schedule trigger as a user pause |
 | Scope-removed triggers | Modifying a removed trigger revives it, so that a scope re-added with the same ID works again. `set_trigger` and `resume_flow_trigger` do not check liveness; callers that must not revive a trigger have to check |
 
 ---

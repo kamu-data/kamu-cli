@@ -153,6 +153,8 @@ visible to its own account only.
 | Follow them as they run | `kamu list tasks --watch`, or `kamu get tasks/<name or ID> --watch` until it has finished |
 | Cancel one | `kamu delete tasks/<name or ID>`, with `--wait` until it has stopped |
 
+- Cancelling a task that a flow runs also [aborts the flow and pauses its
+  schedule](flow-system.md#cancellation).
 - `TaskListColumns` defines the columns of a listing: kind, target, status, outcome, creation and
   finish times, and with `-w` the start time and the error on one line. A task whose conditions do
   not decode leaves those cells empty and logs a warning.

@@ -151,6 +151,7 @@ impl BaseGQLFlowRunsHarness {
         b.add::<MessageDispatcherT<TaskProgressMessage>>();
         b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
         b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        b.add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
         b.add::<MessageDispatcherT<WebhookSubscriptionLifecycleMessage>>();
         b.add::<MessageDispatcherT<WebhookSubscriptionEventChangesMessage>>();
 

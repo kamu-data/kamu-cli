@@ -37,13 +37,19 @@ impl FlowAbortHelper {
         // Mark flow as aborted
         match flow.status() {
             FlowStatus::Waiting | FlowStatus::Retrying | FlowStatus::Running => {
+                let maybe_awaited_task_id = flow.awaited_task_id();
+
                 // Abort flow itself
                 flow.abort(self.time_source.now()).int_err()?;
                 flow.save(self.flow_event_store.as_ref()).await.int_err()?;
 
-                // Cancel associated tasks
-                for task_id in &flow.task_ids {
-                    self.task_scheduler.cancel_task(*task_id).await.int_err()?;
+                // Cancel the legacy task still unfinished, which can only be the latest.
+                // A `Task` resource is cancelled by `FlowTaskMessageConsumer`, once the
+                // abort is announced
+                if let Some(task_id) = maybe_awaited_task_id
+                    && flow.last_task_resource_id.is_none()
+                {
+                    self.task_scheduler.cancel_task(task_id).await.int_err()?;
                 }
 
                 // Last, as a failure above rolls the abort back

@@ -172,7 +172,7 @@ impl Flow {
         task_id: TaskID,
     ) -> Result<bool, ProjectionError<FlowState>> {
         let is_running_already =
-            self.task_ids.last() == Some(&task_id) && self.timing.running_since.is_some();
+            self.awaited_task_id() == Some(task_id) && self.timing.running_since.is_some();
         if is_running_already || self.is_past_task(task_id) {
             return Ok(false);
         }
@@ -237,10 +237,7 @@ impl Flow {
     /// task, or the finish of this one. A task it never scheduled is no such
     /// case, and is left for the projection to reject
     fn is_past_task(&self, task_id: TaskID) -> bool {
-        self.task_ids.contains(&task_id)
-            && (self.outcome.is_some()
-                || self.task_ids.last() != Some(&task_id)
-                || self.timing.awaiting_executor_since.is_none())
+        self.task_ids.contains(&task_id) && self.awaited_task_id() != Some(task_id)
     }
 
     /// Abort flow

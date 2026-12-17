@@ -46,13 +46,6 @@ impl FlowTriggerState {
             FlowTriggerRule::Reactive(_) => None,
         }
     }
-
-    pub fn try_take_schedule_rule(self) -> Option<Schedule> {
-        match self.rule {
-            FlowTriggerRule::Schedule(schedule) => Some(schedule),
-            FlowTriggerRule::Reactive(_) => None,
-        }
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

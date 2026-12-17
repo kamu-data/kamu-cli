@@ -54,6 +54,14 @@ pub trait FlowTriggerService: Sync + Send {
         flow_binding: &FlowBinding,
     ) -> Result<(), InternalError>;
 
+    /// Pauses the trigger (user initiative) if it is an active schedule; any
+    /// other trigger stays as it is
+    async fn pause_active_schedule(
+        &self,
+        request_time: DateTime<Utc>,
+        flow_binding: &FlowBinding,
+    ) -> Result<(), SaveError>;
+
     /// Resumes particular flow trigger
     async fn resume_flow_trigger(
         &self,
@@ -81,35 +89,6 @@ pub trait FlowTriggerService: Sync + Send {
         request_time: DateTime<Utc>,
         flow_binding: &FlowBinding,
     ) -> Result<Option<FlowTriggerState>, InternalError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[async_trait::async_trait]
-pub trait FlowTriggerServiceExt {
-    async fn try_take_flow_active_schedule_rule(
-        &self,
-        flow_binding: &FlowBinding,
-    ) -> Result<Option<Schedule>, InternalError>;
-}
-
-#[async_trait::async_trait]
-impl<T: FlowTriggerService + ?Sized> FlowTriggerServiceExt for T {
-    async fn try_take_flow_active_schedule_rule(
-        &self,
-        flow_binding: &FlowBinding,
-    ) -> Result<Option<Schedule>, InternalError> {
-        let maybe_trigger = self.find_trigger(flow_binding).await?;
-        Ok(
-            if let Some(trigger) = maybe_trigger
-                && trigger.is_active()
-            {
-                trigger.try_take_schedule_rule()
-            } else {
-                None
-            },
-        )
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

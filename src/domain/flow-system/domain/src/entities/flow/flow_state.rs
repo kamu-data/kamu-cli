@@ -112,6 +112,15 @@ impl FlowState {
         }
     }
 
+    /// The latest task, if the flow still waits for it to finish
+    pub fn awaited_task_id(&self) -> Option<ts::TaskID> {
+        if self.outcome.is_none() && self.timing.awaiting_executor_since.is_some() {
+            self.task_ids.last().copied()
+        } else {
+            None
+        }
+    }
+
     pub fn try_task_result_as_ref(&self) -> Option<&ts::TaskResult> {
         self.outcome
             .as_ref()

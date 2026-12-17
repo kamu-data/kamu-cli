@@ -193,6 +193,7 @@ impl FlowHarness {
             b.add::<MessageDispatcherT<TaskProgressMessage>>();
             b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
             b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+            b.add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
             b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
             b.build()
