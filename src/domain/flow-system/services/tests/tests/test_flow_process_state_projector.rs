@@ -17,7 +17,7 @@ use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::InMemoryFlowProcessState;
 use kamu_flow_system_services::*;
-use kamu_task_system::{TaskError, TaskResult};
+use kamu_task_system::{TaskError, TaskID, TaskOutcome, TaskResult};
 use messaging_outbox::{MockOutbox, Outbox};
 use time_source::SystemTimeSourceDefault;
 
@@ -1106,6 +1106,70 @@ async fn test_flow_self_healed() {
         s.last_failure_at().is_some() && // still stays
         s.next_planned_at().is_none()
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_aborted_flows_are_announced() {
+    let flow_binding = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"foo"));
+    let event_time = Utc::now();
+    let finished = |flow_id, task_outcome| {
+        FlowEvent::TaskFinished(FlowEventTaskFinished {
+            event_time,
+            flow_id: FlowID::new(flow_id),
+            flow_binding: flow_binding.clone(),
+            task_id: TaskID::new(flow_id),
+            task_outcome,
+            next_attempt_at: None,
+        })
+    };
+    let events = [
+        FlowEvent::Aborted(FlowEventAborted {
+            event_time,
+            flow_id: FlowID::new(1),
+            flow_binding: flow_binding.clone(),
+        }),
+        finished(2, TaskOutcome::Cancelled),
+        finished(3, TaskOutcome::Success(TaskResult::empty())),
+    ];
+
+    let mut mock_outbox = MockOutbox::new();
+    for aborted_flow_id in [1, 2] {
+        let expected_message = serde_json::to_value(FlowProcessLifecycleMessage::flow_aborted(
+            event_time,
+            flow_binding.clone(),
+            FlowID::new(aborted_flow_id),
+        ))
+        .unwrap();
+        mock_outbox
+            .expect_post_message_as_json()
+            .times(1)
+            .withf(move |producer, message, _version| {
+                producer == MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR
+                    && *message == expected_message
+            })
+            .returning(|_, _, _| Ok(()));
+    }
+    let harness = FlowProcessStateProjectorHarness::new(
+        MockFlowTriggerService::new(),
+        MockFlowSchedulingService::new(),
+        mock_outbox,
+    );
+
+    for (event_id, flow_event) in (1..).zip(events) {
+        harness
+            .projector
+            .apply(&FlowSystemEvent {
+                event_id: EventID::new(event_id),
+                tx_id: 1,
+                source_type: FlowSystemEventSourceType::Flow,
+                occurred_at: event_time,
+                payload: serde_json::to_value(flow_event).unwrap(),
+            })
+            .await
+            .unwrap();
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
