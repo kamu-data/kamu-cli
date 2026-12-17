@@ -233,11 +233,9 @@ impl<R: EventSourcedResource + ResourceSchemaProvider> ResourceCrudDispatcherImp
 
         Ok(ApplyResourceParams {
             id,
-            headers,
             account_source,
             access_check,
-            spec,
-            provenance,
+            ..ApplyResourceParams::new(headers, spec, provenance)
         })
     }
 

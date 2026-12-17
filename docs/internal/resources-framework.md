@@ -456,10 +456,16 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
   or purged. Of the other parts, the account and the type must match, since they never change; the
   name is not checked. A reference by name is always resolved, since another resource may have taken
   the name.
+- **An owner may be something that is not stored as a resource,** such as a flow, if it has a
+  permanent resource ID. Only code can name one, in `ApplyResourceParams::non_resource_owners`: it is
+  added after the other owners without a lookup, in the account of the resource, and stored the same
+  way. A manifest can neither add nor drop such an owner: naming a new one is rejected, and omitting
+  a current one keeps it.
 - **The set of owner IDs is what counts as the value:** another order changes nothing. A changed set
   bumps the generation like any headers change.
-- **An apply that omits the references clears them,** as it does labels. Code that rebuilds the
-  headers of an existing resource carries them over, as `DatasetEnvVarMutationAdapter` does.
+- **An apply that omits the references clears them,** as it does labels, except owners that are not
+  resources. Code that rebuilds the headers of an existing resource carries them over, as
+  `DatasetEnvVarMutationAdapter` does.
 - **A dry run of a batch does not see the resources the batch creates,** so it rejects a resource
   owned by one of them, which applying the batch accepts.
 - **The references form a graph that may have cycles.** Only a resource owning itself is rejected:
