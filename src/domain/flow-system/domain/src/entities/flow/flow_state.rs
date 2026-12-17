@@ -30,6 +30,9 @@ pub struct FlowState {
     pub timing: FlowTimingRecords,
     /// Associated task IDs
     pub task_ids: Vec<ts::TaskID>,
+    /// The `Task` resource running the last of the tasks, or `None` if that one
+    /// is a legacy task
+    pub last_task_resource_id: Option<odf::ResourceID>,
     /// Flow outcome
     pub outcome: Option<FlowOutcome>,
     /// Flow config snapshot on the moment when flow was initiated
@@ -172,6 +175,7 @@ impl Projection for FlowState {
                         completed_at: None,
                     },
                     task_ids: vec![],
+                    last_task_resource_id: None,
                     config_snapshot,
                     outcome: None,
                     retry_policy,
@@ -285,6 +289,7 @@ impl Projection for FlowState {
                     E::TaskScheduled(FlowEventTaskScheduled {
                         event_time,
                         task_id,
+                        task_resource_id,
                         ..
                     }) => {
                         if s.outcome.is_some() || s.timing.scheduled_for_activation_at.is_none() {
@@ -294,6 +299,7 @@ impl Projection for FlowState {
                             task_ids.push(task_id);
                             Ok(FlowState {
                                 task_ids,
+                                last_task_resource_id: task_resource_id,
                                 timing: FlowTimingRecords {
                                     first_activated_at: s
                                         .timing

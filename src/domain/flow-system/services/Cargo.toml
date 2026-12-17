@@ -64,6 +64,9 @@ tracing = { version = "0.1", default-features = false }
 
 
 [dev-dependencies]
+database-common = { workspace = true, features = [
+    "testing",
+] }
 kamu-accounts = { workspace = true, features = [
     "testing",
 ] }
@@ -114,4 +117,6 @@ tokio = { version = "1", default-features = false, features = [
     "rt",
 ] }
 url = { version = "2", default-features = false }
-uuid = { version = "1", default-features = false }
+uuid = { version = "1", default-features = false, features = [
+    "v4",
+] }

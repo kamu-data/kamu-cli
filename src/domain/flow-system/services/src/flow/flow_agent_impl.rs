@@ -32,6 +32,7 @@ use crate::{
     FlowAgentMetrics,
     FlowCompletionMetrics,
     FlowSchedulingServiceImpl,
+    FlowTaskProgressService,
     FlowTaskService,
 };
 
@@ -647,97 +648,40 @@ impl MessageConsumerT<TaskProgressMessage> for FlowAgentImpl {
     ) -> Result<(), InternalError> {
         tracing::debug!(received_message = ?message, "Received task progress message");
 
-        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
+        let task_metadata = match message {
+            TaskProgressMessage::Running(message) => &message.task_metadata,
+            TaskProgressMessage::Finished(message) => &message.task_metadata,
+        };
+        // Is this a task associated with flows?
+        let Some(flow_id) = Self::flow_id_from_task_metadata(task_metadata)? else {
+            return Ok(());
+        };
 
+        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
+        let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
+            .await
+            .int_err()?;
+
+        let flow_task_progress_service =
+            target_catalog.get_one::<FlowTaskProgressService>().unwrap();
         match message {
             TaskProgressMessage::Running(message) => {
-                // Is this a task associated with flows?
-                let maybe_flow_id = Self::flow_id_from_task_metadata(&message.task_metadata)?;
-                if let Some(flow_id) = maybe_flow_id {
-                    let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
-                        .await
-                        .int_err()?;
-                    if flow.status() != FlowStatus::Finished {
-                        flow.on_task_running(message.event_time, message.task_id)
-                            .int_err()?;
-                        flow.save(flow_event_store.as_ref()).await.int_err()?;
-                    } else {
-                        tracing::info!(
-                            flow_id = %flow.flow_id,
-                            flow_status = %flow.status(),
-                            task_id = %message.task_id,
-                            "Flow ignores notification about running task as no longer relevant"
-                        );
-                    }
-                }
+                flow_task_progress_service
+                    .on_task_running(&mut flow, message.task_id, message.event_time)
+                    .await
             }
             TaskProgressMessage::Finished(message) => {
-                // Is this a task associated with flows?
-                let maybe_flow_id = Self::flow_id_from_task_metadata(&message.task_metadata)?;
-                if let Some(flow_id) = maybe_flow_id {
-                    let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
-                        .await
-                        .int_err()?;
-
-                    if flow.status() != FlowStatus::Finished {
-                        flow.on_task_finished(
-                            message.event_time,
-                            message.task_id,
-                            message.outcome.clone(),
-                        )
-                        .int_err()?;
-                        flow.save(flow_event_store.as_ref()).await.int_err()?;
-
-                        // The outcome might not be final in case of retrying flows.
-                        // If the flow is still retrying, await for the result of the next task
-                        if flow.outcome.is_some() {
-                            // Handle flow failure if it reached a terminal state
-                            if message.outcome.is_failure() {
-                                let recoverable = message.outcome.is_recoverable_failure();
-                                if recoverable {
-                                    tracing::warn!(
-                                        flow_id = %flow.flow_id,
-                                        "Flow has reached a failed state after exhausting all retries"
-                                    );
-                                } else {
-                                    tracing::warn!(
-                                        flow_id = %flow.flow_id,
-                                        "Flow has reached a failed state after unrecoverable failure"
-                                    );
-                                }
-                            }
-
-                            // In case of success: propagate success and dispatch sensitive events
-                            if let Some(task_result) = flow.try_task_result_as_ref()
-                                && !task_result.is_empty()
-                            {
-                                let flow_controller = get_flow_controller_from_catalog(
-                                    target_catalog,
-                                    &flow.flow_binding.flow_type,
-                                )?;
-
-                                flow_controller
-                                    .propagate_success(&flow, task_result, message.event_time)
-                                    .await
-                                    .int_err()?;
-                            }
-
-                            // Last, as a failure above rolls the completion back
-                            self.completion_metrics.on_flow_finished(&flow);
-                        }
-                    } else {
-                        tracing::info!(
-                            flow_id = %flow.flow_id,
-                            flow_status = %flow.status(),
-                            task_id = %message.task_id,
-                            "Flow ignores notification about finished task as no longer relevant"
-                        );
-                    }
-                }
+                flow_task_progress_service
+                    .on_task_finished(
+                        &mut flow,
+                        message.task_id,
+                        message.event_time,
+                        &message.outcome,
+                    )
+                    .await
             }
         }
-
-        Ok(())
+        .int_err()
     }
 }
 

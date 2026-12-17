@@ -64,6 +64,7 @@ links** from each upstream flow to the downstream flows it started.
     - [Startup recovery](#startup-recovery)
     - [Main loop](#main-loop)
     - [Activation](#activation)
+    - [Progress of a task](#progress-of-a-task)
     - [Consumed messages](#consumed-messages)
     - [Run, cancel, query](#run-cancel-query)
   - [8. Sensors and propagation](#8-sensors-and-propagation)
@@ -157,7 +158,7 @@ flowchart TD
     INFRA -- implements --> TRAITS
     ADP -- "controllers/sensors via dill metadata" --> TRAITS
     SVC -- "create_task / cancel_task,<br/>apply of Task resources" --> TASKS
-    TASKS -. "TaskProgressMessage (outbox)" .-> SVC
+    TASKS -. "TaskProgressMessage,<br/>StatusUpdated of Task resources (outbox)" .-> SVC
 ```
 
 | Crate | Path |
@@ -450,15 +451,41 @@ rolls back the whole activation, including the task.
   [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID comes from the
   sequence of the legacy tasks, so one history can hold both. A rejected apply fails the activation.
 
-**Nothing reports the progress of a `Task` resource to its flow yet**, and cancelling such a flow fails,
-as `FlowAbortHelper` looks for a legacy task.
+**Cancelling a flow that runs a `Task` resource fails for now**, as `FlowAbortHelper` looks for a legacy
+task.
+
+### Progress of a task
+
+`FlowTaskProgressService` moves the flow on for both task systems: it records the task's event, and when
+that completes the flow, calls [`propagate_success`](#propagation) for a success with a non-empty result
+and records the completion metrics.
+A flow that already finished ignores the progress. Each task system has its own consumer in front:
+
+| | Legacy task | `Task` resource |
+| --- | --- | --- |
+| Consumer | `FlowAgentImpl` | `FlowTaskMessageConsumer` |
+| Message | `TaskProgressMessage` | `ResourceLifecycleMessage::StatusUpdated` that sets `TaskStatus` to `Running` or `Finished` |
+| Finds the flow by | `METADATA_TASK_FLOW_ID` | The `FlowRun` owner reference |
+| On a concurrent change of the flow | Stops at the message | Processes the message again, in a new transaction |
+
+`FlowTaskMessageConsumer` takes everything from the message and never reads the resource, so a flow
+completes even if its task was purged meanwhile. It ignores a task that is not the latest of the flow
+(`FlowState::last_task_resource_id`), and one whose flow does not exist. The flow records the outcome as:
+
+| Outcome of the resource | Outcome on the flow |
+| --- | --- |
+| `Success`, `NoOp` | `Success` with an empty result |
+| `Failed` | `Failed` with `TaskError::general`, which keeps the message |
+| `Cancelled` | `Cancelled` |
+
+**The consumer expects a task to run once and then finish.** A finish without a run, or a second finish
+before the next attempt, is a projection error and stops it.
 
 ### Consumed messages
 
 | Message | Handling |
 | --- | --- |
-| `TaskProgressMessage::Running` | `flow.on_task_running` |
-| `TaskProgressMessage::Finished` | `flow.on_task_finished`; if the outcome is final and successful with a non-empty result, `propagate_success`; then completion metrics |
+| `TaskProgressMessage::{Running, Finished}` | `FlowTaskProgressService` moves the flow on ([progress of a task](#progress-of-a-task)) |
 | `FlowTriggerUpdatedMessage`, active | `activate_flow_trigger`: schedule → enqueue an auto-polling flow, or re-plan the pending one ([§6](#deciding-the-activation-time)); reactive → `ensure_flow_sensor`, then a pending flow still batching is re-evaluated under the new rule |
 | `FlowTriggerUpdatedMessage`, inactive | `FlowAbortHelper::deactivate_flow_trigger`: abort the pending flow (cancelling its tasks) and unregister the sensor |
 | `FlowConfigurationUpdatedMessage` | `apply_configuration_to_pending_flow`: `Flow::apply_configuration`: the pending flow takes the new rule and retry policy as described in [§4](#state). Posted by `FlowConfigurationServiceImpl::set_configuration` |
