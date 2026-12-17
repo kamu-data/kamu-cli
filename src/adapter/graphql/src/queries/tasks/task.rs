@@ -65,7 +65,8 @@ impl Task {
         self.timing.ran_at
     }
 
-    /// Time when cancellation of task was requested
+    /// Time when cancellation of task was requested. For a task of a flow that
+    /// runs as a `Task` resource, the time it finished as cancelled
     async fn cancellation_requested_at(&self) -> Option<DateTime<Utc>> {
         self.timing.cancellation_requested_at
     }

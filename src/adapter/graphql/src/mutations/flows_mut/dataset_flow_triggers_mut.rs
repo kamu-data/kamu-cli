@@ -8,13 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use kamu_adapter_flow_dataset::FlowScopeDataset;
-use kamu_flow_system::{
-    FlowBinding,
-    FlowTriggerRule,
-    FlowTriggerService,
-    FlowTriggerState,
-    FlowTriggerStopPolicy,
-};
+use kamu_flow_system::{FlowBinding, FlowTriggerRule, FlowTriggerService, FlowTriggerStopPolicy};
 
 use super::{
     FlowIncompatibleDatasetKind,
@@ -156,8 +150,12 @@ impl<'a> DatasetFlowTriggersMut<'a> {
             FlowScopeDataset::make_scope(self.dataset_request_state.dataset_id()),
         );
 
+        // A trigger of a removed scope is hidden from `find_trigger`, yet resuming
+        // revives it
         let maybe_trigger = flow_trigger_service.find_trigger(&flow_binding).await?;
-        self.ensure_resumable(ctx, maybe_trigger.iter()).await?;
+        if !maybe_trigger.is_some_and(|trigger| trigger.is_active()) {
+            self.ensure_resumable(ctx, [dataset_flow_type]).await?;
+        }
 
         flow_trigger_service
             .resume_flow_trigger(utils::system_time_now(ctx), &flow_binding)
@@ -174,12 +172,17 @@ impl<'a> DatasetFlowTriggersMut<'a> {
         let flow_trigger_service = from_catalog_n!(ctx, dyn FlowTriggerService);
 
         let flow_scope = FlowScopeDataset::make_scope(self.dataset_request_state.dataset_id());
-        let mut triggers = Vec::new();
+        // Resumes only the triggers `find_trigger` sees
+        let mut resumed_flow_types = Vec::new();
         for flow_type in unpack_all_dataset_flow_types() {
             let flow_binding = FlowBinding::new(&flow_type, flow_scope.clone());
-            triggers.extend(flow_trigger_service.find_trigger(&flow_binding).await?);
+            if let Some(trigger) = flow_trigger_service.find_trigger(&flow_binding).await?
+                && !trigger.is_active()
+            {
+                resumed_flow_types.push(decode_dataset_flow_type(&flow_type));
+            }
         }
-        self.ensure_resumable(ctx, triggers.iter()).await?;
+        self.ensure_resumable(ctx, resumed_flow_types).await?;
 
         flow_trigger_service
             .resume_flow_triggers_for_scopes(utils::system_time_now(ctx), &[flow_scope])
@@ -190,15 +193,14 @@ impl<'a> DatasetFlowTriggersMut<'a> {
 }
 
 impl DatasetFlowTriggersMut<'_> {
-    /// A paused or stopped trigger resumes only while its flow meets the
-    /// preconditions of setting it
+    /// A trigger resumes only while its flow meets the preconditions of setting
+    /// it
     async fn ensure_resumable(
         &self,
         ctx: &Context<'_>,
-        triggers: impl Iterator<Item = &FlowTriggerState>,
+        dataset_flow_types: impl IntoIterator<Item = DatasetFlowType>,
     ) -> Result<()> {
-        for trigger in triggers.filter(|trigger| trigger.is_alive() && !trigger.is_active()) {
-            let dataset_flow_type = decode_dataset_flow_type(&trigger.flow_binding.flow_type);
+        for dataset_flow_type in dataset_flow_types {
             if let Some(e) =
                 ensure_flow_preconditions(ctx, self.dataset_request_state, dataset_flow_type, None)
                     .await?

@@ -881,7 +881,7 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
 | `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
-| `triggers.resumeFlow(type)` / `resumeFlows` | `resume_flow_trigger` / `resume_flow_triggers_for_scopes` | each paused or stopped trigger: flow preconditions; `resumeFlows` resumes none if one fails |
+| `triggers.resumeFlow(type)` / `resumeFlows` | `resume_flow_trigger` / `resume_flow_triggers_for_scopes` | flow preconditions of each trigger it resumes, which for `resumeFlow` includes a trigger of a [removed scope](#11-scope-removal-and-external-events) it revives; `resumeFlows` resumes none if one fails |
 | `configs.setIngestConfig(ingestConfigInput, retryPolicyInput?)` | `FlowConfigurationService::set_configuration` | root, flow preconditions |
 | `configs.setCompactionConfig(compactionConfigInput, retryPolicyInput?)` | same | root, config validated |
 
@@ -923,7 +923,8 @@ names every input that fails, missing or unreadable alike.
 `FlowEventTaskChanged.task` reads a task of the legacy task system from its own events. A task that
 runs as a `Task` resource may have been purged, so its details come from the flow's events
 (`FlowTaskRecord`). A flow does not follow its task once it is aborted: a task unfinished by then
-shows as cancelled at that moment. A cancellation request that did not stop the task is not shown.
+shows as cancelled at that moment. A cancellation request that did not stop the task is not shown, and
+`cancellationRequestedAt` of a cancelled task is when it finished, not when cancelling was requested.
 
 `Dataset.permissions.flows` (`scalars/dataset/dataset_permissions.rs`) tells the UI what the caller
 may do: `canView` (logged in with read access) and `canRun` (maintain access).
