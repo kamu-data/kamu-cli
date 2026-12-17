@@ -1,0 +1,927 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use std::assert_matches;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use chrono::{DateTime, Duration, Utc};
+use database_common::testing::in_committed_transaction;
+use database_common::{DatabaseTransactionRunner, PaginationOpts};
+use dill::{CatalogBuilder, Singleton, component, interface, meta, scope};
+use event_sourcing::{EventID, EventStore, EventStream, SaveEventsError};
+use futures::TryStreamExt;
+use internal_error::{InternalError, ResultIntoInternal};
+use kamu_accounts::Principal;
+use kamu_flow_system::*;
+use kamu_flow_system_inmem::{
+    InMemoryFlowActivationWakeupSource,
+    InMemoryFlowEventStore,
+    InMemoryFlowSystemEventBridge,
+};
+use kamu_flow_system_services::{FlowTaskMessageConsumer, register_dependencies};
+use kamu_resources::{
+    ApplyResourceParams,
+    CreationOrigin,
+    CreationProvenance,
+    DeclarativeResourceState,
+    NonResourceOwner,
+    ResourceLifecycleMessage,
+    ResourceName,
+    ResourceRepository,
+    ResourceScope,
+    ResourceSearchFilter,
+    ResourceVisibility,
+};
+use kamu_task_system::{
+    GetTaskError,
+    KamuTaskKind,
+    LogicalPlan,
+    LogicalPlanProbe,
+    MESSAGE_PRODUCER_KAMU_TASK_AGENT,
+    ProbeParams,
+    TaskError,
+    TaskID,
+    TaskMetadata,
+    TaskOutcome,
+    TaskProgressMessage,
+    TaskResult,
+    TaskScheduler,
+};
+use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
+use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
+use kamu_task_system_services::{OnCancellation, TaskExecution, TaskSchedulerImpl};
+use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use messaging_outbox::{
+    Message,
+    MessageConsumerT,
+    MessageDispatcherT,
+    OutboxExt,
+    OutboxMessageBoundary,
+    OutboxMessageBridge,
+};
+use pretty_assertions::assert_eq;
+use time_source::FakeSystemTimeSource;
+use uuid::Uuid;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_new_task_system_runs_a_supported_flow_as_a_task_resource() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
+
+    let task_id = harness.activate(flow_id).await.unwrap();
+
+    let scheduled = harness.scheduled_task(flow_id).await.unwrap();
+    assert_eq!(scheduled.task_id, task_id);
+    assert!(!harness.is_legacy_task(task_id).await);
+
+    let task = harness.task(&scheduled.task_resource_id.unwrap()).await;
+    assert_eq!(task.headers().account.name, TEST_ACCOUNT);
+    assert_eq!(task.spec().kind(), KamuTaskKind::Probe.uri());
+
+    let owners = task.headers().owner_references.as_deref().unwrap();
+    assert_eq!(
+        owners
+            .iter()
+            .map(|owner| (&owner.r#type, owner.id, owner.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(
+            odf::metadata::flows::FlowRun::type_uri(),
+            harness.flow_resource_id(flow_id).await,
+            format!("flow-{flow_id}").as_str(),
+        )]
+    );
+
+    assert_eq!(
+        CreationProvenance::from_conditions(&task.status().conditions).unwrap(),
+        Some(CreationProvenance {
+            principal: Principal::Node.handle().unwrap(),
+            origin: CreationOrigin::Internal {
+                producer: FLOW_AGENT_NAME.to_string(),
+                detail: Some(flow_id.to_string()),
+            },
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_new_task_system_runs_both_kinds_of_tasks_side_by_side() {
+    let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
+    let resource_flow_id = harness.create_flow(TestFlowTask::Resource).await;
+    let legacy_flow_id = harness.create_flow(TestFlowTask::LegacyOnly).await;
+
+    let first_task_id = harness.activate(legacy_flow_id).await.unwrap();
+    let second_task_id = harness.activate(resource_flow_id).await.unwrap();
+
+    assert_ne!(first_task_id, second_task_id);
+    assert!(harness.is_legacy_task(first_task_id).await);
+    assert!(!harness.is_legacy_task(second_task_id).await);
+
+    let scheduled = harness.scheduled_task(legacy_flow_id).await.unwrap();
+    assert_eq!(scheduled.task_resource_id, None);
+    let legacy_flow = harness.flow(legacy_flow_id).await;
+    assert_eq!(legacy_flow.last_task_resource_id, None);
+    assert_eq!(harness.count_task_resources().await, 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_legacy_task_system_runs_a_supported_flow_as_a_legacy_task() {
+    let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::Legacy).await;
+    let flow_id = harness.create_flow(TestFlowTask::Resource).await;
+
+    let task_id = harness.activate(flow_id).await.unwrap();
+
+    assert!(harness.is_legacy_task(task_id).await);
+    let scheduled = harness.scheduled_task(flow_id).await.unwrap();
+    assert_eq!(scheduled.task_resource_id, None);
+    assert_eq!(harness.count_task_resources().await, 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_rejected_task_resource_fails_the_activation() {
+    let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
+    let flow_id = harness.create_flow(TestFlowTask::RejectedResource).await;
+
+    let err = harness.activate(flow_id).await.unwrap_err();
+
+    let message = format!("{err:?}");
+    assert!(
+        message.contains(&format!("Task of flow {flow_id} was rejected")),
+        "{message}"
+    );
+    assert_matches!(harness.scheduled_task(flow_id).await, None);
+    assert_eq!(harness.count_task_resources().await, 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_concurrent_change_of_the_flow_leaves_no_task_resource() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
+    harness.change_flow_before_its_next_save();
+
+    let err = harness.activate(flow_id).await.unwrap_err();
+
+    let message = format!("{err:?}");
+    assert!(message.contains("ConcurrentModification"), "{message}");
+    assert_matches!(harness.scheduled_task(flow_id).await, None);
+    assert_eq!(harness.count_task_resources().await, 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_flow_follows_its_task_resource_at_the_times_of_its_messages() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
+    let task_resource_id = harness.activate_task_resource(flow_id).await;
+
+    let started_at = harness.time_source().now();
+    let execution = harness.claim_task(&task_resource_id).await;
+    harness.settle_later().await;
+    let flow = harness.flow(flow_id).await;
+    assert_eq!(flow.status(), FlowStatus::Running);
+    assert_eq!(flow.timing.running_since, Some(started_at));
+
+    let finished_at = harness.time_source().now();
+    harness
+        .finish(&execution, FlowTaskResourcesHarness::success())
+        .await;
+    harness.settle_later().await;
+    let flow = harness.flow(flow_id).await;
+    assert_matches!(
+        &flow.outcome,
+        Some(FlowOutcome::Success(result)) if result.is_empty()
+    );
+    assert_eq!(flow.timing.completed_at, Some(finished_at));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_flow_gets_the_outcome_of_its_task_resource() {
+    use odf::metadata::tasks::{TaskOutcome as Outcome, TaskOutcomeNoOp};
+
+    let failed = |recoverable| {
+        FlowOutcome::Failed(TaskError::general(
+            FlowTaskResourcesHarness::FAILURE,
+            recoverable,
+        ))
+    };
+    let cases = [
+        (
+            Outcome::NoOp(TaskOutcomeNoOp {}),
+            FlowOutcome::Success(TaskResult::empty()),
+        ),
+        (FlowTaskResourcesHarness::failure(false), failed(false)),
+        // Without a retry policy, not retried either
+        (FlowTaskResourcesHarness::failure(true), failed(true)),
+    ];
+
+    for (task_outcome, flow_outcome) in cases {
+        let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
+
+        harness.run_attempt(flow_id, task_outcome).await;
+
+        assert_eq!(harness.flow(flow_id).await.outcome, Some(flow_outcome));
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_flow_retries_a_failed_task_resource_with_a_new_one() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_retried_flow().await;
+
+    let first_task = harness
+        .run_attempt(flow_id, FlowTaskResourcesHarness::failure(true))
+        .await;
+    assert_eq!(harness.flow(flow_id).await.status(), FlowStatus::Retrying);
+
+    let second_task = harness
+        .run_attempt(flow_id, FlowTaskResourcesHarness::success())
+        .await;
+    assert_ne!(first_task, second_task);
+    let flow = harness.flow(flow_id).await;
+    assert_eq!(flow.task_ids.len(), 2);
+    assert_matches!(flow.outcome, Some(FlowOutcome::Success(_)));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_flow_ignores_messages_of_an_earlier_task_resource() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_retried_flow().await;
+    let first_task = harness
+        .run_attempt(flow_id, FlowTaskResourcesHarness::failure(true))
+        .await;
+    harness.activate_task_resource(flow_id).await;
+    let events = harness.flow_event_names(flow_id).await;
+
+    harness.deliver_status_messages(&first_task).await;
+
+    assert_eq!(harness.flow_event_names(flow_id).await, events);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_both_task_systems_leave_the_same_flow_events() {
+    let mut events_by_system = Vec::new();
+
+    for task_system in [FlowTaskSystem::Legacy, FlowTaskSystem::New] {
+        let harness = FlowTaskResourcesHarness::new(task_system).await;
+        let flow_id = harness.create_flow_with_retries(1).await;
+        match task_system {
+            FlowTaskSystem::Legacy => {
+                let failed = TaskOutcome::Failed(TaskError::empty_recoverable());
+                harness.run_legacy_attempt(flow_id, failed).await;
+                let success = TaskOutcome::Success(TaskResult::empty());
+                harness.run_legacy_attempt(flow_id, success).await;
+            }
+            FlowTaskSystem::New => {
+                let failure = FlowTaskResourcesHarness::failure(true);
+                harness.run_attempt(flow_id, failure).await;
+                let success = FlowTaskResourcesHarness::success();
+                harness.run_attempt(flow_id, success).await;
+            }
+        }
+        assert_eq!(harness.flow(flow_id).await.status(), FlowStatus::Finished);
+        events_by_system.push(harness.flow_event_names(flow_id).await);
+    }
+
+    assert_eq!(events_by_system[0], events_by_system[1]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_message_interrupted_by_a_change_of_the_flow_is_processed_again() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
+    let task_resource_id = harness.activate_task_resource(flow_id).await;
+    harness.claim_task(&task_resource_id).await;
+    harness.change_flow_before_its_next_save();
+
+    harness.settle().await;
+
+    let flow = harness.flow(flow_id).await;
+    assert_eq!(flow.status(), FlowStatus::Running);
+    assert_eq!(flow.late_activation_causes.len(), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_tasks_without_a_known_flow_do_not_stop_the_consumer() {
+    let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
+    let unowned = harness.apply_probe(Vec::new()).await;
+    let of_missing_flow = harness
+        .apply_probe(vec![NonResourceOwner {
+            r#type: odf::metadata::flows::FlowRun::type_uri().clone(),
+            id: odf::ResourceID::new(Uuid::new_v4()),
+            name: ResourceName::new_unchecked("flow-missing"),
+        }])
+        .await;
+    for task_resource_id in [unowned, of_missing_flow] {
+        harness
+            .run_task_resource(&task_resource_id, FlowTaskResourcesHarness::success())
+            .await;
+    }
+
+    let flow_id = harness.create_flow(TestFlowTask::Resource).await;
+    harness
+        .run_attempt(flow_id, FlowTaskResourcesHarness::success())
+        .await;
+
+    assert_eq!(harness.flow(flow_id).await.status(), FlowStatus::Finished);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_flow_completes_after_its_task_resource_was_purged() {
+    let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
+    let task_resource_id = harness.activate_task_resource(flow_id).await;
+    let execution = harness.claim_task(&task_resource_id).await;
+    harness
+        .finish(&execution, FlowTaskResourcesHarness::success())
+        .await;
+    harness.purge(task_resource_id).await;
+
+    harness.deliver_status_messages(&task_resource_id).await;
+
+    assert_eq!(harness.flow(flow_id).await.status(), FlowStatus::Finished);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Harness
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+const TEST_ACCOUNT: &str = "alice";
+const TEST_FLOW_TYPE: &str = "dev.kamu.flow.test.probe";
+const TEST_FLOW_SCOPE_ATTRIBUTE_TASK: &str = "task";
+
+#[oop::extend(BaseTaskServiceHarness, base)]
+struct FlowTaskResourcesHarness {
+    base: BaseTaskServiceHarness,
+}
+
+impl FlowTaskResourcesHarness {
+    async fn new(task_system: FlowTaskSystem) -> Self {
+        let register: fn(&mut CatalogBuilder) = match task_system {
+            FlowTaskSystem::Legacy => |b| Self::register_flow_system(b, FlowTaskSystem::Legacy),
+            FlowTaskSystem::New => |b| Self::register_flow_system(b, FlowTaskSystem::New),
+        };
+        let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
+            served_task_kinds: vec!["Probe"],
+            register_additional_dependencies: Some(register),
+            transactional: true,
+            fake_time: true,
+            ..BaseTaskServiceHarnessOpts::default()
+        })
+        .await;
+        base.ensure_test_account(TEST_ACCOUNT).await;
+        Self { base }
+    }
+
+    /// The new task system, with a flow that runs a `Task` resource
+    async fn with_flow() -> (Self, FlowID) {
+        let harness = Self::new(FlowTaskSystem::New).await;
+        let flow_id = harness.create_flow(TestFlowTask::Resource).await;
+        (harness, flow_id)
+    }
+
+    /// [`Self::with_flow`], with a flow that retries once
+    async fn with_retried_flow() -> (Self, FlowID) {
+        let harness = Self::new(FlowTaskSystem::New).await;
+        let flow_id = harness.create_flow_with_retries(1).await;
+        (harness, flow_id)
+    }
+
+    fn register_flow_system(b: &mut CatalogBuilder, task_system: FlowTaskSystem) {
+        b.add_value(FlowAgentConfig {
+            awaiting_step: Duration::seconds(1),
+            mandatory_throttling_period: Duration::minutes(1),
+            default_retry_policy_by_flow_type: HashMap::new(),
+            task_system,
+        })
+        .add_value(FlowAgentActivationConfig::local_default())
+        .add::<InterruptibleFlowEventStore>()
+        .add::<InMemoryFlowSystemEventBridge>()
+        .add::<InMemoryFlowActivationWakeupSource>()
+        .add::<InMemoryTaskEventStore>()
+        .add::<InMemoryTaskQueueWakeupSource>()
+        .add::<TaskSchedulerImpl>()
+        .add::<TestFlowController>()
+        .add::<MessageDispatcherT<TaskProgressMessage>>()
+        .add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>()
+        .add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        register_dependencies(b);
+    }
+
+    fn flow_event_store(&self) -> Arc<dyn FlowEventStore> {
+        self.catalog().get_one().unwrap()
+    }
+
+    async fn create_flow(&self, task: TestFlowTask) -> FlowID {
+        self.create_flow_with(task, None).await
+    }
+
+    /// A flow that runs `Task` resources, and retries at once
+    async fn create_flow_with_retries(&self, max_attempts: u32) -> FlowID {
+        let retry_policy = RetryPolicy::new(max_attempts, 0, RetryBackoffType::Fixed);
+        self.create_flow_with(TestFlowTask::Resource, Some(retry_policy))
+            .await
+    }
+
+    async fn create_flow_with(
+        &self,
+        task: TestFlowTask,
+        retry_policy: Option<RetryPolicy>,
+    ) -> FlowID {
+        let flow_event_store = self.flow_event_store();
+        let flow_id = flow_event_store.new_flow_id().await.unwrap();
+        let now = self.time_source().now();
+        let mut flow = Flow::new(
+            now,
+            flow_id,
+            FlowBinding::new(
+                TEST_FLOW_TYPE,
+                FlowScope::make_system_scope().add_attribute(TEST_FLOW_SCOPE_ATTRIBUTE_TASK, task),
+            ),
+            FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+                activation_time: now,
+            }),
+            None,
+            retry_policy,
+        );
+        flow.schedule_for_activation(now, now).unwrap();
+        flow.save(flow_event_store.as_ref()).await.unwrap();
+        flow_id
+    }
+
+    /// Activates the flow in a transaction, as the flow agent does
+    async fn activate(&self, flow_id: FlowID) -> Result<TaskID, InternalError> {
+        let flow_agent = self.catalog().get_one::<dyn FlowAgentTestDriver>().unwrap();
+        let now = self.time_source().now();
+        DatabaseTransactionRunner::from(self.catalog().clone())
+            .transactional(|catalog| async move {
+                flow_agent
+                    .mimic_flow_scheduled(&catalog, flow_id, now)
+                    .await
+            })
+            .await
+    }
+
+    /// Activates the flow and has the `Task` resource it runs as admitted
+    async fn activate_task_resource(&self, flow_id: FlowID) -> odf::ResourceID {
+        self.activate(flow_id).await.unwrap();
+        self.settle().await;
+        self.flow(flow_id).await.last_task_resource_id.unwrap()
+    }
+
+    /// Activates the flow and runs its `Task` resource to the outcome
+    async fn run_attempt(
+        &self,
+        flow_id: FlowID,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> odf::ResourceID {
+        let task_resource_id = self.activate_task_resource(flow_id).await;
+        self.run_task_resource(&task_resource_id, outcome).await;
+        task_resource_id
+    }
+
+    async fn run_task_resource(
+        &self,
+        id: &odf::ResourceID,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) {
+        let execution = self.claim_task(id).await;
+        self.finish(&execution, outcome).await;
+        self.settle().await;
+    }
+
+    async fn finish(&self, execution: &TaskExecution, outcome: odf::metadata::tasks::TaskOutcome) {
+        execution
+            .finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) })
+            .await
+            .unwrap();
+    }
+
+    /// Activates the flow, and reports its legacy task as run to the outcome
+    async fn run_legacy_attempt(&self, flow_id: FlowID, outcome: TaskOutcome) {
+        let task_id = self.activate(flow_id).await.unwrap();
+        let now = self.time_source().now();
+        let metadata = TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, flow_id.to_string())]);
+        for message in [
+            TaskProgressMessage::running(now, task_id, metadata.clone()),
+            TaskProgressMessage::finished(now, task_id, metadata, outcome),
+        ] {
+            self.outbox()
+                .post_message(MESSAGE_PRODUCER_KAMU_TASK_AGENT, message)
+                .await
+                .unwrap();
+        }
+        self.settle().await;
+    }
+
+    const FAILURE: &str = "Nobody answered the probe";
+
+    fn success() -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::Success(odf::metadata::tasks::TaskOutcomeSuccess {
+            entries: BTreeMap::new(),
+        })
+    }
+
+    fn failure(recoverable: bool) -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
+            message: Self::FAILURE.to_string(),
+            recoverable,
+            error: None,
+        })
+    }
+
+    /// Delivers the messages a while after they were posted
+    async fn settle_later(&self) {
+        self.catalog()
+            .get_one::<FakeSystemTimeSource>()
+            .unwrap()
+            .advance(Duration::minutes(5));
+        self.settle().await;
+    }
+
+    /// Applies a probe without a flow of its own and has it admitted
+    async fn apply_probe(&self, non_resource_owners: Vec<NonResourceOwner>) -> odf::ResourceID {
+        let spec = BaseTaskServiceHarness::probe_spec(serde_json::json!({}));
+        let params = ApplyResourceParams {
+            non_resource_owners,
+            ..self
+                .apply_params(BaseTaskServiceHarness::ADMIN, None, None, spec)
+                .await
+        };
+        let decision = self.apply_use_case().apply(params).await.unwrap();
+        self.settle().await;
+        decision.expect_applied().id
+    }
+
+    async fn purge(&self, id: odf::ResourceID) {
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn ResourceRepository>()
+                .unwrap()
+                .purge_resources(&[id])
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+
+    /// Hands every status message of the task, posted so far, to the consumer
+    async fn deliver_status_messages(&self, task_resource_id: &odf::ResourceID) {
+        let consumer = self.catalog().get_one::<FlowTaskMessageConsumer>().unwrap();
+        let messages = self
+            .catalog()
+            .get_one::<dyn OutboxMessageBridge>()
+            .unwrap()
+            .get_messages_by_producer(
+                self.catalog(),
+                ResourceLifecycleMessage::PRODUCER_NAME,
+                OutboxMessageBoundary::default(),
+                usize::MAX,
+            )
+            .await
+            .unwrap();
+        for message in messages {
+            let message = serde_json::from_value(message.content_json).unwrap();
+            if let ResourceLifecycleMessage::StatusUpdated(updated) = &message
+                && updated.resource.id == *task_resource_id
+            {
+                consumer
+                    .consume_message(self.catalog(), &message)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+
+    fn change_flow_before_its_next_save(&self) {
+        self.catalog()
+            .get_one::<InterruptibleFlowEventStore>()
+            .unwrap()
+            .interrupt_next_save
+            .store(true, Ordering::SeqCst);
+    }
+
+    async fn flow(&self, flow_id: FlowID) -> FlowState {
+        Flow::load(flow_id, self.flow_event_store().as_ref())
+            .await
+            .unwrap()
+            .into()
+    }
+
+    async fn flow_events(&self, flow_id: FlowID) -> Vec<FlowEvent> {
+        self.flow_event_store()
+            .get_events(&flow_id, GetEventsOpts::default())
+            .map_ok(|(_, event)| event)
+            .try_collect()
+            .await
+            .unwrap()
+    }
+
+    async fn flow_event_names(&self, flow_id: FlowID) -> Vec<&'static str> {
+        self.flow_events(flow_id)
+            .await
+            .iter()
+            .map(FlowEvent::typename)
+            .collect()
+    }
+
+    async fn scheduled_task(&self, flow_id: FlowID) -> Option<FlowEventTaskScheduled> {
+        self.flow_events(flow_id)
+            .await
+            .into_iter()
+            .find_map(|event| {
+                if let FlowEvent::TaskScheduled(event) = event {
+                    Some(event)
+                } else {
+                    None
+                }
+            })
+    }
+
+    async fn flow_resource_id(&self, flow_id: FlowID) -> odf::ResourceID {
+        self.flow_event_store()
+            .find_resource_id_of_flow(flow_id)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn is_legacy_task(&self, task_id: TaskID) -> bool {
+        let task_scheduler = self.catalog().get_one::<dyn TaskScheduler>().unwrap();
+        match task_scheduler.get_task(task_id).await {
+            Ok(_) => true,
+            Err(GetTaskError::NotFound(_)) => false,
+            Err(err @ GetTaskError::Internal(_)) => panic!("{err:?}"),
+        }
+    }
+
+    async fn count_task_resources(&self) -> usize {
+        self.resource_repo()
+            .count_search_resource_handles(
+                &odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT).did,
+                &ResourceScope::any_type(),
+                ResourceVisibility::IncludeDeleted,
+                &ResourceSearchFilter::default(),
+            )
+            .await
+            .unwrap()
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What the test controller builds for a flow, kept in the scope of the flow
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+enum TestFlowTask {
+    LegacyOnly,
+    Resource,
+    RejectedResource,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[component]
+#[interface(dyn FlowController)]
+#[meta(FlowControllerMeta {
+    flow_type: TEST_FLOW_TYPE,
+})]
+struct TestFlowController {}
+
+impl TestFlowController {
+    fn probe_task(concurrency_key: Option<&str>) -> FlowTaskResource {
+        let spec = BaseTaskServiceHarness::probe_spec(
+            serde_json::json!({ "concurrencyKey": concurrency_key }),
+        );
+        FlowTaskResource {
+            account: odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT),
+            spec: serde_json::from_value(spec).unwrap(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl FlowController for TestFlowController {
+    fn flow_type(&self) -> &'static str {
+        TEST_FLOW_TYPE
+    }
+
+    async fn build_task_logical_plan(&self, _: &FlowState) -> Result<LogicalPlan, InternalError> {
+        Ok(LogicalPlanProbe {
+            dataset_id: None,
+            busy_time: None,
+            end_with_outcome: None,
+            fail_planning_with: None,
+        }
+        .into_logical_plan())
+    }
+
+    async fn build_task_resource(
+        &self,
+        flow: &FlowState,
+    ) -> Result<Option<FlowTaskResource>, InternalError> {
+        let task = flow
+            .flow_binding
+            .scope
+            .get_attribute(TEST_FLOW_SCOPE_ATTRIBUTE_TASK)
+            .unwrap();
+        Ok(match serde_json::from_value(task.clone()).int_err()? {
+            TestFlowTask::LegacyOnly => None,
+            TestFlowTask::Resource => Some(Self::probe_task(None)),
+            TestFlowTask::RejectedResource => {
+                let too_long_key = "k".repeat(ProbeParams::MAX_CONCURRENCY_KEY_CHARS + 1);
+                Some(Self::probe_task(Some(&too_long_key)))
+            }
+        })
+    }
+
+    async fn propagate_success(
+        &self,
+        _: &FlowState,
+        _: &TaskResult,
+        _: DateTime<Utc>,
+    ) -> Result<(), InternalError> {
+        Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An in-memory event store that lets another writer change a flow between its
+/// loading and its saving
+struct InterruptibleFlowEventStore {
+    inner: InMemoryFlowEventStore,
+    interrupt_next_save: AtomicBool,
+}
+
+#[component]
+#[interface(dyn FlowEventStore)]
+#[scope(Singleton)]
+impl InterruptibleFlowEventStore {
+    fn new(
+        flow_system_event_bridge: Arc<InMemoryFlowSystemEventBridge>,
+        wakeup_hub: Arc<InMemoryWakeupHub>,
+    ) -> Self {
+        Self {
+            inner: InMemoryFlowEventStore::new(flow_system_event_bridge, wakeup_hub),
+            interrupt_next_save: AtomicBool::new(false),
+        }
+    }
+
+    async fn add_activation_cause(&self, flow_id: FlowID) {
+        let mut flow = Flow::load(flow_id, &self.inner).await.unwrap();
+        let now = Utc::now();
+        let cause = FlowActivationCause::Manual(FlowActivationCauseManual {
+            activation_time: now,
+            initiator_account_id: odf::AccountID::new_seeded_ed25519(b"another"),
+        });
+        assert!(flow.add_activation_cause_if_unique(now, cause).unwrap());
+        flow.save(&self.inner).await.unwrap();
+    }
+}
+
+#[async_trait::async_trait]
+impl EventStore<FlowState> for InterruptibleFlowEventStore {
+    async fn total_events_stored(&self) -> Result<usize, InternalError> {
+        self.inner.total_events_stored().await
+    }
+
+    fn get_all_events(&self, opts: GetEventsOpts) -> EventStream<'_, FlowEvent> {
+        self.inner.get_all_events(opts)
+    }
+
+    fn get_events(&self, query: &FlowID, opts: GetEventsOpts) -> EventStream<'_, FlowEvent> {
+        self.inner.get_events(query, opts)
+    }
+
+    async fn save_events(
+        &self,
+        query: &FlowID,
+        maybe_prev_stored_event_id: Option<EventID>,
+        events: Vec<FlowEvent>,
+    ) -> Result<EventID, SaveEventsError> {
+        if self.interrupt_next_save.swap(false, Ordering::SeqCst) {
+            self.add_activation_cause(*query).await;
+        }
+        self.inner
+            .save_events(query, maybe_prev_stored_event_id, events)
+            .await
+    }
+}
+
+/// Only the lookups the tests need
+#[async_trait::async_trait]
+impl FlowEventStore for InterruptibleFlowEventStore {
+    async fn new_flow_id(&self) -> Result<FlowID, InternalError> {
+        self.inner.new_flow_id().await
+    }
+
+    async fn find_resource_id_of_flow(
+        &self,
+        flow_id: FlowID,
+    ) -> Result<Option<odf::ResourceID>, InternalError> {
+        self.inner.find_resource_id_of_flow(flow_id).await
+    }
+
+    async fn find_flow_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<FlowID>, InternalError> {
+        self.inner.find_flow_by_resource_id(resource_id).await
+    }
+
+    async fn try_get_pending_flow(&self, _: &FlowBinding) -> Result<Option<FlowID>, InternalError> {
+        unimplemented!()
+    }
+
+    async fn try_get_all_scope_pending_flows(
+        &self,
+        _: &FlowScope,
+    ) -> Result<Vec<FlowID>, InternalError> {
+        unimplemented!()
+    }
+
+    async fn nearest_flow_activation_moment(&self) -> Result<Option<DateTime<Utc>>, InternalError> {
+        unimplemented!()
+    }
+
+    async fn get_flows_due_for_activation(
+        &self,
+        _: DateTime<Utc>,
+        _: Option<DueFlowActivation>,
+        _: usize,
+    ) -> Result<Vec<DueFlowActivation>, InternalError> {
+        unimplemented!()
+    }
+
+    fn get_all_flow_ids_matching_scope_query(
+        &self,
+        _: FlowScopeQuery,
+        _: &FlowFilters,
+        _: &FlowOrder,
+        _: PaginationOpts,
+    ) -> FlowIDStream<'_> {
+        unimplemented!()
+    }
+
+    async fn get_count_flows_matching_scope_query(
+        &self,
+        _: &FlowScopeQuery,
+        _: &FlowFilters,
+    ) -> Result<usize, InternalError> {
+        unimplemented!()
+    }
+
+    fn list_scoped_flow_initiators(&self, _: FlowScopeQuery) -> InitiatorIDStream<'_> {
+        unimplemented!()
+    }
+
+    async fn list_flow_scopes_matching_scope_query(
+        &self,
+        _: FlowScopeQuery,
+    ) -> Result<Vec<FlowScope>, InternalError> {
+        unimplemented!()
+    }
+
+    fn get_all_flow_ids(
+        &self,
+        _: &FlowFilters,
+        _: &FlowOrder,
+        _: PaginationOpts,
+    ) -> FlowIDStream<'_> {
+        unimplemented!()
+    }
+
+    async fn get_count_all_flows(&self, _: &FlowFilters) -> Result<usize, InternalError> {
+        unimplemented!()
+    }
+
+    fn get_stream(&self, _: Vec<FlowID>) -> FlowStateStream<'_> {
+        unimplemented!()
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

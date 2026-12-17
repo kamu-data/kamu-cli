@@ -127,6 +127,13 @@ impl TaskFailureReason {
                 })
             }
 
+            ts::TaskError::TASK_ERROR_GENERAL => {
+                TaskFailureReason::General(TaskFailureReasonGeneral {
+                    message: e.general_message().unwrap_or("FAILED").to_owned(),
+                    recoverable: e.recoverable,
+                })
+            }
+
             TaskErrorDatasetUpdate::TYPE_ID => {
                 let update_error = TaskErrorDatasetUpdate::from_task_error(e)?;
                 match update_error {

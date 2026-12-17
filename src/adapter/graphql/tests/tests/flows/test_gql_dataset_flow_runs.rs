@@ -3248,6 +3248,27 @@ async fn test_history_shows_details_of_a_finished_task_resource() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_history_shows_the_message_of_a_failed_task_resource() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, task_id| {
+            let error = ts::TaskError::general("Connection refused", false);
+            flow.on_task_finished(times.finished_at, task_id, ts::TaskOutcome::Failed(error))
+                .unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.failed_task(task_id, "Connection refused", false)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_history_shows_details_of_a_cancelled_task_resource() {
     let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
     let times = TaskTimes::starting_at(harness.now());
@@ -5333,6 +5354,14 @@ impl FlowRunsHarness {
                                                         cancellationRequested
                                                         outcome {
                                                             __typename
+                                                            ... on TaskOutcomeFailed {
+                                                                reason {
+                                                                    ... on TaskFailureReasonGeneral {
+                                                                        message
+                                                                        recoverable
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                         createdAt
                                                         ranAt
@@ -5537,6 +5566,17 @@ impl TaskTimes {
     /// Its cancellation was requested at the moment it finished
     fn cancelled_task(&self, task_id: ts::TaskID) -> serde_json::Value {
         self.finished_task(task_id, "TaskOutcomeCancelled", Some(self.finished_at))
+    }
+
+    fn failed_task(
+        &self,
+        task_id: ts::TaskID,
+        message: &str,
+        recoverable: bool,
+    ) -> serde_json::Value {
+        let mut task = self.finished_task(task_id, "TaskOutcomeFailed", None);
+        task["outcome"]["reason"] = json!({ "message": message, "recoverable": recoverable });
+        task
     }
 
     /// The fields [`FlowRunsHarness::last_task_in_history`] reads

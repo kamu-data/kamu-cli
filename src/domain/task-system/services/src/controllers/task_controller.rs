@@ -23,12 +23,10 @@ use kamu_resources::{
     ResourceController,
     ResourceID,
     ResourceLifecycleMessage,
-    ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageStatusUpdated,
     ResourceLifecycleService,
     ResourceSchemaProvider,
     ResourceVersion,
-    TypeUri,
 };
 use kamu_resources_services::{ConflictRetry, ResourceProcessingError, UnsettledResourcesScan};
 use kamu_task_system::{
@@ -46,7 +44,6 @@ use messaging_outbox::{
     MessageConsumerT,
     MessageConsumptionMode,
 };
-use odf::metadata::resources::ResourceExtensionType as _;
 use time_source::SystemTimeSource;
 
 use crate::{TaskQueueError, TaskQueueService, TaskWorkerRegistry};
@@ -140,17 +137,7 @@ impl TaskController {
     fn finishes_task(updated: &ResourceLifecycleMessageStatusUpdated) -> bool {
         use odf::metadata::tasks::TaskStatus as S;
 
-        let key = TypeUri::new_unchecked(S::type_uri_str());
-        match updated.changed_conditions.get(&key) {
-            Some(ResourceLifecycleMessageConditionChange::Set { value }) => {
-                S::from_json(value.clone()).ok() == Some(S::Finished)
-            }
-            Some(
-                ResourceLifecycleMessageConditionChange::SetEmpty
-                | ResourceLifecycleMessageConditionChange::Removed,
-            )
-            | None => false,
-        }
+        matches!(updated.changed_condition::<S>(), Some(Ok(S::Finished)))
     }
 
     async fn process_step(&self, id: ResourceID) -> Result<(), ResourceProcessingError> {

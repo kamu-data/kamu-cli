@@ -93,6 +93,10 @@ pub struct BaseTaskServiceHarnessOpts {
     /// runs itself
     pub register_workers: Option<fn(&mut CatalogBuilder)>,
     pub workers_config: TaskWorkersConfig,
+    /// Registers what the harness does not know of. The outbox delivers
+    /// messages to the consumers registered here, not to those of a chained
+    /// catalog
+    pub register_additional_dependencies: Option<fn(&mut CatalogBuilder)>,
     /// See `BaseResourceServiceHarnessOpts::fake_time`
     pub fake_time: bool,
     /// See `BaseResourceServiceHarnessOpts::transactional`
@@ -108,6 +112,7 @@ impl Default for BaseTaskServiceHarnessOpts {
             served_task_kinds: Vec::new(),
             register_workers: None,
             workers_config: TaskWorkersConfig::default(),
+            register_additional_dependencies: None,
             fake_time: false,
             transactional: false,
         }
@@ -172,6 +177,10 @@ impl BaseTaskServiceHarness {
                 }
 
                 register_task_resource_dependencies(b);
+
+                if let Some(register_additional) = opts.register_additional_dependencies {
+                    register_additional(b);
+                }
             },
         );
         let catalog = base.catalog().clone();

@@ -130,7 +130,7 @@ pre-created at startup for every registered flow controller.
 ### Flow completion
 
 A flow completes once its final outcome is known: when its task finishes and no retry is left, or
-when it is aborted. Recorded by the flow agent (task finished) and `FlowAbortHelper` (abort).
+when it is aborted. Recorded by `FlowTaskProgressService` (task finished) and `FlowAbortHelper` (abort).
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
