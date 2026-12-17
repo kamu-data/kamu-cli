@@ -19,9 +19,14 @@ use dill::CatalogBuilder;
 use internal_error::InternalError;
 use kamu_resources::{
     DeclarativeResourceState,
+    NonResourceOwner,
     ResourceConditionsPatch,
     ResourceID,
+    ResourceLifecycleMessage,
+    ResourceName,
     ResourcePhase,
+    TypeUri,
+    owner_ids,
 };
 use kamu_task_system::{ExecutionAttemptsExhausted, TaskErrorPayload, TaskWorkersConfig};
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
@@ -36,9 +41,11 @@ use kamu_task_system_services::{
     TaskWorkerAgent,
     register_worker_dependencies,
 };
-use pretty_assertions::{assert_eq, assert_matches};
+use messaging_outbox::{Message, OutboxMessageBoundary, OutboxMessageBridge};
+use pretty_assertions::{assert_eq, assert_matches, assert_ne};
 use serde_json::json;
 use time_source::FakeSystemTimeSource;
+use uuid::Uuid;
 
 use crate::tests::utils::RunningAgent;
 
@@ -82,6 +89,30 @@ async fn test_a_probe_runs_to_the_outcome_it_asks_for() {
         assert_eq!(timing.cancellation_requested_at, None);
     }
     assert!(harness.queue_is_empty().await);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_status_messages_of_a_task_name_its_non_resource_owner() {
+    let harness = TaskExecutionHarness::with_probe_worker().await;
+    let owner = NonResourceOwner {
+        r#type: TypeUri::new_unchecked("https://example.com/schemas/flows/v1/Run"),
+        id: ResourceID::new(Uuid::new_v4()),
+        name: ResourceName::new_unchecked("run-1"),
+    };
+    let id = harness.apply_owned_by(owner.clone()).await;
+
+    let agent = harness.start_agent();
+    harness.wait_finished(&id).await;
+    agent.stop().await.unwrap();
+    harness.settle().await;
+
+    let owners_in_messages = harness.owners_in_status_messages(&id).await;
+    assert_ne!(owners_in_messages, Vec::<Vec<ResourceID>>::new());
+    for owners in owners_in_messages {
+        assert_eq!(owners, vec![owner.id]);
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -542,6 +573,43 @@ struct TaskExecutionHarness {
 }
 
 impl TaskExecutionHarness {
+    /// Applies a probe with the owner and has it admitted
+    async fn apply_owned_by(&self, owner: NonResourceOwner) -> ResourceID {
+        let spec = BaseTaskServiceHarness::probe_spec(json!({}));
+        let mut params = self
+            .apply_params(BaseTaskServiceHarness::ADMIN, None, None, spec)
+            .await;
+        params.non_resource_owners = vec![owner];
+        let decision = self.apply_use_case().apply(params).await.unwrap();
+        self.settle().await;
+        *decision.expect_applied().state.id()
+    }
+
+    /// The owners named by each status message of the task, up to its last one
+    async fn owners_in_status_messages(&self, id: &ResourceID) -> Vec<Vec<ResourceID>> {
+        self.catalog()
+            .get_one::<dyn OutboxMessageBridge>()
+            .unwrap()
+            .get_messages_by_producer(
+                self.catalog(),
+                ResourceLifecycleMessage::PRODUCER_NAME,
+                OutboxMessageBoundary::default(),
+                usize::MAX,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|message| {
+                let message = serde_json::from_value(message.content_json).unwrap();
+                let ResourceLifecycleMessage::StatusUpdated(message) = message else {
+                    return None;
+                };
+                let headers = message.resource.headers;
+                (headers.id == *id).then(|| owner_ids(headers.owner_references.as_ref()))
+            })
+            .collect()
+    }
+
     /// Probes run by the worker of the node
     async fn with_probe_worker() -> Self {
         Self::new(

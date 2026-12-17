@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::mem;
+
 use chrono::{DateTime, Utc};
 use event_sourcing::ConcurrentModificationError;
 use internal_error::ResultIntoInternal;
@@ -35,6 +37,7 @@ use crate::domain::{
     InvariantViolationOf,
     ManagedResource,
     ResourceEventStore,
+    ResourceHandle,
     ResourceHeadersInput,
     ResourceHeadersInputExt,
     ResourceHeadersValidationError,
@@ -301,32 +304,57 @@ where
         maybe_existing: Option<&R>,
         new_owner_check: NewOwnerCheck,
     ) -> Result<OwnerReferencesResolution<R>, ApplyResourceUseCaseError<R>> {
-        // Events record an empty list as no list
-        let Some(owner_references) = params
-            .headers
-            .owner_references
-            .take()
-            .filter(|owner_references| !owner_references.is_empty())
-        else {
-            return Ok(OwnerReferencesResolution::Resolved(params));
-        };
-
         let account = params.headers.resolved_account_handle();
+        let current_owners = maybe_existing
+            .and_then(|resource| resource.headers().owner_references.as_deref())
+            .unwrap_or_default();
+
+        let new_non_resource_owners =
+            mem::take(&mut params.non_resource_owners)
+                .into_iter()
+                .map(|owner| ResourceHandle {
+                    account: account.clone(),
+                    r#type: owner.r#type,
+                    id: owner.id,
+                    did: None,
+                    name: owner.name,
+                });
+        // A manifest can't add such an owner, so omitting one doesn't drop it
+        let non_resource_owners = current_owners
+            .iter()
+            .filter(|owner| {
+                !self
+                    .resource_dispatcher_factory
+                    .is_resource_type(&owner.r#type)
+            })
+            .cloned()
+            .chain(new_non_resource_owners)
+            .collect::<Vec<_>>();
+        let owner_references = params.headers.owner_references.take().unwrap_or_default();
+
+        // Events record an empty list as no list
+        if owner_references.is_empty() && non_resource_owners.is_empty() {
+            return Ok(OwnerReferencesResolution::Resolved(params));
+        }
+
         let resolver = OwnerReferenceResolver {
             generic_resource_query_service: self.generic_resource_query_service,
             resource_dispatcher_factory: self.resource_dispatcher_factory,
             principal: &params.provenance.principal,
             account: &account,
             owned_id: maybe_existing.map(|resource| *resource.id()),
-            current_owners: maybe_existing
-                .and_then(|resource| resource.headers().owner_references.as_deref())
-                .unwrap_or_default(),
+            current_owners,
             new_owner_check,
         };
 
         use ResolveOwnerReferencesError as E;
         match resolver.resolve(&owner_references).await {
-            Ok(owners) => {
+            Ok(mut owners) => {
+                for owner in non_resource_owners {
+                    if owners.iter().all(|known| known.id != owner.id) {
+                        owners.push(owner);
+                    }
+                }
                 params.headers.owner_references =
                     Some(owners.into_iter().map(ResourceRef::from).collect());
                 Ok(OwnerReferencesResolution::Resolved(params))

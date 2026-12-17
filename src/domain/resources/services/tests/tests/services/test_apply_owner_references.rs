@@ -28,6 +28,7 @@ use kamu_resources::{
     FindOwnedSnapshotsOutcome,
     GenericResourceQueryService,
     InvalidOwnerReferenceError,
+    NonResourceOwner,
     ResourceEventStore,
     ResourceHandle,
     ResourceHandleRow,
@@ -309,6 +310,67 @@ async fn test_current_owner_is_kept_whatever_became_of_it() {
     harness.apply("owned", vec![by_id(added.id)]).await;
     let rejection = harness
         .apply_rejected("owned", vec![by_id(deleted.id)])
+        .await;
+    assert_eq!(
+        rejection.category,
+        ApplyResourceRejectionCategory::ReferencedObjectMissing
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_non_resource_owner_is_added_without_a_lookup() {
+    let harness = OwnerReferencesHarness::new();
+    let stored = harness.create("stored").await;
+    let non_resource = NonResourceOwner {
+        r#type: TypeUri::new_unchecked("https://example.com/schemas/flows/v1/Run"),
+        id: make_id(),
+        name: ResourceName::new_unchecked("run-1"),
+    };
+    let non_resource_handle = ResourceHandle {
+        account: harness.account_handle.clone(),
+        r#type: non_resource.r#type.clone(),
+        id: non_resource.id,
+        did: None,
+        name: non_resource.name.clone(),
+    };
+
+    let mut params = harness.make_params("owned", vec![by_id(stored.id)]);
+    params.non_resource_owners = vec![non_resource.clone()];
+    let applied = harness.apply_svc.apply(params.clone()).await.unwrap();
+    let owned = applied.expect_applied().state.headers.clone();
+
+    assert_eq!(
+        owned.owner_references,
+        Some(vec![make_handle(&stored), non_resource_handle.clone()])
+    );
+    assert_eq!(harness.stored_headers(owned.id).await, owned);
+    assert_eq!(
+        harness.indexed_owners(owned.id).await,
+        sorted([stored.id, non_resource.id])
+    );
+
+    // The same owners, named again by the caller or by a rendered manifest
+    let reapplied = harness.apply_svc.apply(params).await.unwrap();
+    assert_eq!(
+        reapplied.expect_applied().outcome,
+        ApplyResourceOutcome::Untouched
+    );
+    let rendered = vec![
+        make_handle(&stored).into(),
+        non_resource_handle.clone().into(),
+    ];
+    let (outcome, _) = harness.apply("owned", rendered).await;
+    assert_eq!(outcome, ApplyResourceOutcome::Untouched);
+
+    // A manifest that omits the owners can only drop those that are resources
+    let (_, headers) = harness.apply("owned", vec![]).await;
+    assert_eq!(headers.owner_references, Some(vec![non_resource_handle]));
+
+    // Nor can it name such an owner itself
+    let rejection = harness
+        .apply_rejected("another", vec![by_id(non_resource.id)])
         .await;
     assert_eq!(
         rejection.category,

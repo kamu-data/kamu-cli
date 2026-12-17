@@ -46,7 +46,6 @@ use kamu_datasets::{
 };
 use kamu_resources::{
     ApplyResourceAccessCheck,
-    ApplyResourceAccountSource,
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
     ApplyResourcePrecondition,
@@ -225,13 +224,11 @@ impl DatasetEnvVarMutationAdapterImpl {
         R: EventSourcedResource + ResourceSchemaProvider,
         ApplyResourceUseCaseError<R>: std::error::Error + Send + Sync + 'static,
     {
+        let provenance = request_creation_provenance(&self.principal, &self.request_origin)?;
         let params = ApplyResourceParams {
-            account_source: ApplyResourceAccountSource::Manifest,
-            access_check: ApplyResourceAccessCheck::CheckedByCaller,
             id,
-            headers,
-            spec,
-            provenance: request_creation_provenance(&self.principal, &self.request_origin)?,
+            access_check: ApplyResourceAccessCheck::CheckedByCaller,
+            ..ApplyResourceParams::new(headers, spec, provenance)
         };
 
         let decision = match apply_use_case
