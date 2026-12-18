@@ -21,6 +21,7 @@ use indoc::indoc;
 use internal_error::ResultIntoInternal;
 use kamu::domain::*;
 use kamu::testing::*;
+use kamu::utils::docker_images;
 use kamu::*;
 use kamu_accounts::CurrentAccountSubject;
 use kamu_accounts_inmem::InMemoryAccountRepository;
@@ -1644,6 +1645,47 @@ async fn test_ingest_polling_source_without_state_is_skipped_unless_fetching_unc
         PollingIngestResult::Updated {
             uncacheable: true,
             increment: odf::dataset::MetadataChainIncrementInterval { num_records: 1, .. },
+            ..
+        }
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(containerized, engine, ingest, datafusion)]
+#[test_log::test(tokio::test)]
+async fn test_ingest_polling_source_stops_at_the_requested_slice_size() {
+    let harness = IngestTestHarness::new();
+    let target = harness
+        .create_csv_dataset_fetching(
+            odf::metadata::FetchStep::Container(odf::metadata::FetchStepContainer {
+                image: docker_images::BUSYBOX.to_owned(),
+                command: Some(vec!["sh".to_owned()]),
+                args: Some(vec![
+                    "-c".to_owned(),
+                    "echo city,population; seq $ODF_BATCH_SIZE | sed 's/$/,1000/'".to_owned(),
+                ]),
+                env: None,
+            }),
+            None,
+        )
+        .await;
+
+    let result = harness
+        .ingest_with(
+            target,
+            PollingIngestOptions {
+                target_records_per_slice: Some(3),
+                ..PollingIngestOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_matches!(
+        result,
+        PollingIngestResult::Updated {
+            increment: odf::dataset::MetadataChainIncrementInterval { num_records: 3, .. },
             ..
         }
     );
