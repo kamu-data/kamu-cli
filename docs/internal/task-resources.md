@@ -574,6 +574,9 @@ While it waits the task stays `Running`, holding a worker slot and the later del
 the policy is meant for seconds. Deliver flows leave it unset and retry with
 [their own policy](flow-system.md#webhook-delivery), which may wait for hours.
 
+A delay is kept in memory only. After a restart the next attempt is sent at once, possibly sooner than
+`minDelay` after the failure.
+
 ### Rejected approaches
 
 | Approach | Why |

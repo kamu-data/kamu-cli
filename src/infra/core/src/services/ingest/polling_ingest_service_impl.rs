@@ -508,20 +508,21 @@ impl PollingIngestServiceImpl {
             let prepared =
                 TempPath::try_from_path(self.cache_dir.join(get_random_name(Some("prepare-"), 10)))
                     .int_err()?;
-            let target_path = prepared.to_path_buf();
             let log_dir = args.operation_dir.clone();
 
             tracing::debug!(
                 ?src_path,
-                ?target_path,
+                target_path = ?prepared,
                 ?prep_steps,
                 "Executing prepare step",
             );
 
+            // An abort does not stop the thread, so the thread owns the file it writes:
+            // without a caller left to take the file, it is removed at the end
             // TODO: Make async
-            tokio::task::spawn_blocking(move || {
-                let prep_service = PrepService::new();
-                prep_service.prepare(&prep_steps, &src_path, &target_path, &log_dir)
+            let prepared = tokio::task::spawn_blocking(move || {
+                PrepService::new().prepare(&prep_steps, &src_path, &prepared, &log_dir)?;
+                Ok::<_, PollingIngestError>(prepared)
             })
             .await
             .int_err()??;

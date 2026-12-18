@@ -286,7 +286,8 @@ skipped as up to date unless `fetch_uncacheable` is set.
 Prepared files are deleted after staging, also when the ingest fails or is aborted. A fetch target
 that no savepoint refers to (a failed, aborted, up-to-date or zero-copy fetch) is deleted right away; other
 fetched files stay until eviction. FTP fetches and prepare steps run on blocking threads, which an abort does
-not stop, so one aborted midway can still leave its file until eviction.
+not stop. Prepare steps remove their file when they end, while an FTP fetch aborted midway can still leave
+its file until eviction.
 
 The operation directory the writer stages into is owned by
 [ingest-data-writer.md](ingest-data-writer.md#9-local-files).
