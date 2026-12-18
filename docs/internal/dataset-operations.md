@@ -77,6 +77,10 @@ flowchart LR
   each time (the shared steps are in
   [`job_target.rs`](../../src/infra/core/src/dataset_jobs/job_target.rs)). Jobs own these transactions; nothing above them opens one around an operation
   ([database-transactions.md](database-transactions.md#31-who-owns-a-transaction)).
+- **Job hooks** (`DatasetJobHooks`, taken by `TransformJob`) let a caller that records progress write
+  it in the job's own transactions: the plan in the first, the result in the one that moves `HEAD`.
+  A hook that fails rolls its transaction back and ends the job. `kamu pull` and the task runners
+  pass `DatasetJobAttempt::untracked()`, whose hooks do nothing.
 - **Use cases** that cover several operations (`PullDatasetUseCase`, `PushDatasetUseCase`) plan
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,
   `kamu reset` and `kamu verify` run their one job directly. `PushIngestDataUseCase` is not a job:
@@ -85,7 +89,8 @@ flowchart LR
   as `Principal::Node` ([§5](#5-who-runs-it)).
 - **Telemetry:** each job records one `outcome` on its `<Job>Impl_run` span
   ([`span_outcome.rs`](../../src/infra/core/src/utils/span_outcome.rs)). `dataset_deleted` also
-  covers a dataset the principal can no longer read, which the guard reports as not found.
+  covers a dataset the principal can no longer read, which the guard reports as not found;
+  `stopped` is a job that a hook of its caller ended.
 
 ---
 
