@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TransformPlan",
   "title": "Transform plan",
-  "description": "A TaskPlan: the logical form of the TransformRequest sent to an engine, with the blocks it is based on. Holds no paths: they follow from the blocks.",
+  "description": "A TaskPlan: the blocks and the system time that determine the TransformRequest sent to an engine. Leaves out what follows from the blocks, such as the transform and the data paths.",
   "allOf": [
     {
       "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
@@ -15,7 +15,6 @@
     "datasetId",
     "oldBlockHash",
     "systemTime",
-    "transform",
     "queryInputs"
   ],
   "properties": {
@@ -29,16 +28,12 @@
     },
     "oldBlockHash": {
       "type": "string",
-      "description": "Expected head of the dataset; the task commits nothing if it has moved"
+      "description": "Expected head of the dataset, which defines the transform; the task commits nothing if it has moved"
     },
     "systemTime": {
       "type": "string",
       "format": "date-time",
       "description": "System time of the new records"
-    },
-    "transform": {
-      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/Transform",
-      "description": "Transform in effect at oldBlockHash"
     },
     "queryInputs": {
       "type": "array",

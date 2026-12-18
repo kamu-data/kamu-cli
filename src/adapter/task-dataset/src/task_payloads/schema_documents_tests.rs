@@ -15,7 +15,6 @@ use std::collections::BTreeSet;
 use chrono::DateTime;
 use kamu_core::TransformPlanPayload;
 use kamu_task_system::TaskErrorPayload;
-use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -59,7 +58,6 @@ fn test_transform_plan_document_matches() {
         dataset_id: odf::DatasetID::new_seeded_ed25519(b"bar"),
         old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
         system_time: DateTime::UNIX_EPOCH,
-        transform: MetadataFactory::transform().build(),
         query_inputs: vec![],
     };
 
