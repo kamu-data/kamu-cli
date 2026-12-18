@@ -130,11 +130,4 @@ impl SavepointData {
             SavepointData::Ref { path } => path.clone(),
         }
     }
-
-    pub fn remove_owned(&self, cache_dir: &Path) -> Result<(), std::io::Error> {
-        match self {
-            SavepointData::Owned { cache_key } => std::fs::remove_file(cache_dir.join(cache_key)),
-            SavepointData::Ref { .. } => Ok(()),
-        }
-    }
 }

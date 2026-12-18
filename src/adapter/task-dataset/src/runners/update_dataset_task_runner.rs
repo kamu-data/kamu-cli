@@ -82,7 +82,13 @@ impl UpdateDatasetTaskRunner {
     ) -> Result<TaskOutcome, InternalError> {
         match self
             .polling_ingest_job
-            .run(target_handle, ingest_options, None, None)
+            .run(
+                target_handle,
+                ingest_options,
+                None,
+                None,
+                PollingIngestJobAttempt::untracked(),
+            )
             .await
         {
             Ok(PollingIngestResult::Updated {
@@ -111,6 +117,7 @@ impl UpdateDatasetTaskRunner {
             Err(PollingIngestJobError::Ingest(e)) => {
                 Ok(failed_outcome(&e, e.is_recoverable(), "Ingest failed"))
             }
+            Err(PollingIngestJobError::Hook(e)) => Err(e.int_err()),
             Err(PollingIngestJobError::Internal(e)) => Err(e),
         }
     }

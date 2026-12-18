@@ -8,7 +8,9 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
+use std::future::pending;
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use container_runtime::*;
@@ -1574,6 +1576,24 @@ async fn test_ingest_polling_failed_download_leaves_no_files() {
 
 #[test_group::group(engine, ingest, datafusion)]
 #[test_log::test(tokio::test)]
+async fn test_ingest_polling_aborted_download_leaves_no_files() {
+    let harness = IngestTestHarness::new();
+    let url = harness.serve_endless_download().await;
+    let target = harness.create_csv_url_polling_dataset(url, None).await;
+
+    tokio::select! {
+        res = harness.ingest(target) => panic!("The download ended: {res:?}"),
+        () = harness.wait_download_started() => {}
+    }
+
+    assert_eq!(harness.savepoints_left(), 0);
+    assert_eq!(harness.downloaded_files(), Vec::<String>::new());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(engine, ingest, datafusion)]
+#[test_log::test(tokio::test)]
 async fn test_ingest_polling_preprocess_with_unsupported_engine_fails_unrecoverably() {
     let harness = IngestTestHarness::new();
     let src_path = harness.temp_dir.path().join("data.csv");
@@ -1823,6 +1843,29 @@ impl IngestTestHarness {
         let url = Url::parse(&format!("http://{}/{name}", server.local_addr())).unwrap();
         tokio::spawn(server.run());
         url
+    }
+
+    /// Serves a file whose download starts and never ends, and returns its URL
+    async fn serve_endless_download(&self) -> Url {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\ncity,population\n")
+                .await
+                .unwrap();
+            pending::<()>().await;
+        });
+        url
+    }
+
+    async fn wait_download_started(&self) {
+        while self.downloaded_files().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     fn write_served_file(&self, name: &str, contents: impl AsRef<[u8]>) {
