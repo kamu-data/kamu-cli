@@ -1049,7 +1049,7 @@ pub async fn test_trigger_flow_ingest_no_polling_source(
             .trigger_ingest(&root_dataset_id)
             .await,
         FlowTriggerResponse::Error(message)
-            if message == "Flow didn't met preconditions: 'No SetPollingSource event defined'"
+            if message == "Flow didn't meet preconditions: 'No SetPollingSource event defined'"
     );
 }
 
@@ -1316,6 +1316,38 @@ pub async fn test_trigger_flow_ingest_fetching_uncacheable(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the flow retries the same, and its task is
+/// a `Task` resource
+pub async fn test_trigger_flow_ingest_from_unreachable_source_retries_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_trigger_flow_ingest_from_unreachable_source_retries(client.clone()).await;
+    assert_city_population_tasks(&client, &["Failed"]).await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: each iteration is a `Task` resource
+pub async fn test_trigger_flow_ingest_fetches_next_iterations_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_trigger_flow_ingest_fetches_next_iterations(client.clone()).await;
+    assert_city_population_tasks(&client, &["Success"; 3]).await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the flow's configuration reaches the
+/// `Task` resource, as only the forced one fetches the changed source
+pub async fn test_trigger_flow_ingest_fetching_uncacheable_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_trigger_flow_ingest_fetching_uncacheable(client.clone()).await;
+    assert_city_population_tasks(&client, &["Success", "NoOp", "Success"]).await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 const CITY_POPULATION_CSV: &str = "city,population\nA,1000\nB,2000\n";
 
 const QUERY_CITIES: &str = "SELECT city FROM 'city-population' ORDER BY city";
@@ -1334,6 +1366,13 @@ fn city_population_snapshot_with_fetch(dataset_name: &str, fetch: &str) -> Strin
     city_population_root_snapshot(dataset_name, fetch)
         .escape_default()
         .to_string()
+}
+
+async fn assert_city_population_tasks(client: &KamuApiServerClient, outcomes: &[&str]) {
+    ResourceCtx::login_as_admin(client)
+        .await
+        .assert_dataset_tasks("city-population", "PollingIngest", outcomes)
+        .await;
 }
 
 /// Ingests `CITY_POPULATION_CSV` into `city-population` as its only flow, which
@@ -1409,6 +1448,19 @@ pub async fn test_trigger_flow_execute_transform(mut kamu_api_server_client: Kam
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the flow reports the same, and its work
+/// was a `Task` resource
+pub async fn test_trigger_flow_execute_transform_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_execute_transform(client.clone()).await;
+
+    ResourceCtx::login_as_admin(&client)
+        .await
+        .assert_dataset_tasks("leaderboard", "Transform", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_trigger_flow_execute_transform_no_set_transform(
     mut kamu_api_server_client: KamuApiServerClient,
 ) {
@@ -1441,7 +1493,7 @@ pub async fn test_trigger_flow_execute_transform_no_set_transform(
             .trigger_transform(&derivative_dataset_id)
             .await,
         FlowTriggerResponse::Error(message)
-            if message == "Flow didn't met preconditions: 'No SetTransform event defined'"
+            if message == "Flow didn't meet preconditions: 'No SetTransform event defined'"
     );
 }
 

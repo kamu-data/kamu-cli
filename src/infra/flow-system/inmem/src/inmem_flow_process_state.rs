@@ -467,6 +467,19 @@ impl FlowProcessStateRepository for InMemoryFlowProcessState {
         Ok(result)
     }
 
+    async fn on_flow_aborted(
+        &self,
+        flow_binding: &FlowBinding,
+        aborted_at: DateTime<Utc>,
+    ) -> Result<(), FlowProcessFlowEventError> {
+        let mut state = self.state.write().unwrap();
+
+        if let Some(process_state) = state.process_state_by_binding.get_mut(flow_binding) {
+            process_state.on_aborted(self.time_source.now(), aborted_at);
+        }
+        Ok(())
+    }
+
     async fn delete_process_states_by_scope(
         &self,
         scope: &FlowScope,

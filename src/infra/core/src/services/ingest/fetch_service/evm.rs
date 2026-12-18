@@ -39,6 +39,7 @@ impl FetchService {
     pub(crate) async fn fetch_ethereum_logs(
         &self,
         fetch: &odf::metadata::FetchStepEthereumLogs,
+        target_records_per_slice: u64,
         prev_source_state: Option<&PollingSourceState>,
         target_path: &Path,
         dataset_env_vars: &HashMap<String, DatasetEnvVar>,
@@ -224,9 +225,9 @@ impl FetchService {
 
             state = Some(batch.state);
 
-            if u64::try_from(coder.len()).unwrap() >= self.source_config.target_records_per_slice {
+            if u64::try_from(coder.len()).unwrap() >= target_records_per_slice {
                 tracing::info!(
-                    target_records_per_slice = self.source_config.target_records_per_slice,
+                    target_records_per_slice,
                     num_logs = coder.len(),
                     "Interrupting the stream after reaching the target batch size",
                 );

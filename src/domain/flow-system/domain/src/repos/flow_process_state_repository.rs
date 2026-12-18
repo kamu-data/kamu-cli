@@ -52,6 +52,14 @@ pub trait FlowProcessStateRepository: Send + Sync {
         started_at: DateTime<Utc>,
     ) -> Result<FlowProcessState, FlowProcessFlowEventError>;
 
+    /// React to flow being aborted. Does nothing without a row: the abort may
+    /// come from the removal of the scope, which deletes the rows first
+    async fn on_flow_aborted(
+        &self,
+        flow_binding: &FlowBinding,
+        aborted_at: DateTime<Utc>,
+    ) -> Result<(), FlowProcessFlowEventError>;
+
     /// Remove all rows for the given scope.
     async fn delete_process_states_by_scope(
         &self,

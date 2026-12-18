@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use dill::CatalogBuilder;
+use kamu_task_system_services::TaskWorkerAgent;
 
 use super::*;
 
@@ -21,6 +22,19 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<UpdateDatasetTaskRunner>();
     catalog_builder.add::<CompactionDatasetTaskRunner>();
     catalog_builder.add::<ResetDatasetTaskRunner>();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The workers of `Task` resources. Every process registers them, since
+/// admission accepts the kinds that have one; only the API server runs their
+/// agents
+pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
+    catalog_builder.add::<TransformTaskWorker>();
+    catalog_builder.add::<TaskWorkerAgent<TransformTaskWorker>>();
+
+    catalog_builder.add::<PollingIngestTaskWorker>();
+    catalog_builder.add::<TaskWorkerAgent<PollingIngestTaskWorker>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

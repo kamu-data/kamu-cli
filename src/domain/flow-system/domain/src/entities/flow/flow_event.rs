@@ -131,6 +131,10 @@ pub struct FlowEventTaskScheduled {
     pub flow_id: FlowID,
     pub flow_binding: FlowBinding,
     pub task_id: TaskID,
+    /// The `Task` resource that runs the task; `None` for a task that is not a
+    /// resource
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_resource_id: Option<odf::ResourceID>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -240,7 +244,11 @@ impl FlowEvent {
                 if e.next_attempt_at.is_some() {
                     Some(FlowStatus::Retrying)
                 } else {
-                    None
+                    match e.task_outcome {
+                        // No other event follows to finish the flow
+                        TaskOutcome::Cancelled => Some(FlowStatus::Finished),
+                        TaskOutcome::Success(_) | TaskOutcome::Failed(_) => None,
+                    }
                 }
             }
             FlowEvent::Completed(_) | FlowEvent::Aborted(_) => Some(FlowStatus::Finished),

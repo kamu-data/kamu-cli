@@ -470,6 +470,8 @@ The success result is `TaskResultDatasetReset { reset_result: ResetResult { old_
 
 ### 7.4 Webhook delivery
 
+With `flowSystem.taskSystem: New`, a [`Task` resource](task-resources.md#webhookdelivery) does this instead.
+
 **Planning** (`DeliverWebhookTaskPlanner`, no database access) copies the subscription ID, event
 type, payload and watermark from the logical plan into `TaskDefinitionWebhookDeliver`, adding the
 task ID.
@@ -655,6 +657,7 @@ straight from `TaskEventStore` (`utils::get_task`), not through `TaskScheduler`.
 | --- | --- |
 | `UpdateDatasetError` → `InputDatasetCompacted` | `TaskFailureReasonInputDatasetCompacted { inputDataset: Dataset, message }` — resolves the input dataset and its owner |
 | `WebhookDeliveryError` | `TaskFailureReasonWebhookDeliveryProblem { targetUrl, message }` — timeout, connection failure, or the HTTP status and reason |
+| `General`, which flows record for a failed [`Task` resource](flow-system.md#progress-of-a-task) | `TaskFailureReasonGeneral { message, recoverable }`, with the message of the error |
 | `Empty`, `DatasetCommitError`, `ResetDatasetError` | `TaskFailureReasonGeneral { message, recoverable }`, with a fixed message per variant |
 | anything else | `TaskFailureReasonGeneral { message: "Unexpected task error type", recoverable }`, logged as an error |
 

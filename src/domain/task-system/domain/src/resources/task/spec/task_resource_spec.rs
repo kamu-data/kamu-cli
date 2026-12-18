@@ -102,7 +102,8 @@ impl TaskResourceSpec {
             Self::Odf(Odf::Verify(s)) => s.target.as_ref(),
             Self::PollingIngest(s) => s.params.target.as_ref(),
             Self::ResetToMetadata(s) => s.params.target.as_ref(),
-            Self::Odf(Odf::WebhookCall(_)) | Self::WebhookDelivery(_) | Self::Probe(_) => None,
+            Self::WebhookDelivery(s) => s.params.target.as_ref(),
+            Self::Odf(Odf::WebhookCall(_)) | Self::Probe(_) => None,
         }
     }
 
@@ -122,8 +123,9 @@ impl TaskResourceSpec {
                 | Odf::Verify(_),
             )
             | Self::PollingIngest(_)
-            | Self::ResetToMetadata(_) => true,
-            Self::Odf(Odf::WebhookCall(_)) | Self::WebhookDelivery(_) | Self::Probe(_) => false,
+            | Self::ResetToMetadata(_)
+            | Self::WebhookDelivery(_) => true,
+            Self::Odf(Odf::WebhookCall(_)) | Self::Probe(_) => false,
         }
     }
 
@@ -180,7 +182,8 @@ impl TaskResourceSpec {
                     params,
                 })
             }
-            Self::WebhookDelivery(KamuTaskSpec { common, params }) => {
+            Self::WebhookDelivery(KamuTaskSpec { common, mut params }) => {
+                params.target = target;
                 Self::WebhookDelivery(KamuTaskSpec {
                     common: common.canonicalized()?,
                     params,

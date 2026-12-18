@@ -7,7 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod recording_hooks;
 mod test_compaction_job;
+mod test_polling_ingest_job;
 mod test_reset_job;
 mod test_sync_from_job;
+mod test_transform_job;
 mod test_verify_job;

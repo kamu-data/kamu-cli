@@ -21,7 +21,8 @@ use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
 /// `WebhookCall` sends a payload to a `WebhookEndpoint` as a step of a flow.
 pub type TaskSpecWebhookDelivery = KamuTaskSpec<TaskSpecCommon, WebhookDeliveryParams>;
 
-pub type TaskSpecInputWebhookDelivery = KamuTaskSpec<TaskSpecCommonInput, WebhookDeliveryParams>;
+pub type TaskSpecInputWebhookDelivery =
+    KamuTaskSpec<TaskSpecCommonInput, WebhookDeliveryInputParams>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,6 +30,10 @@ pub type TaskSpecInputWebhookDelivery = KamuTaskSpec<TaskSpecCommonInput, Webhoo
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebhookDeliveryParams {
+    /// The dataset the subscription belongs to
+    #[serde_as(as = "Option<odf::metadata::serde::yaml::datasets::DatasetHandle>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<odf::metadata::datasets::DatasetHandle>,
     /// Webhook subscription ID
     pub subscription: Uuid,
     pub event_type: String,
@@ -39,6 +44,41 @@ pub struct WebhookDeliveryParams {
     #[serde_as(as = "Option<odf::metadata::serde::yaml::flows::RetryPolicy>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_policy: Option<odf::metadata::flows::RetryPolicy>,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[serde_as]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WebhookDeliveryInputParams {
+    #[serde_as(
+        as = "Option<odf::metadata::serde::yaml::StructOrString<odf::metadata::serde::yaml::datasets::DatasetRef>>"
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<odf::metadata::datasets::DatasetRef>,
+    pub subscription: Uuid,
+    pub event_type: String,
+    pub payload: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<serde_json::Value>,
+    #[serde_as(as = "Option<odf::metadata::serde::yaml::flows::RetryPolicy>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_policy: Option<odf::metadata::flows::RetryPolicy>,
+}
+
+impl WebhookDeliveryInputParams {
+    /// The stored form, before the target is resolved
+    pub(crate) fn into_unresolved(self) -> WebhookDeliveryParams {
+        WebhookDeliveryParams {
+            target: None,
+            subscription: self.subscription,
+            event_type: self.event_type,
+            payload: self.payload,
+            watermark: self.watermark,
+            retry_policy: self.retry_policy,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -815,7 +815,8 @@ CREATE TABLE public.flows (
     last_event_id bigint,
     scheduled_for_activation_at timestamp with time zone,
     flow_type character varying(100) NOT NULL,
-    scope_data jsonb NOT NULL
+    scope_data jsonb NOT NULL,
+    resource_id uuid NOT NULL
 );
 
 
@@ -1700,6 +1701,13 @@ CREATE INDEX idx_flows_initiator_nonsystem ON public.flows USING btree (initiato
 --
 
 CREATE INDEX idx_flows_ready_by_time ON public.flows USING btree (scheduled_for_activation_at, flow_id) WHERE ((scheduled_for_activation_at IS NOT NULL) AND (flow_status = ANY (ARRAY['waiting'::public.flow_status_type, 'retrying'::public.flow_status_type])));
+
+
+--
+-- Name: idx_flows_resource_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_flows_resource_id ON public.flows USING btree (resource_id);
 
 
 --

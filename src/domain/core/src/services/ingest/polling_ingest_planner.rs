@@ -27,14 +27,6 @@ pub trait PollingIngestPlanner: Send + Sync {
         &self,
         target: ResolvedDataset,
     ) -> Result<PollingIngestPlan, PollingIngestPlanError>;
-
-    /// Rebuilds the plan of a stored payload; fails with `HeadMoved` when
-    /// `HEAD` is no longer the head it names
-    async fn rebuild_ingest(
-        &self,
-        target: ResolvedDataset,
-        stored: &PollingIngestPlanPayload,
-    ) -> Result<PollingIngestPlan, PollingIngestRebuildError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -51,9 +43,7 @@ impl PollingIngestPlan {
         dataset_handle: &odf::DatasetHandle,
         metadata_state: Box<DataWriterMetadataState>,
     ) -> Result<Self, PollingSourceNotDefinedError> {
-        if let (Some(odf::MetadataEvent::SetPollingSource(_)), Some(_)) =
-            (&metadata_state.source_event, &metadata_state.source_block)
-        {
+        if let Some(odf::MetadataEvent::SetPollingSource(_)) = &metadata_state.source_event {
             Ok(Self { metadata_state })
         } else {
             Err(PollingSourceNotDefinedError {
@@ -75,12 +65,16 @@ impl PollingIngestPlan {
         source
     }
 
-    /// Hash of the `SetPollingSource` block in effect
-    pub fn source_block(&self) -> &odf::Multihash {
-        self.metadata_state
-            .source_block
-            .as_ref()
-            .expect("Checked on construction")
+    /// Whether the source can tell nothing about changes since the last ingest,
+    /// so that it is fetched again only
+    /// [on request](PollingIngestOptions::fetch_uncacheable)
+    pub fn is_uncacheable(&self) -> bool {
+        self.metadata_state.prev_offset.is_some()
+            && self.metadata_state.prev_source_state.is_none()
+            && !matches!(
+                self.polling_source().fetch,
+                odf::metadata::FetchStep::Mqtt(_)
+            )
     }
 
     pub fn metadata_state(&self) -> &DataWriterMetadataState {

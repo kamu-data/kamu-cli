@@ -16,17 +16,19 @@ use kamu_task_system::TaskOutcome;
 /// failed is in the spans and events inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
-pub(crate) enum TaskSpanOutcome {
+pub enum TaskSpanOutcome {
     Succeeded,
+    NoOp,
     Failed,
     Cancelled,
+    ShutDown,
 }
 
 impl TaskSpanOutcome {
     /// Records how a task ended on the current span, which must declare the
     /// field
-    pub(crate) fn record(outcome: &Result<TaskOutcome, InternalError>) {
-        let outcome: &'static str = Self::from(outcome).into();
+    pub fn record(self) {
+        let outcome: &'static str = self.into();
         tracing::Span::current().record("outcome", outcome);
     }
 }
@@ -37,6 +39,18 @@ impl From<&Result<TaskOutcome, InternalError>> for TaskSpanOutcome {
             Ok(TaskOutcome::Success(_)) => Self::Succeeded,
             Ok(TaskOutcome::Failed(_)) | Err(_) => Self::Failed,
             Ok(TaskOutcome::Cancelled) => Self::Cancelled,
+        }
+    }
+}
+
+impl From<&odf::metadata::tasks::TaskOutcome> for TaskSpanOutcome {
+    fn from(outcome: &odf::metadata::tasks::TaskOutcome) -> Self {
+        use odf::metadata::tasks::TaskOutcome as O;
+        match outcome {
+            O::Success(_) => Self::Succeeded,
+            O::NoOp(_) => Self::NoOp,
+            O::Failed(_) => Self::Failed,
+            O::Cancelled(_) => Self::Cancelled,
         }
     }
 }

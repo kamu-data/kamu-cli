@@ -41,12 +41,53 @@ pub trait FlowController: Send + Sync {
         flow: &FlowState,
     ) -> Result<ts::LogicalPlan, InternalError>;
 
+    /// The task of the flow as a `Task` resource, or `None` if it can run only
+    /// in the legacy task system
+    async fn build_task_resource(
+        &self,
+        _flow: &FlowState,
+    ) -> Result<Option<FlowTaskResource>, InternalError> {
+        Ok(None)
+    }
+
+    /// The outcome of a [task built as a resource](Self::build_task_resource)
+    /// as the flow records it. A controller whose tasks have typed results or
+    /// errors converts them here
+    async fn map_task_outcome(
+        &self,
+        _flow: &FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<ts::TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        Ok(match outcome {
+            Outcome::Success(_) | Outcome::NoOp(_) => {
+                ts::TaskOutcome::Success(ts::TaskResult::empty())
+            }
+            Outcome::Failed(failed) => {
+                ts::TaskOutcome::Failed(ts::TaskError::general(failed.message, failed.recoverable))
+            }
+            Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
+        })
+    }
+
     async fn propagate_success(
         &self,
         success_flow_state: &FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
     ) -> Result<(), InternalError>;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The `Task` resource to create for a flow
+#[derive(Debug, Clone)]
+pub struct FlowTaskResource {
+    /// The account the task belongs to: the one owning its target, for a task
+    /// that has a target
+    pub account: odf::ResourceOwnerHandle,
+    pub spec: ts::TaskResourceSpecInput,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

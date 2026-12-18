@@ -11,8 +11,14 @@ use std::sync::Arc;
 
 use dill::{component, interface};
 use internal_error::{ErrorIntoInternal, ResultIntoInternal};
+use kamu_accounts::Principal;
 use kamu_auth_rebac::{RebacDatasetRefUnresolvedError, RebacDatasetRegistryFacade};
-use kamu_datasets::{CommitDatasetEventUseCase, DatasetPermission};
+use kamu_datasets::{
+    CheckTransformInputsError,
+    CommitDatasetEventUseCase,
+    DatasetPermission,
+    TransformInputsAccessChecker,
+};
 use odf::dataset::{AppendError, CommitError, InvalidEventError};
 use odf::metadata::EnumWithVariants;
 use time_source::SystemTimeSource;
@@ -23,35 +29,34 @@ use time_source::SystemTimeSource;
 #[interface(dyn CommitDatasetEventUseCase)]
 pub struct CommitDatasetEventUseCaseImpl {
     rebac_dataset_registry_facade: Arc<dyn RebacDatasetRegistryFacade>,
+    transform_inputs_access_checker: Arc<dyn TransformInputsAccessChecker>,
+    principal: Arc<Principal>,
     system_time_source: Arc<dyn SystemTimeSource>,
 }
 
 impl CommitDatasetEventUseCaseImpl {
     async fn validate_event(
         &self,
+        target: &odf::DatasetHandle,
         event: odf::MetadataEvent,
     ) -> Result<odf::MetadataEvent, CommitError> {
         if let Some(set_transform) = event.as_variant::<odf::metadata::SetTransform>() {
-            let inputs_dataset_refs = set_transform
-                .inputs
-                .iter()
-                .map(|input| &input.dataset_ref)
-                .collect::<Vec<_>>();
-
-            let classify_response = self
-                .rebac_dataset_registry_facade
-                .classify_dataset_refs_by_allowance(&inputs_dataset_refs, DatasetPermission::Read)
-                .await?;
-
-            if !classify_response.inaccessible_refs.is_empty() {
-                let dataset_ref_alias_map = set_transform.as_dataset_ref_alias_map();
-                let message = classify_response
-                    .into_inaccessible_input_datasets_message(&dataset_ref_alias_map);
-
-                return Err(AppendError::InvalidBlock(
-                    InvalidEventError::new(event, message).into(),
-                )
-                .into());
+            use CheckTransformInputsError as E;
+            match self
+                .transform_inputs_access_checker
+                .check(&self.principal, target, set_transform)
+                .await
+            {
+                Ok(()) => {}
+                Err(E::InaccessibleInputs(e)) => {
+                    return Err(AppendError::InvalidBlock(
+                        InvalidEventError::new(event, e.to_string()).into(),
+                    )
+                    .into());
+                }
+                // The target was resolved for `Write` before
+                Err(E::Target(e)) => return Err(e.int_err().into()),
+                Err(E::Internal(e)) => return Err(e.into()),
             }
         }
 
@@ -86,7 +91,7 @@ impl CommitDatasetEventUseCase for CommitDatasetEventUseCaseImpl {
                     e @ (E::NotFound(_) | E::Internal(_)) => CommitError::Internal(e.int_err()),
                 }
             })?;
-        let event = self.validate_event(event).await?;
+        let event = self.validate_event(dataset_handle, event).await?;
 
         // The event goes on top of `HEAD` as it is now
         let old_head = resolved_dataset

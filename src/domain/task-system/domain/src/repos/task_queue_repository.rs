@@ -51,8 +51,10 @@ pub trait TaskQueueRepository: Send + Sync {
 
     /// Whether the claim is still held. A held claim stays held until the
     /// caller's transaction ends: a concurrent requeue or completion of it
-    /// waits, or fails, so a write fenced by this check cannot outlive it
-    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, InternalError>;
+    /// waits, or fails, so a write fenced by this check cannot outlive it.
+    /// After a concurrent write the caller ends the transaction and tries
+    /// again in a fresh one
+    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError>;
 
     /// Clears the claim: the entry is claimable again at once, in its place.
     /// `count_attempt` counts a reschedule attempt, for a crash or an
@@ -121,6 +123,19 @@ pub enum ClaimTaskError {
 pub struct ClaimLostRaceError {
     pub task_id: odf::ResourceID,
     pub sequence: i64,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(thiserror::Error, Debug)]
+pub enum VerifyClaimError {
+    /// The transaction can no longer write, as another one wrote to the
+    /// database since it began. Says nothing about the claim
+    #[error("Another transaction wrote to the database first")]
+    ConcurrentWrite,
+
+    #[error(transparent)]
+    Internal(#[from] InternalError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

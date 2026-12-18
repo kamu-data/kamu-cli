@@ -137,7 +137,6 @@ impl TransformPlannerImpl {
             block_ref: preliminary_request.block_ref,
             head: preliminary_request.head,
             transform: preliminary_request.transform,
-            transform_block: preliminary_request.transform_block,
             system_time: match maybe_pins {
                 Some(pins) => pins.system_time,
                 None => self.time_source.now(),
@@ -228,7 +227,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let head = chain.resolve_ref(&odf::BlockRef::Head).await.int_err()?;
 
         use odf::dataset::MetadataChainExt;
-        let Some((transform_block, set_transform)) = chain
+        let Some(set_transform) = chain
             .accept_one_by_hash(
                 &head,
                 odf::dataset::SearchSetTransformVisitor::new(dataset_kind),
@@ -236,19 +235,18 @@ impl TransformPlanner for TransformPlannerImpl {
             .await
             .int_err()?
             .into_inner()
-            .into_hashed_block()
+            .into_event()
         else {
             return Err(TransformNotDefinedError {}.into());
         };
 
-        let mut inputs = Vec::with_capacity(set_transform.event.inputs.len());
-        for input in &set_transform.event.inputs {
+        let mut inputs = Vec::with_capacity(set_transform.inputs.len());
+        for input in &set_transform.inputs {
             inputs.push(self.resolve_input(input).await?.take_handle());
         }
 
         Ok(TransformDescription {
-            transform_block,
-            transform: set_transform.event.transform,
+            transform: set_transform.transform,
             inputs,
         })
     }
@@ -283,17 +281,17 @@ impl TransformPlanner for TransformPlannerImpl {
             .resolve_ref(&odf::BlockRef::Head)
             .await
             .int_err()?;
-        if actual_head != stored.expected_head {
+        if actual_head != stored.old_block_hash {
             return Err(TransformHeadMovedError {
                 dataset_id,
-                expected_head: stored.expected_head.clone(),
+                expected_head: stored.old_block_hash.clone(),
                 actual_head,
             }
             .into());
         }
 
         let plan = match self
-            .plan_preliminary(target, Some(&stored.expected_head))
+            .plan_preliminary(target, Some(&stored.old_block_hash))
             .await
         {
             Ok(plan) => plan,
@@ -415,7 +413,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let mut steps = Vec::with_capacity(history.transforms.len());
         for (block_hash, block) in history.transforms.into_iter().rev() {
             // Each transform is replayed with the metadata in effect when it ran
-            let (transform_block, source) =
+            let source =
                 VerificationHistory::in_effect(&history.set_transforms, block.sequence_number)
                     .ok_or_else(|| {
                         "Expected a derivative dataset but SetTransform block was not found"
@@ -465,7 +463,6 @@ impl TransformPlanner for TransformPlannerImpl {
                     block_ref: odf::BlockRef::Head,
                     head: block_t.prev_block_hash.unwrap().clone(),
                     transform: source.transform,
-                    transform_block,
                     system_time: block.system_time,
                     schema,
                     prev_offset: block_t.event.prev_offset,
@@ -495,7 +492,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let mut seen_inputs = HashSet::new();
         let mut inputs = Vec::new();
         for (_, block) in history.transforms.iter().rev() {
-            let (_, source) =
+            let source =
                 VerificationHistory::in_effect(&history.set_transforms, block.sequence_number)
                     .ok_or_else(|| {
                         "Expected a derivative dataset but SetTransform block was not found"
@@ -535,7 +532,7 @@ struct VerificationHistory {
     tail_sequence_number: Option<u64>,
     transforms: Vec<(odf::Multihash, odf::MetadataBlock)>,
     finished_range: bool,
-    set_transforms: Vec<(u64, (odf::Multihash, odf::metadata::SetTransform))>,
+    set_transforms: Vec<(u64, odf::metadata::SetTransform)>,
     set_schemas: Vec<(u64, odf::metadata::SetDataSchema)>,
     set_vocabs: Vec<(u64, odf::metadata::SetVocab)>,
 }
@@ -606,9 +603,11 @@ impl VerificationHistory {
                             }
                         }
                     }
-                    odf::metadata::MetadataEvent::SetTransform(e) => state
-                        .set_transforms
-                        .push((block.sequence_number, (hash.clone(), e.clone()))),
+                    odf::metadata::MetadataEvent::SetTransform(e) => {
+                        state
+                            .set_transforms
+                            .push((block.sequence_number, e.clone()));
+                    }
                     odf::metadata::MetadataEvent::SetDataSchema(e) => {
                         state.set_schemas.push((block.sequence_number, e.clone()));
                     }

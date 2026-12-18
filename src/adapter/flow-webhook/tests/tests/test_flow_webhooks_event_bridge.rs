@@ -634,35 +634,12 @@ impl TestWebhooksEventBridgeHarness {
                 },
             )
             .returning(move |_, _, _, _, _| {
-                let now = Utc::now();
-
-                Ok(FlowState {
-                    flow_id: FlowID::new(1),
-                    flow_binding: webhook_deliver_binding(
-                        subscription_id,
-                        &WebhookEventTypeCatalog::dataset_ref_updated(),
-                        Some(&dataset_id_clone_2),
-                    ),
-                    start_condition: None,
-                    task_ids: vec![],
-                    activation_causes: vec![FlowActivationCause::AutoPolling(
-                        FlowActivationCauseAutoPolling {
-                            activation_time: now,
-                        },
-                    )],
-                    late_activation_causes: vec![],
-                    outcome: None,
-                    timing: FlowTimingRecords {
-                        first_activated_at: None,
-                        scheduled_for_activation_at: Some(now),
-                        running_since: None,
-                        awaiting_executor_since: None,
-                        last_attempt_finished_at: None,
-                        completed_at: None,
-                    },
-                    config_snapshot: None,
-                    retry_policy: None,
-                })
+                let flow_binding = webhook_deliver_binding(
+                    subscription_id,
+                    &WebhookEventTypeCatalog::dataset_ref_updated(),
+                    Some(&dataset_id_clone_2),
+                );
+                Ok(FlowState::new_test(flow_binding))
             });
     }
 }

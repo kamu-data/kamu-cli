@@ -11,6 +11,7 @@ use async_graphql::value;
 use kamu::MetadataQueryServiceImpl;
 use kamu_accounts::CurrentAccountSubject;
 use kamu_datasets::*;
+use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_flow_system_inmem::*;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use odf::metadata::testing::MetadataFactory;
@@ -56,6 +57,8 @@ impl BaseGQLFlowHarness {
         let mut b = dill::CatalogBuilder::new_chained(base_catalog);
 
         b.add::<MetadataQueryServiceImpl>()
+            .add::<DatasetOperationGuardImpl>()
+            .add::<TransformInputsAccessCheckerImpl>()
             .add::<InMemoryFlowEventStore>()
             .add::<InMemoryFlowTriggerEventStore>()
             .add::<InMemoryFlowConfigurationEventStore>()

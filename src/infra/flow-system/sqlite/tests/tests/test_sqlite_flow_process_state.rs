@@ -368,6 +368,14 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = sqlite,
+    fixture = kamu_flow_system_repo_tests::test_flow_process_state::test_aborted_flow_stops_running,
+    harness = SqliteFlowProcessStateHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = sqlite,
     fixture = kamu_flow_system_repo_tests::test_flow_process_state::test_delete_process,
     harness = SqliteFlowProcessStateHarness
 );

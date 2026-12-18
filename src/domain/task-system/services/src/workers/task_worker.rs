@@ -29,10 +29,10 @@ pub trait TaskWorker: Send + Sync + 'static {
     /// shutdown, an error or a panic leaves the claim for the agent to end.
     ///
     /// The agent ends an execution by aborting its future, and its next run
-    /// waits only for that future. A worker therefore must not use
-    /// `spawn_blocking` or detach any other work: the agent does not track such
-    /// work, so it outlives an abort of the future awaiting it, and would run
-    /// next to the attempt that replaces it
+    /// waits only for that future. Work the future hands to another thread, as
+    /// with `spawn_blocking`, outlives the abort and runs next to the attempt
+    /// that replaces it. Such work therefore may only read, or write files of
+    /// its own attempt, under a path made of [`TaskExecution::attempt_id`]
     async fn execute(
         &self,
         execution: &mut TaskExecution,

@@ -12,13 +12,17 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_core::{DatasetUpdateKind, DatasetUpdateKindResolver, PullResultUpToDate};
+use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TaskErrorPayload;
 
 use crate::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetUpdateSource,
+    DatasetUpdateTaskHelper,
     DerivedDatasetFlowSensor,
     FLOW_TYPE_DATASET_TRANSFORM,
     FlowScopeDataset,
@@ -26,14 +30,67 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[dill::component]
+pub struct FlowControllerTransform {
+    catalog: dill::Catalog,
+    flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+    dataset_update_task_helper: DatasetUpdateTaskHelper,
+}
+
+#[dill::component(pub)]
 #[dill::interface(dyn fs::FlowController)]
 #[dill::meta(fs::FlowControllerMeta {
     flow_type: FLOW_TYPE_DATASET_TRANSFORM,
 })]
-pub struct FlowControllerTransform {
-    catalog: dill::Catalog,
-    flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+impl FlowControllerTransform {
+    pub fn new(
+        catalog: dill::Catalog,
+        flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+        dataset_entry_service: Arc<dyn DatasetEntryService>,
+        dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
+    ) -> Self {
+        Self {
+            catalog,
+            flow_sensor_dispatcher,
+            dataset_update_task_helper: DatasetUpdateTaskHelper::new(
+                dataset_entry_service,
+                dataset_update_kind_resolver,
+            ),
+        }
+    }
+}
+
+impl FlowControllerTransform {
+    fn map_result(result: ats::TransformResultPayload) -> ts::TaskResult {
+        ats::TaskResultDatasetUpdate::Updated {
+            old_head: Some(result.old_block_hash),
+            new_head: result.new_block_hash,
+            has_more: false,
+            increment: odf::dataset::MetadataChainIncrementInterval {
+                num_blocks: result.num_blocks,
+                num_records: result.num_records,
+                updated_watermark: result.new_watermark,
+            },
+        }
+        .into_task_result()
+    }
+
+    fn map_failure(
+        flow: &fs::FlowState,
+        failed: odf::metadata::tasks::TaskOutcomeFailed,
+    ) -> Result<ts::TaskError, InternalError> {
+        if let Some(error) = &failed.error
+            && let Some(compacted) = ats::InputDatasetCompacted::from_task_error(error)
+        {
+            let dataset_id = compacted.int_err()?.input_dataset.did.ok_or_else(|| {
+                InternalError::new("The compacted input of a transform task has no DID")
+            })?;
+            return Ok(ats::TaskErrorDatasetUpdate::InputDatasetCompacted(
+                ats::InputDatasetCompactedError { dataset_id },
+            )
+            .into_task_error());
+        }
+        DatasetUpdateTaskHelper::map_failure(flow, failed)
+    }
 }
 
 #[async_trait::async_trait]
@@ -88,6 +145,52 @@ impl fs::FlowController for FlowControllerTransform {
             fetch_uncacheable: false,
         }
         .into_logical_plan())
+    }
+
+    /// A dataset with a pull alias, which is synced instead, is left to the
+    /// legacy task system
+    #[tracing::instrument(name = "FlowControllerTransform::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
+    async fn build_task_resource(
+        &self,
+        flow: &fs::FlowState,
+    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+        let Some((target, DatasetUpdateKind::Transform)) =
+            self.dataset_update_task_helper.resolve_target(flow).await?
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(fs::FlowTaskResource {
+            account: target.account.clone(),
+            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
+                odf::metadata::tasks::TaskSpec::Transform(
+                    odf::metadata::tasks::TaskSpecTransform {
+                        target: Some(target),
+                        ..odf::metadata::tasks::TaskSpecTransform::default()
+                    },
+                ),
+            )),
+        }))
+    }
+
+    async fn map_task_outcome(
+        &self,
+        flow: &fs::FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<ts::TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        Ok(match outcome {
+            Outcome::Success(success) => ts::TaskOutcome::Success(Self::map_result(
+                ts::TaskPayload::from_success(success).int_err()?,
+            )),
+            Outcome::NoOp(_) => ts::TaskOutcome::Success(
+                ats::TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Transform)
+                    .into_task_result(),
+            ),
+            Outcome::Failed(failed) => ts::TaskOutcome::Failed(Self::map_failure(flow, failed)?),
+            Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
+        })
     }
 
     #[tracing::instrument(

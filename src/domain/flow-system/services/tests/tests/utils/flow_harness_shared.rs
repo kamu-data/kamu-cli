@@ -20,6 +20,7 @@ use kamu_accounts::{DEFAULT_ACCOUNT_NAME_STR, TEST_ACCOUNT_ID};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::{DatasetRefUpdatedWatermarkProvider, FlowControllerWebhookDeliver};
 use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
+use kamu_core::{DatasetUpdateKindResolver, MockDatasetUpdateKindResolver};
 use kamu_datasets::*;
 use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_datasets_services::testing::{FakeDatasetEntryService, FakeDatasetReferenceService};
@@ -30,7 +31,12 @@ use kamu_task_system::{Task, TaskEventStore, TaskID, TaskOutcome, TaskProgressMe
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::TaskSchedulerImpl;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
-use kamu_webhooks_inmem::InMemoryWebhookWatermarkRepository;
+use kamu_webhooks::WebhooksConfig;
+use kamu_webhooks_inmem::{
+    InMemoryWebhookSubscriptionEventStore,
+    InMemoryWebhookWatermarkRepository,
+};
+use kamu_webhooks_services::WebhookSubscriptionQueryServiceImpl;
 use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::task::yield_now;
@@ -135,6 +141,7 @@ impl FlowHarness {
                 awaiting_step,
                 mandatory_throttling_period,
                 default_retry_policy_by_flow_type: overrides.default_retry_policy_by_flow_type,
+                task_system: FlowTaskSystem::Legacy,
             })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(overrides.activation_batch_size.unwrap_or(20))
@@ -166,6 +173,10 @@ impl FlowHarness {
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
             .add_value(mock_transform_flow_evaluator)
             .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
+            .add_value(MockIngestFlowEvaluator::new())
+            .bind::<dyn IngestFlowEvaluator, MockIngestFlowEvaluator>()
+            .add_value(MockDatasetUpdateKindResolver::new())
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
             .add::<DependencyGraphServiceImpl>()
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()
@@ -175,7 +186,10 @@ impl FlowHarness {
             .add::<FakeDatasetReferenceService>()
             .add::<FlowControllerWebhookDeliver>()
             .add::<DatasetRefUpdatedWatermarkProvider>()
-            .add::<InMemoryWebhookWatermarkRepository>();
+            .add::<InMemoryWebhookWatermarkRepository>()
+            .add::<InMemoryWebhookSubscriptionEventStore>()
+            .add::<WebhookSubscriptionQueryServiceImpl>()
+            .add_value(WebhooksConfig::default());
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
@@ -183,7 +197,7 @@ impl FlowHarness {
             kamu_adapter_flow_dataset::register_dependencies(
                 &mut b,
                 kamu_adapter_flow_dataset::FlowDatasetAdapterDependencyOpts {
-                    with_default_transform_evaluator: false,
+                    with_default_flow_evaluators: false,
                 },
             );
 
@@ -192,6 +206,7 @@ impl FlowHarness {
             b.add::<MessageDispatcherT<TaskProgressMessage>>();
             b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
             b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+            b.add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
             b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
             b.build()

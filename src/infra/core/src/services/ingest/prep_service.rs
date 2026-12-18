@@ -11,7 +11,6 @@ use std::fs::File;
 use std::io::Error as IOError;
 use std::io::prelude::*;
 use std::path::{Path, PathBuf};
-use std::process;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -28,17 +27,18 @@ impl PrepService {
         Self {}
     }
 
+    /// Every command writes its stderr to a file of its own in `log_dir`
     pub fn prepare(
         &self,
         prep_steps: &[odf::metadata::PrepStep],
         src_path: &Path,
         target_path: &Path,
-        run_info_dir: &Path,
+        log_dir: &Path,
     ) -> Result<(), PollingIngestError> {
         let mut stream: Box<dyn Stream> = Box::new(File::open(src_path).int_err()?);
-        let stderr_file_path = run_info_dir.join(format!("kamu.stderr.log-{}", process::id()));
 
-        for step in prep_steps {
+        for (index, step) in prep_steps.iter().enumerate() {
+            let stderr_file_path = log_dir.join(format!("prepare-{index}.err.txt"));
             stream = match step {
                 odf::metadata::PrepStep::Pipe(p) => Box::new(
                     PipeStream::new(p.command.clone(), stream, stderr_file_path.clone()).map_err(

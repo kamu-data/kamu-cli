@@ -31,6 +31,7 @@ impl FetchService {
         &self,
         operation_id: &str,
         fetch: &odf::metadata::FetchStepContainer,
+        target_records_per_slice: u64,
         prev_source_state: Option<&PollingSourceState>,
         target_path: &Path,
         dataset_env_vars: &HashMap<String, DatasetEnvVar>,
@@ -95,7 +96,7 @@ impl FetchService {
             );
         }
 
-        let mut batch_size = self.source_config.target_records_per_slice;
+        let mut batch_size = target_records_per_slice;
 
         if let Some(env_vars) = &fetch.env {
             for odf::metadata::EnvVar { name, value } in env_vars {

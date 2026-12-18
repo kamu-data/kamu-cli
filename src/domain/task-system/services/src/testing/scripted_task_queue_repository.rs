@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
 use database_common::TransactionRef;
+use futures::future::BoxFuture;
 use internal_error::InternalError;
 use kamu_task_system::*;
 use kamu_task_system_inmem::{InMemoryTaskQueueRepository, InMemoryTaskQueueState};
@@ -85,7 +86,7 @@ impl TaskQueueRepository for ScriptedTaskQueueRepository {
         Ok(Some(entry))
     }
 
-    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, InternalError> {
+    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError> {
         self.inner.verify_claim(claim_token).await
     }
 
@@ -117,6 +118,10 @@ impl TaskQueueRepository for ScriptedTaskQueueRepository {
             .swap(false, Ordering::SeqCst)
         {
             return Err(InternalError::new("scripted completion error").into());
+        }
+        let maybe_interruption = self.script.interruption.lock().unwrap().take();
+        if let Some(interruption) = maybe_interruption {
+            interruption.await;
         }
         self.inner.complete(claim_token).await?;
         self.script.record_completion(claim_token);
@@ -152,6 +157,7 @@ pub struct TaskQueueScript {
     lose_next_claim: AtomicBool,
     panic_next_claim: AtomicBool,
     fail_next_completion: AtomicBool,
+    interruption: Mutex<Option<BoxFuture<'static, ()>>>,
     claims_paused: watch::Sender<bool>,
     paused_claims: AtomicUsize,
 }
@@ -164,6 +170,7 @@ impl Default for TaskQueueScript {
             lose_next_claim: AtomicBool::default(),
             panic_next_claim: AtomicBool::default(),
             fail_next_completion: AtomicBool::default(),
+            interruption: Mutex::default(),
             claims_paused: watch::Sender::new(false),
             paused_claims: AtomicUsize::default(),
         }
@@ -184,6 +191,12 @@ impl TaskQueueScript {
     /// The next completion of a claim fails, once
     pub fn fail_next_completion(&self) {
         self.fail_next_completion.store(true, Ordering::SeqCst);
+    }
+
+    /// The next completion of a claim first runs the change of another writer,
+    /// once. The completing transaction has read its task by then
+    pub fn interrupt_next_completion(&self, change: impl Future<Output = ()> + Send + 'static) {
+        *self.interruption.lock().unwrap() = Some(Box::pin(change));
     }
 
     /// Claims that found a candidate wait until [`Self::resume_claims`]

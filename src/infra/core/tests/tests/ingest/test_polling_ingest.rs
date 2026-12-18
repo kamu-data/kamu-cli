@@ -8,7 +8,9 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
+use std::future::pending;
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use container_runtime::*;
@@ -19,6 +21,7 @@ use indoc::indoc;
 use internal_error::ResultIntoInternal;
 use kamu::domain::*;
 use kamu::testing::*;
+use kamu::utils::docker_images;
 use kamu::*;
 use kamu_accounts::CurrentAccountSubject;
 use kamu_datasets::*;
@@ -1574,6 +1577,24 @@ async fn test_ingest_polling_failed_download_leaves_no_files() {
 
 #[test_group::group(engine, ingest, datafusion)]
 #[test_log::test(tokio::test)]
+async fn test_ingest_polling_aborted_download_leaves_no_files() {
+    let harness = IngestTestHarness::new();
+    let url = harness.serve_endless_download().await;
+    let target = harness.create_csv_url_polling_dataset(url, None).await;
+
+    tokio::select! {
+        res = harness.ingest(target) => panic!("The download ended: {res:?}"),
+        () = harness.wait_download_started() => {}
+    }
+
+    assert_eq!(harness.savepoints_left(), 0);
+    assert_eq!(harness.downloaded_files(), Vec::<String>::new());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(engine, ingest, datafusion)]
+#[test_log::test(tokio::test)]
 async fn test_ingest_polling_preprocess_with_unsupported_engine_fails_unrecoverably() {
     let harness = IngestTestHarness::new();
     let src_path = harness.temp_dir.path().join("data.csv");
@@ -1637,6 +1658,58 @@ async fn test_ingest_polling_source_without_state_is_skipped_unless_fetching_unc
             increment: odf::dataset::MetadataChainIncrementInterval { num_records: 1, .. },
             ..
         }
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(containerized, engine, ingest, datafusion)]
+#[test_log::test(tokio::test)]
+async fn test_ingest_polling_source_stops_at_the_requested_slice_size() {
+    let harness = IngestTestHarness::new();
+    let target = harness
+        .create_container_polling_dataset(
+            "echo city,population; seq $ODF_BATCH_SIZE | sed 's/$/,1000/'",
+        )
+        .await;
+
+    let result = harness.ingest_slice(target, 3).await.unwrap();
+
+    assert_matches!(
+        result,
+        PollingIngestResult::Updated {
+            increment: odf::dataset::MetadataChainIncrementInterval { num_records: 3, .. },
+            ..
+        }
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(containerized, engine, ingest, datafusion)]
+#[test_log::test(tokio::test)]
+async fn test_ingest_polling_smaller_slice_does_not_resume_a_larger_one() {
+    let harness = IngestTestHarness::new();
+    // Only a slice of one record can be read
+    let target = harness
+        .create_container_polling_dataset(
+            "echo city,population; if [ $ODF_BATCH_SIZE = 1 ]; then echo A,1000; else echo \
+             A,not-a-number; fi",
+        )
+        .await;
+
+    for _ in 0..2 {
+        assert_matches!(
+            harness.ingest_slice(target.clone(), 3).await,
+            Err(PollingIngestError::ExecutionError(_))
+        );
+        // The second run resumes from the savepoint of the first
+        assert_eq!(harness.downloaded_files().len(), 1);
+    }
+
+    assert_matches!(
+        harness.ingest_slice(target, 1).await,
+        Ok(PollingIngestResult::Updated { .. })
     );
 }
 
@@ -1744,6 +1817,21 @@ impl IngestTestHarness {
         .await
     }
 
+    /// A root dataset polling a container, whose shell `script` prints CSV with
+    /// `city` and `population`
+    async fn create_container_polling_dataset(&self, script: &str) -> ResolvedDataset {
+        self.create_csv_dataset_fetching(
+            odf::metadata::FetchStep::Container(odf::metadata::FetchStepContainer {
+                image: docker_images::BUSYBOX.to_owned(),
+                command: Some(vec!["sh".to_owned()]),
+                args: Some(vec!["-c".to_owned(), script.to_owned()]),
+                env: None,
+            }),
+            None,
+        )
+        .await
+    }
+
     /// A root dataset polling an NDJSON file with `city` and `population`
     async fn create_ndjson_polling_dataset(&self, src_path: &std::path::Path) -> ResolvedDataset {
         let dataset_snapshot = MetadataFactory::dataset_snapshot()
@@ -1823,6 +1911,29 @@ impl IngestTestHarness {
         let url = Url::parse(&format!("http://{}/{name}", server.local_addr())).unwrap();
         tokio::spawn(server.run());
         url
+    }
+
+    /// Serves a file whose download starts and never ends, and returns its URL
+    async fn serve_endless_download(&self) -> Url {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\ncity,population\n")
+                .await
+                .unwrap();
+            pending::<()>().await;
+        });
+        url
+    }
+
+    async fn wait_download_started(&self) {
+        while self.downloaded_files().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     fn write_served_file(&self, name: &str, contents: impl AsRef<[u8]>) {
@@ -1952,6 +2063,21 @@ impl IngestTestHarness {
     ) -> Result<PollingIngestResult, PollingIngestError> {
         self.ingest_with(target, PollingIngestOptions::default())
             .await
+    }
+
+    async fn ingest_slice(
+        &self,
+        target: ResolvedDataset,
+        target_records_per_slice: u64,
+    ) -> Result<PollingIngestResult, PollingIngestError> {
+        self.ingest_with(
+            target,
+            PollingIngestOptions {
+                target_records_per_slice: Some(target_records_per_slice),
+                ..PollingIngestOptions::default()
+            },
+        )
+        .await
     }
 
     async fn ingest_with(

@@ -218,6 +218,7 @@ interface "TaskQueueWakeupSource" <<i>>
 interface "TaskWorkerDescriptor" <<i>>
 interface "TaskWorkerWakeupSource" <<i>>
 interface "TransformExecutor" <<i>>
+interface "TransformInputsAccessChecker" <<i>>
 interface "TransformJob" <<i>>
 interface "TransformPlanner" <<i>>
 interface "TypedResourceQueryService<SecretSetResource>" <<i>>
@@ -398,6 +399,7 @@ class "PasswordPolicyConfig" <<singleton>>
 class "PollingIngestJobImpl"
 class "PollingIngestPlannerImpl"
 class "PollingIngestServiceImpl"
+class "PollingIngestTaskWorker"
 class "Pool<Sqlite>" <<singleton>>
 class "PredefinedAccountsConfig" <<singleton>>
 class "PredefinedAccountsRegistrator"
@@ -460,6 +462,7 @@ class "ResourceExtensionSchemaDispatcherImpl<TaskOutcomeConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<TaskPlanConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>"
 class "ResourceExtensionSchemaRegistry" <<singleton>>
 class "ResourceExtensionSchemaResolver"
 class "ResourceFacadeFactoryImpl"
@@ -566,7 +569,10 @@ class "TaskQueueService"
 class "TaskResourceOperationGuard"
 class "TaskResourcePlacement"
 class "TaskSpecPreApply"
+class "TaskWorkerAgent<PollingIngestTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<WebhookDeliveryTaskWorker>" <<singleton>>
 class "TaskWorkerMetrics" <<singleton>>
 class "TaskWorkerRegistry" <<singleton>>
 class "TaskWorkersConfig" <<singleton>>
@@ -574,8 +580,10 @@ class "TenancyConfig" <<singleton>>
 class "TransactionRef" <<singleton>>
 class "TransactionRefT<Sqlite>" <<singleton>>
 class "TransformExecutorImpl"
+class "TransformInputsAccessCheckerImpl"
 class "TransformJobImpl"
 class "TransformPlannerImpl"
+class "TransformTaskWorker"
 class "TypedResourceQueryServiceImpl<SecretSetResource>"
 class "TypedResourceQueryServiceImpl<StorageResource>"
 class "TypedResourceQueryServiceImpl<TaskResource>"
@@ -593,6 +601,7 @@ class "ViewVersionedFileHistoryUseCaseImpl"
 class "WakeupListenerConfig" <<singleton>>
 class "WakeupListenerMetrics" <<singleton>>
 class "Web3AuthEip4361NonceServiceImpl"
+class "WebhookDeliveryTaskWorker"
 class "WebhooksConfig" <<singleton>>
 class "WorkspaceLayout" <<singleton>>
 class "WorkspaceService"
@@ -902,6 +911,7 @@ class "WsSmartTransferProtocolClient"
 "WsSmartTransferProtocolClient"  --> "OdfServerAccessTokenResolver"
 "AuthenticationProvider" <|-- "OAuthGithub"
 "OAuthGithub"  --> "GithubAuthenticationConfig"
+"WebhookDeliveryTaskWorker"  --> "SystemTimeSource"
 "MessageConsumer" <|-- "RebacDatasetLifecycleMessageConsumer"
 "MessageConsumerT<DatasetLifecycleMessage>" <|-- "RebacDatasetLifecycleMessageConsumer"
 "RebacDatasetLifecycleMessageConsumer"  --> "DeleteDatasetRebacPropertiesUseCase"
@@ -1147,6 +1157,9 @@ class "WsSmartTransferProtocolClient"
 "MessageConsumerT<DatasetReferenceMessage>" <|-- "DatasetStatisticsUpdateHandler"
 "DatasetStatisticsUpdateHandler"  --> "DatasetStatisticsRepository"
 "DatasetStatisticsUpdateHandler"  --> "DatasetRegistry"
+"TransformInputsAccessChecker" <|-- "TransformInputsAccessCheckerImpl"
+"TransformInputsAccessCheckerImpl"  --> "DatasetOperationGuard"
+"TransformInputsAccessCheckerImpl"  --> "DatasetRegistry"
 "FindCollectionEntriesUseCase" <|-- "FindCollectionEntriesUseCaseImpl"
 "FindCollectionEntriesUseCaseImpl"  --> "QueryService"
 "UpdateCollectionEntriesUseCase" <|-- "UpdateCollectionEntriesUseCaseImpl"
@@ -1157,7 +1170,9 @@ class "WsSmartTransferProtocolClient"
 "AppendDatasetMetadataBatchUseCase" <|-- "AppendDatasetMetadataBatchUseCaseImpl"
 "CommitDatasetEventUseCase" <|-- "CommitDatasetEventUseCaseImpl"
 "CommitDatasetEventUseCaseImpl"  --> "RebacDatasetRegistryFacade"
+"CommitDatasetEventUseCaseImpl"  --> "TransformInputsAccessChecker"
 "CommitDatasetEventUseCaseImpl"  --> "SystemTimeSource"
+"CommitDatasetEventUseCaseImpl"  --> "Principal"
 "CreateDatasetFromSnapshotUseCase" <|-- "CreateDatasetFromSnapshotUseCaseImpl"
 "CreateDatasetFromSnapshotUseCaseImpl"  --> "DidSecretKeyRepository"
 "CreateDatasetFromSnapshotUseCaseImpl" "lazy" --> "RebacService"
@@ -1325,6 +1340,7 @@ class "WsSmartTransferProtocolClient"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskPlanConditionSchema>"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>"
 "ResourceExtensionSchemaRegistry"  --> "Catalog"
 "HousekeepingJob" <|-- "ResourceRetentionJob"
 "ResourceRetentionJob"  --> "CatalogWeakRef"
@@ -1513,6 +1529,33 @@ class "WsSmartTransferProtocolClient"
 "TaskQueueService"  --> "ResourceLifecycleService<TaskResource>"
 "TaskQueueService"  --> "TaskQueueRepository"
 "ProbeTaskWorker"  --> "SystemTimeSource"
+"BackgroundAgent" <|-- "TaskWorkerAgent<PollingIngestTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<PollingIngestTaskWorker>"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "PollingIngestTaskWorker"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<TransformTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<TransformTaskWorker>"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "TransformTaskWorker"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<TransformTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<WebhookDeliveryTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<WebhookDeliveryTaskWorker>"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "WebhookDeliveryTaskWorker"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
 "TaskWorkerAgent<ProbeTaskWorker>"  --> "CatalogWeakRef"

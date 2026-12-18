@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT resource_id AS \"resource_id!: Uuid\" FROM flows WHERE flow_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "resource_id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "flows",
+            "name": "resource_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "671f017206301111a2ac155707d90220e1552008863b8b2775660a0dededb4c6"
+}

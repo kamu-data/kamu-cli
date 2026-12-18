@@ -20,6 +20,7 @@ mod dataset_reference_service;
 mod dataset_registry;
 mod dataset_statistics_service;
 mod dependency_graph_service;
+mod transform_inputs_access_checker;
 
 pub use dataset_blocks_query_service::*;
 pub use dataset_entry_service::*;
@@ -34,3 +35,4 @@ pub use dataset_reference_service::*;
 pub use dataset_registry::*;
 pub use dataset_statistics_service::*;
 pub use dependency_graph_service::*;
+pub use transform_inputs_access_checker::*;

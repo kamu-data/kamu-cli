@@ -13,10 +13,10 @@ use std::num::NonZeroUsize;
 use async_graphql::value;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use indoc::indoc;
-use kamu::TransformPlannerImpl;
+use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
-use kamu_core::TenancyConfig;
+use kamu_core::{DatasetUpdateKindResolver, MockDatasetUpdateKindResolver, TenancyConfig};
 use kamu_datasets::{
     DatasetIncrementQueryService,
     DeleteDatasetUseCase,
@@ -120,10 +120,13 @@ impl BaseGQLFlowRunsHarness {
 
         b.add_value(dataset_changes_mock)
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
+            .add_value(MockDatasetUpdateKindResolver::new())
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
             .add_value(FlowAgentConfig {
                 awaiting_step: Duration::seconds(1),
                 mandatory_throttling_period: Duration::minutes(1),
                 default_retry_policy_by_flow_type: HashMap::new(),
+                task_system: FlowTaskSystem::Legacy,
             })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(20).unwrap(),
@@ -133,6 +136,7 @@ impl BaseGQLFlowRunsHarness {
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()
             .add::<InMemoryTaskQueueWakeupSource>()
+            .add::<PollingIngestPlannerImpl>()
             .add::<TransformPlannerImpl>()
             .add::<FakeDependencyGraphIndexer>()
             .add::<DeleteDatasetUseCaseImpl>();
@@ -150,6 +154,7 @@ impl BaseGQLFlowRunsHarness {
         b.add::<MessageDispatcherT<TaskProgressMessage>>();
         b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
         b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        b.add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
         b.add::<MessageDispatcherT<WebhookSubscriptionLifecycleMessage>>();
         b.add::<MessageDispatcherT<WebhookSubscriptionEventChangesMessage>>();
 

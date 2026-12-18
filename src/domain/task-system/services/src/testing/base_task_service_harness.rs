@@ -7,10 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::assert_matches;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use background_agent_host::CancellationToken;
+use chrono::{DateTime, TimeDelta, Utc};
 use database_common::testing::in_committed_transaction;
 use dill::CatalogBuilder;
 use event_sourcing::EventStore;
@@ -24,6 +26,7 @@ use kamu_auth_rebac_services::{
     RebacServiceImpl,
 };
 use kamu_datasets::{
+    ClassifyByAllowanceDatasetPermissionError,
     DatasetEntry,
     DatasetEntryService,
     DatasetPermission,
@@ -59,6 +62,7 @@ use kamu_task_system::{
     KamuTaskKind,
     TaskKind,
     TaskLifecycleConditions,
+    TaskPayload,
     TaskQueueEntry,
     TaskQueueRepository,
     TaskResource,
@@ -73,12 +77,16 @@ use kamu_task_system_inmem::{
     InMemoryTaskQueueState,
     InMemoryTaskWorkerWakeupSource,
 };
+use serde::de::DeserializeOwned;
+use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use uuid::Uuid;
 
-use crate::testing::FakeTaskWorkerDescriptor;
+use crate::testing::{FakeTaskWorkerDescriptor, TaskQueueScript};
 use crate::{
     TaskExecution,
+    TaskExecutionEnd,
     TaskQueueService,
+    TaskWorker,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
 };
@@ -94,6 +102,10 @@ pub struct BaseTaskServiceHarnessOpts {
     /// runs itself
     pub register_workers: Option<fn(&mut CatalogBuilder)>,
     pub workers_config: TaskWorkersConfig,
+    /// Registers what the harness does not know of. The outbox delivers
+    /// messages to the consumers registered here, not to those of a chained
+    /// catalog
+    pub register_additional_dependencies: Option<fn(&mut CatalogBuilder)>,
     /// See `BaseResourceServiceHarnessOpts::fake_time`
     pub fake_time: bool,
     /// See `BaseResourceServiceHarnessOpts::transactional`
@@ -109,6 +121,7 @@ impl Default for BaseTaskServiceHarnessOpts {
             served_task_kinds: Vec::new(),
             register_workers: None,
             workers_config: TaskWorkersConfig::default(),
+            register_additional_dependencies: None,
             fake_time: false,
             transactional: false,
         }
@@ -173,6 +186,10 @@ impl BaseTaskServiceHarness {
                 }
 
                 register_task_resource_dependencies(b);
+
+                if let Some(register_additional) = opts.register_additional_dependencies {
+                    register_additional(b);
+                }
             },
         );
         let catalog = base.catalog().clone();
@@ -192,19 +209,26 @@ impl BaseTaskServiceHarness {
 
     fn permission_checker(grants: Grants) -> MockDatasetPermissionChecker {
         let mut checker = MockDatasetPermissionChecker::new();
+        checker.expect_classify_dataset_handles_by_allowance().returning({
+            let grants = grants.clone();
+            move |principal, handles, permission| {
+                Ok(MockDatasetPermissionChecker::classify_handles(
+                    handles,
+                    |handle| {
+                        (!Self::is_allowed(&grants, principal, &handle.id, permission)).then(|| {
+                            ClassifyByAllowanceDatasetPermissionError::not_enough_permissions(
+                                handle.as_local_ref(),
+                                permission,
+                            )
+                        })
+                    },
+                ))
+            }
+        });
         checker
             .expect_check_permission()
             .returning(move |principal, dataset_id, permission| {
-                let allowed = match principal {
-                    Principal::Node => true,
-                    Principal::Anonymous => false,
-                    Principal::User(account) => grants
-                        .lock()
-                        .unwrap()
-                        .get(&(account.name.clone(), dataset_id.clone()))
-                        .is_some_and(|granted| Self::rank(*granted) >= Self::rank(permission)),
-                };
-                if allowed {
+                if Self::is_allowed(&grants, principal, dataset_id, permission) {
                     Ok(())
                 } else {
                     Err(DatasetPermissionError::Access(
@@ -213,6 +237,23 @@ impl BaseTaskServiceHarness {
                 }
             });
         checker
+    }
+
+    fn is_allowed(
+        grants: &Grants,
+        principal: &Principal,
+        dataset_id: &odf::DatasetID,
+        permission: DatasetPermission,
+    ) -> bool {
+        match principal {
+            Principal::Node => true,
+            Principal::Anonymous => false,
+            Principal::User(account) => grants
+                .lock()
+                .unwrap()
+                .get(&(account.name.clone(), dataset_id.clone()))
+                .is_some_and(|granted| Self::rank(*granted) >= Self::rank(permission)),
+        }
     }
 
     fn rank(permission: DatasetPermission) -> u8 {
@@ -391,6 +432,42 @@ impl BaseTaskServiceHarness {
             .state
     }
 
+    /// Applies `spec` in the account of `owner` as the node, the way the flow
+    /// system does, and returns the stored task
+    pub async fn apply_task_as_node(
+        &self,
+        owner: &str,
+        spec: serde_json::Value,
+    ) -> TaskResourceState {
+        let mut params = self.apply_params(owner, Some(owner), None, spec).await;
+        params.provenance = request_creation_provenance(
+            &Principal::Node,
+            &RequestOrigin::Internal {
+                producer: "test".to_string(),
+                detail: None,
+            },
+        )
+        .unwrap();
+        self.apply_use_case()
+            .apply(params)
+            .await
+            .unwrap()
+            .expect_applied()
+            .state
+    }
+
+    /// A `WebhookDelivery` spec for a subscription of `dataset`, `owner/name`
+    pub fn webhook_delivery_spec(dataset: &str, subscription: Uuid) -> serde_json::Value {
+        serde_json::json!({
+            "kind": KamuTaskKind::WebhookDelivery.uri(),
+            "target": format!("Dataset:{dataset}"),
+            "subscription": subscription,
+            "eventType": "DATASET.REF.UPDATED",
+            "payload": {"key": "value"},
+            "watermark": {"position": 1},
+        })
+    }
+
     /// A `Probe` spec with the given fields
     pub fn probe_spec(fields: serde_json::Value) -> serde_json::Value {
         let mut spec = fields;
@@ -473,6 +550,27 @@ impl BaseTaskServiceHarness {
         .await;
     }
 
+    /// Another transaction requests the deletion between the read and the
+    /// write of the next finish. Needs [`ScriptedTaskQueueRepository`] as the
+    /// queue
+    pub fn request_deletion_during_next_finish(&self, id: ResourceID) {
+        let catalog = self.catalog.clone();
+        self.catalog
+            .get_one::<TaskQueueScript>()
+            .unwrap()
+            .interrupt_next_completion(async move {
+                in_committed_transaction(&catalog, |catalog| async move {
+                    catalog
+                        .get_one::<dyn ResourceLifecycleService<TaskResource>>()
+                        .unwrap()
+                        .request_deletion(&[id])
+                        .await
+                        .unwrap();
+                })
+                .await;
+            });
+    }
+
     pub async fn update_conditions(
         &self,
         task: &TaskResourceState,
@@ -515,16 +613,12 @@ impl BaseTaskServiceHarness {
     /// Claims the task, next in the queue of its kind, and records it
     /// `Running`, as the worker runtime does
     pub async fn claim_task(&self, id: &ResourceID) -> TaskExecution {
+        let task_kind = self.task(id).await.spec().task_kind();
         let (entry, state) = in_committed_transaction(&self.catalog, |catalog| async move {
             catalog
                 .get_one::<TaskQueueService>()
                 .unwrap()
-                .claim_next(
-                    &TaskKind::try_new("Probe").unwrap(),
-                    &WorkerId::new("test"),
-                    &[],
-                    Utc::now(),
-                )
+                .claim_next(&task_kind, &WorkerId::new("test"), &[], Utc::now())
                 .await
                 .unwrap()
                 .unwrap()
@@ -537,6 +631,91 @@ impl BaseTaskServiceHarness {
             entry,
             state,
         )
+    }
+
+    /// Runs the queued task to its end
+    pub async fn run_with(&self, worker: &impl TaskWorker, id: &ResourceID) {
+        let mut execution = self.claim_task(id).await;
+        let end = worker
+            .execute(&mut execution, CancellationToken::new())
+            .await;
+        assert_matches!(end, Ok(TaskExecutionEnd::Finished));
+        self.settle().await;
+    }
+
+    /// Cuts the execution off once `started` completes
+    pub async fn run_until(
+        &self,
+        worker: &impl TaskWorker,
+        execution: &mut TaskExecution,
+        started: impl Future<Output = ()>,
+    ) {
+        tokio::select! {
+            end = worker.execute(execution, CancellationToken::new()) => {
+                panic!("The execution ended early: {end:?}")
+            }
+            () = started => {}
+        }
+    }
+
+    /// Shuts the worker down once `started` completes, and checks that it keeps
+    /// its claim
+    pub async fn shut_down_after(
+        &self,
+        worker: &impl TaskWorker,
+        id: &ResourceID,
+        started: impl Future<Output = ()>,
+    ) {
+        let mut execution = self.claim_task(id).await;
+        let shutdown = CancellationToken::new();
+        let (end, ()) = tokio::join!(worker.execute(&mut execution, shutdown.clone()), async {
+            started.await;
+            shutdown.cancel();
+        });
+        assert_matches!(end, Ok(TaskExecutionEnd::ShutDown));
+        assert_eq!(
+            self.status(id).await,
+            odf::metadata::tasks::TaskStatus::Running
+        );
+    }
+
+    pub fn now(&self) -> DateTime<Utc> {
+        self.catalog
+            .get_one::<dyn SystemTimeSource>()
+            .unwrap()
+            .now()
+    }
+
+    /// Moves the fake clock on
+    pub fn advance_clock(&self, duration: TimeDelta) {
+        self.catalog
+            .get_one::<FakeSystemTimeSource>()
+            .unwrap()
+            .advance(duration);
+    }
+
+    pub async fn status(&self, id: &ResourceID) -> odf::metadata::tasks::TaskStatus {
+        Self::lifecycle(&self.task(id).await).status
+    }
+
+    pub async fn outcome(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcome {
+        Self::lifecycle(&self.task(id).await).outcome.unwrap()
+    }
+
+    pub async fn result<T: DeserializeOwned>(&self, id: &ResourceID) -> T {
+        let outcome = self.outcome(id).await;
+        let odf::metadata::tasks::TaskOutcome::Success(success) = outcome else {
+            panic!("The task did not succeed: {outcome:?}");
+        };
+        TaskPayload::from_success(success).unwrap()
+    }
+
+    pub async fn failure(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcomeFailed {
+        let outcome = self.outcome(id).await;
+        let odf::metadata::tasks::TaskOutcome::Failed(failed) = outcome else {
+            panic!("The task did not fail: {outcome:?}");
+        };
+        failed
     }
 
     /// Takes the claim from its execution, as if it had crashed: the task is

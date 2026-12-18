@@ -7,7 +7,14 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_cli_e2e_common::KamuApiServerClient;
+use std::fs::write;
+
+use kamu_cli_e2e_common::{
+    CreateDatasetResponse,
+    KamuApiServerClient,
+    KamuApiServerClientExt,
+    city_population_root_snapshot,
+};
 use pretty_assertions::assert_eq;
 
 use crate::resources::{ResourceCtx, WatchReader};
@@ -151,6 +158,89 @@ pub async fn test_resources_task_watched_on_api_server(client: KamuApiServerClie
 
     let last = get.finish_json().await;
     assert_eq!(last["status"]["phase"], "Deleted", "{last:#}");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An administrator transforms a derivative with its real engine: the task
+/// tells what it committed, and the next one finds nothing to do
+pub async fn test_resources_transform_task_commits_new_data(mut client: KamuApiServerClient) {
+    client.auth().login_as_kamu().await;
+    client
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    let CreateDatasetResponse {
+        dataset_id,
+        dataset_alias,
+    } = client.dataset().create_leaderboard().await;
+    let old_head = client.odf_transfer().head(&dataset_alias).await;
+
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    ctx.apply_transform("first", "leaderboard").await;
+    let outcome = ctx.wait_full_outcome("first").await;
+
+    assert_eq!(outcome["kind"], "Success", "{outcome:#}");
+    let new_head = client.odf_transfer().head(&dataset_alias).await;
+    let result = &outcome["result"];
+    assert_eq!(result["kind"], "TransformResult", "{outcome:#}");
+    assert_eq!(result["oldBlockHash"], old_head.to_string(), "{outcome:#}");
+    assert_eq!(result["newBlockHash"], new_head.to_string(), "{outcome:#}");
+    assert_eq!(result["numRecords"], 2, "{outcome:#}");
+
+    let data = client.dataset().tail_data(&dataset_id).await;
+    let rows: Vec<_> = data.lines().skip(1).collect();
+    assert_eq!(rows.len(), 2, "{data}");
+    assert!(rows[0].contains("Alice"), "{data}");
+    assert!(rows[1].contains("Bob"), "{data}");
+
+    ctx.apply_transform("second", "leaderboard").await;
+    assert_eq!(ctx.wait_outcome("second").await, "NoOp");
+    assert_eq!(client.odf_transfer().head(&dataset_alias).await, new_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An administrator ingests a root dataset from its polling source: the task
+/// tells what it committed, and the next one finds nothing new
+pub async fn test_resources_polling_ingest_task_commits_new_data(mut client: KamuApiServerClient) {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let data_path = temp_dir.path().join("data.csv");
+    write(&data_path, "city,population\nA,1000\nB,2000\n").unwrap();
+    let snapshot = city_population_root_snapshot(
+        "city-population",
+        &format!(r#"{{ kind: FilesGlob, path: "{}" }}"#, data_path.display()),
+    );
+
+    client.auth().login_as_kamu().await;
+    let CreateDatasetResponse {
+        dataset_id,
+        dataset_alias,
+    } = client
+        .dataset()
+        .create_dataset(&snapshot.escape_default().to_string())
+        .await;
+    let old_head = client.odf_transfer().head(&dataset_alias).await;
+
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    ctx.apply_polling_ingest("first", "city-population").await;
+    let outcome = ctx.wait_full_outcome("first").await;
+
+    assert_eq!(outcome["kind"], "Success", "{outcome:#}");
+    let new_head = client.odf_transfer().head(&dataset_alias).await;
+    let result = &outcome["result"];
+    assert_eq!(result["kind"], "PollingIngestResult", "{outcome:#}");
+    assert_eq!(result["oldBlockHash"], old_head.to_string(), "{outcome:#}");
+    assert_eq!(result["newBlockHash"], new_head.to_string(), "{outcome:#}");
+    assert_eq!(result["numRecords"], 2, "{outcome:#}");
+    assert_eq!(result["hasMore"], false, "{outcome:#}");
+
+    let data = client.dataset().tail_data(&dataset_id).await;
+    assert_eq!(data.lines().skip(1).count(), 2, "{data}");
+
+    ctx.apply_polling_ingest("second", "city-population").await;
+    assert_eq!(ctx.wait_outcome("second").await, "NoOp");
+    assert_eq!(client.odf_transfer().head(&dataset_alias).await, new_head);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

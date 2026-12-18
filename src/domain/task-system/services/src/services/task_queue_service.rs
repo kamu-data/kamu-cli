@@ -37,6 +37,7 @@ use kamu_task_system::{
     TaskResource,
     TaskResourceReconcileError,
     TaskResourceState,
+    VerifyClaimError,
     WorkerId,
 };
 
@@ -287,7 +288,8 @@ impl TaskQueueService {
 #[derive(Debug, thiserror::Error)]
 pub enum TaskQueueError {
     /// Another writer changed the task or its queue entry since the caller
-    /// read it: the transaction is to be rolled back and the step redone
+    /// read it, or on SQLite anything in the database: the transaction is to
+    /// be rolled back and the step redone
     #[error("Task changed concurrently")]
     Interrupted,
 
@@ -363,6 +365,16 @@ impl From<ResourceConditionUpdateError<TaskResource>> for TaskQueueError {
             | E::LoadFailed(_)
             | E::Lifecycle(_)
             | E::Internal(_)) => Self::Internal(err.int_err()),
+        }
+    }
+}
+
+impl From<VerifyClaimError> for TaskQueueError {
+    fn from(err: VerifyClaimError) -> Self {
+        use VerifyClaimError as E;
+        match err {
+            E::ConcurrentWrite => Self::Interrupted,
+            E::Internal(err) => Self::Internal(err),
         }
     }
 }

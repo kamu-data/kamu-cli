@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use event_sourcing as evs;
 use kamu_flow_system as fs;
@@ -59,6 +61,7 @@ impl FlowEvent {
         event_id: evs::EventID,
         event: fs::FlowEvent,
         flow_state: &fs::FlowState,
+        task_records: &HashMap<ts::TaskID, fs::FlowTaskRecord>,
         ctx: &Context<'_>,
     ) -> Result<Self> {
         Ok(match event {
@@ -96,6 +99,7 @@ impl FlowEvent {
                 e.task_id,
                 TaskStatus::Queued,
                 None,
+                task_records.get(&e.task_id).cloned(),
             )),
             fs::FlowEvent::TaskRunning(e) => Self::TaskChanged(FlowEventTaskChanged::new(
                 event_id,
@@ -103,6 +107,7 @@ impl FlowEvent {
                 e.task_id,
                 TaskStatus::Running,
                 None,
+                task_records.get(&e.task_id).cloned(),
             )),
             fs::FlowEvent::TaskFinished(e) => Self::TaskChanged(FlowEventTaskChanged::new(
                 event_id,
@@ -110,6 +115,7 @@ impl FlowEvent {
                 e.task_id,
                 TaskStatus::Finished,
                 e.next_attempt_at,
+                task_records.get(&e.task_id).cloned(),
             )),
             fs::FlowEvent::Completed(e) => Self::Completed(FlowEventCompleted::new(event_id, &e)),
             fs::FlowEvent::Aborted(e) => Self::Aborted(FlowEventAborted::new(event_id, &e)),
@@ -290,6 +296,9 @@ pub struct FlowEventTaskChanged {
     task_status: TaskStatus,
     /// Time of the next attempt after a retryable failure, null otherwise
     next_attempt_at: Option<DateTime<Utc>>,
+    /// `None` for a task of the legacy task system
+    #[graphql(skip)]
+    task_record: Option<fs::FlowTaskRecord>,
 }
 
 #[ComplexObject]
@@ -301,6 +310,7 @@ impl FlowEventTaskChanged {
         task_id: ts::TaskID,
         task_status: TaskStatus,
         next_attempt_at: Option<DateTime<Utc>>,
+        task_record: Option<fs::FlowTaskRecord>,
     ) -> Self {
         Self {
             event_id: event_id.into(),
@@ -308,13 +318,18 @@ impl FlowEventTaskChanged {
             task_id: task_id.into(),
             task_status,
             next_attempt_at,
+            task_record,
         }
     }
 
     /// Task of the flow
     async fn task(&self, ctx: &Context<'_>) -> Result<Task> {
+        if let Some(task_record) = &self.task_record {
+            return Ok(task_record.clone().into());
+        }
+
         let task_state = utils::get_task(ctx, self.task_id.into()).await?;
-        Ok(Task::new(task_state))
+        Ok(task_state.into())
     }
 }
 

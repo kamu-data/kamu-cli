@@ -16,6 +16,7 @@ use kamu::utils::docker_images;
 use kamu_accounts::*;
 use kamu_adapter_http::smart_protocol::SmartTransferProtocolServerConfig;
 use kamu_datasets::{SecretsEncryptionConfig, VersionedFilesConfig};
+use kamu_flow_system::FlowTaskSystem;
 use kamu_task_system::{TaskKind, TaskWorkersConfig};
 use setty::types::DurationString;
 use url::Url;
@@ -1144,6 +1145,10 @@ pub struct FlowSystemConfig {
     /// Retry policies applied by default, by flow type
     #[config(default, combine(merge))]
     pub default_retry_policies: BTreeMap<String, RetryPolicyConfig>,
+
+    /// Which task system runs the tasks of flows
+    #[config(default = FlowTaskSystemConfig::Legacy)]
+    pub task_system: FlowTaskSystemConfig,
 }
 
 impl FlowSystemConfig {
@@ -1156,6 +1161,25 @@ impl FlowSystemConfig {
                 .iter()
                 .map(|(t, policy)| (t.clone(), policy.into_system()))
                 .collect(),
+            task_system: self.task_system.into(),
+        }
+    }
+}
+
+/// `Legacy` runs every flow task in the legacy task system. `New` runs the
+/// kinds that support it as `Task` resources, and the others in the legacy
+/// task system
+#[derive(setty::Config, Copy)]
+pub enum FlowTaskSystemConfig {
+    Legacy,
+    New,
+}
+
+impl From<FlowTaskSystemConfig> for FlowTaskSystem {
+    fn from(value: FlowTaskSystemConfig) -> Self {
+        match value {
+            FlowTaskSystemConfig::Legacy => Self::Legacy,
+            FlowTaskSystemConfig::New => Self::New,
         }
     }
 }
@@ -1315,6 +1339,23 @@ mod tests {
         };
 
         assert!(config.into_system().is_err());
+    }
+
+    #[test]
+    fn test_flow_tasks_run_in_the_legacy_task_system_unless_configured() {
+        let default_config = FlowSystemConfig::default();
+        let new_config = FlowSystemConfig {
+            task_system: FlowTaskSystemConfig::New,
+            ..FlowSystemConfig::default()
+        };
+
+        assert_eq!(
+            (
+                default_config.into_system().task_system,
+                new_config.into_system().task_system
+            ),
+            (FlowTaskSystem::Legacy, FlowTaskSystem::New)
+        );
     }
 
     #[test]

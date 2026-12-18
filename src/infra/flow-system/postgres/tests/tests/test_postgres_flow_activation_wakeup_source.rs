@@ -19,6 +19,7 @@ use dill::{Catalog, CatalogBuilder};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_flow_system::*;
 use kamu_flow_system_postgres::{PostgresFlowActivationWakeupSource, PostgresFlowEventStore};
+use kamu_flow_system_repo_tests::make_task_scheduled_event;
 use kamu_task_system::{TaskError, TaskID, TaskOutcome, TaskResult};
 use kamu_wakeup_listener_postgres::PostgresNotificationHub;
 use sqlx::PgPool;
@@ -198,13 +199,7 @@ impl PostgresFlowActivationWakeupHarness {
     async fn schedule_task(&self, flow_id: FlowID, task_id: TaskID) {
         self.save_event(
             flow_id,
-            FlowEventTaskScheduled {
-                event_time: Utc::now(),
-                flow_id,
-                flow_binding: self.flow_binding.clone(),
-                task_id,
-            }
-            .into(),
+            make_task_scheduled_event(Utc::now(), flow_id, self.flow_binding.clone(), task_id),
         )
         .await;
     }

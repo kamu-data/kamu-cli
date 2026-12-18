@@ -519,32 +519,9 @@ impl DerivedDatasetFlowSensorHarness {
                 },
             )
             .returning(move |_, _, _, _, _| {
-                let now = Utc::now();
-
-                Ok(FlowState {
-                    flow_id: FlowID::new(1),
-                    flow_binding: transform_dataset_binding(&dataset_id_clone_2),
-                    start_condition: None,
-                    task_ids: vec![],
-                    activation_causes: vec![
-                        // wrong, but irrelevant for the tests
-                        FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
-                            activation_time: now,
-                        }),
-                    ],
-                    late_activation_causes: vec![],
-                    outcome: None,
-                    timing: FlowTimingRecords {
-                        first_activated_at: None,
-                        scheduled_for_activation_at: Some(now),
-                        running_since: None,
-                        awaiting_executor_since: None,
-                        last_attempt_finished_at: None,
-                        completed_at: None,
-                    },
-                    config_snapshot: None,
-                    retry_policy: None,
-                })
+                Ok(FlowState::new_test(transform_dataset_binding(
+                    &dataset_id_clone_2,
+                )))
             });
     }
 
@@ -574,32 +551,9 @@ impl DerivedDatasetFlowSensorHarness {
             )
             .times(1)
             .returning(move |_, _, _, _, _| {
-                let now = Utc::now();
-
-                Ok(FlowState {
-                    flow_id: FlowID::new(1),
-                    flow_binding: reset_to_metadata_dataset_binding(&dataset_id_clone_2),
-                    start_condition: None,
-                    task_ids: vec![],
-                    activation_causes: vec![
-                        // wrong, but irrelevant for the tests
-                        FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
-                            activation_time: now,
-                        }),
-                    ],
-                    late_activation_causes: vec![],
-                    outcome: None,
-                    timing: FlowTimingRecords {
-                        first_activated_at: None,
-                        scheduled_for_activation_at: Some(now),
-                        running_since: None,
-                        awaiting_executor_since: None,
-                        last_attempt_finished_at: None,
-                        completed_at: None,
-                    },
-                    config_snapshot: None,
-                    retry_policy: None,
-                })
+                Ok(FlowState::new_test(reset_to_metadata_dataset_binding(
+                    &dataset_id_clone_2,
+                )))
             });
     }
 }

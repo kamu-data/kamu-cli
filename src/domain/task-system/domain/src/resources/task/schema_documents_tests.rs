@@ -25,10 +25,12 @@ use crate::{
     ProbeOutcome,
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
     TASK_CONDITION_TIMING_SCHEMA_DOC,
+    TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC,
     TaskErrorPayload,
     TaskResourceSpecInput,
     TaskTiming,
     UnsupportedTaskKind,
+    WebhookDeliveryProgress,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -74,6 +76,7 @@ impl SchemaDocument {
             "ProbeInput" => include_str!("../../../../schemas/tasks/v1alpha1/ProbeInput.json"),
             "TaskTiming" => TASK_CONDITION_TIMING_SCHEMA_DOC,
             "TaskExecutionIdentity" => TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
+            "WebhookDeliveryProgress" => TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC,
             "UnsupportedTaskKind" => {
                 include_str!("../../../../schemas/tasks/v1alpha1/UnsupportedTaskKind.json")
             }
@@ -147,6 +150,7 @@ fn full_manifest(kind: KamuTaskKind) -> Value {
         }),
         KamuTaskKind::ResetToMetadata => json!({"target": "Dataset:alice/foo"}),
         KamuTaskKind::WebhookDelivery => json!({
+            "target": "Dataset:alice/foo",
             "subscription": Uuid::from_u128(1),
             "eventType": "DATASET.REF.UPDATED",
             "payload": {},
@@ -276,6 +280,16 @@ fn test_condition_documents_match() {
         SchemaDocument::load("TaskExecutionIdentity").required_fields(),
         BTreeSet::from(["principal".to_string()])
     );
+
+    let progress = serde_json::to_value(WebhookDeliveryProgress {
+        attempt: 2,
+        attempt_id: Uuid::from_u128(1),
+        failed_attempts: 1,
+    })
+    .unwrap();
+    let document = SchemaDocument::load("WebhookDeliveryProgress");
+    assert_eq!(document.properties(), keys(&progress));
+    assert_eq!(document.required_fields(), keys(&progress));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

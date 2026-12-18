@@ -9,6 +9,9 @@
 
 mod test_compaction_and_reset_task_planners;
 mod test_compaction_task_runners;
+mod test_polling_ingest_task_worker;
 mod test_reset_dataset_task_runner;
+mod test_transform_task_worker;
 mod test_update_dataset_task_planner;
 mod test_update_dataset_task_runner;
+mod utils;

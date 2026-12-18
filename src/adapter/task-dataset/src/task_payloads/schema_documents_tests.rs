@@ -1,0 +1,131 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+//! Keeps the published schema documents in step with the types that read and
+//! write the same JSON
+
+use chrono::DateTime;
+use kamu_core::{PollingIngestPlanPayload, TransformPlanPayload};
+use kamu_task_system_services::testing::{
+    assert_error_document_matches,
+    assert_payload_document_matches,
+};
+
+use super::*;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_transform_plan_document_matches() {
+    let plan = TransformPlanPayload {
+        dataset_id: odf::DatasetID::new_seeded_ed25519(b"bar"),
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        system_time: DateTime::UNIX_EPOCH,
+        query_inputs: vec![],
+    };
+
+    assert_payload_document_matches(
+        "TransformPlan",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformPlan.json"),
+        &serde_json::to_value(plan).unwrap(),
+        &[],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_transform_result_document_matches() {
+    let result = TransformResultPayload {
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+        num_blocks: 1,
+        num_records: 10,
+        new_offset_interval: Some(odf::metadata::OffsetInterval { start: 0, end: 9 }),
+        new_watermark: Some(DateTime::UNIX_EPOCH),
+    };
+
+    assert_payload_document_matches(
+        "TransformResult",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformResult.json"),
+        &serde_json::to_value(result).unwrap(),
+        &["newOffsetInterval", "newWatermark"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_polling_ingest_plan_document_matches() {
+    let plan = PollingIngestPlanPayload {
+        dataset_id: odf::DatasetID::new_seeded_ed25519(b"foo"),
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        prev_offset: Some(9),
+        prev_source_state: Some(odf::metadata::SourceState {
+            source_name: "default".to_string(),
+            kind: odf::metadata::SourceState::KIND_ETAG.to_string(),
+            value: "abc".to_string(),
+        }),
+    };
+
+    assert_payload_document_matches(
+        "PollingIngestPlan",
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestPlan.json"
+        ),
+        &serde_json::to_value(plan).unwrap(),
+        &["prevOffset", "prevSourceState"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_polling_ingest_result_document_matches() {
+    let result = PollingIngestResultPayload {
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+        num_blocks: 1,
+        num_records: 10,
+        new_watermark: Some(DateTime::UNIX_EPOCH),
+        has_more: true,
+    };
+
+    assert_payload_document_matches(
+        "PollingIngestResult",
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestResult.json"
+        ),
+        &serde_json::to_value(result).unwrap(),
+        &["newWatermark"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_error_payload_documents_match() {
+    assert_error_document_matches(
+        &HeadMoved {
+            expected_head: Some(odf::Multihash::from_digest_sha3_256(b"expected")),
+            actual_head: None,
+        },
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/HeadMoved.json"),
+        &[],
+    );
+    assert_error_document_matches(
+        &InputDatasetCompacted::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/InputDatasetCompacted.json"
+        ),
+        &[],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

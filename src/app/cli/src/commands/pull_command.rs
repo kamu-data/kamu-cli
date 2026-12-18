@@ -120,7 +120,7 @@ impl PullCommand {
             add_aliases: self.add_aliases,
             ingest_options: PollingIngestOptions {
                 fetch_uncacheable: self.fetch_uncacheable,
-                schema_inference: SchemaInferenceOpts::default(),
+                ..PollingIngestOptions::default()
             },
             exhaust_sources: true,
             transform_options: TransformOptions {

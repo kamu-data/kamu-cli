@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use chrono::{Duration, DurationRound, Utc};
+use chrono::{Duration, DurationRound, TimeZone, Utc};
 use dill::Catalog;
 use kamu_adapter_flow_dataset::ingest_dataset_binding;
 use kamu_flow_system::*;
@@ -590,6 +590,75 @@ pub async fn test_index_single_process_after_pause(catalog: &Catalog) {
     assert_eq!(rollup.paused, 1);
     assert_eq!(rollup.stopped, 0);
     assert_eq!(rollup.worst_consecutive_failures, 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_aborted_flow_stops_running(catalog: &Catalog) {
+    let flow_process_state_query = catalog.get_one::<dyn FlowProcessStateQuery>().unwrap();
+    let flow_process_repository = catalog.get_one::<dyn FlowProcessStateRepository>().unwrap();
+
+    let flow_binding = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"foo"));
+    let event_time = Utc.with_ymd_and_hms(2025, 9, 1, 12, 0, 0).unwrap();
+
+    let load_state = async || {
+        flow_process_state_query
+            .try_get_process_state(&flow_binding)
+            .await
+            .unwrap()
+    };
+
+    // Without a process there is nothing to update, and none appears
+    flow_process_repository
+        .on_flow_aborted(&flow_binding, event_time)
+        .await
+        .unwrap();
+    assert_eq!(load_state().await, None);
+
+    flow_process_repository
+        .upsert_process_state_on_trigger_event(
+            EventID::new(2),
+            flow_binding.clone(),
+            false,
+            FlowTriggerStopPolicy::Never,
+        )
+        .await
+        .unwrap();
+    flow_process_repository
+        .apply_flow_result(
+            EventID::new(3),
+            &flow_binding,
+            &FlowOutcome::Failed(TaskError::empty_recoverable()),
+            event_time,
+        )
+        .await
+        .unwrap();
+    let running_state = flow_process_repository
+        .on_flow_task_running(EventID::new(4), &flow_binding, event_time)
+        .await
+        .unwrap();
+    assert_eq!(running_state.running_since(), Some(event_time));
+
+    flow_process_repository
+        .on_flow_aborted(&flow_binding, event_time - Duration::seconds(1))
+        .await
+        .unwrap();
+    let state = load_state().await.unwrap();
+    // The abort of an earlier flow
+    assert_eq!(state.running_since(), Some(event_time));
+
+    flow_process_repository
+        .on_flow_aborted(&flow_binding, event_time + Duration::seconds(1))
+        .await
+        .unwrap();
+    let state = load_state().await.unwrap();
+    assert_eq!(state.running_since(), None);
+
+    // The earlier failure still counts, and the trigger stays as it was
+    assert_eq!(state.consecutive_failures(), 1);
+    assert_eq!(state.last_attempt_at(), Some(event_time));
+    assert_eq!(state.user_intent(), FlowProcessUserIntent::Enabled);
+    assert_eq!(state.effective_state(), FlowProcessEffectiveState::Failing);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

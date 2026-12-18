@@ -83,8 +83,8 @@ The concepts the writer builds on are listed in
 | Use case | `kamu-core` — `pull_dataset_use_case.rs` | `PullDatasetUseCase` |
 | Services | `kamu` — [`src/infra/core/src/services/ingest/`](../../src/infra/core/src/services/ingest) | `PollingIngestPlannerImpl`, `PollingIngestServiceImpl`, `FetchService`, `PrepService` |
 | Use case impl | `kamu` — [`src/infra/core/src/use_cases/`](../../src/infra/core/src/use_cases) | `PullDatasetUseCaseImpl` |
-| Task adapter | `kamu-adapter-task-dataset` | `UpdateDatasetTaskPlanner`, `UpdateDatasetTaskRunner` |
-| Flow adapter | `kamu-adapter-flow-dataset` | `FlowControllerIngest`, `FlowConfigRuleIngest` |
+| Task adapter | `kamu-adapter-task-dataset` | `UpdateDatasetTaskPlanner`, `UpdateDatasetTaskRunner`, `PollingIngestTaskWorker` |
+| Flow adapter | `kamu-adapter-flow-dataset` | `FlowControllerIngest`, `IngestFlowEvaluator`, `FlowConfigRuleIngest` |
 | Entry points | `kamu-cli` (`kamu pull`), the ingest flow | See [§8](#8-entry-points) |
 
 ---
@@ -99,17 +99,16 @@ the plan, execute and commit steps every operation shares
   state at the current head (`PollingIngestPlanner::plan_ingest`), or from the writer state the
   previous iteration ended with, when the caller passes it on. `IngestEnvVarsResolver::resolve`
   resolves the dataset's environment variables in the same transaction. Planning fails with
-  `SourceNotDefined` when the dataset has no `SetPollingSource`.
+  `SourceNotDefined` when the dataset has no `SetPollingSource`, as a derivative never has.
 - **Execute.** `PollingIngestService::ingest` runs one iteration (below) and appends blocks without
   moving `HEAD`.
 - **Commit.** The job moves `HEAD` only when the iteration appended blocks
   ([§9](#9-committing-and-concurrency)).
 
-`PollingIngestPlanPayload` is the plan's stored form, for a caller that stores a plan before
-running it (only tests do). It records the expected head and what planning found there, never the
-writer state itself. `rebuild_ingest` turns it back into a plan, failing with `HeadMoved` when the
-head is no longer the expected one and with `Mismatch` when what it finds differs, which only a
-defect can cause.
+A caller that records its progress passes [hooks](dataset-operations.md#1-components), which the job calls in
+both transactions. `on_planned` gets `PollingIngestPlanPayload`, the plan's stored form: the head, the
+last offset and the source state the iteration starts from. It is stored for people to see and never read
+back, since planning again at the same head gives the same plan.
 
 Environment variable values are never part of a plan or a task definition. `IngestEnvVarsResolver` is
 their only path: it returns an empty map unless secrets encryption is configured and enabled
@@ -132,7 +131,8 @@ flowchart TD
 
 1. **Cache check.** A source is *uncacheable* when the dataset already has data
    (`prev_offset.is_some()`) but no source state, and the fetch step is not MQTT. Without
-   `fetch_uncacheable` such a source is skipped as `UpToDate { uncacheable: true }`.
+   `fetch_uncacheable` such a source is skipped as `UpToDate { uncacheable: true }`. The rule needs the
+   metadata only (`PollingIngestPlan::is_uncacheable`).
 2. **Fetch** ([§5](#5-fetch-steps)), honoring a savepoint ([§6](#6-savepoints)).
    `FetchResult::UpToDate` ends the iteration.
 3. **Prepare** — optional `decompress` / `pipe` steps run on a blocking thread by `PrepService`,
@@ -178,6 +178,10 @@ a push ingest into the same dataset, [push-ingest.md](push-ingest.md)) makes the
 stateless as well. The `cache` (`SourceCaching`) field of `Url` and `FilesGlob` fetch steps is not
 consulted.
 
+Container, MQTT and EVM sources stop after a number of records: `source.targetRecordsPerSlice` of the
+configuration, or `PollingIngestOptions::target_records_per_slice` when the caller sets it. A container source
+that defines `ODF_BATCH_SIZE` itself overrides both.
+
 ---
 
 ## 6. Savepoints
@@ -186,8 +190,9 @@ Fetching can be slow and expensive, while reading and merging can fail for reaso
 by editing the source (a bad preprocess query, a schema mismatch). After a successful fetch the
 service writes a `FetchSavepoint` — creation time, new source state, event time, a reference to the
 fetched data, `has_more` — to `cache/fetch-savepoint-<hash>`, where the hash covers the dataset
-ID and the flatbuffers form of the fetch step and the previous source state. The next iteration of
-the same dataset with the same fetch step and the same committed state resumes from the savepoint
+ID, the flatbuffers form of the fetch step and the previous source state, and for container and EVM sources
+the number of records to stop at, so that a smaller slice can replace one too large to process. The next
+iteration of the same dataset with all of these unchanged resumes from the savepoint
 instead of fetching again; datasets with identical fetch steps never share savepoints.
 
 - A savepoint is ignored when the dataset has no source state and `fetch_uncacheable` is set, and
@@ -224,10 +229,12 @@ A source that yields data in batches (glob, container, EVM) reports `has_more`. 
 | --- | --- | --- | --- | --- | --- |
 | `kamu pull <root>` | `PullCommand` → `PullDatasetUseCaseImpl` → `PullIngestLoop` → `PollingIngestJob` → `PollingIngestService` | Write, per pull iteration ([dataset-pull.md](dataset-pull.md#7-authorization)) | pull planning in its own; then [§4](#4-call-sequence) per ingest iteration | after each iteration | `DatasetReferenceMessage` from the ref update |
 | Ingest flow | `FlowControllerIngest` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner` → `PollingIngestJob` → `PollingIngestService` (one iteration) | `PollingIngest` in the job, which always passes for `Principal::Node`, as which the task runs | [§4](#4-call-sequence), when the task runs | once | `DatasetReferenceMessage`; task and flow progress messages |
+| `PollingIngest` task resource, applied directly or created by the ingest flow in the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) | `PollingIngestTaskWorker` → `PollingIngestJob` → `PollingIngestService` (one iteration; [task-resources.md](task-resources.md#pollingingest)) | as for the flow; applied directly, at apply ([task-resources.md](task-resources.md#2-task-resource)) | [§4](#4-call-sequence), with the task's changes in the same transactions | once | `DatasetReferenceMessage`; status messages of the task |
 
 Flow-side options reach ingest through `FlowConfigRuleIngest`: `fetch_uncacheable` becomes
 `PollingIngestOptions::fetch_uncacheable`; `fetch_next_iteration` is read by the flow controller
-only. Both paths resolve dataset env vars in the job ([§4](#4-call-sequence)).
+only. A task resource sets `fetchUncacheable` and `targetRecordsPerSlice` in its spec; a flow passes only the
+first. Every path resolves dataset env vars in the job ([§4](#4-call-sequence)).
 
 ---
 
@@ -258,7 +265,8 @@ parameter errors, an invalid fetch step (`InvalidFetchStep`), read, schema, merg
 validation errors, an invalid preprocess query, an unsupported engine, and a dataset without a
 polling source. Fetch, process, image, commit and internal errors are recoverable. The update task
 maps the flag, and the failures to move `HEAD`, to its outcome
-([task-system.md](task-system.md#71-update-dataset)).
+([task-system.md](task-system.md#71-update-dataset)), as the task resource does
+([task-resources.md](task-resources.md#pollingingest)).
 
 A retry after another writer moved `HEAD` plans from the new head. It reuses the fetch savepoint
 only if the winning commit left the source state unchanged, as `set-watermark` does; if the winner
@@ -275,9 +283,11 @@ skipped as up to date unless `fetch_uncacheable` is set.
 | `CacheDir/fetch-*`, `prepare-*` | fetched and prepared input | see below |
 | `CacheDir/fetch-savepoint-<hash>` | savepoints | by eviction |
 
-Prepared files are deleted after staging, or when reading or preprocessing fails. A fetch target
-that no savepoint refers to (a failed, up-to-date or zero-copy fetch) is deleted right away; other
-fetched files stay until eviction.
+Prepared files are deleted after staging, also when the ingest fails or is aborted. A fetch target
+that no savepoint refers to (a failed, aborted, up-to-date or zero-copy fetch) is deleted right away; other
+fetched files stay until eviction. FTP fetches and prepare steps run on blocking threads, which an abort does
+not stop. Prepare steps remove their file when they end, while an FTP fetch aborted midway can still leave
+its file until eviction.
 
 The operation directory the writer stages into is owned by
 [ingest-data-writer.md](ingest-data-writer.md#9-local-files).
@@ -297,7 +307,8 @@ hours. A long-running server does not evict while it runs.
   check only CLI output.
 - Server-side ingest flows run end to end in `src/e2e/app/cli/repo-tests/src/test_flow.rs` on SQLite
   and Postgres: env vars from a `VariableSet`, failure without and with retries,
-  `fetchNextIteration`, and a manual trigger forcing `fetchUncacheable`. With the system time
+  `fetchNextIteration`, and a manual trigger forcing `fetchUncacheable`. Retries,
+  `fetchNextIteration` and `fetchUncacheable` also run with the flow's tasks as `Task` resources. With the system time
   frozen, a follow-up flow waits out its throttling period only when the test advances the time.
 - The pull loop (`exhaust_sources`, `IngestStopped`, head moved) is tested in
   `test_pull_dataset_use_case.rs`; the update task runner in
@@ -320,6 +331,7 @@ hours. A long-running server does not evict while it runs.
 | --- | --- |
 | Uncacheable sources | A source with data but no source state is skipped as up to date unless `fetch_uncacheable` is set ([§4](#4-call-sequence)) |
 | Savepoints after success | Fetched data and savepoints stay in the cache so a user can re-run a broken source without re-downloading |
+| MQTT | Messages are acknowledged as they are read, so a run that fails or stops before its commit loses them |
 
 ---
 
@@ -328,7 +340,7 @@ hours. A long-running server does not evict while it runs.
 | Concern | File |
 | --- | --- |
 | Polling planner trait, plan, env vars | [`polling_ingest_planner.rs`](../../src/domain/core/src/services/ingest/polling_ingest_planner.rs) |
-| Planning and plan rebuild errors | [`polling_ingest_planner_errors.rs`](../../src/domain/core/src/services/ingest/polling_ingest_planner_errors.rs) |
+| Planning errors | [`polling_ingest_planner_errors.rs`](../../src/domain/core/src/services/ingest/polling_ingest_planner_errors.rs) |
 | Stored plan form | [`polling_ingest_plan_payload.rs`](../../src/domain/core/src/services/ingest/polling_ingest_plan_payload.rs) |
 | Polling planner impl | [`polling_ingest_planner_impl.rs`](../../src/infra/core/src/services/ingest/polling_ingest_planner_impl.rs) |
 | Dataset env vars of an ingest, and when they are enabled | [`ingest_env_vars_resolver.rs`](../../src/infra/core/src/services/ingest/ingest_env_vars_resolver.rs) |
@@ -343,5 +355,6 @@ hours. A long-running server does not evict while it runs.
 | One iteration: authorization, plan, ingest, ref update | [`polling_ingest_job_impl.rs`](../../src/infra/core/src/dataset_jobs/polling_ingest_job_impl.rs) |
 | Pull polling loop | [`pull_ingest_loop.rs`](../../src/infra/core/src/use_cases/pull_ingest_loop.rs) |
 | Update task planner / runner | [`update_dataset_task_planner.rs`](../../src/adapter/task-dataset/src/planners/update_dataset_task_planner.rs), [`update_dataset_task_runner.rs`](../../src/adapter/task-dataset/src/runners/update_dataset_task_runner.rs) |
+| Worker of `PollingIngest` tasks | [`polling_ingest_task_worker.rs`](../../src/adapter/task-dataset/src/workers/polling_ingest_task_worker.rs) |
 | Ingest flow controller | [`flow_controller_ingest.rs`](../../src/adapter/flow-dataset/src/flow_controllers/flow_controller_ingest.rs) |
 | CLI command | [`pull_command.rs`](../../src/app/cli/src/commands/pull_command.rs) |

@@ -8,3 +8,4 @@
 // by the Apache License, Version 2.0.
 
 mod test_format_collection;
+mod test_truncate_to_json_len;

@@ -19,7 +19,11 @@
       "type": "string",
       "const": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery"
     },
-    "target": false,
+    "target": {
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetHandle",
+      "description": "Dataset the subscription belongs to",
+      "unevaluatedProperties": false
+    },
     "subscription": {
       "type": "string",
       "format": "uuid",

@@ -456,10 +456,16 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
   or purged. Of the other parts, the account and the type must match, since they never change; the
   name is not checked. A reference by name is always resolved, since another resource may have taken
   the name.
+- **An owner may be something that is not stored as a resource,** such as a flow, if it has a
+  permanent resource ID. Only code can name one, in `ApplyResourceParams::non_resource_owners`: it is
+  added after the other owners without a lookup, in the account of the resource, and stored the same
+  way. A manifest can neither add nor drop such an owner: naming a new one is rejected, and omitting
+  a current one keeps it.
 - **The set of owner IDs is what counts as the value:** another order changes nothing. A changed set
   bumps the generation like any headers change.
-- **An apply that omits the references clears them,** as it does labels. Code that rebuilds the
-  headers of an existing resource carries them over, as `DatasetEnvVarMutationAdapter` does.
+- **An apply that omits the references clears them,** as it does labels, except owners that are not
+  resources. Code that rebuilds the headers of an existing resource carries them over, as
+  `DatasetEnvVarMutationAdapter` does.
 - **A dry run of a batch does not see the resources the batch creates,** so it rejects a resource
   owned by one of them, which applying the batch accepts.
 - **The references form a graph that may have cycles.** Only a resource owning itself is rejected:
@@ -785,7 +791,7 @@ owns, and the row goes with the owned resource.
 | How | Tables |
 | --- | --- |
 | By the purge itself | `resource_events` |
-| They outlive the resource, with the reason | `accounts`, `dataset_entries`: the permanent resource IDs of accounts and datasets, which are not stored as resources |
+| They outlive the resource, with the reason | `accounts`, `dataset_entries`, `flows`: the permanent resource IDs of accounts, datasets and flows, which are not stored as resources |
 
 Both lists and the contract test are in the storage tests
 ([`resource_keyed_table.rs`](/src/infra/resources/repo-tests/src/resource_keyed_table.rs)). The
@@ -848,6 +854,8 @@ resolves account selectors; who may act on a resolved account is decided per typ
   (`CurrentAccountSubject`) and checks access for the `Principal` the CLI catalog registers beside
   it ([identity](identity.md#who-registers-it)); the same rules apply for cross-account targeting.
   Background work runs as `Principal::Node`, which the default rule lets target any account.
+- **Resources of the node** belong to the [node as an owner](identity.md#the-principal), not to an
+  account, so no selector finds them. Administrators reach them by UID; others get not-found.
 - **UID belonging to a different account.** A ref with a UID and no account finds the resource in
   any account, for get, render, handles and delete. Then the operation guard decides whether the
   principal may read it there ([below](#per-type-guard-and-placement)), before its type or name is

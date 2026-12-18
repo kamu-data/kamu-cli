@@ -1,0 +1,114 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use background_agent_host::CancellationToken;
+use internal_error::InternalError;
+use job_hooks::{JobError, JobHookError};
+use kamu_resources::DeclarativeResourceState;
+use kamu_task_system_services::{
+    OnCancellation,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskSpanOutcome,
+};
+use odf::metadata::tasks::TaskOutcome;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A worker whose tasks run the job of a dataset operation
+#[async_trait::async_trait]
+pub(crate) trait JobTaskWorker: Sync {
+    type JobResult: Send;
+    type JobError: JobError + Send;
+
+    /// Runs the job with [`TaskJobHooks`](kamu_task_system_services::TaskJobHooks).
+    /// The run stages everything under `operation_id`
+    async fn run_job(
+        &self,
+        execution: &TaskExecution,
+        target: &odf::DatasetHandle,
+        operation_id: String,
+    ) -> Result<Self::JobResult, Self::JobError>;
+
+    /// The outcome of a job that committed nothing, or `None` for a result it
+    /// committed, as its commit hook finished the task already. An internal
+    /// error is returned, for the agent to log and record
+    fn outcome_of(
+        result: Result<Self::JobResult, Self::JobError>,
+    ) -> Result<Option<TaskOutcome>, InternalError>;
+
+    /// Runs of the job, each interrupted by another writer, before the task
+    /// fails
+    const MAX_RUNS: usize = 10;
+
+    /// Runs the job to its end and ends the task as it ended. Records `target`
+    /// and `outcome` on the current span, which must declare both
+    async fn execute_job(
+        &self,
+        execution: &mut TaskExecution,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        let target: odf::DatasetHandle = execution
+            .state()
+            .spec()
+            .target()
+            .ok_or_else(|| InternalError::new("The task has no target"))?
+            .clone()
+            .into();
+        tracing::Span::current().record("target", tracing::field::display(&target));
+
+        let mut run = 1;
+        let result = loop {
+            let operation_id = format!("{}-{run}", execution.attempt_id());
+            let result = tokio::select! {
+                biased;
+
+                () = shutdown.cancelled() => {
+                    TaskSpanOutcome::ShutDown.record();
+                    return Ok(TaskExecutionEnd::ShutDown);
+                }
+                () = execution.cancellation_requested() => {
+                    Err(JobHookError::Stopped.into())
+                }
+                result = self.run_job(execution, &target, operation_id) => result,
+            };
+
+            // Another writer changed the task, such as its labels
+            if run < Self::MAX_RUNS
+                && let Err(e) = &result
+                && let Some(JobHookError::Interrupted) = e.hook_error()
+            {
+                execution.reload().await?;
+                run += 1;
+                continue;
+            }
+            break result;
+        };
+
+        if let Err(e) = &result
+            && let Some(JobHookError::Stopped) = e.hook_error()
+        {
+            TaskSpanOutcome::Cancelled.record();
+            execution.cancel().await?;
+            return Ok(TaskExecutionEnd::Finished);
+        }
+
+        match Self::outcome_of(result).inspect_err(|_| TaskSpanOutcome::Failed.record())? {
+            Some(outcome) => {
+                TaskSpanOutcome::from(&outcome).record();
+                execution.finish(outcome, OnCancellation::Cancel).await?;
+            }
+            None => TaskSpanOutcome::Succeeded.record(),
+        }
+        Ok(TaskExecutionEnd::Finished)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

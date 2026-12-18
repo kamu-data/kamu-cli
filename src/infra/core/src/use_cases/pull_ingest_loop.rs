@@ -109,6 +109,7 @@ impl PullIngestLoop {
                     options.clone(),
                     maybe_continuation.take(),
                     maybe_listener.clone(),
+                    PollingIngestJobAttempt::untracked(),
                 )
                 .await
             {
@@ -159,6 +160,7 @@ impl PullIngestLoop {
             PollingIngestJobError::Planning(PollingIngestPlanError::Internal(e))
             | PollingIngestJobError::Internal(e) => PullError::Internal(e),
             PollingIngestJobError::Ingest(e) => e.into(),
+            PollingIngestJobError::Hook(e) => PullError::Internal(e.int_err()),
         }
     }
 

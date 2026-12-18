@@ -62,7 +62,8 @@ impl TaskManifestSpec {
             Self::Odf(OdfInput::Verify(s)) => s.target.as_ref(),
             Self::PollingIngest(s) => s.params.target.as_ref(),
             Self::ResetToMetadata(s) => s.params.target.as_ref(),
-            Self::Odf(OdfInput::WebhookCall(_)) | Self::WebhookDelivery(_) | Self::Probe(_) => None,
+            Self::WebhookDelivery(s) => s.params.target.as_ref(),
+            Self::Odf(OdfInput::WebhookCall(_)) | Self::Probe(_) => None,
         }
     }
 
@@ -159,7 +160,7 @@ impl TaskManifestSpec {
             Self::WebhookDelivery(KamuTaskSpec { common, params }) => {
                 TaskResourceSpec::WebhookDelivery(KamuTaskSpec {
                     common: common.into_unresolved()?,
-                    params,
+                    params: params.into_unresolved(),
                 })
             }
             Self::Probe(KamuTaskSpec { common, params }) => TaskResourceSpec::Probe(KamuTaskSpec {

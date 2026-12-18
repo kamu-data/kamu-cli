@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use kamu_flow_system::*;
+use kamu_task_system::TaskOutcome;
 use messaging_outbox::{Outbox, OutboxExt};
 
 use crate::FlowSchedulingService;
@@ -105,8 +106,16 @@ impl FlowProcessStateProjector {
                     .await?;
             }
 
+            FlowEvent::Aborted(_) => {
+                self.handle_flow_aborted_event(&flow_event).await?;
+            }
+
+            // Aborts the flow without an `Aborted` event
+            FlowEvent::TaskFinished(e) if e.task_outcome == TaskOutcome::Cancelled => {
+                self.handle_flow_aborted_event(&flow_event).await?;
+            }
+
             FlowEvent::Initiated(_)
-            | FlowEvent::Aborted(_)
             | FlowEvent::ActivationCauseAdded(_)
             | FlowEvent::ConfigSnapshotModified(_)
             | FlowEvent::RetryPolicyModified(_)
@@ -118,6 +127,34 @@ impl FlowProcessStateProjector {
         }
 
         Ok(())
+    }
+
+    async fn handle_flow_aborted_event(&self, flow_event: &FlowEvent) -> Result<(), InternalError> {
+        // The process is no longer running
+        match self
+            .flow_process_state_repository
+            .on_flow_aborted(flow_event.flow_binding(), flow_event.event_time())
+            .await
+        {
+            Ok(()) => {}
+            Err(FlowProcessFlowEventError::ConcurrentModification(e)) => {
+                return Err(e.int_err());
+            }
+            Err(FlowProcessFlowEventError::Internal(e)) => {
+                return Err(e);
+            }
+        }
+
+        self.outbox
+            .post_message(
+                MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR,
+                FlowProcessLifecycleMessage::flow_aborted(
+                    flow_event.event_time(),
+                    flow_event.flow_binding().clone(),
+                    flow_event.flow_id(),
+                ),
+            )
+            .await
     }
 
     async fn handle_flow_scheduled_event(

@@ -9,9 +9,10 @@
 
 use std::time::Duration;
 
+use kamu_task_system_services::testing::ClaimChange;
 use pretty_assertions::assert_eq;
 
-use crate::tests::utils::{AgentFailure, ClaimChange, TaskWorkerAgentHarness, WorkerCommand};
+use crate::tests::utils::{AgentFailure, TaskWorkerAgentHarness, WorkerCommand};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

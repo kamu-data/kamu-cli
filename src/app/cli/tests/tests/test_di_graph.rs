@@ -15,13 +15,25 @@ use dill::CatalogBuilder;
 use kamu::domain::{KamuBackgroundCatalog, ServerUrlConfig, TenancyConfig};
 use kamu_accounts::{CurrentAccountSubject, JwtAuthenticationConfig, Principal};
 use kamu_adapter_flight_sql::SessionId;
+use kamu_adapter_flow_dataset::{
+    FLOW_TYPE_DATASET_COMPACT,
+    FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_RESET,
+    FLOW_TYPE_DATASET_RESET_TO_METADATA,
+    FLOW_TYPE_DATASET_TRANSFORM,
+};
+use kamu_adapter_flow_webhook::FLOW_TYPE_WEBHOOK_DELIVER;
 use kamu_adapter_http::AccessToken;
 use kamu_adapter_oauth::GithubAuthenticationConfig;
+use kamu_adapter_task_dataset::{PollingIngestTaskWorker, TransformTaskWorker};
+use kamu_adapter_task_webhook::WebhookDeliveryTaskWorker;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
+use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
 use kamu_task_system::TaskKind;
 use kamu_task_system_services::{ProbeTaskWorker, TaskWorker, TaskWorkerRegistry};
+use kamu_webhooks::{WebhookDeliveryService, WebhookSender, WebhookSubscriptionQueryService};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -72,6 +84,10 @@ test_di_permutations!(test_di_background_catalog_acts_as_node);
 test_di_permutations!(test_di_server_background_catalog_acts_as_node);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+test_di_permutations!(test_di_server_background_catalog_has_every_flow_controller);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Implementations
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -99,7 +115,13 @@ fn test_di_cli_graph_validates(
         .build()
         .get_one::<TaskWorkerRegistry>()
         .unwrap();
-    assert!(registry.serves(&TaskKind::try_new(ProbeTaskWorker::KIND).unwrap()));
+    for task_kind in [
+        ProbeTaskWorker::KIND,
+        TransformTaskWorker::KIND,
+        PollingIngestTaskWorker::KIND,
+    ] {
+        assert!(registry.serves(&TaskKind::try_new(task_kind).unwrap()));
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -184,14 +206,69 @@ fn test_di_server_background_catalog_acts_as_node(
     let background_agents = background_catalog
         .get::<dill::AllOf<dyn BackgroundAgent>>()
         .unwrap();
-    assert!(
-        background_agents
-            .iter()
-            .any(|agent| agent.agent_name() == ProbeTaskWorker::AGENT_NAME)
+    for agent_name in [
+        ProbeTaskWorker::AGENT_NAME,
+        TransformTaskWorker::AGENT_NAME,
+        PollingIngestTaskWorker::AGENT_NAME,
+        WebhookDeliveryTaskWorker::AGENT_NAME,
+    ] {
+        assert!(
+            background_agents
+                .iter()
+                .any(|agent| agent.agent_name() == agent_name)
+        );
+    }
+
+    // What a webhook delivery asks the catalog for as it runs. The database ones
+    // need a transaction, so they are only looked up
+    background_catalog.get_one::<dyn WebhookSender>().unwrap();
+    assert_eq!(
+        background_catalog
+            .builders_for::<dyn WebhookDeliveryService>()
+            .count(),
+        1
+    );
+    assert_eq!(
+        background_catalog
+            .builders_for::<dyn WebhookSubscriptionQueryService>()
+            .count(),
+        1
     );
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The flow agent looks a controller up by flow type only when it activates a
+/// flow, so the validation of the graph does not notice a missing one
+fn test_di_server_background_catalog_has_every_flow_controller(
+    tenancy_config: TenancyConfig,
+    repositories_config: RepositoriesConfig,
+) {
+    let harness = DiGraphHarness::new(tenancy_config, repositories_config);
+    let background_catalog = harness.server_background_catalog_builder().build();
+
+    let flow_types = [
+        FLOW_TYPE_DATASET_COMPACT,
+        FLOW_TYPE_DATASET_INGEST,
+        FLOW_TYPE_DATASET_RESET,
+        FLOW_TYPE_DATASET_RESET_TO_METADATA,
+        FLOW_TYPE_DATASET_TRANSFORM,
+        FLOW_TYPE_SYSTEM_GC,
+        FLOW_TYPE_WEBHOOK_DELIVER,
+    ];
+    for flow_type in flow_types {
+        let controller = get_flow_controller_from_catalog(&background_catalog, flow_type).unwrap();
+        assert_eq!(controller.flow_type(), flow_type);
+    }
+
+    // A new controller belongs in the list above
+    let controllers = background_catalog
+        .get::<dill::AllOf<dyn FlowController>>()
+        .unwrap();
+    assert_eq!(controllers.len(), flow_types.len());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

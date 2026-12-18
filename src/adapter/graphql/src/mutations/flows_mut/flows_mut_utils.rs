@@ -7,9 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
-use kamu_auth_rebac::RebacDatasetRegistryFacade;
-use kamu_datasets::{DatasetPermission, ResolvedDataset};
+use kamu_datasets::{CheckTransformInputsError, ResolvedDataset, TransformInputsAccessChecker};
 use kamu_flow_system as fs;
 
 use super::FlowNotFound;
@@ -146,10 +146,11 @@ pub(crate) async fn ensure_flow_preconditions(
         }
 
         DatasetFlowType::ExecuteTransform => {
-            let (metadata_query_service, rebac_dataset_registry_facade) = from_catalog_n!(
+            let (metadata_query_service, transform_inputs_access_checker, principal) = from_catalog_n!(
                 ctx,
                 dyn kamu_core::MetadataQueryService,
-                dyn RebacDatasetRegistryFacade
+                dyn TransformInputsAccessChecker,
+                Principal
             );
             let source_res = metadata_query_service
                 .get_active_transform(resolved_dataset)
@@ -157,27 +158,24 @@ pub(crate) async fn ensure_flow_preconditions(
 
             match source_res {
                 Some((_, set_transform_block)) => {
-                    let set_transform = set_transform_block.event;
-                    let inputs_dataset_refs = set_transform
-                        .inputs
-                        .iter()
-                        .map(|input| &input.dataset_ref)
-                        .collect::<Vec<_>>();
-
-                    let classify_response = rebac_dataset_registry_facade
-                        .classify_dataset_refs_by_allowance(
-                            &inputs_dataset_refs,
-                            DatasetPermission::Read,
+                    use CheckTransformInputsError as E;
+                    match transform_inputs_access_checker
+                        .check(
+                            &principal,
+                            dataset_request_state.dataset_handle(),
+                            &set_transform_block.event,
                         )
-                        .await?;
-
-                    if !classify_response.inaccessible_refs.is_empty() {
-                        let dataset_ref_alias_map = set_transform.as_dataset_ref_alias_map();
-
-                        return Ok(Some(FlowPreconditionsNotMet {
-                            preconditions: classify_response
-                                .into_inaccessible_input_datasets_message(&dataset_ref_alias_map),
-                        }));
+                        .await
+                    {
+                        Ok(()) => {}
+                        Err(E::InaccessibleInputs(e)) => {
+                            return Ok(Some(FlowPreconditionsNotMet {
+                                preconditions: e.to_string(),
+                            }));
+                        }
+                        // Flow mutations are reached with `Maintain` on the dataset only
+                        Err(E::Target(e)) => return Err(e.int_err().into()),
+                        Err(E::Internal(e)) => return Err(e.into()),
                     }
                 }
                 None => {
@@ -247,11 +245,23 @@ pub struct FlowPreconditionsNotMet {
     pub preconditions: String,
 }
 
+impl FlowPreconditionsNotMet {
+    fn text(&self) -> String {
+        format!("Flow didn't meet preconditions: '{}'", self.preconditions)
+    }
+}
+
 #[ComplexObject]
 impl FlowPreconditionsNotMet {
     /// Human-readable error message
     pub async fn message(&self) -> String {
-        format!("Flow didn't met preconditions: '{}'", self.preconditions)
+        self.text()
+    }
+}
+
+impl From<FlowPreconditionsNotMet> for GqlError {
+    fn from(e: FlowPreconditionsNotMet) -> Self {
+        GqlError::gql(e.text())
     }
 }
 

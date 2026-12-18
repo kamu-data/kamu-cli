@@ -37,6 +37,7 @@ utoipa = [
 container-runtime = { workspace = true }
 file-utils = { workspace = true }
 internal-error = { workspace = true }
+job-hooks = { workspace = true }
 kamu-accounts = { workspace = true }
 kamu-datasets = { workspace = true }
 odf = { workspace = true, features = [

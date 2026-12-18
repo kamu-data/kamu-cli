@@ -14,7 +14,11 @@ use std::sync::Arc;
 use chrono::{TimeZone, Utc};
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{CommitDatasetEventUseCase, DatasetPermission, MockDatasetPermissionChecker};
-use kamu_datasets_services::CommitDatasetEventUseCaseImpl;
+use kamu_datasets_services::{
+    CommitDatasetEventUseCaseImpl,
+    DatasetOperationGuardImpl,
+    TransformInputsAccessCheckerImpl,
+};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::{SystemTimeSourceProvider, SystemTimeSourceStub};
@@ -132,6 +136,11 @@ async fn test_commit_event_with_same_dependencies() {
             DatasetPermission::Read,
             1,
             HashSet::from([alias_foo.clone()]),
+        )
+        .make_expect_classify_datasets_by_allowance(
+            DatasetPermission::Write,
+            1,
+            HashSet::from([alias_bar.clone()]),
         );
 
     let harness = CommitDatasetEventUseCaseHarness::new(
@@ -312,6 +321,11 @@ async fn test_commit_event_with_inaccessible_input_is_rejected() {
             DatasetPermission::Read,
             1,
             HashSet::from([alias_foo.clone()]),
+        )
+        .make_expect_classify_datasets_by_allowance(
+            DatasetPermission::Write,
+            1,
+            HashSet::from([alias_baz.clone()]),
         );
 
     let harness = CommitDatasetEventUseCaseHarness::new(
@@ -466,6 +480,8 @@ impl CommitDatasetEventUseCaseHarness {
         let catalog =
             dill::CatalogBuilder::new_chained(dataset_base_use_case_harness.intermediate_catalog())
                 .add::<CommitDatasetEventUseCaseImpl>()
+                .add::<DatasetOperationGuardImpl>()
+                .add::<TransformInputsAccessCheckerImpl>()
                 .build();
 
         Self {

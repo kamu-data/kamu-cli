@@ -22,7 +22,13 @@ use chrono::Utc;
 use database_common::testing::in_committed_transaction;
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::*;
-use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
+use kamu_task_system_services::testing::{
+    BaseTaskServiceHarness,
+    BaseTaskServiceHarnessOpts,
+    ClaimChange,
+    ScriptedTaskQueueRepository,
+    TaskQueueScript,
+};
 use kamu_task_system_services::{TaskWorkerAgent, TaskWorkerMetrics};
 use retry_backoff::{RetryBackoff, RetryBackoffType};
 use serde_json::json;
@@ -30,13 +36,10 @@ use uuid::Uuid;
 use wakeup_listener::WakeupListenerConfig;
 
 use super::{
-    ClaimChange,
     ProbeKind,
     RunningAgent,
     ScriptedTaskKind,
-    ScriptedTaskQueueRepository,
     ScriptedTaskWorker,
-    TaskQueueScript,
     TransformKind,
     WorkerCommand,
     WorkerScript,

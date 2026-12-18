@@ -12,6 +12,7 @@ use std::sync::Arc;
 use internal_error::InternalError;
 use kamu_core::{CompactionError, CompactionJob, CompactionOptions, CompactionResult};
 use kamu_task_system::*;
+use kamu_task_system_services::TaskSpanOutcome;
 
 use super::task_failure_outcomes::{
     dataset_deleted_outcome,
@@ -19,7 +20,6 @@ use super::task_failure_outcomes::{
     operation_not_allowed_outcome,
     ref_cas_failed_outcome,
 };
-use super::task_span_outcome::TaskSpanOutcome;
 use crate::{
     TaskDefinitionDatasetHardCompact,
     TaskDefinitionDatasetResetToMetadata,
@@ -56,7 +56,7 @@ impl CompactionDatasetTaskRunner {
             Ok(result) => Ok(TaskOutcome::Success(into_task_result(result))),
             Err(e) => Self::failed_outcome(&target, e),
         };
-        TaskSpanOutcome::record(&outcome);
+        TaskSpanOutcome::from(&outcome).record();
         outcome
     }
 

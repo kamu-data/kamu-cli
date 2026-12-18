@@ -17,7 +17,9 @@
       "const": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest"
     },
     "target": {
-      "description": "Root dataset with a polling source"
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetHandle",
+      "description": "Root dataset with a polling source",
+      "unevaluatedProperties": false
     },
     "fetchUncacheable": {
       "type": "boolean",

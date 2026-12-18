@@ -1,7 +1,9 @@
 # Task Resources — Architecture
 
-> **Status:** in progress; so far only the test kind `Probe` has a worker. The flow system still runs its
-> work as the tasks of [task-system.md](task-system.md).
+> **Status:** in progress; so far `Transform`, `PollingIngest`, `WebhookDelivery` and the test kind `Probe` have workers. The flow system runs its
+> work as the tasks of [task-system.md](task-system.md). In the `New` mode of
+> [`flowSystem.taskSystem`](flow-system.md#activation), some flows
+> [run theirs as `Task` resources](flow-system.md#10-flow-types).
 > Type names and paths below are drawn from source — when they drift, treat the source as canonical
 > and update this page.
 
@@ -35,7 +37,8 @@ each with its own owner:
 
 | Topic | Owner |
 | --- | --- |
-| The tasks the flow system creates: the `Task` aggregate, its agent, planners and runners | [task-system.md](task-system.md) |
+| The legacy tasks of the flow system: the `Task` aggregate, its agent, planners and runners | [task-system.md](task-system.md) |
+| When a flow runs as a `Task` resource, how it is created, and how the flow follows it | [flow-system.md](flow-system.md#activation) |
 | What `Task` shares with every resource type: apply, conditions, controllers, retention, the CLI | [resources-framework.md](resources-framework.md) |
 | How agents sleep and wake when a queue changes | [wakeup-listeners.md](wakeup-listeners.md) |
 | How agents are hosted and restarted | [background-agents.md](background-agents.md) |
@@ -111,6 +114,7 @@ plan and apply, and an identical one is a no-op.
 | `TaskPlan` | ODF | Workers | no | 64 KiB |
 | `TaskTiming` | Kamu | Whoever writes a `TaskStatus` transition, in the same patch | yes | 1 KiB |
 | `TaskExecutionIdentity` | Kamu | The controller at admission | yes | 4 KiB |
+| `WebhookDeliveryProgress` | Kamu | The [`WebhookDelivery`](#webhookdelivery) worker | no | 1 KiB |
 
 `TaskStatusRules` checks every condition patch:
 
@@ -123,17 +127,18 @@ plan and apply, and an identical one is a no-op.
 - `cancellationRequestedAt` is written only by the transition into `Finished`, whose writer sees
   whether deletion was requested before the task finished.
 
-Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`) implement
-`TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`. A failure no worker
+Error payloads of a failed outcome (such as `UnsupportedTaskKind` and `ExecutionAttemptsExhausted`)
+implement `TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`. A failure no worker
 classified has no `error` at all.
 
 **Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
-owns its target, and an explicit account that differs is rejected. Administrators and the node pass
-every check.
+owns its target, and an explicit account that differs is rejected. The node passes every check, and so
+do administrators, except that they cannot create a `WebhookDelivery`.
 
 | Operation | Allowed to |
 | --- | --- |
 | Create, update | Administrators only, until execution identity is enforced |
+| Create a `WebhookDelivery` | The node only, for flows: the payload is signed with the subscription's secret, so whoever creates one can forge an event |
 | Read | The account itself, and anyone who reads the target |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
 | List another account | Administrators; with `--target`, anyone who reads all the given datasets |
@@ -152,6 +157,8 @@ visible to its own account only.
 | Follow them as they run | `kamu list tasks --watch`, or `kamu get tasks/<name or ID> --watch` until it has finished |
 | Cancel one | `kamu delete tasks/<name or ID>`, with `--wait` until it has stopped |
 
+- Cancelling a task that a flow runs also [aborts the flow and pauses its
+  schedule](flow-system.md#cancellation).
 - `TaskListColumns` defines the columns of a listing: kind, target, status, outcome, creation and
   finish times, and with `-w` the start time and the error on one line. A task whose conditions do
   not decode leaves those cells empty and logs a warning.
@@ -201,10 +208,11 @@ task deleted. Each step reads the task anew; a step another writer interrupts is
 A task past `Pending` that needs reconciliation again, such as after a label edit, only gets its
 generation recorded as reconciled.
 
-Admission checks no permissions and does not look the target up again. Apply checks the caller. A
-worker of a dataset kind runs its [operation job](dataset-operations.md#5-who-runs-it) as the
-execution identity, and the job checks the permission the operation needs, so a change in between is
-seen there. Admission runs right after apply, so a check there would catch nothing these two miss.
+Admission checks no permissions and does not look the target up again. Apply checks the caller. The
+[operation job](dataset-operations.md#5-who-runs-it) that a worker of a dataset kind runs checks the
+permission the operation needs, so a change in between is seen there; until execution identity is
+enforced, it runs as the node, which passes. Admission runs right after apply, so a check there would
+catch nothing these two miss.
 
 **Cancellation and finalization** of a task whose deletion was requested:
 
@@ -235,7 +243,7 @@ changes at most one entry, in the caller's transaction.
 | --- | --- |
 | `enqueue` | Adds an entry with the next `sequence`; a task is queued at most once (`AlreadyQueued`, which leaves the transaction usable) |
 | `claim(kind, worker, now, skipped_sequences)` | Sets a fresh claim on the first candidate of the kind, below, other than the skipped entries; `None` when there is none. A skipped entry still holds back the later entries of its key |
-| `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim |
+| `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim. `ConcurrentWrite` on SQLite, below |
 | `requeue(token, count_attempt)` | Clears the claim; the entry is claimable again at once, keeping its `sequence`. `count_attempt` adds to `reschedule_attempts` |
 | `list_claimed(kind)` | Claimed entries of a kind, oldest first |
 | `complete(token)` | Deletes a claimed entry |
@@ -268,7 +276,10 @@ since the transaction began reading (`SQLITE_BUSY_SNAPSHOT`), or is still making
 tries again in a fresh one.
 
 `verify_claim` is an `UPDATE` assigning the token its own value: Postgres re-checks the `WHERE` of a
-waiting writer, so a requeue racing a verification either waits for it or makes it fail.
+waiting writer, so a requeue racing a verification either waits for it or makes it fail. On SQLite it fails
+with `VerifyClaimError::ConcurrentWrite` for the same two errors as a claim, when the transaction had read
+something first, as the planning of an operation job does. The step is then redone as
+[interrupted](#6-running-a-task).
 
 ### Wakeups
 
@@ -358,9 +369,9 @@ ends early, by an error, a panic or the host's abort after the shutdown bound, t
 and aborted with it, and the next run waits until they have ended before it hands the claims of
 its kind back. One process runs every worker, so no claim belongs to an execution
 elsewhere, and no lease or reaper is needed. A graceful shutdown cancels the executions instead and
-waits for them, giving their claims back. The runtime waits only for an execution's own future, so a
-worker must not use `spawn_blocking` or detach any other work: such work outlives an abort of the
-future awaiting it and would run next to the attempt that replaces it.
+waits for them, giving their claims back. The runtime waits only for an execution's own future. Work
+handed to another thread, as with `spawn_blocking`, outlives an abort of that future and runs next to
+the attempt that replaces it, so it may only read, or write files of its own attempt.
 
 **Interrupted changes.** When another writer changed the task during a change above, its transaction
 is rolled back. A claim is made again at once; a claim's end is redone up to 10 times
@@ -397,14 +408,16 @@ included, at the cost of a reschedule attempt each.
 `TaskExecution` is the run of a claimed task, from its claim to the end of the claim. A worker does
 the work through it, and the agent ends the claim when the worker did not
 ([§5](#5-worker-runtime)). Each method that writes changes the queue entry and the task through
-`TaskQueueService`, in one transaction of its own.
+`TaskQueueService`, in one transaction: its own, or the caller's for the methods ending in `_in`.
 
 **For the worker:**
 
 | Method | Use |
 | --- | --- |
 | `save_conditions` | Records a plan or progress. Its result says whether cancellation was requested |
-| `finish` | The worker's own changes, the outcome, the end of the claim and the deletion request, all in one transaction. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled without the worker's changes, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
+| `finish` | The outcome, the end of the claim and the deletion request. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
+| `save_conditions_in`, `finish_in` | The same in a transaction that also holds changes of the operation, such as a dataset's new `HEAD`: both are kept or lost together. With `OnCancellation::Cancel`, `finish_in` writes nothing when cancellation was requested; the caller rolls back and calls `cancel` |
+| `redo_interrupted` | Runs a transaction that calls the `_in` methods again when another writer interrupted it, as the guards below describe |
 | `cancel` | `finish` with `Cancelled` |
 | `cancellation_requested` | A future to race against long work; it reads the task every 5 seconds |
 | `attempt_id` | The identity an attempt stages its output under, so that a retry never uses what an abandoned attempt left |
@@ -426,8 +439,9 @@ task and then panic: what it recorded stands.
 - The **claim token** stops an execution that lost its claim: the write fails with `ClaimLost`, and the
   worker stops at once. The check locks the entry until the transaction ends.
 - The **status generation** detects a writer racing this transaction, such as a deletion request. The
-  transaction is rolled back and redone, up to 10 times, so the changes a worker passes to `finish`
-  may run more than once, and must be confined to the transaction.
+  transaction is rolled back and redone, up to 10 times. The `_in` methods report
+  `TaskQueueError::Interrupted` instead, and redoing the transaction is up to the caller, with
+  `redo_interrupted` if the transaction can be repeated alone.
 
 **Lock order.** A transaction changes a queue entry that others can see before its task. A claim can
 only lock them in that order, and the opposite one deadlocks with it on Postgres.
@@ -443,10 +457,125 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
    `ProbeTaskWorker` is the smallest example.
 2. Return `Finished` after ending the claim and `ShutDown` on a shutdown. Pass on the errors of
    `TaskExecution`, `ClaimLost` included.
-3. Add the worker and its `TaskWorkerAgent` to `register_worker_dependencies`. Admission then accepts
+3. For an operation of a dataset, implement `JobTaskWorker` as well ([below](#dataset-operations)): it needs only a
+   run of the job with `TaskJobHooks`, which saves the plan and finishes the task in the job's own
+   transactions, and the outcomes of a job that committed nothing. `TransformTaskWorker` is the example.
+4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Probe` is the only kind with a worker.
+`Transform`, `PollingIngest`, `WebhookDelivery` and `Probe` are the kinds with a worker.
+
+### Dataset operations
+
+The worker of a dataset operation runs the operation's [job](dataset-operations.md#1-components), whose
+transactions the task joins (`JobTaskWorker`):
+
+| The job | The task |
+| --- | --- |
+| Plans | Saves the plan as `TaskPlan` in the same transaction |
+| Executes: runs an engine, downloads | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the work. The agent aborts a run before its claim is given to another |
+| Moves `HEAD` | Finishes as `Success` with its result in the same transaction: both happen or neither |
+
+When another writer changed the task meanwhile, such as its labels, an interrupted commit is redone by the
+[job](dataset-operations.md#1-components), and a job interrupted while planning is run again by the worker, up to
+10 times. Each run has an operation ID of its own, so it never uses the files of an earlier one.
+
+An operation with nothing to do ends as `NoOp`. Failures that all of them share:
+
+| Failure | `error` | Recoverable |
+| --- | --- | --- |
+| Another writer moved `HEAD` | `HeadMoved`, with the expected and the found head | yes |
+| The dataset, or an input, does not exist, or the task may not use it: one message for both | — | no |
+
+A message is a fixed sentence: the job's error may show what a reader of the task must not see, such as the
+names of inputs or a secret inside a URL. The details, such as an engine's message about an invalid query, go
+to the log.
+
+### Transform
+
+`TransformTaskWorker` runs one transform of a derivative through `TransformJob`. A later attempt
+[rebuilds the saved plan](derived-dataset-transform.md#45-rebuilding-a-stored-plan), a `TransformPlan`, so it
+processes the same input. The result is a `TransformResult`. An input that was never pulled is a `NoOp` too.
+
+| Failure | `error` | Recoverable |
+| --- | --- | --- |
+| An input was compacted or reset | `InputDatasetCompacted`, with the DID of the input | no |
+| The engine failed or could not start, the output does not fit the schema, the transform is missing or its inputs changed | — | as the job's error says |
+
+### PollingIngest
+
+`PollingIngestTaskWorker` runs one iteration of a [polling ingest](polling-ingest.md) through
+`PollingIngestJob`. The result, a `PollingIngestResult`, says with `hasMore` whether the source has more data;
+another task has to fetch it. `fetchUncacheable` and `targetRecordsPerSlice` of the spec are the
+[options](polling-ingest.md#8-entry-points) of the ingest.
+
+The saved plan, a `PollingIngestPlan`, shows what the iteration started from. A later attempt plans again at the
+current head, and skips the download if a [savepoint](polling-ingest.md#6-savepoints) on the same node still
+fits.
+
+| Failure | Recoverable |
+| --- | --- |
+| The dataset does not define a polling source | no |
+| An environment variable or a template value is missing or invalid; the message names it, never its value | no |
+| Any other failure to fetch, prepare, read or write the data | as the job's error says |
+
+Limits:
+
+- A task that stops after reading MQTT messages and before its commit loses them
+  ([polling-ingest.md](polling-ingest.md#behaviour-by-design)).
+- The saved plan leaves out a source state over 8 KiB, which a container can write, to stay within the
+  [limit](#2-task-resource) of `TaskPlan`. The fetch still uses it.
+
+### WebhookDelivery
+
+`WebhookDeliveryTaskWorker` sends one event to the receiver of a webhook subscription. It is not a dataset
+operation: a request that has left the node cannot be rolled back, so no transaction covers it. The steps of a
+delivery, its headers and what a receiver can rely on are in [webhooks.md](webhooks.md#6-delivery).
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant DB as Database
+    participant R as Receiver
+
+    rect rgba(100, 150, 255, 0.15)
+    W->>DB: count the attempt, store the signed request
+    end
+    W->>R: send
+    R-->>W: status
+    rect rgba(100, 150, 255, 0.15)
+    W->>DB: finish the task, store the response and the watermark
+    end
+```
+
+- **Target.** The dataset of the subscription. It decides the [account and who sees the task](#2-task-resource).
+- **Order.** The [concurrency key](#4-task-queue) is the subscription, so its deliveries go out one at a time.
+- **Attempts.** `WebhookDeliveryProgress` counts them. The delivery ID is the task's ID, so an attempt after a
+  crash or a shutdown repeats the ID with the next number.
+- **Nothing to send.** If the subscription is removed, not enabled, or no longer takes the event type, the task
+  ends as `NoOp`.
+- **Cancellation** does not interrupt a send, which takes at most `webhooks.deliveryTimeout`: the task records
+  how it really ended. A shutdown does interrupt it, and the event is sent again.
+
+The result is a `WebhookDeliveryResult`. A failure is recoverable, and its `error` is a `WebhookDeliveryFailed`
+with the reason: `FailedToConnect`, `ConnectionTimeout`, or `UnsuccessfulResponse` with the status. The
+receiver's URL appears nowhere in the task, as it can contain a token.
+
+**Retries.** `retryPolicy` of the spec, the same field as ODF's `WebhookCall` has, makes the worker send
+again within the task:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `maxAttempts` | How many failed sends end the task, the first included. One cut off by a crash or a shutdown does not count | 1 |
+| `minDelay` | The delay before the first retry | none |
+| `backoff` | How the delay grows: `Linear` or `Exponential` | constant |
+
+While it waits the task stays `Running`, holding a worker slot and the later deliveries of its subscription, so
+the policy is meant for seconds. Deliver flows leave it unset and retry with
+[their own policy](flow-system.md#webhook-delivery), which may wait for hours.
+
+A delay is kept in memory only. After a restart the next attempt is sent at once, possibly sooner than
+`minDelay` after the failure.
 
 ### Rejected approaches
 
@@ -472,7 +601,9 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 | Condition schemas | `src/domain/task-system/services/src/resource_extension_schemas/` |
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
-| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |

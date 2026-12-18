@@ -28,6 +28,9 @@ use kamu_adapter_flow_webhook::{FLOW_TYPE_WEBHOOK_DELIVER, FlowScopeSubscription
 use kamu_flow_system::*;
 use kamu_task_system::{TaskError, TaskID, TaskOutcome, TaskResult};
 use kamu_webhooks::{WebhookEventTypeCatalog, WebhookSubscriptionID};
+use uuid::Uuid;
+
+use crate::make_task_scheduled_event;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1134,6 +1137,72 @@ pub async fn test_all_flows_filters(catalog: &Catalog) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+pub async fn test_flow_keeps_its_resource_id(catalog: &Catalog) {
+    let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let flow_generator = DatasetFlowGenerator::new(&dataset_id, flow_event_store.clone());
+
+    let mut flows = Vec::new();
+    for flow_type in [FLOW_TYPE_DATASET_INGEST, FLOW_TYPE_DATASET_COMPACT] {
+        let cause = FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+            activation_time: Utc::now(),
+        });
+        let flow_id = flow_generator
+            .make_new_flow(flow_type, FlowStatus::Waiting, cause, None, None)
+            .await;
+        let resource_id = find_resource_id(&*flow_event_store, flow_id).await.unwrap();
+        flows.push((flow_id, resource_id));
+    }
+    assert_ne!(flows[0].1, flows[1].1);
+
+    // Later events of a flow do not change it
+    flow_generator.start_running_flow(flows[0].0).await;
+
+    for (flow_id, resource_id) in flows {
+        assert_eq!(
+            find_resource_id(&*flow_event_store, flow_id).await,
+            Some(resource_id)
+        );
+        assert_eq!(
+            flow_event_store
+                .find_flow_by_resource_id(&resource_id)
+                .await
+                .unwrap(),
+            Some(flow_id)
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn find_resource_id(
+    flow_event_store: &dyn FlowEventStore,
+    flow_id: FlowID,
+) -> Option<odf::ResourceID> {
+    flow_event_store
+        .find_resource_id_of_flow(flow_id)
+        .await
+        .unwrap()
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_unknown_flow_has_no_resource_id(catalog: &Catalog) {
+    let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
+
+    // Reserved, but never saved
+    let flow_id = flow_event_store.new_flow_id().await.unwrap();
+    assert_eq!(find_resource_id(&*flow_event_store, flow_id).await, None);
+
+    let flow_id = flow_event_store
+        .find_flow_by_resource_id(&odf::ResourceID::new(Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert_eq!(flow_id, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_pending_flow_dataset_single_type_crud(catalog: &Catalog) {
     let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
 
@@ -1191,6 +1260,59 @@ pub async fn test_pending_flow_dataset_single_type_crud(catalog: &Catalog) {
         .await
         .unwrap();
     assert!(res.is_none());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_flow_with_cancelled_task_is_not_pending(catalog: &Catalog) {
+    let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let flow_generator = DatasetFlowGenerator::new(&dataset_id, flow_event_store.clone());
+    let flow_id = flow_generator
+        .make_new_flow(
+            FLOW_TYPE_DATASET_INGEST,
+            FlowStatus::Running,
+            FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+                activation_time: Utc::now(),
+            }),
+            None,
+            None,
+        )
+        .await;
+
+    flow_generator
+        .finish_running_flow(flow_id, TaskOutcome::Cancelled)
+        .await;
+
+    assert_eq!(
+        flow_event_store
+            .try_get_pending_flow(&ingest_dataset_binding(&dataset_id))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        flow_event_store
+            .try_get_all_scope_pending_flows(&FlowScopeDataset::make_scope(&dataset_id))
+            .await
+            .unwrap(),
+        vec![]
+    );
+    let finished_flows = FlowFilters {
+        by_flow_statuses: Some(vec![FlowStatus::Finished]),
+        ..Default::default()
+    };
+    assert_eq!(
+        flow_event_store
+            .get_count_flows_matching_scope_query(
+                &FlowScopeDataset::query_for_single_dataset(&dataset_id),
+                &finished_flows,
+            )
+            .await
+            .unwrap(),
+        1
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1691,15 +1813,12 @@ pub async fn test_flow_activation_visibility_at_different_stages_through_success
         .save_events(
             &flow_id,
             Some(last_event_id),
-            vec![
-                FlowEventTaskScheduled {
-                    flow_id,
-                    flow_binding: flow_binding.clone(),
-                    event_time: activation_moment + Duration::milliseconds(100),
-                    task_id: TaskID::new(1),
-                }
-                .into(),
-            ],
+            vec![make_task_scheduled_event(
+                activation_moment + Duration::milliseconds(100),
+                flow_id,
+                flow_binding.clone(),
+                TaskID::new(1),
+            )],
         )
         .await
         .unwrap();
@@ -2090,17 +2209,12 @@ pub async fn test_flows_due_for_activation(catalog: &Catalog) {
         .save_events(
             &flow_id_scheduled,
             Some(last_event_id),
-            vec![
-                FlowEventTaskScheduled {
-                    flow_id: flow_id_scheduled,
-                    flow_binding: ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(
-                        b"scheduled",
-                    )),
-                    event_time: activation_moment_1,
-                    task_id: TaskID::new(1),
-                }
-                .into(),
-            ],
+            vec![make_task_scheduled_event(
+                activation_moment_1,
+                flow_id_scheduled,
+                ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"scheduled")),
+                TaskID::new(1),
+            )],
         )
         .await
         .unwrap();
@@ -2275,17 +2389,12 @@ pub async fn test_flow_stays_due_after_rejected_save(catalog: &Catalog) {
         .save_events(
             &flow_id,
             Some(stale_event_id),
-            vec![
-                FlowEventTaskScheduled {
-                    flow_id,
-                    flow_binding: ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(
-                        b"foo",
-                    )),
-                    event_time: activation_moment,
-                    task_id: TaskID::new(1),
-                }
-                .into(),
-            ],
+            vec![make_task_scheduled_event(
+                activation_moment,
+                flow_id,
+                ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"foo")),
+                TaskID::new(1),
+            )],
         )
         .await;
     assert_matches!(res, Err(SaveEventsError::ConcurrentModification(_)));
@@ -3173,7 +3282,7 @@ fn drive_flow_to_status(flow: &mut Flow, expected_status: FlowStatus) {
         )
         .unwrap();
 
-        flow.on_task_scheduled(start_moment + Duration::minutes(5), task_id)
+        flow.on_task_scheduled(start_moment + Duration::minutes(5), task_id, None)
             .unwrap();
         flow.on_task_running(start_moment + Duration::minutes(7), task_id)
             .unwrap();

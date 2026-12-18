@@ -135,9 +135,9 @@ that transaction ([§4.4](#44-transactions)):
 
 | Method | Returns | Used by |
 | --- | --- | --- |
-| `describe_transform(target)` | `TransformDescription`: the `SetTransform` block in effect, the transform, and the input handles in `SetTransform` order | pull planning, to fail a broken transform early and to check `Read` on the inputs |
+| `describe_transform(target)` | `TransformDescription`: the transform in effect and the input handles in `SetTransform` order | pull planning, to fail a broken transform early and to check `Read` on the inputs |
 | `elaborate_transform(target)` | `Elaborated(TransformExecutionPlan)` (the request and the resolved inputs) or `UpToDate`, at the current heads and time | `kamu pull`, the update task |
-| `rebuild_transform(target, stored)` | the `TransformExecutionPlan` of a stored plan ([§4.5](#45-rebuilding-a-stored-plan)) | a caller that stores a plan before running it; only tests do |
+| `rebuild_transform(target, stored)` | the `TransformExecutionPlan` of a stored plan ([§4.5](#45-rebuilding-a-stored-plan)) | `TransformJob`, when its caller gives a plan an earlier attempt stored |
 | `evaluate_transform_status(target)` | `TransformStatus` ([§6](#6-entry-points)) | the transform flow sensor |
 | `build_transform_verification_plan(target, range)`, `get_verification_inputs(target, range)` | one replay step per `ExecuteTransform`; the inputs those steps read ([§6](#6-entry-points)) | `kamu verify` |
 
@@ -234,8 +234,8 @@ consumed, and a `SetDataSchema` before the first data.
 
 ### 4.4 Transactions
 
-Both callers that commit a transform, `kamu pull` and the update task, run `TransformJob`, which
-re-resolves the target by ID in each of its transactions:
+All callers that commit a transform (`kamu pull`, the update task and the worker of `Transform` tasks)
+run `TransformJob`, which re-resolves the target by ID in each of its transactions:
 
 | Step | Transaction | Why |
 | --- | --- | --- |
@@ -243,27 +243,35 @@ re-resolves the target by ID in each of its transactions:
 | Execute | none; the target and the plan's datasets are detached first | the engine runs for minutes |
 | Commit | a new one, through `MetadataChain::set_ref` with `old_head` (the request's `head`) as the expected head | the CAS fails if another writer moved `HEAD` since elaboration |
 
-`kamu pull` and the update task both plan when the job runs, not when the pull or the task was
-planned ([§6](#6-entry-points)).
+They all plan when the job runs, not when the pull or the task was planned ([§6](#6-entry-points)).
+
+A caller may pass hooks with its attempt, as the worker does ([dataset-operations.md](dataset-operations.md#1-components)).
+`on_planned` runs last in the first transaction, with the `TransformPlanPayload` of the request;
+`on_commit` runs in the last one, before `HEAD` moves.
 
 ### 4.5 Rebuilding a stored plan
 
 A caller that stores a plan before running the engine must be able to rebuild the same request
-after a restart. `TransformPlanPayload::from_request` maps a request to that compact form: heads,
-system time, and per input its offset interval and watermark. It names no data, checkpoint or
-staging paths, which are derived from the heads again.
+after a restart. `TransformPlanPayload::from_request` maps a request to that logical form: the
+head, the system time, and per input the slice that `ExecuteTransform` will record. It leaves out what
+the heads determine, which is derived again: the transform, whose queries may be large, and the data and
+checkpoint paths. Staging paths are chosen per run.
 
 `rebuild_transform(target, stored)` reads the target's current `HEAD` itself:
 
 | Outcome | Meaning | The caller |
 | --- | --- | --- |
-| `TransformExecutionPlan` | `HEAD` is still the stored expected head; the request is elaborated at the stored input heads and system time | runs it |
+| `TransformExecutionPlan` | `HEAD` is still the stored `old_block_hash`; the request is elaborated at the stored input heads and system time | runs it |
 | `HeadMoved` | another writer moved `HEAD` since the plan was stored | discards the plan and elaborates again |
 | `Mismatch` | the plan is for another dataset, or elaborating at the stored heads fails or yields a different request | discards the plan; this is a defect |
 | `Internal` | a read failed | may retry |
 
 Metadata at a fixed head is immutable, so the rebuilt request equals the original; the method
 checks this by mapping the result back and comparing it with the stored payload.
+
+`TransformJob` rebuilds the plan its attempt carries instead of elaborating, so a repeated attempt
+processes the heads the first one planned. After `HeadMoved` or `Mismatch` it elaborates at the
+current heads. Either way it checks access again.
 
 ---
 
@@ -325,6 +333,7 @@ A successful run leaves nothing behind ([§10](#10-local-files)).
 | --- | --- | --- | --- | --- |
 | `kamu pull <derivative>` | `PullCommand` → `PullDatasetUseCaseImpl` → `PullTransformJob` → `TransformJob` → planner, executor | per pull ([dataset-pull.md](dataset-pull.md#7-authorization)) | pull planning in one transaction per pull; per job, the rule of [§4.4](#44-transactions) ([dataset-pull.md](dataset-pull.md#62-per-job-runners)) | after each job |
 | Transform flow | `DerivedDatasetFlowSensor` → `FlowControllerTransform` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner::run_transform_update` → `TransformJob` | `Transform` in the job, which always passes for `Principal::Node`, as which the task runs; the GraphQL mutations that configure or trigger the flow check access ([flow-system.md](flow-system.md#12-graphql-api)) | the rule of [§4.4](#44-transactions), when the task runs | once |
+| `Transform` task resource, applied directly or created by the transform flow in the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) | `TransformTaskWorker` → `TransformJob` ([task-resources.md](task-resources.md#transform)) | as for the flow; applied directly, at apply ([task-resources.md](task-resources.md#2-task-resource)) | the rule of [§4.4](#44-transactions), with the task's changes in the same transactions | once |
 | `kamu verify <derivative>` | `VerifyCommand` → `VerifyJob` → `VerificationPlan::build` → `build_transform_verification_plan`; then `VerificationServiceImpl` → `execute_verify_transform` | Read on the target; with replay, also Read on every input the replay reads (`get_verification_inputs`), checked before replaying (`Verify` through [`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs)) | the job's: authorization and the replay plan in one, the replay with none open; a replay that cannot be planned fails after the integrity checks, which explain a damaged chain better | never |
 
 **`kamu pull`.** Planning, depth ordering, concurrency and authorization belong to pull
@@ -345,7 +354,8 @@ live here:
   warning, so the sensor waits instead of failing.
 - The update task runs the transform under the rule of [§4.4](#44-transactions) and never resets
   the derivative; how it maps a diverged or never-pulled input to its outcome is owned by
-  [task-system.md](task-system.md#71-update-dataset).
+  [task-system.md](task-system.md#71-update-dataset), and for the task resource by
+  [task-resources.md](task-resources.md#transform).
 
 **Verify.** `build_transform_verification_plan` collects the `ExecuteTransform` blocks in the
 requested range and rebuilds a request for each from the block's own inputs, offsets, checkpoint
@@ -406,8 +416,8 @@ moves it with a CAS on the head elaboration saw ([§4.4](#44-transactions)). The
 ## 9. Errors
 
 `TransformJob` fails with `TransformJobError`: the elaboration and execution errors
-(`TransformElaborateError`, `TransformExecuteError`), or `NotFound`, `Access`, `RefCASFailed` and
-`Internal`. `kamu pull` reports the phase errors as `TransformError`, which also wraps the
+(`TransformElaborateError`, `TransformExecuteError`), or `NotFound`, `Access`, `RefCASFailed`,
+`Hook` and `Internal`. `kamu pull` reports the phase errors as `TransformError`, which also wraps the
 `TransformPlanError` of pull planning ([dataset-pull.md](dataset-pull.md#62-per-job-runners));
 `rebuild_transform`, `evaluate_transform_status` and the verification plan have error types of
 their own. Which engine errors carry log paths is in
@@ -484,7 +494,7 @@ reuses an ID fails instead of mixing its output with an earlier one.
 | Preliminary request | [`transform_preliminary_plan.rs`](../../src/infra/core/src/services/transform/transform_preliminary_plan.rs) |
 | Input slicing | [`transform_helpers.rs`](../../src/infra/core/src/services/transform/transform_helpers.rs) |
 | Planner: describe, elaborate, rebuild, status, verification plan | [`transform_planner_impl.rs`](../../src/infra/core/src/services/transform/transform_planner_impl.rs) |
-| Compact stored plan | [`transform_plan_payload.rs`](../../src/domain/core/src/services/transform/transform_plan_payload.rs) |
+| Stored plan | [`transform_plan_payload.rs`](../../src/domain/core/src/services/transform/transform_plan_payload.rs) |
 | Reset on diverged input during `kamu pull` | [`pull_transform_job.rs`](../../src/infra/core/src/use_cases/pull_transform_job.rs) |
 | Executor, commit, verification replay | [`transform_executor_impl.rs`](../../src/infra/core/src/services/transform/transform_executor_impl.rs) |
 | Engine trait and request/response types | [`engine.rs`](../../src/domain/core/src/entities/engine.rs) |

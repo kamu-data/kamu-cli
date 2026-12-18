@@ -7,8 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod dataset_update_flow_controller_harness;
 mod test_flow_controller_compact;
 mod test_flow_controller_ingest;
 mod test_flow_controller_reset;
 mod test_flow_controller_reset_to_metadata;
 mod test_flow_controller_transform;
+
+pub use dataset_update_flow_controller_harness::*;

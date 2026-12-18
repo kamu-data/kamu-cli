@@ -343,6 +343,52 @@ async fn test_dataset_deleted() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_pause_active_schedule_changes_only_an_active_schedule() {
+    let harness = FlowTriggerHarness::new();
+    let scheduled = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"foo"));
+    let reactive = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"bar"));
+    let without_trigger = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"baz"));
+    harness
+        .set_flow_trigger(
+            scheduled.clone(),
+            FlowTriggerRule::Schedule(Duration::days(1).into()),
+        )
+        .await;
+    harness
+        .set_flow_trigger(
+            reactive.clone(),
+            FlowTriggerRule::Reactive(ReactiveRule::new(
+                BatchingRule::immediate(),
+                BreakingChangeRule::NoAction,
+            )),
+        )
+        .await;
+    assert_eq!(harness.trigger_events_count(), 2);
+
+    // The second round finds the schedule paused already
+    for _ in 0..2 {
+        for flow_binding in [&scheduled, &reactive, &without_trigger] {
+            harness
+                .flow_trigger_service
+                .pause_active_schedule(Utc::now(), flow_binding)
+                .await
+                .unwrap();
+        }
+    }
+
+    assert_eq!(harness.trigger_events_count(), 3);
+    for (flow_binding, expected_status) in [
+        (&scheduled, FlowTriggerStatus::PausedByUser),
+        (&reactive, FlowTriggerStatus::Active),
+    ] {
+        let trigger = harness.get_flow_trigger_from_store(flow_binding).await;
+        assert_eq!(trigger.status, expected_status);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 struct FlowTriggerHarness {
     catalog: Catalog,
     flow_trigger_service: Arc<dyn FlowTriggerService>,

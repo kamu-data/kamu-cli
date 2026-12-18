@@ -33,6 +33,7 @@ const FLOW_PROCESS_LIFECYCLE_MESSAGE_VERSION: u32 = 1;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum FlowProcessLifecycleMessage {
     FailureRegistered(FlowProcessFailureRegisteredMessage),
+    FlowAborted(FlowProcessFlowAbortedMessage),
     EffectiveStateChanged(FlowProcessEffectiveStateChangedMessage),
     TriggerAutoStopped(FlowProcessTriggerAutoStoppedMessage),
     TriggerResumedFromAutoStop(FlowProcessTriggerResumedFromAutoStopMessage),
@@ -60,6 +61,18 @@ impl FlowProcessLifecycleMessage {
             flow_id,
             error,
             new_consecutive_failures,
+        })
+    }
+
+    pub fn flow_aborted(
+        event_time: DateTime<Utc>,
+        flow_binding: FlowBinding,
+        flow_id: FlowID,
+    ) -> Self {
+        Self::FlowAborted(FlowProcessFlowAbortedMessage {
+            event_time,
+            flow_binding,
+            flow_id,
         })
     }
 
@@ -119,6 +132,22 @@ pub struct FlowProcessFailureRegisteredMessage {
     /// Number of consecutive failures for the flow process, including this
     /// failure
     pub new_consecutive_failures: u32,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A flow was aborted: by a user, by a change of its trigger, by removal of its
+/// scope, or because its task was cancelled
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlowProcessFlowAbortedMessage {
+    /// The time at which the event was recorded
+    pub event_time: DateTime<Utc>,
+
+    /// The binding of the flow process to which the flow belongs
+    pub flow_binding: FlowBinding,
+
+    /// The unique identifier of the flow
+    pub flow_id: FlowID,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -462,6 +462,23 @@ impl BaseRepoHarness {
             .unwrap();
     }
 
+    /// Appends a block at the current head and moves the head to it
+    pub async fn append_event(&self, created: &CreateDatasetResult, event: odf::MetadataEvent) {
+        let chain = created.dataset.as_metadata_chain();
+        let head = self.get_head(created).await;
+        let head_block = chain.get_block(&head).await.unwrap();
+        chain
+            .append(
+                MetadataFactory::metadata_block(event)
+                    .prev(&head, head_block.sequence_number)
+                    .system_time(self.system_time_source.now())
+                    .build(),
+                odf::dataset::AppendOpts::default(),
+            )
+            .await
+            .unwrap();
+    }
+
     pub async fn get_head(&self, created: &CreateDatasetResult) -> odf::Multihash {
         created
             .dataset

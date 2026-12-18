@@ -579,6 +579,28 @@ pub async fn test_verify_claim_while_requeued_in_concurrent_transactions(catalog
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Another transaction writes after this one read something and before it
+/// verifies its claim. Only SQLite refuses the verification
+pub async fn test_verify_claim_after_a_concurrent_write(catalog: &Catalog) {
+    QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
+    let claimed = QueueHarness::claim_committed(catalog, "Probe").await;
+
+    let transaction = OpenTransaction::begin(catalog).await;
+    let queue = QueueHarness::new(transaction.catalog());
+    queue.repo.stats().await.unwrap();
+    QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;
+
+    assert_matches!(
+        queue
+            .repo
+            .verify_claim(&QueueHarness::token(&claimed))
+            .await,
+        Err(VerifyClaimError::ConcurrentWrite)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// A requeue waits for a transaction that verified the claim, then applies
 pub async fn test_requeue_after_verified_claim_in_concurrent_transactions(catalog: &Catalog) {
     QueueHarness::enqueue_committed(catalog, Entry::of("Probe")).await;

@@ -49,6 +49,9 @@ pub trait PollingIngestService: Send + Sync {
 pub struct PollingIngestOptions {
     /// Fetch latest data from uncacheable data sources
     pub fetch_uncacheable: bool,
+    /// Records after which a source that can resume stops and leaves the rest
+    /// for the next iteration, instead of the configured number
+    pub target_records_per_slice: Option<u64>,
     /// Schema inference configuration
     pub schema_inference: SchemaInferenceOpts,
 }

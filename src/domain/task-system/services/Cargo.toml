@@ -30,6 +30,7 @@ testing = [
     "dep:kamu-auth-rebac-services",
     "dep:kamu-datasets-services",
     "dep:kamu-task-system-inmem",
+    "dep:kamu-wakeup-listener-inmem",
     "dep:oop",
     "dep:serde_json",
     "dep:uuid",
@@ -47,6 +48,7 @@ database-common-macros = { workspace = true }
 event-sourcing = { workspace = true }
 init-on-startup = { workspace = true }
 internal-error = { workspace = true }
+job-hooks = { workspace = true }
 kamu-accounts = { workspace = true }
 # Used only by `src/testing/`, which is a library module gated behind the
 # `testing` feature -- so these cannot be dev-dependencies.
@@ -60,6 +62,7 @@ kamu-resources = { workspace = true }
 kamu-resources-services = { workspace = true }
 kamu-task-system = { workspace = true }
 kamu-task-system-inmem = { workspace = true, optional = true }
+kamu-wakeup-listener-inmem = { workspace = true, optional = true }
 messaging-outbox = { workspace = true }
 observability = { workspace = true, features = [
     "prometheus",
@@ -74,6 +77,7 @@ dill = { version = "0.18", default-features = false }
 futures = "0.3"
 oop = { version = "0.0.2", optional = true }
 prometheus = { version = "0.14", default-features = false }
+serde = { version = "1", default-features = false }
 serde_json = { version = "1", optional = true }
 strum = { version = "0.28", features = [
     "derive",

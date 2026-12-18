@@ -619,30 +619,7 @@ impl DatasetUpdatedWebhookSensorHarness {
                     && changes_match
             })
             .times(1)
-            .returning(|_, flow_binding, _, _, _| Ok(Self::flow_state(flow_binding.clone())));
-    }
-
-    fn flow_state(flow_binding: FlowBinding) -> FlowState {
-        let now = Utc::now();
-        FlowState {
-            flow_id: FlowID::new(1),
-            flow_binding,
-            start_condition: None,
-            task_ids: vec![],
-            activation_causes: vec![],
-            late_activation_causes: vec![],
-            outcome: None,
-            timing: FlowTimingRecords {
-                first_activated_at: None,
-                scheduled_for_activation_at: Some(now),
-                running_since: None,
-                awaiting_executor_since: None,
-                last_attempt_finished_at: None,
-                completed_at: None,
-            },
-            config_snapshot: None,
-            retry_policy: None,
-        }
+            .returning(|_, flow_binding, _, _, _| Ok(FlowState::new_test(flow_binding.clone())));
     }
 
     fn create_sensor(
@@ -710,7 +687,7 @@ impl DatasetUpdatedWebhookSensorHarness {
                             .is_some_and(|id| id == &dataset_id)
                 },
             )
-            .returning(|_, flow_binding, _, _, _| Ok(Self::flow_state(flow_binding.clone())));
+            .returning(|_, flow_binding, _, _, _| Ok(FlowState::new_test(flow_binding.clone())));
     }
 }
 

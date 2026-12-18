@@ -25,7 +25,8 @@ pub fn register_dependencies(
 
     catalog_builder.add::<FlowDatasetsEventBridge>();
     catalog_builder.add::<DatasetResourceUpstreamFlowExtractor>();
-    if opts.with_default_transform_evaluator {
+    if opts.with_default_flow_evaluators {
+        catalog_builder.add::<IngestFlowEvaluatorImpl>();
         catalog_builder.add::<TransformFlowEvaluatorImpl>();
     }
 }
@@ -34,13 +35,13 @@ pub fn register_dependencies(
 
 #[derive(Debug, Clone, Copy)]
 pub struct FlowDatasetAdapterDependencyOpts {
-    pub with_default_transform_evaluator: bool,
+    pub with_default_flow_evaluators: bool,
 }
 
 impl Default for FlowDatasetAdapterDependencyOpts {
     fn default() -> Self {
         Self {
-            with_default_transform_evaluator: true,
+            with_default_flow_evaluators: true,
         }
     }
 }

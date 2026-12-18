@@ -5839,6 +5839,7 @@ name = "format-utils"
 version = "0.274.0"
 dependencies = [
  "pretty_assertions",
+ "serde_json",
 ]
 
 [[package]]
@@ -7449,6 +7450,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "job-hooks"
+version = "0.274.0"
+dependencies = [
+ "async-trait",
+ "dill",
+ "internal-error",
+ "random-strings",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7774,6 +7786,7 @@ dependencies = [
  "indoc 2.0.8",
  "init-on-startup",
  "internal-error",
+ "job-hooks",
  "kamu-accounts",
  "kamu-accounts-inmem",
  "kamu-accounts-services",
@@ -8119,6 +8132,7 @@ dependencies = [
  "internal-error",
  "kamu",
  "kamu-accounts",
+ "kamu-adapter-flow-dataset",
  "kamu-adapter-task-dataset",
  "kamu-core",
  "kamu-datasets",
@@ -8432,6 +8446,7 @@ name = "kamu-adapter-task-dataset"
 version = "0.274.0"
 dependencies = [
  "async-trait",
+ "background-agent-host",
  "chrono",
  "common-macros",
  "container-runtime",
@@ -8440,19 +8455,23 @@ dependencies = [
  "datafusion",
  "dill",
  "internal-error",
+ "job-hooks",
  "kamu",
  "kamu-accounts",
  "kamu-core",
  "kamu-datasets",
  "kamu-datasets-inmem",
  "kamu-datasets-services",
+ "kamu-resources",
  "kamu-task-system",
+ "kamu-task-system-services",
  "oop",
  "opendatafabric",
  "pretty_assertions",
  "serde",
  "serde_json",
- "strum 0.28.0",
+ "serde_with",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8463,13 +8482,29 @@ name = "kamu-adapter-task-webhook"
 version = "0.274.0"
 dependencies = [
  "async-trait",
+ "background-agent-host",
+ "bytes",
+ "chrono",
+ "common-macros",
+ "database-common",
  "dill",
+ "http",
  "internal-error",
+ "kamu-resources",
  "kamu-task-system",
+ "kamu-task-system-services",
  "kamu-webhooks",
+ "kamu-webhooks-inmem",
+ "kamu-webhooks-services",
+ "oop",
+ "opendatafabric",
  "pretty_assertions",
  "serde",
  "serde_json",
+ "strum 0.28.0",
+ "test-log",
+ "thiserror 2.0.21",
+ "time-source",
  "tokio",
  "tracing",
  "url",
@@ -9127,6 +9162,7 @@ dependencies = [
  "file-utils",
  "futures",
  "internal-error",
+ "job-hooks",
  "kamu-accounts",
  "kamu-datasets",
  "mockall",
@@ -9434,6 +9470,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 
@@ -9462,6 +9499,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 
@@ -9517,12 +9555,15 @@ dependencies = [
  "kamu-datasets-services",
  "kamu-flow-system",
  "kamu-flow-system-inmem",
+ "kamu-resources",
+ "kamu-resources-services",
  "kamu-task-system",
  "kamu-task-system-inmem",
  "kamu-task-system-services",
  "kamu-wakeup-listener-inmem",
  "kamu-webhooks",
  "kamu-webhooks-inmem",
+ "kamu-webhooks-services",
  "messaging-outbox",
  "mockall",
  "observability",
@@ -9530,6 +9571,7 @@ dependencies = [
  "opendatafabric",
  "pretty_assertions",
  "prometheus",
+ "serde",
  "serde_json",
  "strum 0.28.0",
  "test-log",
@@ -9567,6 +9609,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "uuid",
  "wakeup-listener",
 ]
 
@@ -9720,6 +9763,7 @@ dependencies = [
  "database-common",
  "enum-variants",
  "event-sourcing",
+ "format-utils",
  "internal-error",
  "messaging-outbox",
  "mockall",
@@ -10282,6 +10326,7 @@ dependencies = [
  "futures",
  "init-on-startup",
  "internal-error",
+ "job-hooks",
  "kamu",
  "kamu-accounts",
  "kamu-accounts-services",
@@ -10306,6 +10351,7 @@ dependencies = [
  "pretty_assertions",
  "prometheus",
  "retry-backoff",
+ "serde",
  "serde_json",
  "strum 0.28.0",
  "tempfile",

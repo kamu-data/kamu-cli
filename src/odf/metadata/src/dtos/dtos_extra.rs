@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::HashMap;
 use std::fmt::Display;
 
 use crate::*;
@@ -484,6 +483,20 @@ impl From<datasets::DatasetHandle> for resources::ResourceRef {
     }
 }
 
+/// Drops the resource IDs, which the target type lacks
+impl From<datasets::DatasetHandle> for DatasetHandle {
+    fn from(value: datasets::DatasetHandle) -> Self {
+        Self::new(
+            value.did,
+            DatasetAlias::new(
+                Some(AccountName::new_unchecked(value.account.name.as_str())),
+                DatasetName::new_unchecked(value.name.as_str()),
+            ),
+            value.kind,
+        )
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Secret
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -682,23 +695,6 @@ impl datasets::ExecuteTransformInput {
         } else {
             0
         }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// SetTransform
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl datasets::SetTransform {
-    pub fn as_dataset_ref_alias_map(
-        &self,
-    ) -> HashMap<&crate::datasets::legacy::DatasetRef, &String> {
-        self.inputs.iter().fold(HashMap::new(), |mut acc, input| {
-            if let Some(alias) = input.alias.as_ref() {
-                acc.insert(&input.dataset_ref, alias);
-            }
-            acc
-        })
     }
 }
 

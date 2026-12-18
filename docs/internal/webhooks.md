@@ -65,7 +65,7 @@ Out of scope, each with its own owner:
 | The deliver flow type, its trigger, batching, retries and the stop policy | [flow-system.md](flow-system.md#webhook-delivery) |
 | What happens to a flow scope when it is removed | [flow-system.md](flow-system.md#11-scope-removal-and-external-events) |
 | Webhook flow processes and runs in GraphQL (`Dataset.flows.processes.webhooks`, `Account.flows.processes`, the `byProcessType.webhooks` filter, `FlowDescriptionWebhookDeliver`) | [flow-system.md](flow-system.md#12-graphql-api) |
-| The deliver task: planning, the runner, how delivery errors become task outcomes | [task-system.md](task-system.md#74-webhook-delivery) |
+| The deliver task: how it runs, and how delivery errors become task outcomes | [task-resources.md](task-resources.md#webhookdelivery) for a `Task` resource, [task-system.md](task-system.md#74-webhook-delivery) for a legacy task |
 | How outbox messages are dispatched and consumed | [outbox.md](outbox.md) |
 
 ---
@@ -196,20 +196,31 @@ The encryption key is passed to the domain whenever it is configured, whatever
 
 ## 6. Delivery
 
-How the task reaches the worker is in [task-system.md](task-system.md#74-webhook-delivery). The
-worker, `WebhookDeliveryWorkerImpl::deliver_webhook`:
+The task of a deliver flow runs in one of two [task systems](flow-system.md#activation). Both take
+the same three steps. `WebhookDeliveryService` does the first and the last, in the caller's
+transactions:
 
-1. **Prepare** (own transaction): load the subscription (its status is not checked), serialize the
-   payload once, build the headers and signature over those exact bytes, and insert a
-   `WebhookDelivery` with the request.
+1. **Prepare** (own transaction): load the subscription, serialize the payload once, build the
+   headers and signature over those exact bytes, and insert a `WebhookDelivery` with the request.
 2. **Send** (no transaction): `WebhookSenderImpl` posts the bytes.
 3. **Record** (own transaction): store the response status, headers and body on the delivery, and
    on a 2xx status the watermark the task carries ([§8](#8-flow-integration)). Any send error
    (connect, timeout or other) skips this step, leaving a request-only delivery. A body that
-   cannot be read is recorded as empty.
-4. A non-2xx status becomes `UnsuccessfulResponse` after the response is recorded.
+   cannot be read is recorded as empty. A non-2xx status fails the task.
 
-The worker never retries; every attempt is a new task with a new delivery ID.
+The callers differ in what they add:
+
+| | `Task` resource | Legacy task |
+| --- | --- | --- |
+| Caller | `WebhookDeliveryTaskWorker` ([task-resources.md](task-resources.md#webhookdelivery)) | `WebhookDeliveryWorkerImpl` ([task-system.md](task-system.md#74-webhook-delivery)) |
+| Subscription status | Sends only if it is `Enabled` and takes the event type | Not checked |
+| Delivery ID | The task's ID | New for each task |
+| A send cut off by a shutdown or a crash | Sent again as the next attempt of the same delivery | The task runs again, as a new delivery |
+| Flow retry | A new task, so a new delivery | The same |
+
+**At least once.** A receiver can get one event twice: when Kamu stops after the receiver answered
+and before the answer is recorded, the event is sent again. With `Task` resources both requests have
+the same `X-Webhook-Delivery-Id`, by which a receiver can tell them apart from new events.
 
 **Sender.** A `reqwest` client with a total request timeout of `webhooks.deliveryTimeout`, user
 agent `Kamu-Webhook/1.0`, and rustls with the bundled webpki roots. Redirects, proxies and response
@@ -224,10 +235,10 @@ decompression use the library defaults. The whole response body is read as text.
 | `Signature-Input` | `sig1=(@method @path @authority "x-webhook-timestamp" "content-digest"); keyid="default"; alg="hmac-sha256"; created=<unix seconds>` |
 | `Signature` | `sig1=:<base64 HMAC-SHA256>:` |
 | `X-Webhook-Timestamp` | unix seconds, equal to `created` |
-| `X-Webhook-Delivery-Id` | the delivery UUID; new on every attempt |
+| `X-Webhook-Delivery-Id` | the delivery UUID; the same on every attempt of a delivery, new when the flow retries |
 | `X-Webhook-Subscription-Id` | the subscription UUID |
 | `X-Webhook-Event-Type` | for example `DATASET.REF.UPDATED` |
-| `X-Webhook-Delivery-Attempt` | always `1` |
+| `X-Webhook-Delivery-Attempt` | `1`, and one more each time the delivery is sent again; always `1` from a legacy task |
 | `User-Agent` | `Kamu-Webhook/1.0` |
 
 ### Signature
@@ -316,7 +327,7 @@ triggered when nothing changed since the watermark reports `old_hash` equal to `
 | --- | --- |
 | `webhook_subscription_events` | the event store: `event_id`, `subscription_id`, `created_at`, `event_type`, `event_payload` |
 | `webhook_subscriptions` | a projection for lookups: `dataset_id`, `event_types`, `status`, `label`, `last_event_id` |
-| `webhook_deliveries` | one row per delivery: request payload and headers, `requested_at`, and the nullable response code, body, headers and `response_at` |
+| `webhook_deliveries` | one row per attempt: request payload and headers, `requested_at`, and the nullable response code, body, headers and `response_at`. Each row has an ID of its own; the stored headers name the delivery and the attempt |
 | `webhook_watermarks` | one row per (subscription, event type) with a watermark ([§8](#8-flow-integration)): the opaque `watermark` JSON |
 
 | Rule | Where |
@@ -349,9 +360,16 @@ one flow binding, trigger, sensor and process per (subscription, event type), wi
 | `MarkedUnreachable` | nothing |
 | `FlowTriggerUpdatedMessage` with `StoppedAutomatically` on a subscription scope | run `MarkWebhookSubscriptionUnreachableUseCase` |
 
-The sensor and the worker do not look at the subscription's status; a subscription stops receiving
-deliveries only because its trigger is paused, stopped or removed; a task already running at that
-point still delivers ([flow-system.md](flow-system.md#11-scope-removal-and-external-events)).
+The sensor does not look at the subscription's status: a subscription gets no new deliver flows only
+because its trigger is paused, stopped or removed. What happens to a task that exists at that point
+depends on the [task system](#6-delivery): a legacy task still delivers, while a `Task` resource
+sends nothing once the subscription is not `Enabled`, and ends as `NoOp`
+([flow-system.md](flow-system.md#11-scope-removal-and-external-events)). The watermark stays, so
+resuming catches up.
+
+A `NoOp` counts as a success of the flow, which resumes a trigger stopped automatically. An
+unreachable subscription can get one if its dataset is updated just before the trigger stops. Nothing
+is sent, and the startup job below stops the trigger again.
 
 **Watermarks.** A watermark records the position the receiver of a (subscription, event type) has
 acknowledged. The webhooks core stores it (`WebhookWatermarkRepository`) without reading it; the
@@ -367,11 +385,11 @@ position the receiver answered with 2xx:
 | Update, event type disabled | removed |
 | Pause, resume, mark unreachable, reactivate | kept, so activation catches up from it |
 | Remove the subscription, by the use case or with its dataset | removed; subscription rows are kept with status `REMOVED`, so this is not a cascade |
-| Delivery answered 2xx | set to the watermark the delivery plan carries, in the transaction that records the response. A delivery still running when its event type is disabled or its subscription removed sets it again; nothing reads it then, and enabling the event type replaces it with a starting value |
+| Delivery answered 2xx | set to the watermark the task carries, in the transaction that records the response. A delivery still running when its event type is disabled or its subscription removed sets it again; nothing reads it then, and enabling the event type replaces it with a starting value |
 
-The deliver controller puts the new watermark (`{ "head": new_hash }`) into the logical plan next
-to the payload, and `WebhookDeliveryWorkerImpl` stores it once the receiver accepts the delivery.
-Plans and tasks created before watermarks existed carry none and leave it unchanged.
+The deliver controller puts the new watermark (`{ "head": new_hash }`) into the task next
+to the payload, and `WebhookDeliveryService::record_response` stores it once the receiver accepts the
+delivery. Plans and tasks created before watermarks existed carry none and leave it unchanged.
 
 Subscriptions created before watermarks existed got one from the backfill migration: the `new_hash`
 (or version 1 `newHash`) of their newest 2xx delivery, else the dataset's current head; removed
@@ -463,22 +481,23 @@ The startup checks are in `src/app/cli/src/app.rs`; the full reference is genera
 | What | Where |
 | --- | --- |
 | Use cases, with a shared harness | `src/domain/webhooks/services/tests/tests/use_cases/` (`webhook_subscription_use_case_harness.rs`) |
-| Delivery worker (mocked sender, watermark on 2xx), signer test vector, dataset removal handler | `src/domain/webhooks/services/tests/tests/services/` |
+| Delivery service and the worker of legacy tasks (mocked sender, watermark on 2xx), signer test vector, dataset removal handler | `src/domain/webhooks/services/tests/tests/services/` |
+| Worker of `Task` resources (mocked sender): outcomes, resending after a shutdown, retries, cancellation, unwanted events | `src/adapter/task-webhook/tests/tests/` |
 | Event store, delivery and watermark repository suites, run against every backend | `src/infra/webhooks/repo-tests/src/`, invoked from `src/infra/webhooks/{inmem,postgres,sqlite}/tests/` |
-| Sensor (including catch-up), dataset watermark provider, deliver controller (payload shape), event bridge, recovery job | `src/adapter/flow-webhook/tests/tests/` |
+| Sensor (including catch-up), dataset watermark provider, deliver controller (payload shape, the `Task` resource and its outcomes), event bridge, recovery job | `src/adapter/flow-webhook/tests/tests/` |
 | Flow agent running delivery flows: activation by push and by an upstream ingest flow, batching, retries, stop policy, breaking changes, catch-up at startup and on resume | `src/domain/flow-system/services/tests/tests/test_flow_agent/test_webhook_delivery.rs` |
 | GraphQL subscription management | `src/adapter/graphql/tests/tests/test_gql_webhook_subscriptions.rs` |
 | GraphQL view of delivery flows: description, failure reasons, history, unreachable and reactivated subscriptions | `src/adapter/graphql/tests/tests/flows/test_gql_webhook_flow_runs.rs` |
-| End to end against a local `wiremock` receiver: signed delivery, tampering rejected, secret rotation, failure reasons, retry, unreachable and reactivated subscriptions, external targets rejected | `src/e2e/app/cli/repo-tests/src/test_webhooks.rs`, wired in `src/e2e/app/cli/{sqlite,postgres}/tests/tests/test_webhooks.rs` |
+| End to end against a local `wiremock` receiver: signed delivery, tampering rejected, secret rotation, failure reasons, retry, unreachable and reactivated subscriptions, external targets rejected; the main scenarios run in both task systems | `src/e2e/app/cli/repo-tests/src/test_webhooks.rs`, wired in `src/e2e/app/cli/{sqlite,postgres}/tests/tests/test_webhooks.rs` |
 | Receiver-side verification, as a customer implements it from [§6](#6-delivery), checked against a real recorded delivery | `src/e2e/app/cli/repo-tests/src/webhook_receiver/` |
 
 ### Behaviour by design
 
 | Behaviour | Why |
 | --- | --- |
-| The subscription does not gate deliveries; its trigger does | One place decides whether flows run; the bridge and the startup job keep the trigger in step with the status |
+| The subscription does not gate deliver flows; its trigger does | One place decides whether flows run; the bridge and the startup job keep the trigger in step with the status |
 | A breaking change is delivered, with `is_breaking_change` set | Receivers need to know `HEAD` moved even when history was rewritten |
-| A retry is a new delivery with a new ID | Each retry is a new task; `X-Webhook-Delivery-Attempt` does not count them |
+| A flow retry is a new delivery with a new ID | Each retry is a new task; `X-Webhook-Delivery-Attempt` does not count them |
 | Update can enable a trigger of a paused subscription | It posts `EventEnabled` for every added event type whatever the status; unreachable through GraphQL while the catalog has one user-facing type |
 | The secret is shown once | It is the receiver's verification key; Kamu keeps it only to sign |
 
@@ -492,7 +511,8 @@ The startup checks are in `src/app/cli/src/app.rs`; the full reference is genera
 | Event type catalog | [`webhook_event_type_catalog.rs`](../../src/domain/webhooks/domain/src/entities/webhook_event/webhook_event_type_catalog.rs) |
 | Use cases and validation | [`use_cases/`](../../src/domain/webhooks/services/src/use_cases/) (`helpers.rs`) |
 | Secret generation and encryption | [`webhook_secret_generator_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_secret_generator_impl.rs), [`webhook_subscription_secret.rs`](../../src/domain/webhooks/domain/src/entities/webhook_subscription/webhook_subscription_secret.rs) |
-| Signing, headers, sending, delivery | [`webhook_signer_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_signer_impl.rs), [`webhook_headers.rs`](../../src/domain/webhooks/services/src/services/webhook_headers.rs), [`webhook_sender_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_sender_impl.rs), [`webhook_delivery_worker_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_delivery_worker_impl.rs) |
+| Signing, headers, sending, delivery | [`webhook_signer_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_signer_impl.rs), [`webhook_headers.rs`](../../src/domain/webhooks/services/src/services/webhook_headers.rs), [`webhook_sender_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_sender_impl.rs), [`webhook_delivery_service_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_delivery_service_impl.rs), [`webhook_delivery_worker_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_delivery_worker_impl.rs) |
+| Task worker, its payloads and retry schedule | [`src/adapter/task-webhook/src/`](../../src/adapter/task-webhook/src/) |
 | Dataset deletion | [`webhook_dataset_removal_handler.rs`](../../src/domain/webhooks/services/src/services/webhook_dataset_removal_handler.rs) |
 | Outbox messages | [`messages/`](../../src/domain/webhooks/domain/src/messages/) |
 | Storage | [`src/infra/webhooks/`](../../src/infra/webhooks/) |

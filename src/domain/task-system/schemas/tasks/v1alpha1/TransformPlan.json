@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TransformPlan",
+  "title": "Transform plan",
+  "description": "A TaskPlan: the blocks and the system time that determine the TransformRequest sent to an engine. Leaves out what follows from the blocks, such as the transform and the data paths.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "datasetId",
+    "oldBlockHash",
+    "systemTime",
+    "queryInputs"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "TransformPlan"
+    },
+    "datasetId": {
+      "type": "string",
+      "description": "DID of the derivative dataset"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Expected head of the dataset, which defines the transform; the task commits nothing if it has moved"
+    },
+    "systemTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "System time of the new records"
+    },
+    "queryInputs": {
+      "type": "array",
+      "description": "Slice of each input, in SetTransform order, as the ExecuteTransform event will record it",
+      "items": {
+        "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/ExecuteTransformInput"
+      }
+    }
+  }
+}
