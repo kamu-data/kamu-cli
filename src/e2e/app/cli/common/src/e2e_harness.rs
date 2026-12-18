@@ -77,6 +77,8 @@ pub const KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM: &str = indoc::indoc!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Like [`KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM`], with flows running as `Task`
+/// resources
 pub const KAMU_CONFIG_WITH_NEW_TASK_SYSTEM: &str = indoc::indoc!(
     r#"
     kind: CLIConfig
@@ -84,6 +86,10 @@ pub const KAMU_CONFIG_WITH_NEW_TASK_SYSTEM: &str = indoc::indoc!(
     content:
       flowSystem:
         taskSystem: New
+        awaitingStepSecs: 1
+        mandatoryThrottlingPeriodSecs: 5
+      backgroundAgents:
+        maxListeningTimeout: 1s
     "#
 );
 
