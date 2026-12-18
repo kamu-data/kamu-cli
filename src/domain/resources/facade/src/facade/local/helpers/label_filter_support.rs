@@ -184,11 +184,22 @@ fn resolve_eq_entry(
     let resolution = resolver.resolve_key(
         ResourceExtensionKind::Label,
         &type_ref,
-        &serde_json::Value::String(value.to_owned()),
+        serde_json::Value::String(value.to_owned()),
         resource_schema,
     )?;
 
-    Ok((resolution.canonical_key, value.to_owned()))
+    // Matched against the value as apply stores it: a registered label is
+    // parsed, and its stored form may differ from the authored string
+    let Some(stored_value) = resolution
+        .value
+        .to_json()
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+    else {
+        return Err(ResourceInvalidLabelFilterError::non_string_value(&type_ref));
+    };
+
+    Ok((resolution.canonical_key, stored_value))
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

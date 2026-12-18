@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use async_graphql::value;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use indoc::indoc;
-use kamu::TransformRequestPlannerImpl;
+use kamu::TransformPlannerImpl;
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
 use kamu_core::TenancyConfig;
@@ -33,7 +33,7 @@ use kamu_webhooks_inmem::{
     InMemoryWebhookSubscriptionEventStore,
     InMemoryWebhookWatermarkRepository,
 };
-use messaging_outbox::{Outbox, OutboxExt, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt};
 use time_source::SystemTimeSource;
 use wakeup_listener::WakeupListenerConfig;
 
@@ -49,6 +49,24 @@ pub struct BaseGQLFlowRunsHarness {
 #[derive(Default)]
 pub struct FlowRunsHarnessOverrides {
     pub dataset_changes_mock: Option<MockDatasetIncrementQueryService>,
+}
+
+/// Block a triggered reset flow moves the dataset head to
+#[derive(Clone, Copy)]
+pub enum ResetFlowMode<'a> {
+    Custom { new_head_hash: &'a odf::Multihash },
+    ToSeed,
+}
+
+impl ResetFlowMode<'_> {
+    fn to_input_value(self) -> async_graphql::Value {
+        match self {
+            Self::Custom { new_head_hash } => value!({
+                "custom": { "newHeadHash": new_head_hash.to_string() }
+            }),
+            Self::ToSeed => value!({ "toSeed": {} }),
+        }
+    }
 }
 
 impl BaseGQLFlowRunsHarness {
@@ -109,7 +127,7 @@ impl BaseGQLFlowRunsHarness {
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()
             .add::<InMemoryTaskQueueWakeupSource>()
-            .add::<TransformRequestPlannerImpl>()
+            .add::<TransformPlannerImpl>()
             .add::<FakeDependencyGraphIndexer>()
             .add::<DeleteDatasetUseCaseImpl>();
 
@@ -123,29 +141,11 @@ impl BaseGQLFlowRunsHarness {
         kamu_adapter_flow_dataset::register_dependencies(&mut b, Default::default());
         kamu_adapter_flow_webhook::register_dependencies(&mut b);
 
-        register_message_dispatcher::<TaskProgressMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_TASK_AGENT,
-        );
-
-        register_message_dispatcher::<FlowConfigurationUpdatedMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE,
-        );
-
-        register_message_dispatcher::<FlowTriggerUpdatedMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE,
-        );
-
-        register_message_dispatcher::<WebhookSubscriptionLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_SERVICE,
-        );
-        register_message_dispatcher::<WebhookSubscriptionEventChangesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_WEBHOOK_SUBSCRIPTION_EVENT_CHANGES_SERVICE,
-        );
+        b.add::<MessageDispatcherT<TaskProgressMessage>>();
+        b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
+        b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        b.add::<MessageDispatcherT<WebhookSubscriptionLifecycleMessage>>();
+        b.add::<MessageDispatcherT<WebhookSubscriptionEventChangesMessage>>();
 
         b.build()
     }
@@ -275,23 +275,19 @@ impl BaseGQLFlowRunsHarness {
     pub fn trigger_reset_flow_mutation(
         &self,
         id: &odf::DatasetID,
-        new_head_hash: &odf::Multihash,
+        mode: ResetFlowMode<'_>,
         old_head_hash: &odf::Multihash,
     ) -> GraphQLQueryRequest {
         let mutation_code = indoc!(
             r#"
-            mutation($datasetId: DatasetID!, $newHeadHash: String!, $oldHeadHash: String!) {
+            mutation($datasetId: DatasetID!, $mode: FlowConfigInputResetPropagationMode!, $oldHeadHash: String!) {
                 datasets {
                     byId (datasetId: $datasetId) {
                         flows {
                             runs {
                                 triggerResetFlow (
                                     resetConfigInput: {
-                                        mode: {
-                                            custom: {
-                                                newHeadHash: $newHeadHash
-                                            }
-                                        },
+                                        mode: $mode,
                                         oldHeadHash: $oldHeadHash,
                                     }
                                 ) {
@@ -339,7 +335,7 @@ impl BaseGQLFlowRunsHarness {
             mutation_code,
             async_graphql::Variables::from_value(value!({
                 "datasetId": id.to_string(),
-                "newHeadHash": new_head_hash.to_string(),
+                "mode": mode.to_input_value(),
                 "oldHeadHash": old_head_hash.to_string()
             })),
         )

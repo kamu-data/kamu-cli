@@ -20,8 +20,7 @@ use kamu_resources::{
 };
 use kamu_resources_services::testing::BaseResourceServiceHarness;
 
-use crate::tests::use_cases::ResourceUseCaseBaseHarness;
-use crate::tests::utils::TestResource;
+use crate::tests::utils::{ResourceServiceLayerTestHarness, TestResource};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests — spec decoding / validation
@@ -44,7 +43,7 @@ async fn test_apply_rejects_invalid_json_shape() {
         ApplyResourceCrudDispatcherError::InvalidSpec {
             ref schema,
             ..
-        } if schema == TestResource::schema(),
+        } if schema == TestResource::type_uri(),
         "expected InvalidSpec error, got: {err:?}"
     );
 }
@@ -154,7 +153,7 @@ async fn test_apply_creates_resource_and_returns_view() {
     let applied = decision.expect_applied();
 
     assert_eq!(applied.outcome, ApplyResourceOutcome::Created);
-    assert_eq!(applied.resource.schema, *TestResource::schema());
+    assert_eq!(applied.resource.schema, *TestResource::type_uri());
     assert_eq!(
         applied.resource.spec,
         serde_json::json!({ "value": "hello" })
@@ -243,15 +242,15 @@ async fn test_apply_untouched_returns_applied_untouched() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(ResourceUseCaseBaseHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ResourceCrudDispatcherHarness {
-    base: ResourceUseCaseBaseHarness,
+    base: ResourceServiceLayerTestHarness,
 }
 
 impl ResourceCrudDispatcherHarness {
     fn new() -> Self {
         Self {
-            base: ResourceUseCaseBaseHarness::new(),
+            base: ResourceServiceLayerTestHarness::new(),
         }
     }
 

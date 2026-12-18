@@ -169,7 +169,9 @@ flowchart TD
 | `kamu-adapter-flow-webhook` | `src/adapter/flow-webhook` |
 
 Two background agents run in the API server: `FlowAgentImpl` (activations and task progress) and
-`FlowSystemEventAgentImpl` (projections). Storage backends are chosen in
+`FlowSystemEventAgentImpl` (projections), each restarted by its host after a failure. On a
+shutdown the flow agent stops while waiting for the next activation, and the event agent between
+batches ([background-agents.md](background-agents.md)). Storage backends are chosen in
 `src/app/cli/src/database.rs`; agent configuration comes from `flowSystem` and
 `backgroundAgents` in the CLI config (`src/app/cli/src/services/config/models.rs`).
 
@@ -273,7 +275,7 @@ sequenceDiagram
 
     note over FA: wakes at t
     rect rgba(128, 128, 128, 0.12)
-        note over FA,TS: one transaction per flow: activate_flow
+        note over FA,TS: one transaction per flow: activate_flows
         FA->>C: build_task_logical_plan(flow)
         FA->>TS: create_task(plan, metadata{flow_id})
         FA->>FA: StartConditionUpdated(Executor) + TaskScheduled
@@ -402,7 +404,7 @@ instead.
 ```mermaid
 flowchart TD
     START(["activate_due_flows<br/>now fixed for the pass"]) --> PAGE["get_flows_due_for_activation(now, after, batch_size)<br/>key-set paging by (time, flow_id)"]
-    PAGE --> EACH["activate_flow, one transaction per flow"]
+    PAGE --> EACH["activate_flows, one transaction per flow"]
     EACH -- ConcurrentModification --> SKIP["skip, re-read next pass"]
     EACH -- Internal error --> LOG["log, continue"]
     EACH -- ok --> HB
@@ -421,7 +423,7 @@ fires when a flow's `scheduled_for_activation_at` moves (details in
 
 ### Activation
 
-`activate_flow` → `schedule_flow_task` finds the controller for the flow type, calls
+`activate_flows` → `schedule_flow_task` finds the controller for the flow type, calls
 `build_task_logical_plan`, creates the task with `METADATA_TASK_FLOW_ID`, sets the `Executor`
 start condition and records `TaskScheduled`. A concurrent modification of the flow rolls back the
 whole activation, including the task.
@@ -492,8 +494,8 @@ source is `UpstreamFlow` and dispatch it with their own binding as input:
 
 | Controller | Result → cause |
 | --- | --- |
-| Ingest | `Updated` → `NewData` from `DatasetIncrementQueryService`; first, if `has_more` and the configuration sets `fetch_next_iteration`, runs the same binding again with `IterationFinished`. `UpToDate` → nothing |
-| Transform | `Updated` → `NewData`; `UpToDate` → nothing |
+| Ingest | `Updated` → `NewData` from the result's `increment`. First, if `has_more` and the configuration sets `fetch_next_iteration`, runs the same binding again with `IterationFinished`. `UpToDate` → nothing |
+| Transform | `Updated` → `NewData` from the result's `increment`. `UpToDate` → nothing |
 | Compact | `Success` → `Breaking`; `NothingToDo` → nothing |
 | Reset | head changed → `Breaking` |
 | Reset to metadata | `Success` → `Breaking`, then re-activates the dataset's own sensor, so a derivative with a reactive trigger schedules its rebuild from its inputs immediately, under that trigger's batching rule, instead of waiting for the next input change |
@@ -528,11 +530,13 @@ flowchart TD
         A --> M["bridge.mark_applied(projector, applied)<br/>watermark advances"]
     end
     M -- "batch was not empty" --> F
+    M -- "shutdown requested" --> STOP(["run() returns"])
     M -- "empty batch" --> NEXT{"more projectors?"}
     TX -- "fetch, apply or mark error" --> ERR["log, flow_system_event_projector_failing = 1,<br/>retry on next wakeup; a failed commit is only logged"]
     ERR --> NEXT
     NEXT -- yes --> P
     NEXT -- no --> W
+    W -- "shutdown during the wait" --> STOP
 ```
 
 On Postgres the watermark is a `(tx_id, event_id)` pair and only events of transactions older than
@@ -749,7 +753,7 @@ kind: ingest and hard compaction need a root dataset, transform a derivative one
 | `Dataset.flows.processes.primary` | `queries/datasets/dataset_flow_processes.rs` | `FlowProcessStateQuery::try_get_process_state` for the ingest (root) or transform (derivative) binding; synthesizes an `Unconfigured` state if none |
 | `Dataset.flows.processes.webhooks { rollup, subprocesses }` | `queries/webhooks/webhook_flow_subprocess_group.rs` | `FlowProcessStateQuery::rollup` / `list_processes` over the dataset's subscription scopes |
 | `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets |
-| `Account.flows.runs.listDatasetsWithFlow` | same | `FlowQueryService::filter_flow_scopes_having_flows` |
+| `Account.flows.runs.listDatasetsWithFlow` | same | `FlowQueryService::list_flow_scopes_matching_scope_query` with the scope query `listFlows` uses unfiltered |
 | `Account.flows.processes.{primaryRollup, webhookRollup, fullRollup}` | `queries/accounts/account_flow_processes.rs` | `FlowProcessStateQuery::rollup` |
 | `Account.flows.processes.{primaryCards, webhookCards, allCards}` | same | `FlowProcessStateQuery::list_processes`; `allCards` returns the union `AccountFlowProcessCard = Dataset \| Webhook` |
 
@@ -760,7 +764,8 @@ or `accounts`), `byProcessType` (one of `primary { byFlowTypes }` or
 `webhooks { subscriptionIds }`), and for accounts a required `byDatasetIds`; ordering
 `FlowRunOrder`. The scope query is chosen in
 `queries/flows/flow_query_utils.rs`: with no process type filter, a dataset query also matches the
-dataset's webhook subscription scopes. Process filters (`FlowProcessFilters`) mirror
+dataset's webhook subscription scopes. An attribute with no accepted values matches no scope, so
+an account without datasets lists no flows. Process filters (`FlowProcessFilters`) mirror
 `FlowProcessListFilter` ([§9](#queries)); without `effectiveStateIn`, unconfigured processes are
 excluded. Pagination is page-based, 15 per page by default.
 
@@ -775,7 +780,7 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerIngestFlow(ingestConfigInput?)` | `FlowRunService::run_flow_manually` | root dataset with a polling source |
 | `runs.triggerTransformFlow` | same | derivative with a transform, every input readable by the caller |
 | `runs.triggerCompactionFlow(compactionConfigInput?)` | same | root; config validated |
-| `runs.triggerResetFlow(resetConfigInput?)` | same | a custom new head must exist in the chain and differ from the current head; the old head defaults to the current one |
+| `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |

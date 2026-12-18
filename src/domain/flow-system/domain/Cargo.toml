@@ -32,7 +32,7 @@ testing = [
 ]
 
 [dependencies]
-async-utils = { workspace = true }
+background-agent-host = { workspace = true }
 database-common = { workspace = true }
 enum-variants = { workspace = true }
 event-sourcing = { workspace = true }
@@ -40,17 +40,17 @@ internal-error = { workspace = true }
 kamu-task-system = { workspace = true }
 messaging-outbox = { workspace = true }
 odf = { workspace = true }
+retry-backoff = { workspace = true }
 wakeup-listener = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
 chrono = { version = "0.4", default-features = false }
 cron = { version = "0.17", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 nutype = { version = "0.8", default-features = false, features = [
     "new_unchecked",
     "serde",
 ] }
-rand = { version = "0.10", default-features = false }
 serde_json = { version = "1", default-features = false }
 strum = { version = "0.28", features = [
     "derive",

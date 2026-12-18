@@ -14,7 +14,8 @@ use std::path::Path;
 use chrono::Duration;
 use kamu::utils::docker_images;
 use kamu_accounts::*;
-use kamu_datasets::SecretsEncryptionConfig;
+use kamu_adapter_http::smart_protocol::SmartTransferProtocolServerConfig;
+use kamu_datasets::{SecretsEncryptionConfig, VersionedFilesConfig};
 use setty::types::DurationString;
 use url::Url;
 
@@ -75,6 +76,10 @@ pub struct CLIConfig {
     #[config(default)]
     pub uploads: UploadsConfig,
 
+    /// Versioned files configuration
+    #[config(default)]
+    pub versioned_files: VersionedFilesConfig,
+
     /// Did secret key encryption configuration
     #[config(default)]
     pub did_encryption: DidSecretEncryptionConfig,
@@ -114,7 +119,8 @@ pub struct QuotaDefaults {
 
 #[derive(setty::Config, setty::Default)]
 pub struct EngineConfig {
-    /// Maximum number of engine operations that can be performed concurrently
+    /// Maximum number of engine operations that can be performed concurrently.
+    /// Defaults to the number of CPU cores, and is always one with host networking
     pub max_concurrency: Option<u32>,
 
     /// Type of the runtime to use when running the data processing engines
@@ -407,6 +413,10 @@ pub struct ProtocolConfig {
     /// `FlightSQL` configuration
     #[config(default)]
     pub flight_sql: FlightSqlConfig,
+
+    /// Smart transfer protocol configuration
+    #[config(default)]
+    pub smart_transfer_protocol: SmartTransferProtocolConfig,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -470,6 +480,31 @@ impl FlightSqlConfig {
             anon_session_expiration_timeout: self.anon_session_expiration_timeout.into(),
             anon_session_inactivity_timeout: self.anon_session_inactivity_timeout.into(),
         }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(setty::Config, setty::Default)]
+pub struct SmartTransferProtocolConfig {
+    /// How often the server asks a pushing client for upload progress. Keep it
+    /// below the idle timeout of load balancers in front of the server, or
+    /// they close the connection during long uploads
+    #[config(default_str = "10s")]
+    pub upload_progress_interval: DurationString,
+}
+
+impl SmartTransferProtocolConfig {
+    pub fn to_server_config(&self) -> Result<SmartTransferProtocolServerConfig, CLIError> {
+        let upload_progress_interval: std::time::Duration = self.upload_progress_interval.into();
+        if upload_progress_interval.is_zero() {
+            return Err(CLIError::usage_error(
+                "protocol.smartTransferProtocol.uploadProgressInterval must be greater than zero",
+            ));
+        }
+        Ok(SmartTransferProtocolServerConfig {
+            upload_progress_interval,
+        })
     }
 }
 
@@ -719,6 +754,17 @@ pub struct BackgroundAgentsConfig {
     /// Concurrency limits of agents processing records in parallel
     #[config(default)]
     pub concurrency: BackgroundAgentsConcurrencyConfig,
+
+    /// Delay before an agent that failed, panicked or returned early is
+    /// restarted, growing with consecutive restarts. A run that lasted at
+    /// least `maxDelay` resets the count
+    #[config(default)]
+    pub restart_backoff: RestartBackoffConfig,
+
+    /// How long background agents and in-flight API requests get to finish
+    /// on a shutdown, before they are aborted
+    #[config(default_str = "10s")]
+    pub shutdown_timeout: DurationString,
 }
 
 #[derive(setty::Config, setty::Default)]
@@ -747,7 +793,38 @@ pub struct BackgroundAgentsConcurrencyConfig {
     pub outbox_consumers: usize,
 }
 
+/// Delay before a retry: a function of the attempt number, from `minDelay`
+/// up to `maxDelay`
+#[derive(setty::Config, setty::Default)]
+pub struct RestartBackoffConfig {
+    #[config(default = RetryPolicyConfigBackoffType::Exponential)]
+    pub backoff_type: RetryPolicyConfigBackoffType,
+
+    #[config(default_str = "1s")]
+    pub min_delay: DurationString,
+
+    #[config(default_str = "1m")]
+    pub max_delay: DurationString,
+}
+
+impl RestartBackoffConfig {
+    pub fn into_system(&self) -> retry_backoff::RetryBackoff {
+        retry_backoff::RetryBackoff {
+            backoff_type: self.backoff_type.into(),
+            min_delay: self.min_delay.into(),
+            max_delay: Some(self.max_delay.into()),
+        }
+    }
+}
+
 impl BackgroundAgentsConfig {
+    pub fn background_agent_host_config(&self) -> background_agent_host::BackgroundAgentHostConfig {
+        background_agent_host::BackgroundAgentHostConfig {
+            restart_backoff: self.restart_backoff.into_system(),
+            shutdown_timeout: self.shutdown_timeout.into(),
+        }
+    }
+
     pub fn wakeup_listener_config(&self) -> wakeup_listener::WakeupListenerConfig {
         wakeup_listener::WakeupListenerConfig {
             min_debounce_interval: self.min_debounce_interval.into(),
@@ -841,7 +918,7 @@ pub enum RetryPolicyConfigBackoffType {
     ExponentialWithJitter,
 }
 
-impl From<RetryPolicyConfigBackoffType> for kamu_flow_system::RetryBackoffType {
+impl From<RetryPolicyConfigBackoffType> for retry_backoff::RetryBackoffType {
     fn from(value: RetryPolicyConfigBackoffType) -> Self {
         match value {
             RetryPolicyConfigBackoffType::Fixed => Self::Fixed,

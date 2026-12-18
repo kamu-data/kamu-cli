@@ -49,9 +49,9 @@ time-source = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
 chrono = { version = "0.4", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = "0.3"
-jsonwebtoken = { version = "11", default-features = false, features = [
+jsonwebtoken = { version = "12", default-features = false, features = [
     "rust_crypto",
 ] }
 secrecy = "0.10"
@@ -89,7 +89,6 @@ messaging-outbox = { workspace = true, features = [
 bon = { version = "3", default-features = false }
 mockall = { version = "0.15", default-features = false }
 oop = "0.0.2"
-paste = { version = "1", default-features = false }
 pretty_assertions = { version = "1", default-features = false, features = [
     "unstable",
 ] }

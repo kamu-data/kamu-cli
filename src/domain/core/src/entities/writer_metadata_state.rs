@@ -23,6 +23,8 @@ pub struct DataWriterMetadataState {
     pub head: odf::Multihash,
     pub schema: Option<odf::schema::DataSchema>,
     pub source_event: Option<odf::MetadataEvent>,
+    /// Hash of the block that holds `source_event`
+    pub source_block: Option<odf::Multihash>,
     pub merge_strategy: odf::metadata::MergeStrategy,
     pub vocab: odf::metadata::DatasetVocabulary,
     pub data_slices: Vec<odf::Multihash>,
@@ -52,7 +54,7 @@ impl DataWriterMetadataState {
         source_name: Option<&str>,
         head: Option<odf::Multihash>,
     ) -> Result<Self, ScanMetadataError> {
-        use odf::dataset::MetadataChainVisitorExtInfallible;
+        use odf::dataset::MetadataChainVisitorExt;
 
         let head = if let Some(head) = head {
             head
@@ -65,14 +67,14 @@ impl DataWriterMetadataState {
         };
         let dataset_kind = target.get_kind();
 
-        let mut seed_visitor = odf::dataset::SearchSeedVisitor::new().adapt_err();
-        let mut set_vocab_visitor = odf::dataset::SearchSetVocabVisitor::new().adapt_err();
+        let mut seed_visitor = odf::dataset::SearchSeedVisitor::new().map_err_into();
+        let mut set_vocab_visitor = odf::dataset::SearchSetVocabVisitor::new().map_err_into();
         let mut set_data_schema_visitor =
-            odf::dataset::SearchSetDataSchemaVisitor::new().adapt_err();
+            odf::dataset::SearchSetDataSchemaVisitor::new().map_err_into();
         let mut prev_source_state_visitor =
-            odf::dataset::SearchSourceStateVisitor::new(source_name).adapt_err();
+            odf::dataset::SearchSourceStateVisitor::new(source_name).map_err_into();
         let mut add_data_visitor =
-            odf::dataset::SearchAddDataVisitor::new(dataset_kind).adapt_err();
+            odf::dataset::SearchAddDataVisitor::new(dataset_kind).map_err_into();
         let mut add_data_collection_visitor = odf::dataset::GenericCallbackVisitor::new(
             Vec::new(),
             odf::dataset::MetadataVisitorDecision::NextOfType(
@@ -92,7 +94,7 @@ impl DataWriterMetadataState {
                 )
             },
         )
-        .adapt_err();
+        .map_err_into();
         let mut source_event_visitor = WriterSourceEventVisitor::new(source_name);
 
         use odf::dataset::MetadataChainExt;
@@ -121,7 +123,7 @@ impl DataWriterMetadataState {
             assert_eq!(seed.dataset_kind, odf::DatasetKind::Root);
         }
 
-        let (source_event, merge_strategy) =
+        let (source_event, source_block, merge_strategy) =
             source_event_visitor.get_source_event_and_merge_strategy()?;
         let (prev_offset, prev_watermark, prev_checkpoint) = {
             match add_data_visitor.into_inner().into_inner().into_event() {
@@ -145,6 +147,7 @@ impl DataWriterMetadataState {
             head,
             schema,
             source_event,
+            source_block,
             merge_strategy,
             vocab: set_vocab_visitor
                 .into_inner()
@@ -184,6 +187,17 @@ pub enum ScanMetadataError {
     ),
 }
 
+impl ScanMetadataError {
+    /// Whether scanning again could succeed. A missing source needs a change
+    /// of metadata first; a missing head may be written by then.
+    pub fn is_recoverable(&self) -> bool {
+        match self {
+            Self::SourceNotFound(_) => false,
+            Self::HeadNotFound(_) | Self::Internal(_) => true,
+        }
+    }
+}
+
 impl From<odf::dataset::AcceptVisitorError<ScanMetadataError>> for ScanMetadataError {
     fn from(v: odf::dataset::AcceptVisitorError<ScanMetadataError>) -> Self {
         match v {
@@ -193,6 +207,12 @@ impl From<odf::dataset::AcceptVisitorError<ScanMetadataError>> for ScanMetadataE
             )) => Self::HeadNotFound(err),
             odf::dataset::AcceptVisitorError::Traversal(err) => Self::Internal(err.int_err()),
         }
+    }
+}
+
+impl From<!> for ScanMetadataError {
+    fn from(_: !) -> Self {
+        unreachable!()
     }
 }
 

@@ -11,12 +11,12 @@ use chrono::Utc;
 use dill::CatalogBuilder;
 use email_utils::Email;
 use internal_error::InternalError;
-use kamu_accounts::{AccountLifecycleMessage, MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE};
+use kamu_accounts::AccountLifecycleMessage;
 use kamu_resources::{
     MockRequestAccountResourcesDeletionUseCase,
     RequestAccountResourcesDeletionUseCase,
 };
-use messaging_outbox::{OutboxProvider, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, OutboxProvider};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -110,10 +110,7 @@ impl AccountLifecycleConsumerHarness {
 
         b.add::<kamu_resources_services::AccountLifecycleMessageConsumer>();
 
-        register_message_dispatcher::<AccountLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-        );
+        b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
 
         Self { catalog: b.build() }
     }

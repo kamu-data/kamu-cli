@@ -36,7 +36,7 @@
         "id": {
           "anyOf": [
             {
-              "$ref": "#/$defs/AccountID"
+              "$ref": "#/$defs/AccountDid"
             },
             {
               "type": "null"
@@ -100,7 +100,7 @@
       ],
       "type": "object"
     },
-    "AccountID": {
+    "AccountDid": {
       "type": "string"
     },
     "AccountName": {
@@ -204,6 +204,20 @@
           "$ref": "#/$defs/DurationString",
           "default": "20ms",
           "description": "How long agents absorb a burst of change signals before processing"
+        },
+        "restartBackoff": {
+          "$ref": "#/$defs/RestartBackoffConfig",
+          "default": {
+            "backoffType": "Exponential",
+            "maxDelay": "1m",
+            "minDelay": "1s"
+          },
+          "description": "Delay before an agent that failed, panicked or returned early is\nrestarted, growing with consecutive restarts. A run that lasted at\nleast `maxDelay` resets the count"
+        },
+        "shutdownTimeout": {
+          "$ref": "#/$defs/DurationString",
+          "default": "10s",
+          "description": "How long background agents and in-flight API requests get to finish\non a shutdown, before they are aborted"
         }
       },
       "type": "object"
@@ -481,14 +495,14 @@
           "$ref": "#/$defs/EngineImagesConfig",
           "default": {
             "datafusion": "ghcr.io/kamu-data/engine-datafusion:0.9.0",
-            "flink": "ghcr.io/kamu-data/engine-flink:0.18.2-flink_1.16.0-scala_2.12-java8",
+            "flink": "ghcr.io/kamu-data/engine-flink:0.18.3-flink_1.16.0-scala_2.12-java8",
             "risingwave": "ghcr.io/kamu-data/engine-risingwave:0.3.0",
             "spark": "ghcr.io/kamu-data/engine-spark:0.23.1-spark_3.5.0"
           },
           "description": "UNSTABLE: Default engine images"
         },
         "maxConcurrency": {
-          "description": "Maximum number of engine operations that can be performed concurrently",
+          "description": "Maximum number of engine operations that can be performed concurrently.\nDefaults to the number of CPU cores, and is always one with host networking",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -584,7 +598,7 @@
           "type": "string"
         },
         "flink": {
-          "default": "ghcr.io/kamu-data/engine-flink:0.18.2-flink_1.16.0-scala_2.12-java8",
+          "default": "ghcr.io/kamu-data/engine-flink:0.18.3-flink_1.16.0-scala_2.12-java8",
           "description": "UNSTABLE: `Flink` engine image",
           "type": "string"
         },
@@ -760,7 +774,7 @@
           "type": "integer"
         },
         "userAgent": {
-          "default": "kamu-cli/0.271.0",
+          "default": "kamu-cli/0.274.0",
           "description": "Value to use for User-Agent header",
           "type": "string"
         }
@@ -891,6 +905,13 @@
             "preResolveDnslink": true
           },
           "description": "IPFS configuration"
+        },
+        "smartTransferProtocol": {
+          "$ref": "#/$defs/SmartTransferProtocolConfig",
+          "default": {
+            "uploadProgressInterval": "10s"
+          },
+          "description": "Smart transfer protocol configuration"
         }
       },
       "type": "object"
@@ -903,6 +924,25 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RestartBackoffConfig": {
+      "additionalProperties": false,
+      "description": "Delay before a retry: a function of the attempt number, from `minDelay`\nup to `maxDelay`",
+      "properties": {
+        "backoffType": {
+          "$ref": "#/$defs/RetryPolicyConfigBackoffType",
+          "default": "Exponential"
+        },
+        "maxDelay": {
+          "$ref": "#/$defs/DurationString",
+          "default": "1m"
+        },
+        "minDelay": {
+          "$ref": "#/$defs/DurationString",
+          "default": "1s"
         }
       },
       "type": "object"
@@ -1105,6 +1145,17 @@
       },
       "type": "object"
     },
+    "SmartTransferProtocolConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "uploadProgressInterval": {
+          "$ref": "#/$defs/DurationString",
+          "default": "10s",
+          "description": "How often the server asks a pushing client for upload progress. Keep it\nbelow the idle timeout of load balancers in front of the server, or\nthey close the connection during long uploads"
+        }
+      },
+      "type": "object"
+    },
     "SourceConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1123,7 +1174,7 @@
           "default": {
             "connectTimeout": "30s",
             "maxRedirects": 10,
-            "userAgent": "kamu-cli/0.271.0"
+            "userAgent": "kamu-cli/0.274.0"
           },
           "description": "HTTP-specific configuration"
         },
@@ -1149,6 +1200,19 @@
       "properties": {
         "maxFileSizeInMb": {
           "default": 50,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "VersionedFilesConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "maxInBandContentSizeInBytes": {
+          "default": 10485760,
+          "description": "Largest file version, in bytes, whose content is returned in-band in a\nGraphQL response. Larger files are downloaded through their content URL",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -1211,7 +1275,13 @@
           "outboxConsumers": 1
         },
         "maxListeningTimeout": "2s",
-        "minDebounceInterval": "20ms"
+        "minDebounceInterval": "20ms",
+        "restartBackoff": {
+          "backoffType": "Exponential",
+          "maxDelay": "1m",
+          "minDelay": "1s"
+        },
+        "shutdownTimeout": "10s"
       },
       "description": "Background agents configuration (outbox, flow system events, tasks)"
     },
@@ -1254,7 +1324,7 @@
         },
         "images": {
           "datafusion": "ghcr.io/kamu-data/engine-datafusion:0.9.0",
-          "flink": "ghcr.io/kamu-data/engine-flink:0.18.2-flink_1.16.0-scala_2.12-java8",
+          "flink": "ghcr.io/kamu-data/engine-flink:0.18.3-flink_1.16.0-scala_2.12-java8",
           "risingwave": "ghcr.io/kamu-data/engine-risingwave:0.3.0",
           "spark": "ghcr.io/kamu-data/engine-spark:0.23.1-spark_3.5.0"
         },
@@ -1309,6 +1379,9 @@
         "ipfs": {
           "httpGateway": "http://localhost:8080/",
           "preResolveDnslink": true
+        },
+        "smartTransferProtocol": {
+          "uploadProgressInterval": "10s"
         }
       },
       "description": "Network protocols configuration"
@@ -1360,7 +1433,7 @@
         "http": {
           "connectTimeout": "30s",
           "maxRedirects": 10,
-          "userAgent": "kamu-cli/0.271.0"
+          "userAgent": "kamu-cli/0.274.0"
         },
         "mqtt": {
           "brokerIdleTimeout": "1s"
@@ -1375,6 +1448,13 @@
         "maxFileSizeInMb": 50
       },
       "description": "Uploads configuration"
+    },
+    "versionedFiles": {
+      "$ref": "#/$defs/VersionedFilesConfig",
+      "default": {
+        "maxInBandContentSizeInBytes": 10485760
+      },
+      "description": "Versioned files configuration"
     },
     "webhooks": {
       "$ref": "#/$defs/WebhooksConfig",

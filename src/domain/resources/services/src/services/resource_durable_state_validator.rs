@@ -7,14 +7,31 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::BTreeMap;
+
+use odf::metadata::resources::ResourceExtensionValue;
+
 use crate::ResourceExtensionSchemaRegistry;
 use crate::domain::{
     ResourceDurableStateValidationError,
     ResourceExtensionKind,
+    ResourceExtensionSchemaDispatcher,
+    ResourceExtensionValueError,
+    ResourceHeaders,
     ResourceSchemaId,
-    ResourceSnapshot,
+    ResourceStatus,
     TypeRef,
+    TypeUri,
 };
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The parts of a resource that carry extension entries
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResourceExtensionState<'a> {
+    pub headers: &'a ResourceHeaders,
+    pub status: &'a ResourceStatus,
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,59 +46,63 @@ impl<'a> ResourceDurableStateValidator<'a> {
         }
     }
 
-    pub fn validate_snapshot(
+    /// Checks the labels, annotations and conditions a write adds or changes
+    /// against `stored`, the state last saved. An entry equal to the stored
+    /// one is not checked again, so a schema change never blocks a write that
+    /// leaves the entry alone. Without a stored state every entry is checked
+    pub(crate) fn validate_changes(
         &self,
-        snapshot: &ResourceSnapshot,
+        schema: &TypeUri,
+        state: ResourceExtensionState<'_>,
+        stored: Option<ResourceExtensionState<'_>>,
     ) -> Result<(), ResourceDurableStateValidationError> {
-        let resource_schema = ResourceSchemaId::parse(snapshot.schema.as_str())?;
-
-        self.validate_header_extensions(
-            ResourceExtensionKind::Label,
-            &snapshot.headers.labels.entries,
-            &resource_schema,
-        )?;
-        self.validate_header_extensions(
-            ResourceExtensionKind::Annotation,
-            &snapshot.headers.annotations.entries,
-            &resource_schema,
-        )?;
-
-        if let Some(status) = &snapshot.status {
-            self.validate_conditions(&status.conditions.entries, &resource_schema)?;
+        let labels = Self::changed_entries(
+            &state.headers.labels.entries,
+            stored.map(|stored| &stored.headers.labels.entries),
+        );
+        let annotations = Self::changed_entries(
+            &state.headers.annotations.entries,
+            stored.map(|stored| &stored.headers.annotations.entries),
+        );
+        let conditions = Self::changed_entries(
+            &state.status.conditions.entries,
+            stored.map(|stored| &stored.status.conditions.entries),
+        );
+        if labels.is_empty() && annotations.is_empty() && conditions.is_empty() {
+            return Ok(());
         }
 
-        Ok(())
+        let resource_schema = ResourceSchemaId::parse(schema.as_str())?;
+        self.validate_header_extensions(ResourceExtensionKind::Label, &labels, &resource_schema)?;
+        self.validate_header_extensions(
+            ResourceExtensionKind::Annotation,
+            &annotations,
+            &resource_schema,
+        )?;
+        self.validate_conditions(&conditions, &resource_schema)
     }
 
     fn validate_header_extensions(
         &self,
         kind: ResourceExtensionKind,
-        entries: &std::collections::BTreeMap<TypeRef, serde_json::Value>,
+        entries: &[(&TypeRef, &ResourceExtensionValue)],
         resource_schema: &ResourceSchemaId,
     ) -> Result<(), ResourceDurableStateValidationError> {
-        for (key, value) in entries {
+        for &(key, value) in entries {
             match key {
-                TypeRef::Uri(_) => {
+                TypeRef::Uri(uri) => {
                     let registration = self
                         .extension_schema_registry
-                        .resolve(kind, key, resource_schema)
-                        .map_err(ResourceDurableStateValidationError::ExtensionResolution)?
-                        .unwrap_or_else(|| {
-                            unreachable!(
-                                "URI extension resolution must return a registration or an error"
-                            )
-                        });
+                        .resolve_uri(kind, uri, resource_schema)
+                        .map_err(ResourceDurableStateValidationError::ExtensionResolution)?;
 
-                    registration
-                        .dispatcher()
-                        .validate_value(value)
-                        .map_err(|err| {
-                            ResourceDurableStateValidationError::InvalidExtensionValue {
-                                kind,
-                                key: key.clone(),
-                                error: err,
-                            }
-                        })?;
+                    Self::validate_extension_value(
+                        kind,
+                        key,
+                        uri,
+                        value,
+                        registration.dispatcher().as_ref(),
+                    )?;
                 }
                 TypeRef::Name(_) => {
                     if self
@@ -106,11 +127,11 @@ impl<'a> ResourceDurableStateValidator<'a> {
 
     fn validate_conditions(
         &self,
-        entries: &std::collections::BTreeMap<TypeRef, serde_json::Value>,
+        entries: &[(&TypeRef, &ResourceExtensionValue)],
         resource_schema: &ResourceSchemaId,
     ) -> Result<(), ResourceDurableStateValidationError> {
-        for (key, value) in entries {
-            let TypeRef::Uri(_) = key else {
+        for &(key, value) in entries {
+            let TypeRef::Uri(uri) = key else {
                 return Err(
                     ResourceDurableStateValidationError::NonCanonicalExtensionKey {
                         kind: ResourceExtensionKind::Condition,
@@ -121,24 +142,65 @@ impl<'a> ResourceDurableStateValidator<'a> {
 
             let registration = self
                 .extension_schema_registry
-                .resolve(ResourceExtensionKind::Condition, key, resource_schema)
-                .map_err(ResourceDurableStateValidationError::ExtensionResolution)?
-                .unwrap_or_else(|| {
-                    unreachable!("URI extension resolution must return a registration or an error")
-                });
+                .resolve_uri(ResourceExtensionKind::Condition, uri, resource_schema)
+                .map_err(ResourceDurableStateValidationError::ExtensionResolution)?;
 
-            registration
-                .dispatcher()
-                .validate_value(value)
-                .map_err(
-                    |err| ResourceDurableStateValidationError::InvalidExtensionValue {
-                        kind: ResourceExtensionKind::Condition,
-                        key: key.clone(),
-                        error: err,
-                    },
-                )?;
+            Self::validate_extension_value(
+                ResourceExtensionKind::Condition,
+                key,
+                uri,
+                value,
+                registration.dispatcher().as_ref(),
+            )?;
         }
 
         Ok(())
     }
+
+    /// A typed value is valid by construction, but only under the key of its
+    /// own type: the maps are public, so nothing else ties a typed value to
+    /// its key. Stored JSON is parsed to check it and stays as loaded.
+    fn validate_extension_value(
+        kind: ResourceExtensionKind,
+        key: &TypeRef,
+        uri: &TypeUri,
+        value: &ResourceExtensionValue,
+        dispatcher: &dyn ResourceExtensionSchemaDispatcher,
+    ) -> Result<(), ResourceDurableStateValidationError> {
+        let result = match value {
+            ResourceExtensionValue::Typed(typed) => {
+                if typed.extension_type_uri() == uri.as_str() {
+                    Ok(())
+                } else {
+                    Err(ResourceExtensionValueError::new(format!(
+                        "holds a value of type '{}'",
+                        typed.extension_type_uri()
+                    )))
+                }
+            }
+            ResourceExtensionValue::Unresolved(json) => {
+                dispatcher.parse_value(json.clone()).map(|_| ())
+            }
+        };
+
+        result.map_err(
+            |error| ResourceDurableStateValidationError::InvalidExtensionValue {
+                kind,
+                key: key.clone(),
+                error,
+            },
+        )
+    }
+
+    fn changed_entries<'e, V: PartialEq>(
+        entries: &'e BTreeMap<TypeRef, V>,
+        stored: Option<&BTreeMap<TypeRef, V>>,
+    ) -> Vec<(&'e TypeRef, &'e V)> {
+        entries
+            .iter()
+            .filter(|(key, value)| stored.and_then(|stored| stored.get(*key)) != Some(*value))
+            .collect()
+    }
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

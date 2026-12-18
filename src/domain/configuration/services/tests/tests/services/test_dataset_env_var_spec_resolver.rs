@@ -12,14 +12,15 @@ use std::assert_matches;
 use kamu_datasets::GetDatasetEnvVarError;
 use pretty_assertions::assert_eq;
 
-use crate::tests::services::dataset_env_var_service_harness::DatasetEnvVarServiceHarness;
+use crate::tests::services::DatasetEnvVarServiceHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Semantics of the spec-backed resolver, which must stay identical to the
 // projection-backed one in `test_dataset_env_var_resolver.rs`.
 //
-// This harness reconciles inline, so the read-after-write divergence itself is
-// covered at the GraphQL layer by the `test_unreconciled_*` tests.
+// This harness lets the resource controllers reconcile after every write, so the
+// read-after-write divergence itself is covered at the GraphQL layer by the `test_unreconciled_*`
+// tests.
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]

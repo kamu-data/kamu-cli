@@ -10,7 +10,7 @@
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::DatasetProperties;
+use crate::{DatasetProperties, MESSAGE_PRODUCER_KAMU_REBAC_DATASET_PROPERTIES_SERVICE};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -48,6 +48,8 @@ impl RebacDatasetPropertiesMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for RebacDatasetPropertiesMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_REBAC_DATASET_PROPERTIES_SERVICE;
+
     fn version() -> u32 {
         REBAC_DATASET_PROPERTIES_MESSAGE_VERSION
     }

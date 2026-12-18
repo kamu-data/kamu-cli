@@ -7,12 +7,15 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use async_utils::BackgroundAgent;
-use database_common::PaginationOpts;
+use async_utils::panic_message;
+use background_agent_host::{BackgroundAgent, CancellationToken};
+use database_common::{PaginationOpts, transaction};
 use database_common_macros::transactional_method2;
 use dill::*;
+use futures::FutureExt as _;
 use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use kamu_task_system::*;
 use messaging_outbox::{Outbox, OutboxExt};
@@ -89,11 +92,7 @@ impl TaskAgentImpl {
             })
     }
 
-    async fn run_task_iteration(
-        &self,
-        wakeup_listener: &dyn WakeupListener,
-    ) -> Result<(), InternalError> {
-        let task = self.take_task(wakeup_listener).await?;
+    async fn run_taken_task(&self, task: Task) -> Result<(), InternalError> {
         self.metrics.on_task_started(
             task.timing.created_at,
             task.timing.ran_at.unwrap_or_else(|| self.time_source.now()),
@@ -105,9 +104,13 @@ impl TaskAgentImpl {
                 "TaskAgent::run_task",
                 task_id = %task.task_id,
             ))
-            .await?;
+            .await;
 
-        let task = self.process_task_outcome(task, task_outcome).await?;
+        let task = transaction!(|task_event_store: Arc<dyn TaskEventStore>,
+                                 outbox: Arc<dyn Outbox>| {
+            self.finish_task(&task_event_store, outbox.as_ref(), task, task_outcome)
+                .await?
+        });
         if let Some(outcome) = &task.outcome {
             let now = self.time_source.now();
             self.metrics.on_task_finished(
@@ -178,9 +181,25 @@ impl TaskAgentImpl {
         Ok(())
     }
 
-    async fn take_task(&self, wakeup_listener: &dyn WakeupListener) -> Result<Task, InternalError> {
+    /// Waits for the next task and marks it running; `None` once `shutdown`
+    /// is cancelled. Only the wait is cut short, never the taking
+    async fn take_task(
+        &self,
+        wakeup_listener: &dyn WakeupListener,
+        shutdown: &CancellationToken,
+    ) -> Result<Option<Task>, InternalError> {
         loop {
-            let maybe_task = match self.take_task_non_blocking().await {
+            if shutdown.is_cancelled() {
+                return Ok(None);
+            }
+
+            let take_result = transaction!(|task_scheduler: Arc<dyn TaskScheduler>,
+                                            outbox: Arc<dyn Outbox>|
+             -> Result<_, TakeTaskError> {
+                self.take_next_task(task_scheduler.as_ref(), outbox.as_ref())
+                    .await
+            });
+            let maybe_task = match take_result {
                 Ok(maybe_task) => maybe_task,
                 Err(TakeTaskError::ConcurrentModification { task_id }) => {
                     // Rolled back, and the queue already reflects the change
@@ -193,22 +212,29 @@ impl TaskAgentImpl {
             if let Some(task) = maybe_task {
                 // Back-to-back tasks leave no room for waits
                 wakeup_listener.heartbeat();
-                return Ok(task);
+                return Ok(Some(task));
             }
 
             // Signals are only hints, so the queue is re-checked on any wakeup
-            let hint = wakeup_listener
-                .wait_wake(
+            let Some(hint) = wakeup_listener
+                .wait_wake_until_shutdown(
                     self.wakeup_config.max_listening_timeout,
                     self.wakeup_config.min_debounce_interval,
+                    shutdown,
                 )
-                .await?;
-            tracing::debug!(hint = ?hint, "Agent woke up with a hint");
+                .await?
+            else {
+                return Ok(None);
+            };
+            tracing::debug!(?hint, "Agent woke up with a hint");
         }
     }
 
-    #[transactional_method2(task_scheduler: Arc<dyn TaskScheduler>, outbox: Arc<dyn Outbox>)]
-    async fn take_task_non_blocking(&self) -> Result<Option<Task>, TakeTaskError> {
+    async fn take_next_task(
+        &self,
+        task_scheduler: &dyn TaskScheduler,
+        outbox: &dyn Outbox,
+    ) -> Result<Option<Task>, TakeTaskError> {
         let maybe_task = task_scheduler.try_take().await?;
         let Some(task) = maybe_task else {
             return Ok(None);
@@ -230,7 +256,32 @@ impl TaskAgentImpl {
         Ok(Some(task))
     }
 
-    async fn run_task(&self, task: &Task) -> Result<TaskOutcome, InternalError> {
+    /// Runs the task to its outcome. An internal error or a panic fails the
+    /// task rather than the agent: a failing agent is restarted, which
+    /// requeues the task and takes it again first, so no other task would run.
+    async fn run_task(&self, task: &Task) -> TaskOutcome {
+        let error = match AssertUnwindSafe(self.try_run_task(task))
+            .catch_unwind()
+            .await
+        {
+            Ok(Ok(task_outcome)) => return task_outcome,
+            Ok(Err(e)) => e,
+            Err(payload) => InternalError::new(format!(
+                "Task panicked: {}",
+                panic_message(payload.as_ref())
+            )),
+        };
+
+        tracing::error!(
+            task = ?task,
+            error = ?error,
+            error_msg = %error,
+            "Task could not be run"
+        );
+        TaskOutcome::Failed(TaskError::empty_recoverable())
+    }
+
+    async fn try_run_task(&self, task: &Task) -> Result<TaskOutcome, InternalError> {
         tracing::debug!(
             task_id = %task.task_id,
             logical_plan = ?task.logical_plan,
@@ -244,7 +295,15 @@ impl TaskAgentImpl {
             .await
         {
             Ok(task_definition) => task_definition,
-            Err(e) => {
+            Err(PrepareTaskDefinitionError::Failed(task_error)) => {
+                tracing::warn!(
+                    task_id = %task.task_id,
+                    ?task_error,
+                    "Task planning failed"
+                );
+                return Ok(TaskOutcome::Failed(task_error));
+            }
+            Err(PrepareTaskDefinitionError::Internal(e)) => {
                 tracing::error!(
                     task = ?task,
                     error = ?e,
@@ -284,9 +343,10 @@ impl TaskAgentImpl {
         Ok(task_outcome)
     }
 
-    #[transactional_method2(event_store: Arc<dyn TaskEventStore>, outbox: Arc<dyn Outbox>)]
-    async fn process_task_outcome(
+    async fn finish_task(
         &self,
+        event_store: &Arc<dyn TaskEventStore>,
+        outbox: &dyn Outbox,
         mut task: Task,
         task_outcome: TaskOutcome,
     ) -> Result<Task, InternalError> {
@@ -320,15 +380,20 @@ impl BackgroundAgent for TaskAgentImpl {
         TASK_AGENT_NAME
     }
 
-    /// Runs the update main loop
-    async fn run(&self) -> Result<(), InternalError> {
+    async fn run(&self, shutdown: CancellationToken) -> Result<(), InternalError> {
+        // A failure in the middle of a task leaves it running; the host
+        // restarts this loop, so each start requeues such tasks. Nothing runs
+        // yet, whatever the failed run left in the gauge.
+        self.metrics.on_no_task_running();
+        self.recover_running_tasks().await?;
+
         // Kept across iterations, so that no change is missed between them
         let wakeup_listener = self.task_queue_wakeup_source.new_wakeup_listener();
 
-        // TODO: Error and panic handling strategy
-        loop {
-            self.run_task_iteration(wakeup_listener.as_ref()).await?;
+        while let Some(task) = self.take_task(wakeup_listener.as_ref(), &shutdown).await? {
+            self.run_taken_task(task).await?;
         }
+        Ok(())
     }
 }
 
@@ -340,7 +405,11 @@ impl TaskAgent for TaskAgentImpl {
     #[tracing::instrument(level = "info", skip_all)]
     async fn run_single_task(&self) -> Result<(), InternalError> {
         let wakeup_listener = self.task_queue_wakeup_source.new_wakeup_listener();
-        self.run_task_iteration(wakeup_listener.as_ref()).await
+        let task = self
+            .take_task(wakeup_listener.as_ref(), &CancellationToken::new())
+            .await?
+            .expect("a token never cancelled");
+        self.run_taken_task(task).await
     }
 }
 

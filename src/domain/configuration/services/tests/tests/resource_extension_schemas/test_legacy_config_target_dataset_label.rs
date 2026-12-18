@@ -20,6 +20,7 @@ use kamu_resources::{
     WARNING_CODE_RESOURCE_FREEFORM_LABELS,
 };
 use kamu_resources_services::ResourceExtensionSchemaResolver;
+use kamu_resources_services::testing::BaseResourceServiceHarness;
 use pretty_assertions::assert_eq;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -45,7 +46,7 @@ fn test_label_resolves_on_config_resources() {
             harness.canonicalize_labels(vec![(SHORT_NAME, serde_json::json!(SAMPLE_DATASET_DID))]);
 
         assert_eq!(
-            resolved.entries,
+            BaseResourceServiceHarness::json_entries(&resolved),
             vec![(
                 harness.uri_ref(RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI),
                 serde_json::json!(SAMPLE_DATASET_DID)
@@ -71,7 +72,7 @@ fn test_label_short_name_is_free_form_outside_the_config_context() {
         harness.canonicalize_labels(vec![(SHORT_NAME, serde_json::json!(SAMPLE_DATASET_DID))]);
 
     assert_eq!(
-        resolved.entries,
+        BaseResourceServiceHarness::json_entries(&resolved),
         vec![(
             harness.name_ref(SHORT_NAME),
             serde_json::json!(SAMPLE_DATASET_DID)
@@ -97,7 +98,7 @@ fn test_label_uri_is_rejected_outside_the_config_context() {
         .resolve_key(
             ResourceExtensionKind::Label,
             &harness.uri_ref(RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI),
-            &serde_json::json!(SAMPLE_DATASET_DID),
+            serde_json::json!(SAMPLE_DATASET_DID),
             &harness.resource_schema,
         )
         .unwrap_err();

@@ -30,6 +30,10 @@ pub struct ResourcePresentationDefinition {
 }
 
 impl ResourcePresentationDefinition {
+    /// Selector matching is case-insensitive, so an alias must not be the
+    /// canonical name in another case (`secretset` beside `SecretSet`): it
+    /// already resolves through the canonical name, and registering it again
+    /// trips the CLI's duplicate-selector check.
     pub const fn new(
         canonical_selector: ResourceSelectorName,
         selector_aliases: &'static [ResourceSelectorName],

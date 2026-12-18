@@ -12,19 +12,12 @@ use futures::TryStreamExt;
 use kamu_accounts::{AccountConfig, CurrentAccountSubject};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_task_dataset::*;
-use kamu_core::{PullResult, TransformStatus};
-use kamu_datasets::{DatasetEntryServiceExt, MockDatasetIncrementQueryService};
+use kamu_core::TransformStatus;
+use kamu_datasets::DatasetEntryServiceExt;
 use kamu_flow_system::*;
 use kamu_task_system::*;
-use odf::dataset::MetadataChainIncrementInterval;
 
-use crate::tests::{
-    FlowHarness,
-    FlowHarnessOverrides,
-    FlowSystemTestListener,
-    ManualFlowActivationArgs,
-    TaskDriverArgs,
-};
+use crate::tests::{FlowHarness, FlowHarnessOverrides, ManualFlowActivationArgs, TaskDriverArgs};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -58,7 +51,7 @@ async fn test_list_all_flow_initiators() {
     let foo_flow_binding = compaction_dataset_binding(&foo_id);
     let bar_flow_binding = compaction_dataset_binding(&bar_id);
 
-    let test_flow_listener = harness.catalog.get_one::<FlowSystemTestListener>().unwrap();
+    let test_flow_listener = harness.flow_listener();
     test_flow_listener.define_dataset_display_name(foo_id.clone(), "foo".to_string());
     test_flow_listener.define_dataset_display_name(bar_id.clone(), "bar".to_string());
 
@@ -209,7 +202,7 @@ async fn test_list_all_datasets_with_flow() {
     let foo_flow_binding = compaction_dataset_binding(&foo_id);
     let bar_flow_binding = compaction_dataset_binding(&bar_id);
 
-    let test_flow_listener = harness.catalog.get_one::<FlowSystemTestListener>().unwrap();
+    let test_flow_listener = harness.flow_listener();
     test_flow_listener.define_dataset_display_name(foo_id.clone(), "foo".to_string());
     test_flow_listener.define_dataset_display_name(bar_id.clone(), "bar".to_string());
 
@@ -325,12 +318,9 @@ async fn test_list_all_datasets_with_flow() {
 
     let all_datasets_with_flow: Vec<_> = harness
         .flow_query_service
-        .filter_flow_scopes_having_flows(
-            &foo_datasets
-                .iter()
-                .map(FlowScopeDataset::make_scope)
-                .collect::<Vec<_>>(),
-        )
+        .list_flow_scopes_matching_scope_query(FlowScopeDataset::query_for_multiple_datasets(
+            &foo_datasets.iter().collect::<Vec<_>>(),
+        ))
         .await
         .unwrap()
         .into_iter()
@@ -347,12 +337,9 @@ async fn test_list_all_datasets_with_flow() {
 
     let all_datasets_with_flow: Vec<_> = harness
         .flow_query_service
-        .filter_flow_scopes_having_flows(
-            &bar_datasets
-                .iter()
-                .map(FlowScopeDataset::make_scope)
-                .collect::<Vec<_>>(),
-        )
+        .list_flow_scopes_matching_scope_query(FlowScopeDataset::query_for_multiple_datasets(
+            &bar_datasets.iter().collect::<Vec<_>>(),
+        ))
         .await
         .unwrap()
         .into_iter()
@@ -387,7 +374,7 @@ async fn test_flow_duration_starts_at_manual_activation_before_schedule() {
         )
         .await;
 
-    let test_flow_listener = harness.catalog.get_one::<FlowSystemTestListener>().unwrap();
+    let test_flow_listener = harness.flow_listener();
     test_flow_listener.define_dataset_display_name(foo_id.clone(), "foo".to_string());
 
     harness
@@ -509,23 +496,6 @@ async fn test_flow_duration_starts_at_manual_activation_before_schedule() {
 
 #[test_log::test(tokio::test)]
 async fn test_flow_duration_starts_at_activation_before_batching_deadline() {
-    let mut seq_dataset_changes = mockall::Sequence::new();
-    let mut mock_dataset_changes = MockDatasetIncrementQueryService::new();
-    // foo: reading after task 0, then task 1, then bar after task 2
-    for num_records in [5, 7, 12] {
-        mock_dataset_changes
-            .expect_get_increment_between()
-            .times(1)
-            .in_sequence(&mut seq_dataset_changes)
-            .returning(move |_, _, _| {
-                Ok(MetadataChainIncrementInterval {
-                    num_blocks: 1,
-                    num_records,
-                    updated_watermark: None,
-                })
-            });
-    }
-
     let mut mock_transform_flow_evaluator = MockTransformFlowEvaluator::new();
     mock_transform_flow_evaluator
         .expect_evaluate_transform_status()
@@ -533,7 +503,6 @@ async fn test_flow_duration_starts_at_activation_before_batching_deadline() {
         .returning(|_| Ok(TransformStatus::UpToDate));
 
     let harness = FlowHarness::with_overrides(FlowHarnessOverrides {
-        mock_dataset_changes: Some(mock_dataset_changes),
         mock_transform_flow_evaluator: Some(mock_transform_flow_evaluator),
         ..Default::default()
     });
@@ -574,7 +543,7 @@ async fn test_flow_duration_starts_at_activation_before_batching_deadline() {
         )
         .await;
 
-    let test_flow_listener = harness.catalog.get_one::<FlowSystemTestListener>().unwrap();
+    let test_flow_listener = harness.flow_listener();
     test_flow_listener.define_dataset_display_name(foo_id.clone(), "foo".to_string());
     test_flow_listener.define_dataset_display_name(bar_id.clone(), "bar".to_string());
 
@@ -588,19 +557,7 @@ async fn test_flow_duration_starts_at_activation_before_batching_deadline() {
                 run_since_start: Duration::milliseconds(10),
                 finish_in_with: Some((
                     Duration::milliseconds(10),
-                    TaskOutcome::Success(
-                        TaskResultDatasetUpdate {
-                            pull_result: PullResult::Updated {
-                                old_head: Some(odf::Multihash::from_digest_sha3_256(
-                                    b"foo-old-slice",
-                                )),
-                                new_head: odf::Multihash::from_digest_sha3_256(b"foo-new-slice"),
-                                has_more: false,
-                            },
-                            data_increment: None,
-                        }
-                        .into_task_result(),
-                    ),
+                    FlowHarness::dataset_updated(b"foo-old-slice", b"foo-new-slice", 1, 5),
                 )),
                 expected_logical_plan: LogicalPlanDatasetUpdate {
                     dataset_id: foo_id.clone(),
@@ -618,19 +575,7 @@ async fn test_flow_duration_starts_at_activation_before_batching_deadline() {
                 run_since_start: Duration::milliseconds(80),
                 finish_in_with: Some((
                     Duration::milliseconds(10),
-                    TaskOutcome::Success(
-                        TaskResultDatasetUpdate {
-                            pull_result: PullResult::Updated {
-                                old_head: Some(odf::Multihash::from_digest_sha3_256(
-                                    b"foo-new-slice",
-                                )),
-                                new_head: odf::Multihash::from_digest_sha3_256(b"foo-new-slice-2"),
-                                has_more: false,
-                            },
-                            data_increment: None,
-                        }
-                        .into_task_result(),
-                    ),
+                    FlowHarness::dataset_updated(b"foo-new-slice", b"foo-new-slice-2", 1, 7),
                 )),
                 expected_logical_plan: LogicalPlanDatasetUpdate {
                     dataset_id: foo_id.clone(),
@@ -648,19 +593,7 @@ async fn test_flow_duration_starts_at_activation_before_batching_deadline() {
                 run_since_start: Duration::milliseconds(100),
                 finish_in_with: Some((
                     Duration::milliseconds(10),
-                    TaskOutcome::Success(
-                        TaskResultDatasetUpdate {
-                            pull_result: PullResult::Updated {
-                                old_head: Some(odf::Multihash::from_digest_sha3_256(
-                                    b"bar-old-slice",
-                                )),
-                                new_head: odf::Multihash::from_digest_sha3_256(b"bar-new-slice"),
-                                has_more: false,
-                            },
-                            data_increment: None,
-                        }
-                        .into_task_result(),
-                    ),
+                    FlowHarness::dataset_updated(b"bar-old-slice", b"bar-new-slice", 1, 12),
                 )),
                 expected_logical_plan: LogicalPlanDatasetUpdate {
                     dataset_id: bar_id.clone(),

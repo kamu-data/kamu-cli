@@ -15,11 +15,12 @@ use kamu_configuration::{
     RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SHORT_NAME,
 };
 use kamu_resources::{
+    ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
 };
-use kamu_resources_services::declare_resource_extension_schema_dispatcher;
+use kamu_resources_services::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -39,19 +40,25 @@ const LEGACY_CONFIG_TARGET_DATASET_APPLICATIONS: &[ResourceExtensionApplicationM
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-declare_resource_extension_schema_dispatcher!(
-    dispatcher = LabelLegacyConfigTargetDatasetDispatcher,
-    value = LegacyConfigTargetDataset,
-    schema_id = RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
-    kind = ResourceExtensionKind::Label,
-    document = Some(RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_DOC),
-    applications = LEGACY_CONFIG_TARGET_DATASET_APPLICATIONS
-);
+pub struct LabelLegacyConfigTargetDatasetSchema;
+
+impl ResourceExtensionSchemaSpec for LabelLegacyConfigTargetDatasetSchema {
+    type Value = LegacyConfigTargetDataset;
+
+    const SCHEMA_ID: &'static str = RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Label;
+    const DOCUMENT: Option<&'static str> =
+        Some(RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_DOC);
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        LEGACY_CONFIG_TARGET_DATASET_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = None;
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_configuration_label_schema_dispatchers(catalog_builder: &mut CatalogBuilder) {
-    catalog_builder.add::<LabelLegacyConfigTargetDatasetDispatcher>();
+    catalog_builder
+        .add::<ResourceExtensionSchemaDispatcherImpl<LabelLegacyConfigTargetDatasetSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

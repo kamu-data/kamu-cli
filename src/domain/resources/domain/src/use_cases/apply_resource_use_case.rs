@@ -16,7 +16,6 @@ use crate::{
     ResourceID,
     ResourceIDNotFoundError,
     ResourceLoadError,
-    ResourcePersistenceError,
     ResourceSnapshot,
     ResourceTypeMismatchError,
     ResourceWarning,
@@ -41,6 +40,28 @@ pub trait ApplyResourceUseCase<R: EventSourcedResource>: Send + Sync {
         &self,
         params: ApplyResourceParams<R>,
     ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>>;
+
+    /// Applies only while the stored resource still matches `precondition`,
+    /// failing with `ConcurrentModification` otherwise. The check and the
+    /// write are atomic: a change committed in between fails the save.
+    async fn apply_with_precondition(
+        &self,
+        params: ApplyResourceParams<R>,
+        precondition: ApplyResourcePrecondition,
+    ) -> Result<ApplyResourceApplicationDecision<R>, ApplyResourceUseCaseError<R>>;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The state of the stored resource an apply was computed from, for a
+/// read-modify-write that must not overwrite a concurrent change
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyResourcePrecondition {
+    None,
+    /// No resource with the applied name exists
+    Absent,
+    /// The resource exists at this generation
+    Generation(u64),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -51,16 +72,6 @@ pub struct ApplyResourceParams<R: DeclarativeResource> {
     /// [`ApplyResourceUseCase`].
     pub headers: crate::ResourceHeadersInput,
     pub spec: R::SpecInput,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Outcome of running a resource's sanitizer over `ApplyResourceParams`
-/// (before planning). Named rather than a nested `Result` so both `plan` and
-/// `apply` can match on it directly.
-pub enum SanitizeParamsOutcome<R: DeclarativeResource> {
-    Sanitized(ApplyResourceParams<R>),
-    Rejected(ApplyResourceRejection),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -248,24 +259,6 @@ where
         Self::ResourceTypeMismatch(ResourceTypeMismatchError::from_expected_and_actual(
             id, expected, actual,
         ))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl<R> From<ResourcePersistenceError> for ApplyResourceUseCaseError<R>
-where
-    R: EventSourcedResource,
-{
-    fn from(err: ResourcePersistenceError) -> Self {
-        match err {
-            ResourcePersistenceError::ConcurrentModification(err) => {
-                Self::ConcurrentModification(err)
-            }
-            ResourcePersistenceError::Duplicate(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::InvalidDurableState(err) => Self::Internal(err.int_err()),
-            ResourcePersistenceError::Internal(err) => Self::Internal(err),
-        }
     }
 }
 

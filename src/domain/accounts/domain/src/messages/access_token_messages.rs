@@ -10,6 +10,8 @@
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
+use crate::MESSAGE_PRODUCER_KAMU_ACCESS_TOKEN_SERVICE;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const ACCESS_TOKEN_LIFECYCLE_OUTBOX_VERSION: u32 = 1;
@@ -35,6 +37,8 @@ impl AccessTokenLifecycleMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for AccessTokenLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_ACCESS_TOKEN_SERVICE;
+
     fn version() -> u32 {
         ACCESS_TOKEN_LIFECYCLE_OUTBOX_VERSION
     }

@@ -877,6 +877,144 @@ async fn test_delete_non_existent_dataset_env_var() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_create_dataset_env_var_rejects_existing_key() {
+    let harness = DatasetEnvVarsHarness::new().await;
+    let created_dataset = harness.create_dataset().await;
+    let dataset_id = &created_dataset.dataset_handle.id;
+
+    let res = harness
+        .execute_authorized_query(DatasetEnvVarsHarness::create_dataset_env(
+            dataset_id, "my_var", "first", false,
+        ))
+        .await;
+    assert_eq!(
+        res.data,
+        DatasetEnvVarsHarness::create_result("CreateDatasetEnvVarResultCreated", "Created")
+    );
+
+    harness
+        .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
+            dataset_id,
+            "my_secret",
+            "s3cr3t",
+            true,
+        ))
+        .await;
+
+    // Taken as a variable or as a secret, either way the create is refused
+    for (key, is_secret) in [("my_var", false), ("my_var", true), ("my_secret", false)] {
+        let res = harness
+            .execute_authorized_query(DatasetEnvVarsHarness::create_dataset_env(
+                dataset_id, key, "second", is_secret,
+            ))
+            .await;
+        assert_eq!(
+            res.data,
+            DatasetEnvVarsHarness::create_result(
+                "CreateDatasetEnvVarResultAlreadyExists",
+                &format!("Environment variable with '{key}' key already exists"),
+            )
+        );
+    }
+
+    let res = harness
+        .execute_authorized_query(DatasetEnvVarsHarness::get_dataset_env_vars(dataset_id))
+        .await;
+    assert_eq!(
+        res.data,
+        value!({
+            "datasets": {
+                "byId": {
+                    "envVars": {
+                        "listEnvVariables": {
+                            "totalCount": 2,
+                            "nodes": [
+                                {
+                                    "key": "my_secret",
+                                    "value": null,
+                                    "isSecret": true
+                                },
+                                {
+                                    "key": "my_var",
+                                    "value": "first",
+                                    "isSecret": false
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_dataset_env_var_validation_errors_are_typed() {
+    let harness = DatasetEnvVarsHarness::new().await;
+    let created_dataset = harness.create_dataset().await;
+    let dataset_id = &created_dataset.dataset_handle.id;
+
+    let too_long = "x".repeat(16 * 1024 + 1);
+
+    for (key, value, typename, message) in [
+        (
+            "a-b",
+            "value",
+            "DatasetEnvVarInvalidKey",
+            "Invalid environment variable key 'a-b': expected regex ^[A-Za-z_][A-Za-z0-9_]*$",
+        ),
+        (
+            "my_var",
+            "",
+            "DatasetEnvVarEmptyValue",
+            "Environment variable 'my_var' has empty value",
+        ),
+        (
+            "my_var",
+            too_long.as_str(),
+            "DatasetEnvVarValueTooLong",
+            "Environment variable 'my_var' value is too long: got 16385, max is 16384",
+        ),
+    ] {
+        let res = harness
+            .execute_authorized_query(DatasetEnvVarsHarness::create_dataset_env(
+                dataset_id, key, value, false,
+            ))
+            .await;
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(
+            res.data,
+            DatasetEnvVarsHarness::create_result(typename, message)
+        );
+
+        let res = harness
+            .execute_authorized_query(DatasetEnvVarsHarness::upsert_dataset_env(
+                dataset_id, key, value, true,
+            ))
+            .await;
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(
+            res.data,
+            value!({
+                "datasets": {
+                    "byId": {
+                        "envVars": {
+                            "upsertEnvVariable": {
+                                "message": message
+                            }
+                        }
+                    }
+                }
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Read-after-write: the UI re-reads immediately after every mutation, so these
 // must hold before reconciliation has run.
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1150,35 +1288,38 @@ async fn test_unreconciled_secret_delete_keeps_sibling_secrets() {
 struct DatasetEnvVarsHarness {
     base_gql_resource_harness: BaseGQLResourceHarness,
     catalog_authorized: dill::Catalog,
+    /// Whether the controllers reconcile after every request
+    reconciles: bool,
 }
 
 impl DatasetEnvVarsHarness {
+    /// The outbox is delivered after every request, so the controllers
+    /// reconcile what it wrote
     async fn new() -> Self {
-        Self::new_with_outbox(OutboxProvider::Immediate {
-            force_immediate: true,
-        })
-        .await
+        Self::new_with_outbox(OutboxProvider::Dispatching, true).await
     }
 
-    /// A harness where reconciliation never runs: [`OutboxProvider::Dummy`]
-    /// swallows `Applied`, so the projections stay empty.
+    /// A harness that never delivers the outbox, so reconciliation never runs
+    /// and the projections stay empty.
     ///
-    /// This holds open the window every client briefly reads in. The default
-    /// [`Self::new`] reconciles inline, which production never does, so only
-    /// this variant can catch a read-after-write regression.
+    /// This keeps open the gap between a write and its reconciliation, which
+    /// every client briefly reads in. The default
+    /// [`Self::new`] reconciles before the next request, which production does
+    /// not wait for, so only this variant can catch a read-after-write
+    /// regression.
     async fn new_unreconciled() -> Self {
-        Self::new_with_outbox(OutboxProvider::Dummy).await
+        Self::new_with_outbox(OutboxProvider::Dispatching, false).await
     }
 
-    async fn new_with_outbox(outbox_provider: OutboxProvider) -> Self {
+    async fn new_with_outbox(outbox_provider: OutboxProvider, reconciles: bool) -> Self {
         let base_gql_resource_harness =
-            BaseGQLResourceHarness::new_with_config(TenancyConfig::SingleTenant, outbox_provider);
+            BaseGQLResourceHarness::new_with_config(TenancyConfig::SingleTenant, outbox_provider)
+                .await;
 
         let catalog_dataset_env_vars = {
             let mut b = dill::CatalogBuilder::new_chained(&base_gql_resource_harness.catalog_base);
 
-            b.add_value(SecretsEncryptionConfig::sample())
-                .add::<DatasetEnvVarCompatServiceImpl>();
+            b.add::<DatasetEnvVarCompatServiceImpl>();
 
             b.build()
         };
@@ -1190,6 +1331,7 @@ impl DatasetEnvVarsHarness {
         Self {
             base_gql_resource_harness,
             catalog_authorized,
+            reconciles,
         }
     }
 
@@ -1197,7 +1339,11 @@ impl DatasetEnvVarsHarness {
         &self,
         query: impl Into<async_graphql::Request>,
     ) -> async_graphql::Response {
-        self.execute_query(query, &self.catalog_authorized).await
+        let response = self.execute_query(query, &self.catalog_authorized).await;
+        if self.reconciles {
+            self.settle().await;
+        }
+        response
     }
 
     async fn create_dataset(&self) -> CreateDatasetResult {
@@ -1295,6 +1441,52 @@ impl DatasetEnvVarsHarness {
             "value": env_var_value,
             "isSecret": is_secret,
         })))
+    }
+
+    fn create_dataset_env(
+        dataset_id: &odf::DatasetID,
+        env_var_key: &str,
+        env_var_value: &str,
+        is_secret: bool,
+    ) -> async_graphql::Request {
+        async_graphql::Request::new(indoc!(
+            r#"
+            mutation ($datasetId: DatasetID!, $key: String!, $value: String!, $isSecret: Boolean!) {
+                datasets {
+                    byId(datasetId: $datasetId) {
+                        envVars {
+                            createEnvVariable(key: $key, value: $value, isSecret: $isSecret) {
+                                __typename
+                                message
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        ))
+        .variables(async_graphql::Variables::from_json(serde_json::json!({
+            "datasetId": dataset_id,
+            "key": env_var_key,
+            "value": env_var_value,
+            "isSecret": is_secret,
+        })))
+    }
+
+    /// Expected response of [`Self::create_dataset_env`]
+    fn create_result(typename: &str, message: &str) -> async_graphql::Value {
+        value!({
+            "datasets": {
+                "byId": {
+                    "envVars": {
+                        "createEnvVariable": {
+                            "__typename": typename,
+                            "message": message
+                        }
+                    }
+                }
+            }
+        })
     }
 
     fn delete_dataset_env(

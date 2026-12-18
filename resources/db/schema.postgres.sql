@@ -275,6 +275,25 @@ $$;
 
 
 --
+-- Name: wipe_flow_run_data(); Type: PROCEDURE; Schema: public; Owner: -
+--
+
+CREATE PROCEDURE public.wipe_flow_run_data()
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    TRUNCATE TABLE flow_activation_links, flow_events, flows;
+
+    UPDATE flow_process_states SET running_since = NULL;
+
+    -- Flow process lifecycle messages name the wiped flows
+    DELETE FROM outbox_messages
+    WHERE producer_name = 'dev.kamu.domain.flow-system.FlowProcessStateProjector';
+END;
+$$;
+
+
+--
 -- Name: wipe_outbox_data(); Type: PROCEDURE; Schema: public; Owner: -
 --
 
@@ -288,6 +307,23 @@ BEGIN
 
     -- Explicitly reset the sequence
     PERFORM setval('outbox_message_id_seq', 1, false);
+END;
+$$;
+
+
+--
+-- Name: wipe_task_data(); Type: PROCEDURE; Schema: public; Owner: -
+--
+
+CREATE PROCEDURE public.wipe_task_data()
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    TRUNCATE TABLE task_events, tasks;
+
+    -- Task progress messages carry task outcomes
+    DELETE FROM outbox_messages
+    WHERE producer_name = 'dev.kamu.domain.task-system.TaskAgent';
 END;
 $$;
 
@@ -1701,6 +1737,20 @@ CREATE UNIQUE INDEX idx_resources_account_schema_name_ci ON public.resources USI
 --
 
 CREATE INDEX idx_resources_account_schema_updated_at ON public.resources USING btree (account_id, resource_schema, updated_at DESC);
+
+
+--
+-- Name: idx_resources_deletion_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_resources_deletion_pending ON public.resources USING btree (resource_schema, resource_id) WHERE ((deletion_requested_at IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
+-- Name: idx_resources_not_reconciled; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_resources_not_reconciled ON public.resources USING btree (resource_schema, resource_id) WHERE ((deletion_requested_at IS NULL) AND (COALESCE(((status ->> 'reconciledGeneration'::text))::bigint, (0)::bigint) < generation));
 
 
 --

@@ -24,7 +24,7 @@ doctest = false
 [dependencies]
 kamu-auth-rebac = { workspace = true }
 
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 pretty_assertions = { version = "1", default-features = false, features = [
     "std",
     "unstable",

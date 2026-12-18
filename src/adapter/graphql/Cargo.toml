@@ -74,7 +74,7 @@ chrono = "0.4"
 datafusion = { version = "55", default-features = false, features = [
     "serde",
 ] }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 fallible_map = { version = "0.1.1", default-features = false }
 futures = { version = "0.3", default-features = false, features = [
     "alloc",
@@ -83,7 +83,7 @@ http = { version = "1", default-features = false }
 humansize = { version = "2", default-features = false }
 indoc = "2"
 itertools = { version = "0.15", default-features = false }
-jsonschema = { version = "0.58", default-features = false }
+jsonschema = { version = "0.63", default-features = false }
 num-bigint = { version = "0.5", default-features = false }
 nutype = { version = "0.8", default-features = false }
 secrecy = "0.10"
@@ -135,7 +135,9 @@ kamu-flow-system-services = { workspace = true }
 kamu-messaging-outbox-inmem = { workspace = true }
 kamu-molecule-services = { workspace = true }
 kamu-resources-inmem = { workspace = true }
-kamu-resources-services = { workspace = true }
+kamu-resources-services = { workspace = true, features = [
+    "testing",
+] }
 kamu-search-cache-inmem = { workspace = true }
 kamu-search-elasticsearch = { workspace = true, default-features = false, features = [
     "testing",

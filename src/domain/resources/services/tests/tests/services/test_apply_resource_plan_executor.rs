@@ -7,35 +7,33 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::assert_matches;
 use std::sync::Arc;
 
-use dill::CatalogBuilder;
+use event_sourcing::EventStore;
 use kamu_resources::{
     ApplyResourceOutcome,
     ApplyResourceParams,
-    ResourceAggregateLoader,
+    ApplyResourcePrecondition,
+    ApplyResourceUseCaseError,
     ResourceLifecycleMessageOutcome,
-    ResourcePersistenceService,
     TypedResourceQueryService,
 };
-use kamu_resources_services::testing::{
-    BaseResourceServiceHarness,
-    BaseResourceServiceHarnessOpts,
-};
+use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
 use kamu_resources_services::{
     ApplyResourcePlanExecutor,
     ApplyResourcePlanner,
     PlannedApplyResource,
     PlannedApplyResourceDecision,
 };
-use messaging_outbox::{MockOutbox, OutboxProvider};
+use messaging_outbox::MockOutbox;
 
 use crate::tests::utils::{
+    ResourceServiceLayerTestHarness,
     TestResource,
-    TestResourceController,
     TestResourceSpec,
+    TestResourceState,
     make_fresh_aggregate,
-    register_test_resource_resource_service_layer,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -64,7 +62,11 @@ async fn test_execute_create_returns_applied_created() {
         )
         .await;
 
-    let result = harness.make_executor().execute(plan).await.unwrap();
+    let result = harness
+        .make_executor()
+        .execute(plan, ApplyResourcePrecondition::None)
+        .await
+        .unwrap();
 
     let applied = result.expect_applied();
     assert_eq!(applied.outcome, ApplyResourceOutcome::Created);
@@ -100,7 +102,11 @@ async fn test_execute_update_returns_applied_updated() {
             },
         )
         .await;
-    harness.make_executor().execute(create_plan).await.unwrap();
+    harness
+        .make_executor()
+        .execute(create_plan, ApplyResourcePrecondition::None)
+        .await
+        .unwrap();
 
     // Then update
     let update_plan = harness
@@ -113,7 +119,11 @@ async fn test_execute_update_returns_applied_updated() {
         )
         .await;
 
-    let result = harness.make_executor().execute(update_plan).await.unwrap();
+    let result = harness
+        .make_executor()
+        .execute(update_plan, ApplyResourcePrecondition::None)
+        .await
+        .unwrap();
 
     let applied = result.expect_applied();
     assert_eq!(applied.outcome, ApplyResourceOutcome::Updated);
@@ -145,7 +155,11 @@ async fn test_execute_untouched_returns_applied_no_outbox_call() {
             },
         )
         .await;
-    harness.make_executor().execute(create_plan).await.unwrap();
+    harness
+        .make_executor()
+        .execute(create_plan, ApplyResourcePrecondition::None)
+        .await
+        .unwrap();
 
     // Re-plan with identical spec — action = Untouched, no outbox call
     let untouched_plan = harness
@@ -160,7 +174,7 @@ async fn test_execute_untouched_returns_applied_no_outbox_call() {
 
     let result = harness
         .make_executor()
-        .execute(untouched_plan)
+        .execute(untouched_plan, ApplyResourcePrecondition::None)
         .await
         .unwrap();
 
@@ -212,46 +226,73 @@ async fn test_execute_create_duplicate_retries_as_update() {
         )
         .await;
 
-    let result = harness.make_executor().execute(create_plan).await.unwrap();
+    let result = harness
+        .make_executor()
+        .execute(create_plan, ApplyResourcePrecondition::None)
+        .await
+        .unwrap();
 
     let applied = result.expect_applied();
     assert_eq!(applied.outcome, ApplyResourceOutcome::Updated);
+}
+
+#[test_log::test(tokio::test)]
+async fn test_execute_create_duplicate_fails_when_absence_required() {
+    // No message expected: nothing is written
+    let harness = ApplyResourcePlanExecutorHarness::new(MockOutbox::new());
+    let account_handle = odf::ResourceOwnerHandle::new_test("test");
+
+    // Another writer creates the resource after the plan was made
+    let create_plan = harness
+        .make_plan(
+            account_handle.clone(),
+            "res-a",
+            TestResourceSpec {
+                value: "new-value".to_string(),
+            },
+        )
+        .await;
+    let (_, mut existing_agg) = make_fresh_aggregate(account_handle, "res-a");
+    harness
+        .persistence_svc
+        .create(&mut existing_agg)
+        .await
+        .unwrap();
+
+    // Retrying as an update would overwrite what that writer created
+    assert_matches!(
+        harness
+            .make_executor()
+            .execute(create_plan, ApplyResourcePrecondition::Absent)
+            .await,
+        Err(ApplyResourceUseCaseError::ConcurrentModification(_))
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[oop::extend(BaseResourceServiceHarness, base)]
+#[oop::extend(ResourceServiceLayerTestHarness, base)]
 struct ApplyResourcePlanExecutorHarness {
-    base: BaseResourceServiceHarness,
-    _catalog: dill::Catalog,
+    base: ResourceServiceLayerTestHarness,
     typed_query_svc: Arc<dyn TypedResourceQueryService<TestResource>>,
-    aggregate_loader: Arc<dyn ResourceAggregateLoader<TestResource>>,
+    event_store: Arc<dyn EventStore<TestResourceState>>,
     persistence_svc: Arc<dyn ResourcePersistenceService<TestResource>>,
 }
 
 impl ApplyResourcePlanExecutorHarness {
     fn new(mock_outbox: MockOutbox) -> Self {
-        let base = BaseResourceServiceHarness::new_with_opts(BaseResourceServiceHarnessOpts {
-            outbox_provider: OutboxProvider::Mock(mock_outbox),
-        });
+        let base = ResourceServiceLayerTestHarness::new_with_mock_outbox(mock_outbox);
 
-        let mut b = CatalogBuilder::new_chained(base.catalog());
-        register_test_resource_resource_service_layer(&mut b);
-        b.add::<TestResourceController>();
-
-        let catalog = b.build();
-
-        let typed_query_svc = catalog.get_one().unwrap();
-        let aggregate_loader = catalog.get_one().unwrap();
-        let persistence_svc = catalog.get_one().unwrap();
+        let typed_query_svc = base.catalog().get_one().unwrap();
+        let event_store = base.catalog().get_one().unwrap();
+        let persistence_svc = base.catalog().get_one().unwrap();
 
         Self {
             base,
-            _catalog: catalog,
             typed_query_svc,
-            aggregate_loader,
+            event_store,
             persistence_svc,
         }
     }
@@ -260,19 +301,17 @@ impl ApplyResourcePlanExecutorHarness {
         ApplyResourcePlanner::new(
             self.generic_query_svc(),
             self.typed_query_svc.as_ref(),
-            self.aggregate_loader.as_ref(),
+            self.event_store.as_ref(),
+            None,
             self.time_source(),
         )
     }
 
     fn make_executor(&self) -> ApplyResourcePlanExecutor<'_, TestResource> {
         ApplyResourcePlanExecutor::new(
-            self.generic_query_svc(),
-            self.typed_query_svc.as_ref(),
-            self.aggregate_loader.as_ref(),
+            self.make_planner(),
             self.persistence_svc.as_ref(),
             self.outbox(),
-            self.time_source(),
         )
     }
 
@@ -288,7 +327,12 @@ impl ApplyResourcePlanExecutorHarness {
             spec,
         };
 
-        match self.make_planner().plan_internal(params).await.unwrap() {
+        match self
+            .make_planner()
+            .plan_internal(params, ApplyResourcePrecondition::None)
+            .await
+            .unwrap()
+        {
             PlannedApplyResourceDecision::Planned(plan) => plan,
             PlannedApplyResourceDecision::Rejected(r) => {
                 panic!("plan rejected: {:?}", r.message)

@@ -41,35 +41,21 @@ pub trait MessageDispatcher: Send + Sync {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub fn register_message_dispatcher<TMessage: Message + 'static>(
-    catalog_builder: &mut dill::CatalogBuilder,
-    producer_name: &'static str,
-) {
-    let dispatcher = MessageDispatcherT::<TMessage>::new(producer_name);
-    catalog_builder.add_value(dispatcher);
-    catalog_builder.bind::<dyn MessageDispatcher, MessageDispatcherT<TMessage>>();
+/// Dispatches stored messages of one type to its consumers. Register one per
+/// message type: `b.add::<MessageDispatcherT<M>>()`
+#[dill::component(pub)]
+#[dill::interface(dyn MessageDispatcher)]
+#[dill::scope(dill::Singleton)]
+pub struct MessageDispatcherT<TMessage: Message> {
+    _phantom: PhantomData<TMessage>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct MessageDispatcherT<TMessage: Message + 'static> {
-    producer_name: &'static str,
-    _phantom: PhantomData<TMessage>,
-}
-
-impl<TMessage: Message + 'static> MessageDispatcherT<TMessage> {
-    pub fn new(producer_name: &'static str) -> Self {
-        Self {
-            producer_name,
-            _phantom: PhantomData,
-        }
-    }
-}
-
 #[async_trait::async_trait]
 impl<TMessage: Message + 'static> MessageDispatcher for MessageDispatcherT<TMessage> {
     fn get_producer_name(&self) -> &'static str {
-        self.producer_name
+        TMessage::PRODUCER_NAME
     }
 
     async fn dispatch_message<'a>(

@@ -100,8 +100,7 @@ impl SqliteFlowEventStore {
 
         let flow_id: i64 = e.flow_id.try_into().unwrap();
 
-        let scope_json = serde_json::to_value(&e.flow_binding.scope).int_err()?;
-        let scope_json_str = canonical_json::to_string(&scope_json).int_err()?;
+        let scope_json_str = serde_jcs::to_string(&e.flow_binding.scope).int_err()?;
 
         sqlx::query!(
             r#"
@@ -522,8 +521,7 @@ impl FlowEventStore for SqliteFlowEventStore {
 
         let flow_type = flow_binding.flow_type.as_str();
 
-        let scope_json = serde_json::to_value(&flow_binding.scope).int_err()?;
-        let scope_json_str = canonical_json::to_string(&scope_json).int_err()?;
+        let scope_json_str = serde_jcs::to_string(&flow_binding.scope).int_err()?;
 
         let maybe_flow_id = sqlx::query!(
             r#"
@@ -554,8 +552,7 @@ impl FlowEventStore for SqliteFlowEventStore {
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
-        let scope_json = serde_json::to_value(flow_scope).int_err()?;
-        let scope_json_str = canonical_json::to_string(&scope_json).int_err()?;
+        let scope_json_str = serde_jcs::to_string(flow_scope).int_err()?;
 
         let flow_ids = sqlx::query!(
             r#"
@@ -1099,46 +1096,39 @@ impl FlowEventStore for SqliteFlowEventStore {
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
-    async fn filter_flow_scopes_having_flows(
+    async fn list_flow_scopes_matching_scope_query(
         &self,
-        flow_scopes: &[FlowScope],
+        flow_scope_query: FlowScopeQuery,
     ) -> Result<Vec<FlowScope>, InternalError> {
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
-        let scope_json_parts = flow_scopes
-            .iter()
-            .map(|scope| serde_json::to_value(scope).unwrap())
-            .map(|scope_json| canonical_json::to_string(&scope_json).unwrap())
-            .collect::<Vec<_>>();
+        let (scope_clauses, _) =
+            generate_scope_query_condition_clauses(&flow_scope_query, 1 /* no params + 1 */);
 
         let query_str = format!(
             r#"
             SELECT DISTINCT scope_data
             FROM flows
             WHERE
-                scope_data IN ({})
+                ({scope_clauses})
             "#,
-            sqlite_generate_placeholders_list(
-                scope_json_parts.len(),
-                NonZeroUsize::new(1).unwrap()
-            )
         );
 
         let mut query = sqlx::query_scalar::<_, serde_json::Value>(AssertSqlSafe(query_str));
-
-        for scope_json in scope_json_parts {
-            query = query.bind(scope_json);
+        for value in form_scope_query_condition_values(flow_scope_query) {
+            query = query.bind(value);
         }
 
-        let scope_data_vec = query.fetch_all(connection_mut).await.int_err()?;
-
-        let filtered_flow_scopes = scope_data_vec
+        let flow_scopes = query
+            .fetch_all(connection_mut)
+            .await
+            .int_err()?
             .into_iter()
             .map(|scope_data| serde_json::from_value::<FlowScope>(scope_data).unwrap())
-            .collect::<Vec<_>>();
+            .collect();
 
-        Ok(filtered_flow_scopes)
+        Ok(flow_scopes)
     }
 }
 

@@ -43,6 +43,13 @@ impl<T: Outbox + ?Sized> OutboxExt for T {
         producer_name: &str,
         message: M,
     ) -> Result<(), InternalError> {
+        // Stored messages are routed to their dispatcher by producer name
+        debug_assert_eq!(
+            producer_name,
+            M::PRODUCER_NAME,
+            "Message posted under a producer other than its own"
+        );
+
         let message_as_json = serde_json::to_value(&message).unwrap();
         self.post_message_as_json(producer_name, &message_as_json, M::version())
             .await

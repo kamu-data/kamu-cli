@@ -27,7 +27,6 @@ default = [
 
 testing = [
     "dep:mockall",
-    "dep:random-strings",
 ]
 utoipa = [
     "dep:utoipa",
@@ -43,16 +42,15 @@ kamu-datasets = { workspace = true }
 odf = { workspace = true, features = [
     "datafusion",
 ] }
-random-strings = { optional = true, workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
 base64 = { version = "0.23", default-features = false }
 bytes = "1"
-cheap-clone = { version = "0.3", default-features = false, features = [
+cheap-clone = { version = "1", default-features = false, features = [
     "alloc",
 ] }
 chrono = { version = "0.4", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 futures = { version = "0.3", default-features = false }
 pathdiff = { version = "0.2", default-features = false }
 strum = { version = "0.28", features = [
@@ -86,4 +84,8 @@ utoipa = { optional = true, version = "6", default-features = false }
 
 
 [dev-dependencies]
+odf = { workspace = true, features = [
+    "testing",
+] }
+
 mockall = { version = "0.15", default-features = false }

@@ -7,23 +7,31 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::marker::PhantomData;
+
 use dill::CatalogBuilder;
 use kamu_resources::{
     RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
+    ReconciliationError,
+    ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionResolutionError,
     ResourceExtensionScopeMeta,
     ResourceExtensionValueError,
     ResourceSchemaId,
-    ResourceValidateSchemaValue,
     TypeName,
     TypeRef,
     TypeUri,
 };
-use kamu_resources_services::ResourceExtensionSchemaRegistry;
+use kamu_resources_services::{
+    ResourceExtensionSchemaDispatcherImpl,
+    ResourceExtensionSchemaRegistration,
+    ResourceExtensionSchemaRegistry,
+    ResourceExtensionSchemaSpec,
+};
 use pretty_assertions::assert_eq;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -102,7 +110,7 @@ fn test_condition_unknown_field_is_rejected() {
             "message": "Internal error",
             "extra": true
         }),
-        "condition value is invalid: unknown field `extra`",
+        "unknown field `extra`",
     );
 }
 
@@ -111,7 +119,7 @@ fn test_condition_unknown_field_is_rejected() {
 #[test]
 fn test_uri_resolution_reports_unknown_kind_mismatch_and_inapplicable() {
     let harness = ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<ExactOnlyDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ExactOnlySchema>>();
     });
 
     harness.assert_resolve_error(
@@ -151,10 +159,10 @@ fn test_uri_resolution_reports_unknown_kind_mismatch_and_inapplicable() {
 #[test]
 fn test_short_name_resolution_uses_precedence_tiers() {
     let harness = ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<AnyTierDispatcher>();
-        b.add::<ContextTierDispatcher>();
-        b.add::<VersionedContextTierDispatcher>();
-        b.add::<ExactTierDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<AnyTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ContextTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<VersionedContextTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ExactTierSchema>>();
     });
 
     harness.assert_resolves_to_uri_for_schema(
@@ -191,7 +199,7 @@ fn test_short_name_resolution_uses_precedence_tiers() {
 #[should_panic(expected = "Duplicate resource extension schema URI")]
 fn test_duplicate_schema_registration_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<DuplicateEnvironmentDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<DuplicateEnvironmentSchema>>();
     });
 }
 
@@ -201,8 +209,77 @@ fn test_duplicate_schema_registration_fails_registry_construction() {
 #[should_panic(expected = "Resource extension short-name conflict")]
 fn test_duplicate_alias_registration_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
-        b.add::<AnyTierDispatcher>();
-        b.add::<AnyTierAliasConflictDispatcher>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<AnyTierSchema>>();
+        b.add::<ResourceExtensionSchemaDispatcherImpl<AnyTierAliasConflictSchema>>();
+    });
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_built_in_condition_types_resolve_under_their_type_uri() {
+    let harness = ExtensionRegistryHarness::built_ins();
+
+    // Writers set a condition by its type, the registry knows it by URI
+    harness.resolve_uri(
+        ResourceExtensionKind::Condition,
+        <ReconciliationError as odf::metadata::resources::ResourceExtensionType>::type_uri_str(),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_condition_meta_by_registration_and_by_uri() {
+    let harness = ExtensionRegistryHarness::built_ins();
+    let reconciliation_error_meta = ResourceConditionSchemaMeta { carried: true };
+
+    let reconciliation_error = harness.resolve_uri(
+        ResourceExtensionKind::Condition,
+        RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
+    );
+    let environment = harness.resolve_uri(
+        ResourceExtensionKind::Label,
+        RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
+    );
+    assert_eq!(
+        reconciliation_error.condition(),
+        Some(&reconciliation_error_meta)
+    );
+    assert_eq!(environment.condition(), None);
+
+    // By URI alone, without knowing the kind
+    assert_eq!(
+        harness.condition_meta(RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI),
+        Some(reconciliation_error_meta)
+    );
+    assert_eq!(
+        harness.condition_meta(RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI),
+        None
+    );
+    assert_eq!(
+        harness.condition_meta("https://kamu.dev/schemas/resource/v1alpha1/conditions/Unknown"),
+        None
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+#[should_panic(expected = "declares no condition metadata")]
+fn test_condition_without_condition_meta_fails_registry_construction() {
+    ExtensionRegistryHarness::with_test_dispatchers(|b| {
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ConditionWithoutMetaSchema>>();
+    });
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+#[should_panic(expected = "declares condition metadata but is not a condition")]
+fn test_label_with_condition_meta_fails_registry_construction() {
+    ExtensionRegistryHarness::with_test_dispatchers(|b| {
+        b.add::<ResourceExtensionSchemaDispatcherImpl<LabelWithConditionMetaSchema>>();
     });
 }
 
@@ -240,6 +317,23 @@ impl ExtensionRegistryHarness {
 
     fn uri_ref(&self, uri: &str) -> TypeRef {
         TypeRef::Uri(TypeUri::new_unchecked(uri))
+    }
+
+    fn resolve_uri(
+        &self,
+        kind: ResourceExtensionKind,
+        uri: &str,
+    ) -> std::sync::Arc<ResourceExtensionSchemaRegistration> {
+        self.registry
+            .resolve(kind, &self.uri_ref(uri), &self.default_schema)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn condition_meta(&self, uri: &str) -> Option<ResourceConditionSchemaMeta> {
+        self.registry
+            .condition_meta(&TypeUri::new_unchecked(uri))
+            .copied()
     }
 
     fn assert_resolves_to_uri(
@@ -302,7 +396,10 @@ impl ExtensionRegistryHarness {
             .unwrap()
             .unwrap();
 
-        registration.dispatcher().validate_value(value).unwrap();
+        registration
+            .dispatcher()
+            .parse_value(value.clone())
+            .unwrap();
     }
 
     fn assert_value_invalid(
@@ -345,158 +442,217 @@ impl ExtensionRegistryHarness {
             .unwrap()
             .unwrap();
 
-        registration.dispatcher().validate_value(value).unwrap_err()
+        registration
+            .dispatcher()
+            .parse_value(value.clone())
+            .unwrap_err()
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-struct TestStringValue;
+/// The URI a [`TestStringValue`] is keyed by
+trait TestSchemaId: Send + Sync + 'static {
+    const ID: &'static str;
+}
 
-impl ResourceValidateSchemaValue for TestStringValue {
-    type ValidationError = ResourceExtensionValueError;
+/// A string value of the test schema `S`, keyed by that schema's URI
+struct TestStringValue<S>(String, PhantomData<fn() -> S>);
 
-    fn validate(value: &serde_json::Value) -> Result<(), Self::ValidationError> {
-        if value.is_string() {
-            Ok(())
-        } else {
-            Err(ResourceExtensionValueError::new(
-                "test value must be a string",
-            ))
-        }
+impl<S> std::fmt::Debug for TestStringValue<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("TestStringValue").field(&self.0).finish()
     }
 }
+
+impl<S> Clone for TestStringValue<S> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), PhantomData)
+    }
+}
+
+impl<S> PartialEq for TestStringValue<S> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<S: TestSchemaId> odf::metadata::resources::ResourceExtensionType for TestStringValue<S> {
+    fn type_uri_str() -> &'static str {
+        S::ID
+    }
+
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        Ok(serde_json::Value::String(self.0.clone()))
+    }
+
+    fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        let serde_json::Value::String(value) = value else {
+            return Err(serde::de::Error::custom("test value must be a string"));
+        };
+        Ok(Self(value, PhantomData))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Declares a test extension schema whose values are [`TestStringValue`],
+/// without a document
+macro_rules! declare_test_schema {
+    ($schema:ident, $schema_id:expr, $kind:ident, $applications:expr) => {
+        declare_test_schema!($schema, $schema_id, $kind, $applications, None);
+    };
+    ($schema:ident, $schema_id:expr, $kind:ident, $applications:expr, $condition:expr) => {
+        struct $schema;
+
+        impl TestSchemaId for $schema {
+            const ID: &'static str = $schema_id;
+        }
+
+        impl ResourceExtensionSchemaSpec for $schema {
+            type Value = TestStringValue<$schema>;
+
+            const SCHEMA_ID: &'static str = $schema_id;
+            const KIND: ResourceExtensionKind = ResourceExtensionKind::$kind;
+            const DOCUMENT: Option<&'static str> = None;
+            const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = $applications;
+            const CONDITION: Option<ResourceConditionSchemaMeta> = $condition;
+        }
+    };
+}
+
+/// One application of an extension under `preferred_name`, without aliases
+const fn application(
+    scope: ResourceExtensionScopeMeta,
+    preferred_name: &'static str,
+) -> ResourceExtensionApplicationMeta {
+    ResourceExtensionApplicationMeta {
+        scope,
+        preferred_name: Some(preferred_name),
+        aliases: &[],
+    }
+}
+
+const WIDGET_SCOPE: ResourceExtensionScopeMeta = ResourceExtensionScopeMeta::ResourceType {
+    schema: "https://example.com/schemas/config/v1alpha1/Widget",
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const EXACT_ONLY_SCHEMA_ID: &str = "https://kamu.dev/schemas/resource/v1alpha1/labels/ExactOnly";
 const EXACT_ONLY_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::ResourceType {
-            schema: "https://example.com/schemas/config/v1alpha1/Widget",
-        },
-        preferred_name: Some("exactonly"),
-        aliases: &[],
-    }];
+    &[application(WIDGET_SCOPE, "exactonly")];
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = ExactOnlyDispatcher,
-    value = TestStringValue,
-    schema_id = EXACT_ONLY_SCHEMA_ID,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = EXACT_ONLY_APPLICATIONS
+declare_test_schema!(
+    ExactOnlySchema,
+    EXACT_ONLY_SCHEMA_ID,
+    Label,
+    EXACT_ONLY_APPLICATIONS
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const ANY_TIER_SCHEMA_ID: &str = "https://kamu.dev/schemas/resource/v1alpha1/labels/AnyTier";
 const ANY_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::AnyResource,
-        preferred_name: Some("tier"),
-        aliases: &[],
-    }];
+    &[application(ResourceExtensionScopeMeta::AnyResource, "tier")];
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = AnyTierDispatcher,
-    value = TestStringValue,
-    schema_id = ANY_TIER_SCHEMA_ID,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = ANY_TIER_APPLICATIONS
+declare_test_schema!(
+    AnyTierSchema,
+    ANY_TIER_SCHEMA_ID,
+    Label,
+    ANY_TIER_APPLICATIONS
 );
 
 const ANY_TIER_ALIAS_CONFLICT_SCHEMA_ID: &str =
     "https://kamu.dev/schemas/resource/v1alpha1/labels/AnyTierConflict";
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = AnyTierAliasConflictDispatcher,
-    value = TestStringValue,
-    schema_id = ANY_TIER_ALIAS_CONFLICT_SCHEMA_ID,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = ANY_TIER_APPLICATIONS
+declare_test_schema!(
+    AnyTierAliasConflictSchema,
+    ANY_TIER_ALIAS_CONFLICT_SCHEMA_ID,
+    Label,
+    ANY_TIER_APPLICATIONS
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const CONTEXT_TIER_SCHEMA_ID: &str =
     "https://kamu.dev/schemas/resource/v1alpha1/labels/ContextTier";
-const CONTEXT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::ResourceContext {
-            authority: "https://example.com/schemas",
-            context: "config",
-            version: None,
-        },
-        preferred_name: Some("tier"),
-        aliases: &[],
-    }];
+const CONTEXT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] = &[application(
+    ResourceExtensionScopeMeta::ResourceContext {
+        authority: "https://example.com/schemas",
+        context: "config",
+        version: None,
+    },
+    "tier",
+)];
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = ContextTierDispatcher,
-    value = TestStringValue,
-    schema_id = CONTEXT_TIER_SCHEMA_ID,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = CONTEXT_TIER_APPLICATIONS
+declare_test_schema!(
+    ContextTierSchema,
+    CONTEXT_TIER_SCHEMA_ID,
+    Label,
+    CONTEXT_TIER_APPLICATIONS
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const VERSIONED_CONTEXT_TIER_SCHEMA_ID: &str =
     "https://kamu.dev/schemas/resource/v1alpha1/labels/VersionedContextTier";
-const VERSIONED_CONTEXT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::ResourceContext {
-            authority: "https://example.com/schemas",
-            context: "config",
-            version: Some("v1alpha1"),
-        },
-        preferred_name: Some("tier"),
-        aliases: &[],
-    }];
+const VERSIONED_CONTEXT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] = &[application(
+    ResourceExtensionScopeMeta::ResourceContext {
+        authority: "https://example.com/schemas",
+        context: "config",
+        version: Some("v1alpha1"),
+    },
+    "tier",
+)];
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = VersionedContextTierDispatcher,
-    value = TestStringValue,
-    schema_id = VERSIONED_CONTEXT_TIER_SCHEMA_ID,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = VERSIONED_CONTEXT_TIER_APPLICATIONS
+declare_test_schema!(
+    VersionedContextTierSchema,
+    VERSIONED_CONTEXT_TIER_SCHEMA_ID,
+    Label,
+    VERSIONED_CONTEXT_TIER_APPLICATIONS
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const EXACT_TIER_SCHEMA_ID: &str = "https://kamu.dev/schemas/resource/v1alpha1/labels/ExactTier";
 const EXACT_TIER_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::ResourceType {
-            schema: "https://example.com/schemas/config/v1alpha1/Widget",
-        },
-        preferred_name: Some("tier"),
-        aliases: &[],
-    }];
+    &[application(WIDGET_SCOPE, "tier")];
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = ExactTierDispatcher,
-    value = TestStringValue,
-    schema_id = EXACT_TIER_SCHEMA_ID,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = EXACT_TIER_APPLICATIONS
+declare_test_schema!(
+    ExactTierSchema,
+    EXACT_TIER_SCHEMA_ID,
+    Label,
+    EXACT_TIER_APPLICATIONS
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-kamu_resources_services::declare_resource_extension_schema_dispatcher!(
-    dispatcher = DuplicateEnvironmentDispatcher,
-    value = TestStringValue,
-    schema_id = RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
-    kind = ResourceExtensionKind::Label,
-    document = None,
-    applications = ANY_TIER_APPLICATIONS
+declare_test_schema!(
+    DuplicateEnvironmentSchema,
+    RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
+    Label,
+    ANY_TIER_APPLICATIONS
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+const TEST_CONDITION_SCHEMA_ID: &str =
+    "https://kamu.dev/schemas/resource/v1alpha1/conditions/TestCondition";
+
+declare_test_schema!(
+    ConditionWithoutMetaSchema,
+    TEST_CONDITION_SCHEMA_ID,
+    Condition,
+    ANY_TIER_APPLICATIONS
+);
+
+declare_test_schema!(
+    LabelWithConditionMetaSchema,
+    ANY_TIER_SCHEMA_ID,
+    Label,
+    ANY_TIER_APPLICATIONS,
+    Some(ResourceConditionSchemaMeta { carried: true })
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

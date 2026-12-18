@@ -10,6 +10,8 @@
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
+use crate::MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const DATASET_DEPENDENCIES_OUTBOX_VERSION: u32 = 1;
@@ -37,6 +39,8 @@ impl DatasetDependenciesMessage {
 }
 
 impl Message for DatasetDependenciesMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE;
+
     fn version() -> u32 {
         DATASET_DEPENDENCIES_OUTBOX_VERSION
     }

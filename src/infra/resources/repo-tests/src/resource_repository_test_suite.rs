@@ -12,12 +12,19 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, TimeZone, Utc};
 use database_common::PaginationOpts;
+use database_common::testing::{
+    RacingTransactionOutcome,
+    in_committed_transaction,
+    in_rolled_back_transaction,
+    race_transactions,
+};
 use dill::Catalog;
 use event_sourcing::EventID;
 use futures::TryStreamExt;
 use kamu_accounts::{Account, AccountRepository, AccountType};
 use kamu_resources::{
     CreateResourceError,
+    Description,
     ResourceHeaders,
     ResourceHeadersExt,
     ResourceID,
@@ -39,7 +46,6 @@ use kamu_resources::{
     TypeUri,
     UpdateResourceError,
     description_annotation_type_ref,
-    get_description,
     new_pending_resource_status,
 };
 
@@ -164,18 +170,18 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
         .headers
         .labels
         .entries
-        .insert("env".parse().unwrap(), serde_json::json!("prod"));
+        .insert("env".parse().unwrap(), serde_json::json!("prod").into());
     snapshot.headers.labels.entries.insert(
         "https://opendatafabric.org/schemas/labels/v1/Team"
             .parse()
             .unwrap(),
-        serde_json::json!({ "name": "data-platform", "oncall": ["alice", "bob"] }),
+        serde_json::json!({ "name": "data-platform", "oncall": ["alice", "bob"] }).into(),
     );
     snapshot.headers.annotations.entries.insert(
         "https://opendatafabric.org/schemas/labels/v1/Repo"
             .parse()
             .unwrap(),
-        serde_json::json!("https://github.com/open-data-fabric/spec"),
+        serde_json::json!("https://github.com/open-data-fabric/spec").into(),
     );
 
     repo.create_resource(&snapshot).await.unwrap();
@@ -192,7 +198,7 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
     updated_headers
         .labels
         .entries
-        .insert("env".parse().unwrap(), serde_json::json!("staging"));
+        .insert("env".parse().unwrap(), serde_json::json!("staging").into());
     updated_headers.labels.entries.remove(
         &"https://opendatafabric.org/schemas/labels/v1/Team"
             .parse()
@@ -200,7 +206,7 @@ pub async fn test_create_find_update_resource_with_populated_labels_annotations(
     );
     updated_headers.annotations.entries.insert(
         "owner".parse().unwrap(),
-        serde_json::json!("https://github.com/open-data-fabric"),
+        serde_json::json!("https://github.com/open-data-fabric").into(),
     );
 
     let event_id = EventID::new(1);
@@ -1159,7 +1165,7 @@ async fn seed_label_filtered_resources(
         snapshot.id = repo.new_resource_id().await.unwrap();
         snapshot.headers.labels.entries = labels
             .iter()
-            .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v)))
+            .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
             .collect();
 
         repo.create_resource(&snapshot).await.unwrap();
@@ -1188,7 +1194,7 @@ async fn seed_labelled_resource(
     snapshot.id = repo.new_resource_id().await.unwrap();
     snapshot.headers.labels.entries = labels
         .iter()
-        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v)))
+        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
         .collect();
 
     repo.create_resource(&snapshot).await.unwrap();
@@ -1782,7 +1788,7 @@ pub async fn test_update_resource(catalog: &Catalog) {
     let mut annotations = snapshot.headers.annotations.entries.clone();
     annotations.insert(
         description_annotation_type_ref(),
-        serde_json::json!("Updated description"),
+        serde_json::json!("Updated description").into(),
     );
     let updated = ResourceSnapshot {
         headers: ResourceHeaders {
@@ -1805,8 +1811,12 @@ pub async fn test_update_resource(catalog: &Catalog) {
         .unwrap()
         .unwrap();
     assert_eq!(
-        get_description(&found.headers.annotations.entries),
-        Some("Updated description")
+        found
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap),
+        Some(Description::parse(&serde_json::json!("Updated description")).unwrap())
     );
     assert_eq!(found.headers.generation, 1);
     assert_eq!(found.last_event_id, Some(event_id));
@@ -1966,12 +1976,12 @@ pub async fn test_update_resources(catalog: &Catalog) {
     let mut first_annotations = first.headers.annotations.entries.clone();
     first_annotations.insert(
         description_annotation_type_ref(),
-        serde_json::json!("Updated first"),
+        serde_json::json!("Updated first").into(),
     );
     let mut second_annotations = second.headers.annotations.entries.clone();
     second_annotations.insert(
         description_annotation_type_ref(),
-        serde_json::json!("Updated second"),
+        serde_json::json!("Updated second").into(),
     );
 
     let updated_first = ResourceSnapshot {
@@ -2024,15 +2034,31 @@ pub async fn test_update_resources(catalog: &Catalog) {
         .unwrap();
 
     assert_eq!(
-        get_description(&found_first.headers.annotations.entries),
-        get_description(&updated_first.headers.annotations.entries)
+        found_first
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap),
+        updated_first
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap)
     );
     assert_eq!(found_first.headers.generation, 1);
     assert_eq!(found_first.last_event_id, Some(first_event_id));
 
     assert_eq!(
-        get_description(&found_second.headers.annotations.entries),
-        get_description(&updated_second.headers.annotations.entries)
+        found_second
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap),
+        updated_second
+            .headers
+            .annotations
+            .get::<Description>()
+            .map(Result::unwrap)
     );
     assert_eq!(found_second.headers.generation, 1);
     assert_eq!(found_second.last_event_id, Some(second_event_id));
@@ -2967,11 +2993,10 @@ async fn create_labelled_test_resource(
     snapshot.id = repo.new_resource_id().await.unwrap();
     snapshot.status = Some(new_pending_resource_status());
     snapshot.last_event_id = Some(EventID::new(1));
-    snapshot
-        .headers
-        .labels
-        .entries
-        .insert(label_key.parse().unwrap(), serde_json::json!(label_value));
+    snapshot.headers.labels.entries.insert(
+        label_key.parse().unwrap(),
+        serde_json::json!(label_value).into(),
+    );
     repo.create_resource(&snapshot).await.unwrap();
     projection_repo
         .replace_entries(
@@ -3000,6 +3025,52 @@ async fn request_test_resource_deletion(
         .await
         .unwrap();
     deleting
+}
+
+/// A resource as apply creates it: its first generation, not reconciled yet
+async fn create_pending_test_resource(
+    repo: &dyn ResourceRepository,
+    account_handle: &odf::ResourceOwnerHandle,
+    name: &str,
+) -> ResourceSnapshot {
+    let mut snapshot = make_test_snapshot(account_handle, &TEST_KIND, name);
+    snapshot.id = repo.new_resource_id().await.unwrap();
+    snapshot.headers.generation = 1;
+    snapshot.status = Some(new_pending_resource_status());
+    snapshot.last_event_id = Some(EventID::new(1));
+    repo.create_resource(&snapshot).await.unwrap();
+    snapshot
+}
+
+/// Writes `snapshot` as it is once its current generation was reconciled.
+async fn mark_test_resource_reconciled(
+    repo: &dyn ResourceRepository,
+    snapshot: ResourceSnapshot,
+) -> ResourceSnapshot {
+    let mut reconciled = snapshot.clone();
+    let mut status = status_with_phase(ResourcePhase::Ready);
+    status.reconciled_generation = Some(snapshot.headers.generation);
+    reconciled.status = Some(status);
+    reconciled.last_event_id = Some(EventID::new(
+        snapshot.last_event_id.unwrap().into_inner() + 1,
+    ));
+    repo.update_resource(&reconciled, snapshot.last_event_id)
+        .await
+        .unwrap();
+    reconciled
+}
+
+/// Writes `snapshot` with its next generation, as an apply of a changed spec
+/// does, keeping the status of the earlier one.
+async fn bump_test_resource_generation(repo: &dyn ResourceRepository, snapshot: &ResourceSnapshot) {
+    let mut updated = snapshot.clone();
+    updated.headers.generation += 1;
+    updated.last_event_id = Some(EventID::new(
+        snapshot.last_event_id.unwrap().into_inner() + 1,
+    ));
+    repo.update_resource(&updated, snapshot.last_event_id)
+        .await
+        .unwrap();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3120,7 +3191,7 @@ async fn seed_labelled_resource_created_at(
     snapshot.headers.updated_at = created_at;
     snapshot.headers.labels.entries = labels
         .iter()
-        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v)))
+        .map(|(k, v)| ((*k).parse().unwrap(), serde_json::json!(v).into()))
         .collect();
 
     repo.create_resource(&snapshot).await.unwrap();
@@ -3135,6 +3206,81 @@ async fn seed_labelled_resource_created_at(
         .unwrap();
 
     snapshot.id
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_find_unsettled_resource_ids_selects_by_lifecycle(catalog: &Catalog) {
+    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+
+    let pending = create_pending_test_resource(repo.as_ref(), &account_handle, "pending").await;
+
+    let reconciled =
+        create_pending_test_resource(repo.as_ref(), &account_handle, "reconciled").await;
+    mark_test_resource_reconciled(repo.as_ref(), reconciled).await;
+
+    let updated = create_pending_test_resource(repo.as_ref(), &account_handle, "updated").await;
+    let updated = mark_test_resource_reconciled(repo.as_ref(), updated).await;
+    bump_test_resource_generation(repo.as_ref(), &updated).await;
+
+    let deleting = create_pending_test_resource(repo.as_ref(), &account_handle, "deleting").await;
+    let deleting = request_test_resource_deletion(repo.as_ref(), deleting, Utc::now()).await;
+
+    let deleted = create_pending_test_resource(repo.as_ref(), &account_handle, "deleted").await;
+    let deleted = request_test_resource_deletion(repo.as_ref(), deleted, Utc::now()).await;
+    let mut completed = deleted.clone();
+    completed.headers.deleted_at = Some(Utc::now());
+    completed.last_event_id = Some(EventID::new(
+        deleted.last_event_id.unwrap().into_inner() + 1,
+    ));
+    repo.update_resource(&completed, deleted.last_event_id)
+        .await
+        .unwrap();
+
+    let mut other_kind = make_test_snapshot(&account_handle, &OTHER_KIND, "other-kind");
+    other_kind.id = repo.new_resource_id().await.unwrap();
+    other_kind.headers.generation = 1;
+    other_kind.status = Some(new_pending_resource_status());
+    repo.create_resource(&other_kind).await.unwrap();
+
+    let ids = repo
+        .find_unsettled_resource_ids(&TEST_KIND, None, 10)
+        .await
+        .unwrap();
+
+    let mut expected = vec![pending.id, updated.id, deleting.id];
+    expected.sort();
+    assert_eq!(ids, expected);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_find_unsettled_resource_ids_pages_in_id_order(catalog: &Catalog) {
+    let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+
+    let mut all = Vec::new();
+    for name in ["res-a", "res-b", "res-c"] {
+        all.push(
+            create_pending_test_resource(repo.as_ref(), &account_handle, name)
+                .await
+                .id,
+        );
+    }
+    all.sort();
+
+    let first_page = repo
+        .find_unsettled_resource_ids(&TEST_KIND, None, 2)
+        .await
+        .unwrap();
+    let second_page = repo
+        .find_unsettled_resource_ids(&TEST_KIND, first_page.last(), 2)
+        .await
+        .unwrap();
+
+    assert_eq!(first_page, all[..2]);
+    assert_eq!(second_page, all[2..]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3558,6 +3704,184 @@ pub async fn test_find_resource_ids_by_schema_and_label_any_account_discriminate
         vec![wanted],
         "spanning accounts must not relax the liveness or label-pair filters"
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_rolled_back_create_leaves_no_resource(catalog: &Catalog) {
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "rolled-back");
+    let id = snapshot.id;
+
+    in_rolled_back_transaction(catalog, |catalog| async move {
+        let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+        repo.create_resource(&snapshot).await.unwrap();
+    })
+    .await;
+
+    let (found, found_id) = in_committed_transaction(catalog, |catalog| async move {
+        let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+        let found = repo.find_resource_snapshot_by_id(&id).await.unwrap();
+        let found_id = repo
+            .find_resource_id_by_name(
+                &account_handle.did,
+                &TEST_KIND,
+                &"rolled-back".parse().unwrap(),
+            )
+            .await
+            .unwrap();
+        (found, found_id)
+    })
+    .await;
+    assert_eq!(found, None);
+    assert_eq!(found_id, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_create_same_name_in_concurrent_transactions(catalog: &Catalog) {
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let first = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let second = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let first_id = first.id;
+
+    let outcome = race_transactions(
+        catalog,
+        |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            repo.create_resource(&first).await.unwrap();
+        },
+        move |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            repo.create_resource(&second).await
+        },
+    )
+    .await;
+
+    assert_matches!(
+        outcome,
+        RacingTransactionOutcome::FailedAtWrite(CreateResourceError::Duplicate(_))
+            | RacingTransactionOutcome::FailedAtCommit(_)
+    );
+    let committed_id = in_committed_transaction(catalog, |catalog| async move {
+        catalog
+            .get_one::<dyn ResourceRepository>()
+            .unwrap()
+            .find_resource_id_by_name(
+                &account_handle.did,
+                &TEST_KIND,
+                &"contested".parse().unwrap(),
+            )
+            .await
+            .unwrap()
+    })
+    .await;
+    assert_eq!(committed_id, Some(first_id));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_create_name_freed_by_concurrent_deletion_request(catalog: &Catalog) {
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let holder = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let successor = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let (holder_id, successor_id) = (holder.id, successor.id);
+
+    in_committed_transaction(catalog, |catalog| async move {
+        let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+        repo.create_resource(&holder).await.unwrap();
+    })
+    .await;
+
+    let outcome = race_transactions(
+        catalog,
+        |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            let mut snapshot = repo
+                .find_resource_snapshot_by_id(&holder_id)
+                .await
+                .unwrap()
+                .unwrap();
+            snapshot.headers.deletion_requested_at = Some(Utc::now());
+            repo.update_resource(&snapshot, snapshot.last_event_id)
+                .await
+                .unwrap();
+        },
+        move |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            repo.create_resource(&successor).await
+        },
+    )
+    .await;
+
+    assert_matches!(outcome, RacingTransactionOutcome::Committed);
+    let committed_id = in_committed_transaction(catalog, |catalog| async move {
+        catalog
+            .get_one::<dyn ResourceRepository>()
+            .unwrap()
+            .find_resource_id_by_name(
+                &account_handle.did,
+                &TEST_KIND,
+                &"contested".parse().unwrap(),
+            )
+            .await
+            .unwrap()
+    })
+    .await;
+    assert_eq!(committed_id, Some(successor_id));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_create_name_twice_while_concurrent_deletion_request_frees_it(catalog: &Catalog) {
+    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let holder = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let first_successor = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let second_successor = make_test_snapshot(&account_handle, &TEST_KIND, "contested");
+    let (holder_id, second_successor_id) = (holder.id, second_successor.id);
+
+    in_committed_transaction(catalog, |catalog| async move {
+        let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+        repo.create_resource(&holder).await.unwrap();
+    })
+    .await;
+
+    let outcome = race_transactions(
+        catalog,
+        |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            let mut snapshot = repo
+                .find_resource_snapshot_by_id(&holder_id)
+                .await
+                .unwrap()
+                .unwrap();
+            snapshot.headers.deletion_requested_at = Some(Utc::now());
+            repo.update_resource(&snapshot, snapshot.last_event_id)
+                .await
+                .unwrap();
+        },
+        move |catalog| async move {
+            let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
+            repo.create_resource(&first_successor).await.unwrap();
+            repo.create_resource(&second_successor).await
+        },
+    )
+    .await;
+
+    assert_matches!(
+        outcome,
+        RacingTransactionOutcome::FailedAtWrite(CreateResourceError::Duplicate(_))
+    );
+    let second_successor_found = in_committed_transaction(catalog, |catalog| async move {
+        catalog
+            .get_one::<dyn ResourceRepository>()
+            .unwrap()
+            .find_resource_snapshot_by_id(&second_successor_id)
+            .await
+            .unwrap()
+    })
+    .await;
+    assert_eq!(second_successor_found, None);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

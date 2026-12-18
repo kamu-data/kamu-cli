@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use dill::component;
 use internal_error::*;
-use kamu_accounts::{DEFAULT_ACCOUNT_NAME, LoggedAccount};
+use kamu_accounts::{AccountHandle, DEFAULT_ACCOUNT_NAME, Principal};
 use kamu_core::TenancyConfig;
 use kamu_datasets::{
     CreateDatasetError,
@@ -46,13 +46,28 @@ pub struct CreateDatasetUseCaseHelper {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl CreateDatasetUseCaseHelper {
+    /// The account that will own a dataset the principal creates
+    pub fn principal_owner_account(
+        principal: &Principal,
+    ) -> Result<&AccountHandle, odf::AccessError> {
+        match principal {
+            Principal::User(account) => Ok(account),
+            Principal::Node => Err(odf::AccessError::Unauthorized(
+                "The node has no account to own a dataset".into(),
+            )),
+            Principal::Anonymous => {
+                panic!("Anonymous account cannot create dataset");
+            }
+        }
+    }
+
     /// Given a raw alias under which user wants to create a dataset and user's
     /// credentials determine the target account under which dataset will be
     /// created and whether user has permissions to do so
     pub async fn resolve_alias_target(
         &self,
         raw_alias: &odf::DatasetAlias,
-        subject: &LoggedAccount,
+        subject: &AccountHandle,
     ) -> Result<(CanonicalDatasetAlias, odf::AccountID), CreateDatasetError> {
         match self.tenancy_config.as_ref() {
             TenancyConfig::SingleTenant => {
@@ -62,12 +77,12 @@ impl CreateDatasetUseCaseHelper {
                         None,
                         raw_alias.dataset_name.clone(),
                     )),
-                    subject.account_handle.did.clone(),
+                    subject.did.clone(),
                 ))
             }
             TenancyConfig::MultiTenant => {
                 if let Some(account_name) = &raw_alias.account_name
-                    && *account_name != subject.account_handle.name
+                    && *account_name != subject.name
                 {
                     // Creating dataset for account different that the subject
                     if let Some(account) = self
@@ -77,7 +92,7 @@ impl CreateDatasetUseCaseHelper {
                         .account_by_name(account_name)
                         .await?
                         && Self::has_cross_account_create_access(
-                            subject.account_handle.name.as_str(),
+                            subject.name.as_str(),
                             account.account_name.as_str(),
                         )
                     {
@@ -91,10 +106,10 @@ impl CreateDatasetUseCaseHelper {
                 } else {
                     Ok((
                         CanonicalDatasetAlias::new(odf::DatasetAlias::new(
-                            Some(subject.account_handle.name.clone()),
+                            Some(subject.name.clone()),
                             raw_alias.dataset_name.clone(),
                         )),
-                        subject.account_handle.did.clone(),
+                        subject.did.clone(),
                     ))
                 }
             }
@@ -279,6 +294,8 @@ impl CreateDatasetUseCaseHelper {
             .await
     }
 
+    /// Sets the first `HEAD` of a dataset; fails with a CAS error if the
+    /// dataset already has one
     pub async fn set_created_head(
         &self,
         dataset: ResolvedDataset,
@@ -288,10 +305,10 @@ impl CreateDatasetUseCaseHelper {
             .as_metadata_chain()
             .set_ref(
                 &odf::BlockRef::Head,
+                None,
                 initial_head,
                 odf::dataset::SetRefOpts {
                     validate_block_present: true,
-                    check_ref_is: Some(None),
                 },
             )
             .await

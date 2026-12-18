@@ -32,13 +32,18 @@ A user may write **only**: `$schema`, `headers.{id?, account?, name, labels, ann
 `spec`. `deny_unknown_fields` means a manifest **cannot** carry `status`, timestamps, or
 `generation` — those are server-owned.
 
+The manifest is the wire form, so `spec` is JSON here. Once the type is known, code works on the
+typed `R::Spec` and typed labels, annotations and conditions; JSON comes back only for storage
+and the API.
+
 > **Well-known annotations.** `description` is not a dedicated header field — it is the *first*
 > well-known entry in `headers.annotations`, establishing the pattern future well-known annotations
 > (e.g. an icon or docs link) will follow. A well-known annotation is declared as a schema URI,
-> embedded JSON Schema doc, and typed validator in
+> embedded JSON Schema doc, and typed value (`odf::metadata::resources::ResourceExtensionType` plus
+> the kind trait `ResourceAnnotationType`) in
 > [`validation/schemas/annotations/description.rs`](/src/domain/resources/domain/src/validation/schemas/annotations/description.rs),
 > mirroring the category-specific schema files used for labels and conditions. A DI-registered
-> extension-schema dispatcher validates the value and the facade apply preparation canonicalizes
+> extension-schema dispatcher parses the value into that type and the facade apply preparation canonicalizes
 > authored short names (for example `description`) to the stable schema URI
 > (`https://kamu.dev/schemas/resource/v1alpha1/annotations/Description`) before diffing and storage.
 > Runtime description lookup and the missing-description warning therefore read the canonical URI
@@ -59,10 +64,11 @@ A user may write **only**: `$schema`, `headers.{id?, account?, name, labels, ann
 > downstream carries the plain `TypeUri`. Both serialize byte-identically, so there's no wire/storage
 > difference.
 
-> **`ResourceOwnerRef`** is ODF's generated `auth::ResourceOwnerRef` struct — `{ id: Option<ResourceID>,
-> did: Option<AccountID>, name: Option<AccountName> }`, all fields optional — shared by the manifest
-> `account` field and every facade selector's `account`. See [§7](resources-framework.md#7-account-resolution--authorization)
-> for how a selector resolves to an account and how an empty one (`{}`) is rejected.
+> **`ResourceOwnerRef`** is ODF's generated `auth::ResourceOwnerRef` struct —
+> `{ r#type: Option<TypeRef>, id: Option<ResourceID>, did: Option<AccountDid>, name: Option<AccountName> }`,
+> all fields optional — shared by the manifest `account` field and every facade selector's `account`.
+> See [§7](resources-framework.md#7-account-resolution--authorization) for how a selector resolves to an
+> account and how an empty one (`{}`) is rejected.
 
 The `id` is **not** something the user assigns — a new resource's UID is always allocated by the
 server. It may only be *supplied* on a manifest to point at an already-existing resource for an
@@ -78,8 +84,8 @@ pub struct ResourceHeaders {
     pub id: ResourceID,                      // generated — stable identity, assigned once
     pub account: auth::ResourceOwnerHandle,  // resolved owning account: resource id (`id`) + DID (`did`) + name
     pub name: ResourceName,                  // (authored)
-    pub labels: ResourceLabels,              // (authored) BTreeMap<TypeRef, serde_json::Value>
-    pub annotations: ResourceAnnotations,    // (authored) BTreeMap<TypeRef, serde_json::Value>
+    pub labels: ResourceLabels,              // (authored) BTreeMap<TypeRef, ResourceLabelValue>
+    pub annotations: ResourceAnnotations,    // (authored) BTreeMap<TypeRef, ResourceAnnotationValue>
     pub generation: u64,                     // generated — bumps once per apply that changes headers or spec
     pub status_generation: u64,              // generated — bumps on every status update, deletion request and deletion
     pub created_at: DateTime<Utc>,           // generated
@@ -154,7 +160,7 @@ The behaviorally-significant consequences of adopting these shapes:
 
 - **`headers.account` is a mandatory `auth::ResourceOwnerHandle`** carrying the RFC-18 shape — the account
   *resource* id (`id: ResourceID`, an artificial UUID stored on `accounts.resource_id`), the account
-  DID (`did: AccountID`), and the account `name`. The `resources` table stores only `account_id` (the
+  DID (`did: AccountDid`), and the account `name`. The `resources` table stores only `account_id` (the
   DID), so repositories resolve **both the name and the account resource id** on every read
   (Postgres/SQLite via `JOIN accounts`, selecting `accounts.resource_id`; in-memory via a batched
   `AccountRepository` lookup — no N+1). Neither is persisted on the resource row, so an account rename

@@ -8,10 +8,9 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use dill::*;
-use internal_error::InternalError;
 use messaging_outbox::*;
 use serde::{Deserialize, Serialize};
 
@@ -29,10 +28,10 @@ test_message_type!(B);
 test_message_type!(C); // No consumers
 test_message_type!(D);
 
-test_message_consumer!(A, A, TEST_PRODUCER_A, Immediate, All);
-test_message_consumer!(B, B, TEST_PRODUCER_B, Immediate, All);
-test_message_consumer!(D, D1, TEST_PRODUCER_D, Immediate, All);
-test_message_consumer!(D, D2, TEST_PRODUCER_D, Immediate, All);
+test_message_consumer!(A, A, Immediate, All);
+test_message_consumer!(B, B, Immediate, All);
+test_message_consumer!(D, D1, Immediate, All);
+test_message_consumer!(D, D2, Immediate, All);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -212,9 +211,9 @@ impl ImmediateOutboxHarness {
         b.add::<TestMessageConsumerB>();
         b.add::<TestMessageConsumerD1>();
         b.add::<TestMessageConsumerD2>();
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageB>(&mut b, TEST_PRODUCER_B);
-        register_message_dispatcher::<TestMessageD>(&mut b, TEST_PRODUCER_D);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageB>>();
+        b.add::<MessageDispatcherT<TestMessageD>>();
 
         let catalog = b.build();
 

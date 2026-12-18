@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::response::{IntoResponse, Response};
-use database_common::DatabaseTransactionRunner;
+use database_common::transaction;
 use dill::{Catalog, CatalogBuilder};
 use http::Uri;
 use internal_error::*;
@@ -26,6 +26,8 @@ use kamu_accounts::{
 };
 use kamu_accounts_services::{PasswordLoginCredentials, PasswordPolicyConfig};
 use kamu_adapter_http::DatasetAuthorizationLayer;
+use kamu_datasets::VersionedFilesConfig;
+use kamu_webhooks::WebhooksConfig;
 use observability::axum::panic_handler;
 use rust_embed::RustEmbed;
 use serde::Serialize;
@@ -33,7 +35,13 @@ use tower_http::catch_panic::CatchPanicLayer;
 use url::Url;
 use utoipa_axum::router::OpenApiRouter;
 
-use super::{UIConfiguration, UIFeatureFlags, graphql_handler};
+use super::{
+    UIConfiguration,
+    UIFeatureFlags,
+    UIVersionedFilesConfiguration,
+    UIWebhooksConfiguration,
+    graphql_handler,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -75,11 +83,13 @@ impl WebUIServer {
         current_account_name: odf::AccountName,
         predefined_accounts_config: &PredefinedAccountsConfig,
         file_upload_limit_config: &FileUploadLimitConfig,
+        versioned_files_config: &VersionedFilesConfig,
         enable_dataset_env_vars_management: bool,
         allow_anonymous: bool,
         address: Option<IpAddr>,
         port: Option<u16>,
         password_policy_config: &PasswordPolicyConfig,
+        webhooks_config: &WebhooksConfig,
     ) -> Result<Self, InternalError> {
         let addr = SocketAddr::from((
             address.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
@@ -126,6 +136,13 @@ impl WebUIServer {
                 enable_dataset_env_vars_management,
                 allow_anonymous,
                 enable_terms_of_service: true,
+            },
+            webhooks: UIWebhooksConfiguration {
+                loopback_targets_only: webhooks_config.loopback_targets_only,
+            },
+            versioned_files: UIVersionedFilesConfiguration {
+                max_in_band_content_size_in_bytes: versioned_files_config
+                    .max_in_band_content_size_in_bytes,
             },
         };
 
@@ -250,11 +267,10 @@ impl WebUIServer {
         catalog: Catalog,
         login_instructions: &WebUILoginInstructions,
     ) -> Result<String, InternalError> {
-        let transaction_runner = DatabaseTransactionRunner::new(catalog);
-
-        transaction_runner
-            .transactional_with(|auth_svc: Arc<dyn AuthenticationService>| async move {
-                Ok(auth_svc
+        let access_token = transaction!(
+            #[catalog(catalog)]
+            |auth_svc: Arc<dyn AuthenticationService>| {
+                auth_svc
                     .login(
                         &login_instructions.login_method,
                         login_instructions.login_credentials_json.clone(),
@@ -262,9 +278,10 @@ impl WebUIServer {
                     )
                     .await
                     .unwrap()
-                    .access_token)
-            })
-            .await
+                    .access_token
+            }
+        );
+        Ok(access_token)
     }
 
     pub fn local_addr(&self) -> &SocketAddr {

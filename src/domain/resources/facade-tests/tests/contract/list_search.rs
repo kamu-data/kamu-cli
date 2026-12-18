@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use database_common::PaginationOpts;
+use kamu_configuration::RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI;
 use kamu_resources::{
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
     ResourceID,
@@ -16,13 +17,15 @@ use kamu_resources::{
 };
 use kamu_resources_facade::{
     ListResourcesError,
+    ResourceAccountResolutionError,
+    ResourceAccountResolutionProblemCode,
     ResourceLabelFilterProblemCode,
     SearchResourcesRequest,
 };
 use pretty_assertions::{assert_eq, assert_matches};
 
 use crate::contract_test;
-use crate::harness::{FacadeContractHarness, TestAccount};
+use crate::harness::{FacadeContractHarness, LocalFacadeHarness, TestAccount};
 use crate::helpers::{
     SECRET_SET_CANONICAL_SELECTOR,
     SECRET_SET_SCHEMA_STR,
@@ -209,6 +212,7 @@ pub async fn test_per_selector_account_is_authorized(h: &impl FacadeContractHarn
 
     let bobs_selector = ResourceSelector {
         account: Some(kamu_resources::ResourceOwnerRef {
+            r#type: None,
             id: None,
             did: None,
             name: Some(h.account_name(TestAccount::Bob)),
@@ -285,6 +289,48 @@ pub async fn test_per_selector_account_is_authorized(h: &impl FacadeContractHarn
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+// RF-105B
+#[test_log::test(tokio::test)]
+async fn test_admin_may_search_another_account() {
+    let h = LocalFacadeHarness::new().await;
+    create_variable_set(&h, TestAccount::Bob, "bob-own").await;
+
+    let names = h
+        .search_variable_set_names(h.facade_for_admin(), Some(TestAccount::Bob))
+        .await
+        .expect("an admin may read another account's resources");
+
+    assert_eq!(names, vec!["bob-own"]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-105C
+#[test_log::test(tokio::test)]
+async fn test_node_cannot_search_with_or_without_an_account() {
+    for account in [Some(TestAccount::Bob), None] {
+        let h = LocalFacadeHarness::new().await;
+        create_variable_set(&h, TestAccount::Bob, "bob-own").await;
+
+        let result = h
+            .search_variable_set_names(h.facade_for_node(), account)
+            .await;
+
+        assert_matches!(
+            result,
+            Err(ListResourcesError::AccountResolution(
+                ResourceAccountResolutionError {
+                    code: ResourceAccountResolutionProblemCode::EmptySelector,
+                    ..
+                }
+            )),
+            "account: {account:?}"
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 // RF-180
 contract_test!(
     type_less_selector_may_name_an_account,
@@ -302,6 +348,7 @@ pub async fn test_type_less_selector_may_name_an_account(h: &impl FacadeContract
 
     let facade = h.facade_for(TestAccount::Alice);
     let account_ref = |account| kamu_resources::ResourceOwnerRef {
+        r#type: None,
         id: None,
         did: None,
         name: Some(h.account_name(account)),
@@ -407,6 +454,7 @@ pub async fn test_any_type_selector_scope_limits(h: &impl FacadeContractHarness)
     let err = search(vec![
         ResourceSelector {
             account: Some(kamu_resources::ResourceOwnerRef {
+                r#type: None,
                 id: None,
                 did: None,
                 name: Some(h.account_name(TestAccount::Alice)),
@@ -1490,6 +1538,78 @@ pub async fn test_search_filter_by_free_form_label(h: &impl FacadeContractHarnes
         .items;
 
     assert_eq!(sorted_summary_names(items), vec!["list-filter-freeform-a"]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// RF-183
+contract_test!(
+    search_filter_matches_a_label_in_its_stored_form,
+    super::test_search_filter_matches_a_label_in_its_stored_form
+);
+
+/// A registered label is stored as its parsed value, which may be spelled
+/// differently from what the manifest authored: a dataset DID written in
+/// base58 is stored in its canonical base16 form. A filter spelled the way the
+/// manifest was must still match.
+pub async fn test_search_filter_matches_a_label_in_its_stored_form(h: &impl FacadeContractHarness) {
+    const BASE58_DATASET_DID: &str = "did:odf:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
+
+    create_variable_set_with_labels(
+        h,
+        TestAccount::Alice,
+        "list-filter-did-base58",
+        &[(
+            RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+            BASE58_DATASET_DID.into(),
+        )],
+    )
+    .await;
+
+    let facade = h.facade_for(TestAccount::Alice);
+
+    let items = facade
+        .search(SearchResourcesRequest {
+            visibility: ResourceVisibility::Active,
+            selectors: vec![ResourceSelector {
+                labels: Some(label_filter(&[(
+                    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+                    BASE58_DATASET_DID,
+                )])),
+                ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
+            }],
+            pagination: PaginationOpts::from_max_results(1000),
+        })
+        .await
+        .unwrap()
+        .items;
+
+    assert_eq!(sorted_summary_names(items), vec!["list-filter-did-base58"]);
+
+    // The stored form is the canonical one, so it matches as well
+    let base16_dataset_did = odf::DatasetID::from_did_str(BASE58_DATASET_DID)
+        .unwrap()
+        .as_did_str()
+        .to_string();
+    assert_ne!(base16_dataset_did, BASE58_DATASET_DID);
+
+    let items = facade
+        .search(SearchResourcesRequest {
+            visibility: ResourceVisibility::Active,
+            selectors: vec![ResourceSelector {
+                labels: Some(label_filter(&[(
+                    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
+                    &base16_dataset_did,
+                )])),
+                ..ResourceSelector::of_type(VARIABLE_SET_CANONICAL_SELECTOR.parse().unwrap())
+            }],
+            pagination: PaginationOpts::from_max_results(1000),
+        })
+        .await
+        .unwrap()
+        .items;
+
+    assert_eq!(sorted_summary_names(items), vec!["list-filter-did-base58"]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

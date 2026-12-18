@@ -30,6 +30,7 @@ e2e = [
 
 
 [dependencies]
+common-macros = { workspace = true }
 database-common = { workspace = true }
 database-common-macros = { workspace = true }
 email-utils = { workspace = true }
@@ -44,6 +45,7 @@ kamu-core = { workspace = true, features = [
     "utoipa",
 ] }
 kamu-datasets = { workspace = true }
+kamu-resources-services = { workspace = true }
 kamu-signing = { workspace = true, default-features = false, features = [
     "utoipa",
 ] }
@@ -66,12 +68,11 @@ axum-extra = { version = "0.12", features = [
 ] }
 base64 = { version = "0.23", default-features = false }
 bytes = "1"
-canonical_json = { version = "0.7", default-features = false }
 chrono = { version = "0.4", features = [
     "serde",
 ] }
 datafusion = { version = "55", default-features = false } # TODO: Currently needed for type conversions but ideally should be encapsulated by kamu-core
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 flate2 = "1" # GZip decoder
 futures = "0.3"
 graphql-parser = "0.4"
@@ -79,6 +80,9 @@ headers = { version = "0.4", default-features = false }
 http = "1"
 http-body-util = { version = "0.1", default-features = false }
 indoc = "2"
+jsonwebtoken = { version = "12", default-features = false, features = [
+    "rust_crypto",
+] }
 reqwest = { version = "0.12", default-features = false, features = [
     "brotli",
     "deflate",
@@ -90,6 +94,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 serde = { version = "1", features = [
     "derive",
 ] }
+serde_jcs = "0.2"
 serde_json = { version = "1", default-features = false }
 serde_with = { version = "3", default-features = false }
 setty = { version = "1", default-features = false, features = [
@@ -144,7 +149,9 @@ kamu-core = { workspace = true, features = [
     "testing",
 ] }
 kamu-datasets-inmem = { workspace = true }
-kamu-datasets-services = { workspace = true }
+kamu-datasets-services = { workspace = true, features = [
+    "testing",
+] }
 kamu-ingest-datafusion = { workspace = true }
 messaging-outbox = { workspace = true }
 observability = { workspace = true, features = [

@@ -7,7 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use database_common::PaginationOpts;
 use futures::{StreamExt, TryStreamExt};
+use kamu_datasets::{DatasetBlocksFilter, DatasetBlocksQueryService, ResolvedDataset};
 use odf::dataset::MetadataChainExt as _;
 
 use crate::prelude::*;
@@ -77,11 +79,7 @@ impl<'a> MetadataChain<'a> {
         let account = Account::from_dataset_alias(ctx, self.dataset_request_state.dataset_alias())
             .await?
             .expect("Account must exist");
-        Ok(if let Some(block) = block_maybe {
-            Some(MetadataBlockExtended::new(ctx, hash, block, account).await?)
-        } else {
-            None
-        })
+        Ok(block_maybe.map(|block| MetadataBlockExtended::new(hash, block, account)))
     }
 
     /// Returns a metadata block corresponding to the specified hash and encoded
@@ -104,9 +102,8 @@ impl<'a> MetadataChain<'a> {
             None => Ok(None),
             Some(block) => match format {
                 MetadataManifestFormat::Yaml => {
-                    let block_content = MetadataBlock::with_extended_aliases(ctx, block).await?;
                     let ser = odf::metadata::serde::yaml::YamlMetadataBlockSerializer;
-                    let buffer = ser.write_manifest(&block_content).int_err()?;
+                    let buffer = ser.write_manifest(&block).int_err()?;
                     let content = std::str::from_utf8(&buffer).int_err()?;
                     Ok(Some(content.to_string()))
                 }
@@ -116,18 +113,32 @@ impl<'a> MetadataChain<'a> {
 
     // TODO: Add ref parameter (defaulting to "head")
     // TODO: Support before/after style iteration
-    /// Iterates all metadata blocks in the reverse chronological order
-    #[tracing::instrument(level = "info", name = MetadataChain_blocks, skip_all, fields(?page, ?per_page))]
+    /// Iterates metadata blocks, optionally filtered, in the reverse
+    /// chronological order
+    #[tracing::instrument(level = "info", name = MetadataChain_blocks, skip_all, fields(?page, ?per_page, ?filter))]
     async fn blocks(
         &self,
         ctx: &Context<'_>,
         page: Option<usize>,
         per_page: Option<usize>,
+        #[graphql(desc = "Counts and pages only the matching blocks")] filter: Option<
+            MetadataBlocksFilter,
+        >,
     ) -> Result<MetadataBlockConnection> {
         let resolved_dataset = self.dataset_request_state.resolved_dataset(ctx).await?;
 
         let page = page.unwrap_or(0);
         let per_page = per_page.unwrap_or(Self::DEFAULT_BLOCKS_PER_PAGE);
+
+        if let Some(filter) = filter
+            .map(MetadataBlocksFilter::into_domain)
+            .transpose()?
+            .flatten()
+        {
+            return self
+                .filtered_blocks(ctx, resolved_dataset, &filter, page, per_page)
+                .await;
+        }
 
         let chain = resolved_dataset.as_metadata_chain();
 
@@ -141,7 +152,7 @@ impl<'a> MetadataChain<'a> {
 
         // Special case: head block request
         if page == 0 && per_page == 1 {
-            let block = MetadataBlockExtended::new(ctx, head, head_block, account).await?;
+            let block = MetadataBlockExtended::new(head, head_block, account);
             Ok(MetadataBlockConnection::new(
                 vec![block],
                 page,
@@ -157,7 +168,7 @@ impl<'a> MetadataChain<'a> {
 
             let mut nodes = Vec::new();
             while let Some((hash, block)) = block_stream.try_next().await.int_err()? {
-                let block = MetadataBlockExtended::new(ctx, hash, block, account.clone()).await?;
+                let block = MetadataBlockExtended::new(hash, block, account.clone());
                 nodes.push(block);
             }
 
@@ -168,6 +179,42 @@ impl<'a> MetadataChain<'a> {
                 total_count,
             ))
         }
+    }
+
+    #[graphql(skip)]
+    async fn filtered_blocks(
+        &self,
+        ctx: &Context<'_>,
+        resolved_dataset: &ResolvedDataset,
+        filter: &DatasetBlocksFilter,
+        page: usize,
+        per_page: usize,
+    ) -> Result<MetadataBlockConnection> {
+        let blocks_query_service = from_catalog_n!(ctx, dyn DatasetBlocksQueryService);
+
+        let listing = blocks_query_service
+            .list_blocks(
+                resolved_dataset,
+                filter,
+                PaginationOpts::from_page(page, per_page),
+            )
+            .await?;
+
+        let account = Account::from_dataset_alias(ctx, self.dataset_request_state.dataset_alias())
+            .await?
+            .expect("Account must exist");
+
+        let mut nodes = Vec::with_capacity(listing.blocks.len());
+        for (hash, block) in listing.blocks {
+            nodes.push(MetadataBlockExtended::new(hash, block, account.clone()));
+        }
+
+        Ok(MetadataBlockConnection::new(
+            nodes,
+            page,
+            per_page,
+            listing.total_count,
+        ))
     }
 }
 

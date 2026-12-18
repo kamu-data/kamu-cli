@@ -1,16 +1,51 @@
 FROM rustfs/rustfs:1.0.0-alpha.90
+ARG TARGETARCH
 
 COPY data /data.tmp
 
-# Random sleep is needed when building multi-arch images as they will race for the same port
-RUN mkdir /data; \
-    sleep $(($RANDOM % 10)); \
-    minio server /data & \
+# AWS CLI is installed and removed within this step, only to upload the data.
+# Credentials must match RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY in docker-compose.yml.
+# The CLI needs a region to sign requests; RustFS accepts any, and us-east-1 (the S3 default)
+# also spares `aws s3 mb` a LocationConstraint.
+# Multi-arch builds run this step for each platform in parallel in a shared network namespace,
+# so each platform's server gets its own port.
+# RustFS may not exit on SIGTERM after serving writes, so it is killed after a grace period.
+USER root
+RUN case "$TARGETARCH" in \
+        amd64) port=9000 ;; \
+        arm64) port=9001 ;; \
+        *) port=9002 ;; \
+    esac && \
+    export RUSTFS_ACCESS_KEY=demo RUSTFS_SECRET_KEY=demo123 && \
+    export AWS_ACCESS_KEY_ID=demo \
+        AWS_SECRET_ACCESS_KEY=demo123 \
+        AWS_DEFAULT_REGION=us-east-1 \
+        AWS_ENDPOINT_URL=http://127.0.0.1:$port && \
+    apk add --no-cache --virtual .s3-upload aws-cli && \
+    mkdir -p /data /logs || exit 1; \
+    rustfs server --address 127.0.0.1:$port /data & \
     server_pid=$!; \
-    until mc alias set local http://localhost:9000 minioadmin minioadmin; do \
+    tries=0; \
+    until aws s3 ls >/dev/null 2>&1; do \
+        tries=$((tries + 1)); \
+        if [ $tries -gt 120 ]; then echo "RustFS did not start"; exit 1; fi; \
         sleep 1; \
     done; \
-    mc mb local/kamu-hub && \
-    mc cp --recursive /data.tmp/kamu-hub/* local/kamu-hub && \
-    kill $server_pid && \
-    rm -rf /data.tmp
+    aws s3 mb s3://kamu-hub && \
+    aws s3 cp --recursive --only-show-errors /data.tmp/kamu-hub s3://kamu-hub && \
+    echo "Uploaded objects: $(aws s3 ls --recursive s3://kamu-hub | wc -l)"; \
+    status=$?; \
+    kill $server_pid; \
+    tries=0; \
+    while kill -0 $server_pid 2>/dev/null && [ $tries -lt 20 ]; do \
+        tries=$((tries + 1)); \
+        sleep 1; \
+    done; \
+    kill -9 $server_pid 2>/dev/null; \
+    wait $server_pid; \
+    sync; \
+    apk del --no-cache .s3-upload >/dev/null; \
+    [ $status -eq 0 ] && \
+    rm -rf /data.tmp && \
+    chown -R rustfs:rustfs /data /logs
+USER rustfs

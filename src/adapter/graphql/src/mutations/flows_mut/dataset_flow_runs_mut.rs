@@ -46,7 +46,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
     pub async fn trigger_ingest_flow(
         &self,
         ctx: &Context<'_>,
-        ingest_config_input: Option<FlowConfigIngestInput>,
+        ingest_config_input: Option<FlowConfigRuleIngest>,
     ) -> Result<TriggerFlowResult> {
         let resolved_dataset = self.dataset_request_state.resolved_dataset(ctx).await?;
         if let Err(e) =
@@ -84,7 +84,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
             .run_flow_manually(
                 utils::system_time_now(ctx),
                 &flow_binding,
-                logged_account.account_handle.did,
+                logged_account.did,
                 maybe_forced_configuration_rule,
             )
             .await
@@ -131,7 +131,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
             .run_flow_manually(
                 utils::system_time_now(ctx),
                 &flow_binding,
-                logged_account.account_handle.did,
+                logged_account.did,
                 None,
             )
             .await
@@ -151,7 +151,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
     pub async fn trigger_compaction_flow(
         &self,
         ctx: &Context<'_>,
-        compaction_config_input: Option<FlowConfigCompactionInput>,
+        compaction_config_input: Option<FlowConfigRuleCompaction>,
     ) -> Result<TriggerFlowResult> {
         let resolved_dataset = self.dataset_request_state.resolved_dataset(ctx).await?;
         if let Err(e) =
@@ -198,7 +198,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
             .run_flow_manually(
                 utils::system_time_now(ctx),
                 &flow_binding,
-                logged_account.account_handle.did,
+                logged_account.did,
                 maybe_forced_configuration_rule,
             )
             .await
@@ -284,7 +284,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
             .run_flow_manually(
                 utils::system_time_now(ctx),
                 &flow_binding,
-                logged_account.account_handle.did,
+                logged_account.did,
                 maybe_forced_flow_config_rule,
             )
             .await
@@ -328,7 +328,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
             .run_flow_manually(
                 utils::system_time_now(ctx),
                 &flow_binding,
-                logged_account.account_handle.did,
+                logged_account.did,
                 None,
             )
             .await

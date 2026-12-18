@@ -201,6 +201,9 @@ This will do a number of highly useful checks:
 * Rust formatting check
 * `Cargo.toml` sorting and formatting check (`cargo sort`, `taplo`)
 * License headers check
+* Dividing lines check (exactly 120 characters)
+* Dataset reference writes check (references move only through the dataset's `MetadataChain::set_ref`)
+* E2E storage wiring check (a fixture wired for one database says why)
 * Dependencies check: detecting issues with existing dependencies, detecting unused dependencies
 * Rust coding practices checks (`clippy`)
 * SQLX offline data check (`sqlx` data for offline compilation must be up-to-date with the database schema)
@@ -449,18 +452,27 @@ We use the homegrown [`test-group`](https://crates.io/crates/test-group) crate t
 ### Jupyter Demo Release Procedure
 Our Jupyter demo at https://demo.kamu.dev includes a special Jupyter notebook image that embeds `kamu-cli`, multiple examples, and some other tools. The tutorials also guide users to interact with `kamu-node` deployed in the demo environment. Because of this - it's important to update Jupyter whenever we break any protocol compatibility.
 
-1. Increment `DEMO_VERSION` version in the [Makefile](https://github.com/kamu-data/kamu-cli/blob/master/images/demo/Makefile)
+The Jupyter image installs the **released** `kamu-cli` whose version is in the workspace `Cargo.toml` (read via `cargo metadata`), so that version must already be published on GitHub. A `kamu-cli` release is also how engine image updates (e.g. a new default Flink image) reach the demo. All commands below run in `images/demo`.
+
+1. Increment `DEMO_VERSION` version in the [Makefile](https://github.com/kamu-data/kamu-cli/blob/master/images/demo/Makefile). Bump it only as part of a release that publishes the images: `docker-compose.yml` on `master` points at these tags, and an unpublished tag breaks `docker compose up` for everyone following the README
 2. Set the same version for `jupyter` and `rustfs` images in [`docker-compose.yml`](https://github.com/kamu-data/kamu-cli/blob/master/images/demo/docker-compose.yml) (`rustfs` image that we will build is used to run the demo environment locally)
 3. Run `make clean`
-4. Run `make data` - this will prepare example datasets to be included into `rustfs` image
-5. Prepare your `docker buildx` to build multi-platform images (see [instructions below](#building-multi-platform-images))
-6. Run `make rustfs-multi-arch` to build **and push** multi-arch `rustfs` image
-7. Setup GitHub access token:
-  7.1. Go to [GitHub access token page](https://github.com/settings/tokens/new?description=Upload%20Kamu%20packages&scopes=write%3Apackages) and generate 
-    access token with `write:packages` permissions.
-  7.2 Run `export CR_PAT=<your_token>`. To check everything is fine run `echo $CR_PAT | docker login ghcr.io -u <your_username>> --password-stdin`
-8. Run `make jupyter-multi-arch` to build **and push** multi-arch `jupyter` image
-9. You can now proceed to deploy the new image to kubernetes environment
+4. Run `make data` - this will prepare example datasets to be included into `rustfs` image. The COVID example fetches data from `bccdc.ca`, which is not reachable from every region; use a VPN if the pull times out
+5. Test locally before publishing anything:
+   1. Run `make rustfs` and `make jupyter-local` to build single-platform images
+   2. Run `docker compose up`, open Jupyter, and go through the notebooks of every chapter, including the terminal steps they describe
+6. Prepare your `docker buildx` to build multi-platform images (see [instructions below](#building-multi-platform-images))
+7. Run `make rustfs-multi-arch` to build **and push** multi-arch `rustfs` image
+8. Setup GitHub access token:
+   1. Go to [GitHub access token page](https://github.com/settings/tokens/new?description=Upload%20Kamu%20packages&scopes=write%3Apackages) and generate access token with `write:packages` permissions.
+   2. Run `export CR_PAT=<your_token>`. To check everything is fine run `echo $CR_PAT | docker login ghcr.io -u <your_username> --password-stdin`
+9. Run `make jupyter-multi-arch` to build **and push** multi-arch `jupyter` image
+10. Check that both tags list `linux/amd64` and `linux/arm64`:
+    ```shell
+    docker buildx imagetools inspect ghcr.io/kamu-data/kamu-cli-demo-rustfs:<version> | grep Platform
+    docker buildx imagetools inspect ghcr.io/kamu-data/kamu-cli-demo-jupyter:<version> | grep Platform
+    ```
+11. You can now proceed to deploy the new image to kubernetes environment
 
 ### Minor Dependencies Update
 1. Run `cargo update` to pull in any minor updates
@@ -491,14 +503,19 @@ We release multi-platform images to provide our users with native performance wi
 
 To build multi-platform image on a local machine we use `docker buildx`. It has ability to create virtual builders that run QEMU for emulation.
 
-This command is usually enough to get started:
-```sh
-docker buildx create --use --name multi-arch-builder
-```
+1. Register QEMU emulators on Linux (needed again after a reboot); the same command also lets you run images of a different architecture:
+   ```sh
+   docker run --privileged --rm tonistiigi/binfmt --install all
+   ```
+2. Create and select a multi-platform builder. For the demo images use `make prepare-multi-arch-build` in `images/demo`; elsewhere:
+   ```sh
+   docker buildx create --use --name multi-arch-builder
+   ```
 
-If in some situation you want to run an image from different architecture on Linux under emulation - use this command to bootstrap QEMU ([source](https://wiki.archlinux.org/title/docker#Using_buildx_for_cross-compiling)):
+If a build under emulation fails with `libc-bin segfaults (script subprocess returned error exit status 139)`, reinstall the emulators ([source](https://github.com/docker/buildx/issues/314)):
 ```sh
-docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
+docker run --privileged --rm tonistiigi/binfmt --uninstall qemu-*
+docker run --privileged --rm tonistiigi/binfmt --install all
 ```
 
 
@@ -553,7 +570,7 @@ Policy and agent instructions are owned by [`AGENTS.md`](./AGENTS.md) and the ro
 What the hooks do:
 * **Command guard** — denies commands that discard uncommitted work (`git reset --hard`, `git checkout -- <path>`, `git restore`, `git stash`, `git clean -f`), `SQLX_OFFLINE=...` on the command line, and build/test output piped into `head`/`tail`; asks for approval on `git commit`/`push`/`merge`/`rebase`/`tag` and on `-p`-scoped cargo builds.
 * **Edit guard** — refuses hand edits to generated files (naming the regeneration command) and edits under a guarded path until the session has loaded the governing skill; asks before writes to agent memory.
-* **Post-edit** — runs `rustfmt` on an edited `.rs` file, then checks only the added lines (`assert!(matches!(..))`, lint suppressions, `dbg!`, plan/ticket citations and change narration in comments, license header, dividing lines); runs `cargo sort` and `taplo fmt` on an edited `Cargo.toml`, or asks for `make fmt` when either tool is missing; reminds about `make sqlx-prepare`, schema regeneration and the e2e SQLite/Postgres lockstep.
+* **Post-edit** — runs `rustfmt` on an edited `.rs` file, then checks only the added lines (`assert!(matches!(..))`, lint suppressions, `dbg!`, plan/ticket citations and change narration in comments, license header, dividing lines); runs `cargo sort` and `taplo fmt` on an edited `Cargo.toml`, or asks for `make fmt` when either tool is missing; reminds about `make sqlx-prepare`, schema regeneration and mirroring or marking e2e wiring for one database.
 * **Post-shell** — the same pass over every file a shell command changed (`sed -i`, heredocs, scripts), judged against its committed version. The changed files are found by fingerprinting the working tree before and after the command; files brought in by git commands that rewrite the tree (`switch`, `pull`, `stash`, `rebase`, ...) are left alone. A guarded path changed without its skill gets a reminder.
 * **Session start** — injects a short contract generated from `governed_paths.json`; after compaction or `/clear` skills must be loaded again.
 * **Stop** (Claude only) — if the session edited Rust and the tree changed since the last green foreground `make clippy`, reminds the agent once to run it.

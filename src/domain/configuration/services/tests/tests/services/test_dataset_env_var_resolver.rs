@@ -11,7 +11,7 @@ use chrono::{Duration, Utc};
 use kamu_configuration::{SecretSetEntry, VariableSetEntry};
 use uuid::Uuid;
 
-use crate::tests::services::dataset_env_var_service_harness::DatasetEnvVarServiceHarness;
+use crate::tests::services::DatasetEnvVarServiceHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

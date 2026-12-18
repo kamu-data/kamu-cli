@@ -12,14 +12,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use console::style as s;
-use database_common::DatabaseTransactionRunner;
+use database_common::transaction;
 use internal_error::ResultIntoInternal;
 use kamu::domain::{FileUploadLimitConfig, TenancyConfig};
 use kamu_accounts::*;
 use kamu_accounts_services::{PasswordLoginCredentials, PasswordPolicyConfig};
 use kamu_adapter_oauth::*;
-use kamu_datasets::SecretsEncryptionConfig;
-use tracing::Instrument;
+use kamu_datasets::{SecretsEncryptionConfig, VersionedFilesConfig};
+use kamu_webhooks::WebhooksConfig;
 
 use super::{CLIError, Command};
 use crate::OutputConfig;
@@ -33,11 +33,13 @@ pub struct APIServerRunCommand {
     output_config: Arc<OutputConfig>,
     predefined_accounts_config: Arc<PredefinedAccountsConfig>,
     file_upload_limit_config: Arc<FileUploadLimitConfig>,
+    versioned_files_config: Arc<VersionedFilesConfig>,
     secrets_encryption_config: Arc<SecretsEncryptionConfig>,
     auth_config: Arc<AuthConfig>,
     account_subject: Arc<CurrentAccountSubject>,
     github_auth_config: Arc<GithubAuthenticationConfig>,
     password_policy_config: Arc<PasswordPolicyConfig>,
+    webhooks_config: Arc<WebhooksConfig>,
 
     #[dill::component(explicit)]
     address: Option<IpAddr>,
@@ -58,7 +60,7 @@ pub struct APIServerRunCommand {
     #[dill::component(explicit)]
     base_catalog: dill::Catalog,
     #[dill::component(explicit)]
-    cli_catalog: dill::Catalog,
+    background_catalog: dill::Catalog,
 }
 
 impl APIServerRunCommand {
@@ -67,7 +69,7 @@ impl APIServerRunCommand {
         api_server_catalog: &dill::Catalog,
     ) -> Result<String, CLIError> {
         let current_account_name = match self.account_subject.as_ref() {
-            CurrentAccountSubject::Logged(l) => l.account_handle.name.clone(),
+            CurrentAccountSubject::Logged(l) => l.name.clone(),
             CurrentAccountSubject::Anonymous(_) => {
                 unreachable!("Cannot launch API server with anonymous account")
             }
@@ -88,8 +90,10 @@ impl APIServerRunCommand {
             password: account_config.password.into_inner(),
         };
 
-        let login_response = DatabaseTransactionRunner::new(api_server_catalog.clone())
-            .transactional_with(|auth_svc: Arc<dyn AuthenticationService>| async move {
+        let login_response = transaction!(
+            #[catalog(api_server_catalog)]
+            #[span(tracing::debug_span!("APIServerRunCommand::get_access_token"))]
+            |auth_svc: Arc<dyn AuthenticationService>| -> Result<_, CLIError> {
                 auth_svc
                     .login(
                         AccountProvider::Password.into(),
@@ -99,11 +103,8 @@ impl APIServerRunCommand {
                     )
                     .await
                     .map_int_err(CLIError::critical)
-            })
-            .instrument(tracing::debug_span!(
-                "APIServerRunCommand::get_access_token"
-            ))
-            .await?;
+            }
+        )?;
 
         Ok(login_response.access_token)
     }
@@ -130,16 +131,18 @@ impl Command for APIServerRunCommand {
     async fn run(&self) -> Result<(), CLIError> {
         let api_server = crate::explore::APIServer::new(
             &self.base_catalog,
-            &self.cli_catalog,
+            &self.background_catalog,
             self.tenancy_config,
             self.address,
             self.port,
             self.file_upload_limit_config.as_ref(),
+            self.versioned_files_config.as_ref(),
             self.secrets_encryption_config.is_enabled(),
             self.auth_config.allow_anonymous,
             self.external_address,
             self.e2e_output_data_path.as_ref(),
             self.password_policy_config.as_ref(),
+            self.webhooks_config.as_ref(),
         )
         .await?;
 

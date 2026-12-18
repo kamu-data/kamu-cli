@@ -18,9 +18,12 @@ disagree, `DEVELOPER.md` wins and this skill gets fixed.
 
 ## Agent checklist
 
-- The only file edits are `DEMO_VERSION` in `images/demo/Makefile` and the matching `jupyter` and
-  `rustfs` image tags in `images/demo/docker-compose.yml`. Confirm the two agree before anything
-  is built.
+- A routine release edits only `DEMO_VERSION` in `images/demo/Makefile` and the matching `jupyter`
+  and `rustfs` image tags in `images/demo/docker-compose.yml`. Confirm the two agree before
+  anything is built, and never leave a bump on `master` without publishing its images.
+- Confirm the `kamu-cli` version in the workspace `Cargo.toml` is already released on GitHub: the
+  Jupyter image installs that release, not the local build.
+- Build single-platform images and run every chapter's notebooks locally before any push.
 - `make rustfs-multi-arch` and `make jupyter-multi-arch` build **and push** to a public registry.
   Pushing publishes: run them only with explicit user approval for that push.
 - The Jupyter push needs a GitHub token with `write:packages` in `CR_PAT`, logged in to `ghcr.io`.

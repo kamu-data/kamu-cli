@@ -11,7 +11,12 @@ use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::{FlowBinding, FlowConfigurationRule, RetryPolicy};
+use crate::{
+    FlowBinding,
+    FlowConfigurationRule,
+    MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE,
+    RetryPolicy,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -37,6 +42,8 @@ pub struct FlowConfigurationUpdatedMessage {
 }
 
 impl Message for FlowConfigurationUpdatedMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE;
+
     fn version() -> u32 {
         FLOW_CONFIGURATION_UPDATE_OUTBOX_VERSION
     }

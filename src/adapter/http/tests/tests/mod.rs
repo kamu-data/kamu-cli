@@ -13,6 +13,7 @@ mod test_data_ingest;
 mod test_data_query;
 mod test_dataset_authorization_layer;
 mod test_dataset_info;
+mod test_download_local;
 mod test_node_info;
 mod test_platform_login_validate;
 mod test_protocol_dataset_helpers;
@@ -43,7 +44,7 @@ macro_rules! test_client_server_local_fs_harness_permutations {
                     ServerSideLocalFsHarness::new(ServerSideHarnessOptions {
                         tenancy_config: TenancyConfig::SingleTenant,
                         authorized_writes: true,
-                        base_catalog: None,
+                        ..ServerSideHarnessOptions::default()
                     }).await,
                 )
                 .await;
@@ -61,7 +62,7 @@ macro_rules! test_client_server_local_fs_harness_permutations {
                     ServerSideLocalFsHarness::new(ServerSideHarnessOptions {
                         tenancy_config: TenancyConfig::MultiTenant,
                         authorized_writes: true,
-                        base_catalog: None,
+                        ..ServerSideHarnessOptions::default()
                     }).await,
                 )
                 .await;
@@ -79,7 +80,7 @@ macro_rules! test_client_server_local_fs_harness_permutations {
                     ServerSideLocalFsHarness::new(ServerSideHarnessOptions {
                         tenancy_config: TenancyConfig::SingleTenant,
                         authorized_writes: true,
-                        base_catalog: None,
+                        ..ServerSideHarnessOptions::default()
                     }).await,
                 )
                 .await;
@@ -97,7 +98,7 @@ macro_rules! test_client_server_local_fs_harness_permutations {
                     ServerSideLocalFsHarness::new(ServerSideHarnessOptions {
                         tenancy_config: TenancyConfig::MultiTenant,
                         authorized_writes: true,
-                        base_catalog: None,
+                        ..ServerSideHarnessOptions::default()
                     }).await,
                 )
                 .await;
@@ -125,7 +126,7 @@ macro_rules! test_client_server_s3_harness_permutations {
                     ServerSideS3Harness::new(ServerSideHarnessOptions {
                         tenancy_config: TenancyConfig::SingleTenant,
                         authorized_writes: true,
-                        base_catalog: None,
+                        ..ServerSideHarnessOptions::default()
                     }).await,
                 )
                 .await;
@@ -144,7 +145,7 @@ macro_rules! test_client_server_s3_harness_permutations {
                     ServerSideS3Harness::new(ServerSideHarnessOptions {
                         tenancy_config: TenancyConfig::MultiTenant,
                         authorized_writes: true,
-                        base_catalog: None,
+                        ..ServerSideHarnessOptions::default()
                     }).await,
                 )
                 .await;

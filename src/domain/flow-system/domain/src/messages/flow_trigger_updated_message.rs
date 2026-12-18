@@ -12,7 +12,13 @@ use event_sourcing::EventID;
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::{FlowBinding, FlowTriggerRule, FlowTriggerStatus, FlowTriggerStopPolicy};
+use crate::{
+    FlowBinding,
+    FlowTriggerRule,
+    FlowTriggerStatus,
+    FlowTriggerStopPolicy,
+    MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -43,6 +49,8 @@ pub struct FlowTriggerUpdatedMessage {
 }
 
 impl Message for FlowTriggerUpdatedMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE;
+
     fn version() -> u32 {
         FLOW_TRIGGER_UPDATE_OUTBOX_VERSION
     }

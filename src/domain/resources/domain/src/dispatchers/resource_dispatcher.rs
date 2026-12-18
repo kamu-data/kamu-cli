@@ -18,8 +18,6 @@
 #[derive(Debug, Clone)]
 pub struct ResourceDispatcherMeta {
     pub schema: &'static str,
-    pub canonical_selector: &'static str,
-    pub selector_aliases: &'static [&'static str],
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

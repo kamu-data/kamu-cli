@@ -9,17 +9,20 @@
 
 use std::assert_matches;
 
-use kamu_configuration::{
-    RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI,
-    SecretSetResource,
-    VariableSetResource,
-};
+use kamu_configuration::{LegacyConfigTargetDataset, SecretSetResource, VariableSetResource};
 use kamu_configuration_services::DatasetEnvVarMutationAdapterImpl;
-use kamu_datasets::{DatasetEnvVarValue, DeleteDatasetEnvVarError};
+use kamu_datasets::{
+    CreateDatasetEnvVarError,
+    DatasetEnvVarValidationError,
+    DatasetEnvVarValue,
+    DeleteDatasetEnvVarError,
+    UpsertDatasetEnvVarError,
+    UpsertDatasetEnvVarStatus,
+};
 use kamu_resources::ResourceSchemaProvider;
 use secrecy::SecretString;
 
-use crate::tests::services::dataset_env_var_service_harness::DatasetEnvVarServiceHarness;
+use crate::tests::services::DatasetEnvVarServiceHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -34,7 +37,6 @@ async fn test_lazy_creation_of_variable_resource_on_first_upsert() {
 
     // No resources exist yet — first upsert creates them lazily
     let result = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "FOO",
@@ -60,7 +62,7 @@ async fn test_lazy_creation_of_variable_resource_on_first_upsert() {
         DatasetEnvVarMutationAdapterImpl::legacy_variable_set_resource_name(&dataset_id);
 
     let found = harness
-        .resource_id_by_name(&account_id, VariableSetResource::schema(), &resource_name)
+        .resource_id_by_name(&account_id, VariableSetResource::type_uri(), &resource_name)
         .await;
     assert_eq!(found, Some(resource_id));
 
@@ -73,7 +75,6 @@ async fn test_lazy_creation_of_variable_resource_on_first_upsert() {
 
     // Second upsert for the same key → Updated status, still one resource
     let result2 = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "FOO",
@@ -112,7 +113,6 @@ async fn test_lazy_creation_of_secret_resource_on_first_upsert() {
     harness.seed_dataset_entry(&dataset_id, &account_id).await;
 
     let result = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "MY_SECRET",
@@ -137,7 +137,7 @@ async fn test_lazy_creation_of_secret_resource_on_first_upsert() {
         DatasetEnvVarMutationAdapterImpl::legacy_secret_set_resource_name(&dataset_id);
 
     let found = harness
-        .resource_id_by_name(&account_id, SecretSetResource::schema(), &resource_name)
+        .resource_id_by_name(&account_id, SecretSetResource::type_uri(), &resource_name)
         .await;
     assert_eq!(found, Some(sec_targeting[0]));
 
@@ -165,14 +165,12 @@ async fn test_delete_last_variable_removes_resource() {
 
     // Upsert two vars
     let r_a = harness
-        .mutation_adapter()
         .upsert_env_var(&dataset_id, "A", &DatasetEnvVarValue::Regular("va".into()))
         .await
         .unwrap();
     DatasetEnvVarServiceHarness::assert_upsert_created(&r_a);
 
     let r_b = harness
-        .mutation_adapter()
         .upsert_env_var(&dataset_id, "B", &DatasetEnvVarValue::Regular("vb".into()))
         .await
         .unwrap();
@@ -188,11 +186,7 @@ async fn test_delete_last_variable_removes_resource() {
     );
 
     // Delete A — the resource stays and B is still visible
-    harness
-        .mutation_adapter()
-        .delete_env_var(&dataset_id, "A")
-        .await
-        .unwrap();
+    harness.delete_env_var(&dataset_id, "A").await.unwrap();
 
     assert_eq!(
         harness
@@ -211,11 +205,7 @@ async fn test_delete_last_variable_removes_resource() {
     assert!(env_after_a.contains_key("B"));
 
     // Delete B — last entry, the resource itself must be removed
-    harness
-        .mutation_adapter()
-        .delete_env_var(&dataset_id, "B")
-        .await
-        .unwrap();
+    harness.delete_env_var(&dataset_id, "B").await.unwrap();
 
     assert_eq!(
         harness
@@ -230,7 +220,7 @@ async fn test_delete_last_variable_removes_resource() {
         DatasetEnvVarMutationAdapterImpl::legacy_variable_set_resource_name(&dataset_id);
 
     let found = harness
-        .resource_id_by_name(&account_id, VariableSetResource::schema(), &resource_name)
+        .resource_id_by_name(&account_id, VariableSetResource::type_uri(), &resource_name)
         .await;
     assert_eq!(found, None, "managed resource must be deleted");
 
@@ -255,7 +245,6 @@ async fn test_delete_last_secret_removes_resource() {
 
     // Upsert two secrets
     let r_a = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "SEC_A",
@@ -266,7 +255,6 @@ async fn test_delete_last_secret_removes_resource() {
     DatasetEnvVarServiceHarness::assert_upsert_created(&r_a);
 
     let r_b = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "SEC_B",
@@ -285,11 +273,7 @@ async fn test_delete_last_secret_removes_resource() {
     );
 
     // Delete SEC_A — the labelled resource must still exist
-    harness
-        .mutation_adapter()
-        .delete_env_var(&dataset_id, "SEC_A")
-        .await
-        .unwrap();
+    harness.delete_env_var(&dataset_id, "SEC_A").await.unwrap();
 
     assert_eq!(
         harness
@@ -308,11 +292,7 @@ async fn test_delete_last_secret_removes_resource() {
     assert!(env_after_a.contains_key("SEC_B"));
 
     // Delete SEC_B — last secret; the resource must be removed
-    harness
-        .mutation_adapter()
-        .delete_env_var(&dataset_id, "SEC_B")
-        .await
-        .unwrap();
+    harness.delete_env_var(&dataset_id, "SEC_B").await.unwrap();
 
     assert_eq!(
         harness
@@ -326,7 +306,7 @@ async fn test_delete_last_secret_removes_resource() {
     let resource_name =
         DatasetEnvVarMutationAdapterImpl::legacy_secret_set_resource_name(&dataset_id);
     let found = harness
-        .resource_id_by_name(&account_id, SecretSetResource::schema(), &resource_name)
+        .resource_id_by_name(&account_id, SecretSetResource::type_uri(), &resource_name)
         .await;
     assert_eq!(found, None, "managed secret resource must be deleted");
 
@@ -351,7 +331,6 @@ async fn test_upsert_converts_variable_to_secret() {
 
     // Start as a regular variable
     let r1 = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "FOO",
@@ -377,7 +356,6 @@ async fn test_upsert_converts_variable_to_secret() {
 
     // Re-upsert the same key as a secret — must convert
     let r2 = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "FOO",
@@ -428,7 +406,6 @@ async fn test_upsert_converts_secret_to_variable() {
 
     // Start as a secret
     let r1 = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "BAR",
@@ -454,7 +431,6 @@ async fn test_upsert_converts_secret_to_variable() {
 
     // Re-upsert the same key as a regular variable — must convert
     let r2 = harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "BAR",
@@ -504,7 +480,6 @@ async fn test_delete_nonexistent_key_returns_not_found() {
     harness.seed_dataset_entry(&dataset_id, &account_id).await;
 
     let err = harness
-        .mutation_adapter()
         .delete_env_var(&dataset_id, "NONEXISTENT")
         .await
         .unwrap_err();
@@ -529,7 +504,6 @@ async fn test_managed_resources_are_stamped_with_the_target_dataset_label() {
         .await;
 
     harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "FOO",
@@ -538,7 +512,6 @@ async fn test_managed_resources_are_stamped_with_the_target_dataset_label() {
         .await
         .unwrap();
     harness
-        .mutation_adapter()
         .upsert_env_var(
             &dataset_id,
             "SEC",
@@ -546,12 +519,6 @@ async fn test_managed_resources_are_stamped_with_the_target_dataset_label() {
         )
         .await
         .unwrap();
-
-    let expected_key: kamu_resources::TypeRef =
-        RESOURCE_LABEL_LEGACY_CONFIG_TARGET_DATASET_SCHEMA_URI
-            .parse()
-            .unwrap();
-    let expected_value = serde_json::Value::String(dataset_id.as_did_str().to_string());
 
     for ids in [
         harness
@@ -565,8 +532,12 @@ async fn test_managed_resources_are_stamped_with_the_target_dataset_label() {
 
         let snapshot = harness.get_snapshot_by_id(&ids[0]).await.unwrap();
         assert_eq!(
-            snapshot.headers.labels.entries.get(&expected_key),
-            Some(&expected_value),
+            snapshot
+                .headers
+                .labels
+                .get::<LegacyConfigTargetDataset>()
+                .map(Result::unwrap),
+            Some(LegacyConfigTargetDataset::new(dataset_id.clone())),
             "the managed resource must carry the target-dataset label"
         );
     }
@@ -586,7 +557,6 @@ async fn test_target_dataset_label_survives_an_update() {
 
     for value in ["first", "second"] {
         harness
-            .mutation_adapter()
             .upsert_env_var(
                 &dataset_id,
                 "FOO",
@@ -606,6 +576,308 @@ async fn test_target_dataset_label_survives_an_update() {
         1,
         "the label must survive an update"
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_legacy_key_does_not_block_writes() {
+    let harness = DatasetEnvVarServiceHarness::new();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let account_handle = harness.ensure_test_account("test-owner").await;
+    harness
+        .seed_dataset_entry(&dataset_id, &account_handle.did)
+        .await;
+    harness
+        .seed_legacy_variable_set(
+            &account_handle,
+            &dataset_id,
+            [("key-1", "legacy"), ("API_URL", "a")],
+        )
+        .await;
+
+    let added = harness
+        .upsert_variable(&dataset_id, "NEW_VAR", "1")
+        .await
+        .unwrap();
+    pretty_assertions::assert_eq!(added.status, UpsertDatasetEnvVarStatus::Created);
+
+    let updated = harness
+        .upsert_variable(&dataset_id, "API_URL", "b")
+        .await
+        .unwrap();
+    pretty_assertions::assert_eq!(updated.status, UpsertDatasetEnvVarStatus::Updated);
+
+    // The legacy key itself stays editable: templates may reference it
+    let edited = harness
+        .upsert_variable(&dataset_id, "key-1", "edited")
+        .await
+        .unwrap();
+    pretty_assertions::assert_eq!(edited.status, UpsertDatasetEnvVarStatus::Updated);
+
+    harness
+        .delete_env_var(&dataset_id, "API_URL")
+        .await
+        .unwrap();
+
+    pretty_assertions::assert_eq!(
+        harness.variable_values(&dataset_id).await,
+        [("NEW_VAR", "1"), ("key-1", "edited")]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    );
+
+    // A new key still has to follow the grammar
+    assert_matches!(
+        harness.upsert_variable(&dataset_id, "key-2", "new").await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::InvalidKey { key }
+        )) if key == "key-2"
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_legacy_secret_key_does_not_block_writes() {
+    let harness = DatasetEnvVarServiceHarness::new();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let account_handle = harness.ensure_test_account("test-owner").await;
+    harness
+        .seed_dataset_entry(&dataset_id, &account_handle.did)
+        .await;
+    harness
+        .seed_legacy_secret_set(
+            &account_handle,
+            &dataset_id,
+            [("key-1", "legacy"), ("API_TOKEN", "a")],
+        )
+        .await;
+
+    let added = harness
+        .upsert_secret(&dataset_id, "NEW_SECRET", "1")
+        .await
+        .unwrap();
+    pretty_assertions::assert_eq!(added.status, UpsertDatasetEnvVarStatus::Created);
+
+    let edited = harness
+        .upsert_secret(&dataset_id, "key-1", "edited")
+        .await
+        .unwrap();
+    pretty_assertions::assert_eq!(edited.status, UpsertDatasetEnvVarStatus::Updated);
+
+    harness
+        .delete_env_var(&dataset_id, "API_TOKEN")
+        .await
+        .unwrap();
+
+    pretty_assertions::assert_eq!(
+        harness.secret_keys(&dataset_id).await,
+        ["NEW_SECRET", "key-1"]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_upsert_rejects_invalid_entry_with_typed_error() {
+    let harness = DatasetEnvVarServiceHarness::new();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let account_handle = harness.ensure_test_account("test-owner").await;
+    harness
+        .seed_dataset_entry(&dataset_id, &account_handle.did)
+        .await;
+
+    let too_long = "x".repeat(16 * 1024 + 1);
+
+    assert_matches!(
+        harness.upsert_variable(&dataset_id, "a-b", "value").await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::InvalidKey { key }
+        )) if key == "a-b"
+    );
+    assert_matches!(
+        harness.upsert_secret(&dataset_id, "a-b", "value").await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::InvalidKey { .. }
+        ))
+    );
+    assert_matches!(
+        harness.upsert_variable(&dataset_id, "FOO", "").await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::EmptyValue { .. }
+        ))
+    );
+    assert_matches!(
+        harness.upsert_variable(&dataset_id, "FOO", &too_long).await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::ValueTooLong { actual, max, .. }
+        )) if actual == max + 1
+    );
+    assert_matches!(
+        harness.upsert_secret(&dataset_id, "FOO", &too_long).await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::ValueTooLong { .. }
+        ))
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_upsert_rejects_entry_over_limit() {
+    let harness = DatasetEnvVarServiceHarness::new();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let account_handle = harness.ensure_test_account("test-owner").await;
+    harness
+        .seed_dataset_entry(&dataset_id, &account_handle.did)
+        .await;
+
+    harness
+        .seed_legacy_variable_set(
+            &account_handle,
+            &dataset_id,
+            (0..256).map(|i| (format!("VAR_{i}"), "value")),
+        )
+        .await;
+
+    assert_matches!(
+        harness
+            .upsert_variable(&dataset_id, "ONE_MORE", "value")
+            .await,
+        Err(UpsertDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::TooManyEntries { max: 256 }
+        ))
+    );
+
+    // A full set still accepts edits of its keys
+    harness
+        .upsert_variable(&dataset_id, "VAR_0", "edited")
+        .await
+        .unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_create_rejects_existing_key() {
+    let harness = DatasetEnvVarServiceHarness::new();
+
+    let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+    let account_handle = harness.ensure_test_account("test-owner").await;
+    harness
+        .seed_dataset_entry(&dataset_id, &account_handle.did)
+        .await;
+
+    harness
+        .create_variable(&dataset_id, "FOO", "first")
+        .await
+        .unwrap();
+    harness
+        .upsert_secret(&dataset_id, "MY_SECRET", "s3cr3t")
+        .await
+        .unwrap();
+
+    assert_matches!(
+        harness.create_variable(&dataset_id, "FOO", "second").await,
+        Err(CreateDatasetEnvVarError::AlreadyExists(e)) if e.dataset_env_var_key == "FOO"
+    );
+    assert_matches!(
+        harness
+            .create_variable(&dataset_id, "MY_SECRET", "plain")
+            .await,
+        Err(CreateDatasetEnvVarError::AlreadyExists(_))
+    );
+    assert_matches!(
+        harness.create_variable(&dataset_id, "a-b", "value").await,
+        Err(CreateDatasetEnvVarError::Validation(
+            DatasetEnvVarValidationError::InvalidKey { .. }
+        ))
+    );
+
+    // Keys from any set targeting the dataset count, not only the legacy ones
+    harness
+        .apply_variable_set_targeting(
+            &account_handle,
+            &dataset_id,
+            "team-vars",
+            [("TEAM_VAR", "team")],
+            [],
+        )
+        .await;
+    harness
+        .apply_secret_set_targeting(
+            &account_handle,
+            &dataset_id,
+            "team-secrets",
+            [("TEAM_SECRET", "team")],
+            [],
+        )
+        .await;
+    for key in ["TEAM_VAR", "TEAM_SECRET"] {
+        assert_matches!(
+            harness.create_variable(&dataset_id, key, "shadow").await,
+            Err(CreateDatasetEnvVarError::AlreadyExists(e)) if e.dataset_env_var_key == key
+        );
+    }
+
+    // Neither rejected create touched the stored values
+    pretty_assertions::assert_eq!(
+        harness.variable_values(&dataset_id).await,
+        [("FOO", "first"), ("TEAM_VAR", "team")]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_create_refuses_key_written_after_its_lookup() {
+    for (racing_value, racing_is_secret) in [
+        (DatasetEnvVarValue::Regular("other".into()), false),
+        (
+            DatasetEnvVarValue::Secret(SecretString::from("other".to_string())),
+            true,
+        ),
+    ] {
+        let harness = DatasetEnvVarServiceHarness::new();
+
+        let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+        let account_handle = harness.ensure_test_account("test-owner").await;
+        harness
+            .seed_dataset_entry(&dataset_id, &account_handle.did)
+            .await;
+
+        // The other request commits `FOO` after this create found it free
+        let racing_adapter = harness.mutation_adapter_with_racing_write(("FOO", racing_value));
+        assert_matches!(
+            racing_adapter
+                .create_env_var(&dataset_id, "FOO", &DatasetEnvVarValue::Regular("mine".into()))
+                .await,
+            Err(CreateDatasetEnvVarError::AlreadyExists(e)) if e.dataset_env_var_key == "FOO",
+            "racing write as secret: {racing_is_secret}"
+        );
+
+        // ... and keeps its value
+        if racing_is_secret {
+            pretty_assertions::assert_eq!(harness.secret_keys(&dataset_id).await, ["FOO"]);
+            assert!(harness.variable_values(&dataset_id).await.is_empty());
+        } else {
+            pretty_assertions::assert_eq!(
+                harness.variable_values(&dataset_id).await,
+                [("FOO".to_string(), "other".to_string())]
+                    .into_iter()
+                    .collect()
+            );
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

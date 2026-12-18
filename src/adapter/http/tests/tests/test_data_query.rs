@@ -301,7 +301,7 @@ async fn test_data_query_handler_success() {
                     "limit": 100,
                     "datasets": [{
                         "alias": "kamu-server/population",
-                        "blockHash": "f162057336ddc3f97bf1a2c2f75d27e72e9b4a5b4c37c42c6b038c0af33ce975dfde6",
+                        "blockHash": "f1620de86f7b5ca3054100b5d9f803964059f962a574278aaee6b2a2674dc7d5990ee",
                         "id": "did:odf:fed01df230b49615d175307d580c33d6fda61fc7b9aec91df0f5c1a5ebe3b8cbfee02",
                     }],
                 },
@@ -316,14 +316,14 @@ async fn test_data_query_handler_success() {
                 },
                 "subQueries": [],
                 "commitment": {
-                    "inputHash": "f162097e67d5c5e7865095e4ac9e5ba58e304f3807b29dd51d9d6cb4cda5b1bfb591f",
+                    "inputHash": "f16205c68e17ba2ec003e873162f8efa0c4e3dabcc9ea92e4e1f24cbb330c0dbc61ed",
                     "outputHash": "f16208d66e08ce876ba35ce00ea56f02faf83dbc086f877c443e3d493427ccad133f1",
                     "subQueriesHash": "f1620ca4510738395af1429224dd785675309c344b2b549632e20275c69b15ed1d210",
                 },
                 "proof": {
                     "type": "Ed25519Signature2020",
                     "verificationMethod": "did:key:z6Mko2nqhQ9wYSTS5Giab2j1aHzGnxHimqwmFeEVY8aNsVnN",
-                    "proofValue": "uaMRirt1YItFmw_Rab5knmKlw6KhyDdQh5W1ZfN_MmK2wxTYpxMLrI_IKVdSQa8S5tVvaVrk9gLocDjGBoAhkAw",
+                    "proofValue": "ubmrIlkNrXzqlqAcBP-d9IQdfQ8vUWLIJfcohIaDclZlpTuWuggdgx-rUtVk6Lq26P-SVBgybTudvPnS2wBcRDg",
                 }
             }),
             response
@@ -333,16 +333,14 @@ async fn test_data_query_handler_success() {
         pretty_assertions::assert_eq!(
             response["commitment"]["inputHash"].as_str().unwrap(),
             odf::Multihash::from_digest_sha3_256(
-                canonical_json::to_string(&response["input"])
-                    .unwrap()
-                    .as_bytes()
+                serde_jcs::to_string(&response["input"]).unwrap().as_bytes()
             )
             .to_string()
         );
         pretty_assertions::assert_eq!(
             response["commitment"]["outputHash"].as_str().unwrap(),
             odf::Multihash::from_digest_sha3_256(
-                canonical_json::to_string(&response["output"])
+                serde_jcs::to_string(&response["output"])
                     .unwrap()
                     .as_bytes()
             )
@@ -351,7 +349,7 @@ async fn test_data_query_handler_success() {
         pretty_assertions::assert_eq!(
             response["commitment"]["subQueriesHash"].as_str().unwrap(),
             odf::Multihash::from_digest_sha3_256(
-                canonical_json::to_string(&response["subQueries"])
+                serde_jcs::to_string(&response["subQueries"])
                     .unwrap()
                     .as_bytes()
             )
@@ -368,7 +366,7 @@ async fn test_data_query_handler_success() {
         )
         .unwrap();
 
-        let commitment = canonical_json::to_string(&response["commitment"]).unwrap();
+        let commitment = serde_jcs::to_string(&response["commitment"]).unwrap();
 
         did.verify(commitment.as_bytes(), &signature).unwrap();
 
@@ -461,7 +459,7 @@ async fn test_data_verify_handler() {
                     "limit": 100,
                     "datasets": [{
                         "alias": "kamu-server/population",
-                        "blockHash": "f162057336ddc3f97bf1a2c2f75d27e72e9b4a5b4c37c42c6b038c0af33ce975dfde6",
+                        "blockHash": "f1620de86f7b5ca3054100b5d9f803964059f962a574278aaee6b2a2674dc7d5990ee",
                         "id": "did:odf:fed01df230b49615d175307d580c33d6fda61fc7b9aec91df0f5c1a5ebe3b8cbfee02",
                     }],
                 },
@@ -474,14 +472,14 @@ async fn test_data_verify_handler() {
                 },
                 "subQueries": [],
                 "commitment": {
-                    "inputHash": "f1620a655fb882e6cd0055c765c4afe92ce6532b186e365495698c012a3b93f9fd2e8",
+                    "inputHash": "f162008dea2c79cbbffd0b5c2ce6e06260e3a10d551ec820bf7ba894b8121cf506a18",
                     "outputHash": "f1620ff7f5beaf16900218a3ac4aae82cdccf764816986c7c739c716cf7dc03112a2c",
                     "subQueriesHash": "f1620ca4510738395af1429224dd785675309c344b2b549632e20275c69b15ed1d210",
                 },
                 "proof": {
                     "type": "Ed25519Signature2020",
                     "verificationMethod": "did:key:z6Mko2nqhQ9wYSTS5Giab2j1aHzGnxHimqwmFeEVY8aNsVnN",
-                    "proofValue": "umIAWvDyvieUjULtvnDggAoKU5naiNp1z6M2DFjIzXLohj5cmvGuAGwrtiWgOez3Fc4rMpliNkyajh45WHqOiDQ",
+                    "proofValue": "u6jcqSUNSdZwdwhMZTKkEIrjc2xdmZX7vkJ5kU91hBRXdVVyrm5pLbx44hJ1-zLKdNxX56N4Wio5sfQBbZtQsDw",
                 }
             }),
             response
@@ -582,7 +580,7 @@ async fn test_data_verify_handler() {
         let mut invalid_request = request.clone();
         invalid_request["commitment"]["outputHash"] =
             "f1620ff7f5beaf16900218a3ac4aae82cdccf764816986c7c739c716cf7dc03112a2d".into();
-        let c = canonical_json::to_string(&invalid_request["commitment"]).unwrap();
+        let c = serde_jcs::to_string(&invalid_request["commitment"]).unwrap();
         let sig: odf::metadata::Signature = harness.ed25519_private_key.sign(c.as_bytes()).into();
         invalid_request["proof"]["proofValue"] = sig.to_string().into();
 
@@ -617,7 +615,7 @@ async fn test_data_verify_handler() {
             .to_string()
             .into();
         invalid_request["commitment"]["inputHash"] = odf::Multihash::from_digest_sha3_256(
-            canonical_json::to_string(&invalid_request["input"])
+            serde_jcs::to_string(&invalid_request["input"])
                 .unwrap()
                 .as_bytes(),
         )
@@ -625,7 +623,7 @@ async fn test_data_verify_handler() {
         .to_string()
         .into();
 
-        let c = canonical_json::to_string(&invalid_request["commitment"]).unwrap();
+        let c = serde_jcs::to_string(&invalid_request["commitment"]).unwrap();
         let sig: odf::metadata::Signature = harness.ed25519_private_key.sign(c.as_bytes()).into();
         invalid_request["proof"]["proofValue"] = sig.to_string().into();
 
@@ -660,7 +658,7 @@ async fn test_data_verify_handler() {
                 .to_string()
                 .into();
         invalid_request["commitment"]["inputHash"] = odf::Multihash::from_digest_sha3_256(
-            canonical_json::to_string(&invalid_request["input"])
+            serde_jcs::to_string(&invalid_request["input"])
                 .unwrap()
                 .as_bytes(),
         )
@@ -668,7 +666,7 @@ async fn test_data_verify_handler() {
         .to_string()
         .into();
 
-        let c = canonical_json::to_string(&invalid_request["commitment"]).unwrap();
+        let c = serde_jcs::to_string(&invalid_request["commitment"]).unwrap();
         let sig: odf::metadata::Signature = harness.ed25519_private_key.sign(c.as_bytes()).into();
         invalid_request["proof"]["proofValue"] = sig.to_string().into();
 
@@ -695,6 +693,80 @@ async fn test_data_verify_handler() {
                                 spoofed in the original request to falsify the results.",
                 }
             }),
+        );
+    };
+
+    await_client_server_flow!(harness.server_harness.api_server_run(), client);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(engine, datafusion)]
+#[test_log::test(tokio::test)]
+async fn test_data_query_handler_without_identity() {
+    let harness = DataQueryHarness::new_without_identity().await;
+
+    let client = async move {
+        let cl = reqwest::Client::new();
+
+        let query = format!(
+            "select offset, city, population from \"{}\" order by offset desc",
+            harness.dataset_handle.alias
+        );
+        let query_url = format!("{}query", harness.root_url);
+
+        // 1: No proof requested - signing key is not needed
+        let res = cl
+            .post(&query_url)
+            .json(&json!({
+                "query": query,
+                "include": ["Input", "Schema"],
+                "schemaFormat": "OdfJson",
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        let status = res.status();
+        let body = res.json::<serde_json::Value>().await.unwrap();
+
+        pretty_assertions::assert_eq!(
+            http::StatusCode::OK,
+            status,
+            "Unexpected response: {status} {body}"
+        );
+        pretty_assertions::assert_eq!(
+            json!([
+                {"city": "B", "offset": 1, "population": 200},
+                {"city": "A", "offset": 0, "population": 100},
+            ]),
+            body["output"]["data"]
+        );
+
+        // 2: Proof requested - signing key is required
+        let res = cl
+            .post(&query_url)
+            .json(&json!({
+                "query": query,
+                "include": ["Proof"],
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        let status = res.status();
+        let body = res.json::<serde_json::Value>().await.unwrap();
+
+        pretty_assertions::assert_eq!(
+            http::StatusCode::NOT_IMPLEMENTED,
+            status,
+            "Unexpected response: {status} {body}"
+        );
+        pretty_assertions::assert_eq!(
+            json!({
+                "message": "Response signing is not enabled by the node operator"
+            }),
+            body
         );
     };
 
@@ -1766,9 +1838,6 @@ struct DataQueryHarness {
 
 impl DataQueryHarness {
     async fn new() -> Self {
-        // TODO: Need access to these from harness level
-        let run_info_dir = tempfile::tempdir().unwrap();
-
         let ed25519_private_key = odf::metadata::PrivateKey::from_bytes(&[123; _]);
         let identity_config = kamu_signing::entities::IdentityConfig {
             ed25519_private_key: Some(ed25519_private_key.clone()),
@@ -1776,6 +1845,30 @@ impl DataQueryHarness {
                 kamu_signing::utils::Secp256k1Signer::from_bytes(&[124; _].into()).unwrap(),
             ),
         };
+
+        Self::new_with_identity(identity_config, ed25519_private_key).await
+    }
+
+    /// The node has no signing keys configured.
+    async fn new_without_identity() -> Self {
+        let identity_config = kamu_signing::entities::IdentityConfig {
+            ed25519_private_key: None,
+            secp256k1_private_key: None,
+        };
+
+        Self::new_with_identity(
+            identity_config,
+            odf::metadata::PrivateKey::from_bytes(&[123; _]),
+        )
+        .await
+    }
+
+    async fn new_with_identity(
+        identity_config: kamu_signing::entities::IdentityConfig,
+        ed25519_private_key: odf::metadata::PrivateKey,
+    ) -> Self {
+        // TODO: Need access to these from harness level
+        let run_info_dir = tempfile::tempdir().unwrap();
 
         let catalog = dill::CatalogBuilder::new()
             .add_value(RunInfoDir::new(run_info_dir.path()))
@@ -1792,6 +1885,7 @@ impl DataQueryHarness {
             tenancy_config: TenancyConfig::MultiTenant,
             authorized_writes: true,
             base_catalog: Some(catalog),
+            ..ServerSideHarnessOptions::default()
         })
         .await;
 
@@ -1911,10 +2005,10 @@ impl DataQueryHarness {
             .as_metadata_chain()
             .set_ref(
                 &odf::BlockRef::Head,
+                Some(&write_result.old_head),
                 &write_result.new_head,
                 odf::dataset::SetRefOpts {
                     validate_block_present: true,
-                    check_ref_is: Some(Some(&write_result.old_head)),
                 },
             )
             .await

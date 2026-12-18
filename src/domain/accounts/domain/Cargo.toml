@@ -52,8 +52,9 @@ base32 = { version = "0.5" }
 bon = { version = "3", default-features = false }
 chrono = { version = "0.4", default-features = false }
 crc32fast = { version = "1.5" }
+dill = { version = "0.18", default-features = false }
 futures = { version = "0.3", default-features = false }
-jsonwebtoken = { version = "11", default-features = false, features = [
+jsonwebtoken = { version = "12", default-features = false, features = [
     "rust_crypto",
 ] }
 mockall = { optional = true, version = "0.15" }
@@ -98,5 +99,5 @@ constcat = { version = "0.6", default-features = false, features = [
 pretty_assertions = { version = "1", default-features = false, features = [
     "unstable",
 ] }
-rstest = { version = "0.27", default-features = false, features = [
+rstest = { version = "0.29", default-features = false, features = [
 ] }

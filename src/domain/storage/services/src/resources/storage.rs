@@ -7,15 +7,18 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_storage::{StorageResource, StorageStateModel};
+use kamu_resources_services::SimpleResourceControllerSpec;
+use kamu_storage::StorageResource;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-kamu_resources_services::declare_resource_service_layer!(
-    domain = kamu_storage,
-    name = Storage,
-    resource = StorageResource,
-    state_model = StorageStateModel
-);
+/// Names the main lifecycle controller of `StorageResource`
+pub struct StorageControllerSpec;
+
+impl SimpleResourceControllerSpec for StorageControllerSpec {
+    type Resource = StorageResource;
+
+    const NAME: &'static str = "dev.kamu.domain.storage.StorageController";
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

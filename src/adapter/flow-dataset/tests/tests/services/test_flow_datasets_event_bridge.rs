@@ -260,20 +260,9 @@ impl FlowDatasetsEventBridgeHarness {
         ));
         b.bind::<dyn Outbox, OutboxImmediateImpl>();
 
-        register_message_dispatcher::<DatasetDependenciesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetExternallyChangedMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER,
-        );
+        b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
         let catalog = b.build();
         Self {

@@ -29,6 +29,7 @@ declarative: message types are plain serde structs, consumers are dill component
 | Pick a consumption mode | [§4 Consumption modes](#4-consumption-modes) |
 | Know what ordering and delivery you can rely on | [§6 Guarantees](#6-ordering--delivery-guarantees) |
 | Understand the agent's processing loop | [§5 The outbox agent](#5-the-outbox-agent) |
+| Find why a consumer is stuck | [§5.5 Diagnosing a stuck consumer](#55-diagnosing-a-stuck-consumer) |
 | Tune batching / concurrency, read metrics | [§8 Configuration & metrics](#8-configuration--metrics) |
 | Test code that posts or consumes messages | [§9 Testing](#9-testing) |
 | Find the file for X | [§11 Reference map](#11-filecrate-reference-map) |
@@ -69,9 +70,9 @@ projections (`FlowSystemEventAgent`), which are a separate mechanism.
 
 | Concept | What it is | In code |
 | --- | --- | --- |
-| **Message** | A serde-serializable type with a schema `version()` | `trait Message` |
+| **Message** | A serde-serializable type with a schema `version()` and the name of its producer | `trait Message` |
 | **Producer** | A stable string name under which messages are posted; one message type per producer | `MESSAGE_PRODUCER_*` constants |
-| **Dispatcher** | Deserializes a producer's JSON into its message type and calls consumers | `register_message_dispatcher::<M>(b, PRODUCER)` |
+| **Dispatcher** | Deserializes a producer's JSON into its message type and calls consumers | `b.add::<MessageDispatcherT<M>>()` |
 | **Consumer** | A dill component implementing `MessageConsumerT<M>`, annotated with `MessageConsumerMeta` | `MESSAGE_CONSUMER_*` constants |
 | **Route** | A (producer, consumer) pair, derived from `feeding_producers` of each consumer | `MessageSubscription` |
 | **Boundary** | Position in a producer's stream: `(tx_id, message_id)` | `OutboxMessageBoundary` |
@@ -124,20 +125,22 @@ pub enum AccountLifecycleMessage {
 }
 
 impl Message for AccountLifecycleMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE;
+
     fn version() -> u32 {
         ACCOUNT_LIFECYCLE_OUTBOX_VERSION
     }
 }
 ```
 
-**3. Register a dispatcher** for the producer, once per application — in `src/app/cli/src/app.rs`
-(`configure_base_catalog`), next to the others:
+`PRODUCER_NAME` binds the type to its producer: the dispatcher reports it, so stored messages of
+that producer are decoded as this type.
+
+**3. Register a dispatcher** for the producer, once per application — in `src/app/cli/src/outbox.rs`
+(`register_base_message_dispatchers`), next to the others:
 
 ```rust
-register_message_dispatcher::<AccountLifecycleMessage>(
-    &mut b,
-    MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-);
+b.add::<MessageDispatcherT<kamu_accounts::AccountLifecycleMessage>>();
 ```
 
 Without it, immediate consumers silently get nothing, and the outbox agent panics
@@ -157,6 +160,7 @@ self.outbox
     .await
 ```
 
+The producer passed here must be the message's own `PRODUCER_NAME`; debug builds assert it.
 Post *after* the change is written but in the same transaction: an immediate consumer may read
 the new state, and a durable message must not exist without the change.
 
@@ -281,17 +285,21 @@ initial boundary: `Latest` → the producer's latest visible message, `All` (or 
 ### 5.2 Main loop
 
 ```text
-run():  t = catch_up → loop { wait_wake(t, minDebounceInterval); t = catch_up }
+run():  t = catch_up → loop { wait_wake(t, minDebounceInterval) or return on shutdown; t = catch_up }
 catch_up: held = has_held_back_messages(); drain; return held ? 20ms : maxListeningTimeout
-drain:  loop { n = consumption_iteration(); if n == 0 break }
+drain:  loop { n = consumption_iteration(); if n == 0 or shutdown break }   // run_while_has_tasks: no shutdown
 run_while_has_tasks(): loop { held = has_held_back_messages(); drain; if !held break; sleep(20ms) }
 ```
 
-Waking is described in [wakeup-listeners.md](wakeup-listeners.md) (channel
-`outbox_messages_ready`). The same drain is callable as `run_while_has_tasks()`: the CLI calls it
-after commands that need it, and the HTTP E2E middleware after every successful mutating request,
-so E2E tests observe consumers' effects synchronously. A `run_lock` keeps these entrances from
-overlapping with the main loop.
+Waking is described in [wakeup-listeners.md](wakeup-listeners.md) (channel `outbox_messages_ready`).
+The same drain is callable as `run_while_has_tasks()`. With a database configured, the CLI calls it
+after every command that `command_needs_outbox_processing` selects, whether the command succeeded or
+failed: a failed command may still have committed work in transactions of its own. Resource
+controllers are consumers too, so the drain also completes the reconciliations and deletions the
+command requested ([resources-framework.md](resources-framework.md#resource-controllers)). The HTTP E2E
+middleware does the same after every successful mutating request (a REST `POST` or a GraphQL
+`mutation`), with the same `BackgroundWorkFinalizer`, so E2E tests observe consumers'
+and controllers' effects synchronously. A `run_lock` keeps these entrances from overlapping with the main loop.
 
 `run_while_has_tasks()` does not stop at the first empty iteration. Committed messages can be held
 back while an older transaction runs ([§6](#reading-below-the-oldest-running-transaction)), anywhere
@@ -326,9 +334,69 @@ entrances cannot move progress back.
 A consumer that fails a message is **blocked for the rest of the iteration** (it cannot skip over
 the failed message), and added to the job's failed set: the planner excludes it from then on, so it
 neither retries nor holds back other consumers of the same producer. The failed set lives in memory
-— **a restart retries** from the stored boundary. `outbox_failed_consumers_total` shows it as `1`,
+— **a process restart retries** from the stored boundary; a restart of the agent by its host
+([background-agents.md](background-agents.md#3-supervision)) keeps the set. `outbox_failed_consumers_total` shows it as `1`,
 and `outbox_messages_pending_total` grows. When all consumers of a producer have failed, the job
 stops processing that producer.
+
+### 5.5 Diagnosing a stuck consumer
+
+The failure is logged as `Consuming outbox message failed` with `consumer_name`, `error_msg`,
+`error` and the whole `outbox_message`, including `message_id` and `content_json`. The log line
+sits outside the `Outbox::consume_message` span, so it carries no `trace_id`: find the trace by
+that span's `consumer` and `message_id` attributes instead. An `error_msg` from `mark_consumed`
+points at the outbox bookkeeping rather than the consumer's own logic.
+
+On Postgres, this query shows, per route, the stored boundary, the next message the consumer has
+not consumed, and the backlog behind it. For a failed consumer, the next message is the one that
+failed:
+
+```sql
+SELECT
+    c.producer_name,
+    c.consumer_name,
+    c.last_tx_id,
+    c.last_consumed_message_id,
+    nxt.message_id                         AS next_message_id,
+    nxt.tx_id                              AS next_tx_id,
+    nxt.occurred_on                        AS next_occurred_on,
+    now() - nxt.occurred_on                AS stuck_for,
+    nxt.version                            AS next_version,
+    nxt.tx_id < pg_snapshot_xmin(pg_current_snapshot()) AS next_visible_to_agent,
+    pend.pending_count,
+    nxt.content_json                       AS next_content
+FROM outbox_message_consumptions AS c
+LEFT JOIN LATERAL (
+    SELECT m.message_id, m.tx_id, m.occurred_on, m.version, m.content_json
+    FROM outbox_messages AS m
+    WHERE m.producer_name = c.producer_name
+      AND (m.tx_id, m.message_id) > (c.last_tx_id, c.last_consumed_message_id)
+    ORDER BY m.tx_id, m.message_id
+    LIMIT 1
+) AS nxt ON TRUE
+LEFT JOIN LATERAL (
+    SELECT count(*) AS pending_count
+    FROM outbox_messages AS m
+    WHERE m.producer_name = c.producer_name
+      AND (m.tx_id, m.message_id) > (c.last_tx_id, c.last_consumed_message_id)
+) AS pend ON TRUE
+-- WHERE c.producer_name = '<producer label>'
+--   AND c.consumer_name = '<consumer label>'
+ORDER BY pend.pending_count DESC, c.producer_name, c.consumer_name;
+```
+
+| Observation | Meaning |
+| --- | --- |
+| `next_message_id` equals the `message_id` of the failure log | The boundary has not moved since the failure; `next_content` reproduces it |
+| Filtered by producer only, one consumer has a growing `pending_count` and `stuck_for` | That consumer is failed; its siblings keep consuming |
+| `next_visible_to_agent` is `false` | Not a failure: an older running transaction holds the message back ([§6](#reading-below-the-oldest-running-transaction)); look for it in `pg_stat_activity` |
+| `next_version` differs from the message type's `version()` | The consumer skips the message rather than failing on it ([§3.3](#33-evolving-messages-and-consumers)) |
+| The same message fails again right after a restart | The failure is deterministic; a restart does not cure it |
+
+The query compares boundaries as `(tx_id, message_id)` tuples, as the agent does
+([§6](#why-boundaries-carry-tx_id)). A route without a consumption record does not appear in the
+result. `pending_count` is exact, so it can differ from `outbox_messages_pending_total`; on a large
+outbox, drop the `pend` join if only the stuck message matters.
 
 ---
 
@@ -419,7 +487,7 @@ the catch-up reads, which then delivers the released rows, or leaves the answer 
 | --- | --- | --- | --- |
 | Postgres | `kamu-messaging-outbox-postgres` | `(tx_id xid8, message_id)`, index `idx_om_tx_order` | `outbox_notify` trigger → `outbox_messages_ready` |
 | SQLite | `kamu-messaging-outbox-sqlite` | `message_id` only (`tx_id` is always `0`): one connection, so transactions never interleave | `SqlitePollingHub`: `SELECT MAX(message_id)` |
-| In-memory | `kamu-messaging-outbox-inmem` | `message_id` only | `InMemoryWakeupHub` signal on push |
+| In-memory | `kamu-messaging-outbox-inmem` | `message_id`; under `InMemoryTransactionManager`, read only below another open transaction's lowest ID | `InMemoryWakeupHub` signal on commit, or on push outside a transaction |
 
 Tables: `outbox_messages(message_id, producer_name, content_json, occurred_on, version, tx_id)` and
 `outbox_message_consumptions(consumer_name, producer_name, last_consumed_message_id, last_tx_id)`.
@@ -447,9 +515,11 @@ backgroundAgents:
   save planning round trips when catching up on a backlog; smaller ones hand the SQLite connection
   back to API requests sooner.
 - `concurrency.outboxConsumers` — consumer tasks running at once, across all producers, each holding
-  a pooled connection. 1 by default for SQLite's single connection; 8 in `production_default()`. It shares the pool with the flow, task and flow system
-  event agents, the Postgres `LISTEN` connection and API requests, so size `database.maxConnections`
-  (default `20`) for their sum.
+  a pooled connection. 1 by default for SQLite's single connection, where a consumer waiting on it
+  times out and stays failed until restart; 8 in `OutboxAgentConfig::production_default()`. Messages
+  of one producer are still handled in order: all consumers finish message N before any gets N+1.
+  The limit shares the pool with the flow, task and flow system event agents, the Postgres `LISTEN`
+  connection and API requests, so size `database.maxConnections` (default `20`) for their sum.
 
 Prometheus metrics (`OutboxAgentMetrics`), labelled by `producer` and `consumer`:
 
@@ -474,8 +544,10 @@ Recommended alerts on these metrics are in [metrics.md](metrics.md#4-recommended
 | Run consumers synchronously in-process | `OutboxProvider::Immediate { force_immediate: true }` — calls **all** consumers inside `post_message`, regardless of mode |
 | Full durable path | `OutboxProvider::Dispatching` + an outbox bridge, then `outbox_agent.run_while_has_tasks()` |
 | Consumer logic alone | Call `consume_message` on the component directly |
+| A consumer that records or rejects messages | `RecordingMessageConsumer<S>` / `FailingMessageConsumer<S>` from `messaging_outbox::testing`, where `S: ConsumerSpec` sets the message type, name, mode and boundary |
 
-`OutboxProvider` lives in `messaging_outbox::testing` (feature `testing`). The agent's own tests
+`OutboxProvider` is exported from the crate root; its `Mock` variant and the
+`messaging_outbox::testing` module need feature `testing`. The agent's own tests
 (`src/utils/messaging-outbox/tests/tests/test_outbox_agent.rs`) cover routing, `Latest`/`All`
 boundaries, failure isolation, self-managed consumers, batching and concurrency limits;
 `src/infra/messaging-outbox/postgres/tests/agent` covers `tx_id` ordering on a real database.
@@ -485,13 +557,13 @@ boundaries, failure isolation, self-managed consumers, batching and concurrency 
 ## 10. Gotchas
 
 - **Forgotten dispatcher registration** — immediate consumers never fire; the agent panics on the
-  first stored message of that producer. Register in `app.rs`.
+  first stored message of that producer. Register in `src/app/cli/src/outbox.rs`.
 - **Forgotten consumer registration** — no route, no consumption record, and if it was the producer's
   only durable consumer, its messages are not even stored.
 - **Two message types under one producer** — not supported: a producer has one dispatcher, hence
   one type. Use an enum.
 - **A failing consumer stalls only itself**, silently until restart — watch
-  `outbox_failed_consumers_total`.
+  `outbox_failed_consumers_total`, then see [§5.5](#55-diagnosing-a-stuck-consumer).
 - **Version bumps drop history** for consumers that have not consumed it yet ([§3.3](#33-evolving-messages-and-consumers)).
 - **Immediate consumers across domains** couple the producer's transaction to foreign code: a bug
   there fails the producer's operation. Prefer durable modes across domains.
@@ -511,7 +583,7 @@ boundaries, failure isolation, self-managed consumers, batching and concurrency 
 | Boundaries | `messaging-outbox` | `src/utils/messaging-outbox/src/entities` | `outbox_message_boundary.rs` |
 | Storage contract | `messaging-outbox` | `src/utils/messaging-outbox/src/repos` | `outbox_message_bridge.rs` |
 | Storage | `kamu-messaging-outbox-{postgres,sqlite,inmem}` | `src/infra/messaging-outbox/*/src/repos` | `*_outbox_message_bridge.rs` |
-| Testing helpers | `messaging-outbox` (`testing`) | `src/utils/messaging-outbox/src/services/testing` | `test_outbox_provider.rs`, `mock_outbox_impl.rs` |
+| Testing helpers | `messaging-outbox` (`testing`) | `src/utils/messaging-outbox/src/services/testing`, `src/utils/messaging-outbox/src/testing` | `test_outbox_provider.rs`, `dummy_outbox_impl.rs`, `recording_message_consumer.rs`, `failing_message_consumer.rs`; `MockOutbox` is generated from `services/outbox.rs` |
 | Schema | — | `migrations/{postgres,sqlite}` | `*_outbox_messages_consumptions.sql`, `*_outbox_message_version.sql`, `*_outbox_listen_notify.sql`, `*_outbox_wipe*.sql` |
-| App wiring | `kamu-cli` | `src/app/cli/src` | `app.rs` (outbox components, dispatchers), `services/config/models.rs` (`BackgroundAgentsConfig`) |
-| Flushing | `kamu-cli`, `kamu-adapter-http` | `src/app/cli/src`, `src/adapter/http/src/e2e` | `app.rs` (`run_while_has_tasks` after commands), `e2e_middleware.rs` |
+| App wiring | `kamu-cli` | `src/app/cli/src` | `outbox.rs` (outbox components, dispatchers), `services/config/models.rs` (`BackgroundAgentsConfig`) |
+| Flushing | `kamu-cli`, `kamu-resources-services`, `kamu-adapter-http` | `src/app/cli/src`, `src/domain/resources/services/src`, `src/adapter/http/src/e2e` | `outbox.rs` (`process_outbox_after_command`), `background_work_finalizer.rs` (the outbox drain), `e2e_middleware.rs` (after e2e requests) |

@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use database_common_macros::transactional_method;
+use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
 use tokio::sync::Semaphore;
 use tracing::Instrument;
@@ -84,12 +84,8 @@ impl ProducerConsumptionJob {
         &self,
         consumption_task: ProducerConsumptionTask,
     ) -> Result<ProcessedConsumerTasksCount, InternalError> {
-        // Clone names of failing consumers before this iteration.
-        let mut permanently_failed_consumer_names = {
-            let g_failed_consumer_names = self.failed_consumer_names.lock().unwrap();
-            g_failed_consumer_names.clone()
-        };
-        let mut blocked_consumer_names = permanently_failed_consumer_names.clone();
+        // Names of failing consumers before this iteration
+        let mut blocked_consumer_names = self.failed_consumer_names_snapshot();
 
         let mut processed_consumer_tasks_count = 0;
 
@@ -177,7 +173,13 @@ impl ProducerConsumptionJob {
                             .with_label_values(&[&self.producer_name, &err.task.consumer_name])
                             .set(1);
 
-                        permanently_failed_consumer_names.insert(err.task.consumer_name);
+                        // Recorded at once: a panic of another consumer may end
+                        // the iteration, and the agent's restart must keep this
+                        // consumer blocked
+                        self.failed_consumer_names
+                            .lock()
+                            .unwrap()
+                            .insert(err.task.consumer_name);
                     }
                 }
             }
@@ -193,10 +195,6 @@ impl ProducerConsumptionJob {
                 break;
             }
         }
-
-        // Update list of failing consumer names for this job
-        let mut g_failed_consumer_names = self.failed_consumer_names.lock().unwrap();
-        *g_failed_consumer_names = permanently_failed_consumer_names;
 
         Ok(processed_consumer_tasks_count)
     }
@@ -250,15 +248,30 @@ impl ConsumeMessageTask {
             MessageConsumptionMode::Immediate => Err(InternalError::new(
                 "Immediate consumers are not expected in durable outbox processing",
             )),
-            MessageConsumptionMode::TransactionalWrapped => self.invoke_wrapped().await,
-            MessageConsumptionMode::TransactionalSelfManaged => self.invoke_self_managed().await,
+            // The consumer's changes and the consumption record commit together
+            MessageConsumptionMode::TransactionalWrapped => {
+                transaction!(|catalog| {
+                    self.dispatch(&catalog).await?;
+                    self.mark_consumed(&catalog).await?;
+                });
+                Ok(())
+            }
+            // The consumer commits in transactions of its own; the record moves
+            // once it returns
+            MessageConsumptionMode::TransactionalSelfManaged => {
+                self.dispatch(&self.catalog).await?;
+                transaction!(|catalog| {
+                    self.mark_consumed(&catalog).await?;
+                });
+                Ok(())
+            }
         }
     }
 
-    #[transactional_method]
-    async fn invoke_wrapped(&self) -> Result<(), InternalError> {
+    async fn dispatch(&self, target_catalog: &dill::Catalog) -> Result<(), InternalError> {
         tracing::debug!(
             outbox_message = ?self.message,
+            consumption_mode = ?self.consumption_mode,
             "Consuming message"
         );
 
@@ -266,62 +279,24 @@ impl ConsumeMessageTask {
 
         self.dispatcher
             .dispatch_message(
-                &transaction_catalog,
+                target_catalog,
                 ConsumerFilter::SelectedConsumer(&self.consumer_name),
                 &content_json,
                 self.message.version,
             )
-            .await?;
-
-        // Shift consumption record regardless of whether the consumer was interested in
-        // the message
-        tracing::debug!(
-            consumer_name = %self.consumer_name,
-            producer_name = %self.message.producer_name,
-            last_consumed_message_id = %self.message.message_id,
-            "Shifting consumption record"
-        );
-
-        self.mark_consumed(&transaction_catalog).await?;
-
-        Ok(())
+            .await
     }
 
-    async fn invoke_self_managed(&self) -> Result<(), InternalError> {
-        tracing::debug!(
-            outbox_message = ?self.message,
-            "Consuming message without framework transaction"
-        );
-
-        let content_json = self.message.content_json.to_string();
-
-        self.dispatcher
-            .dispatch_message(
-                &self.catalog,
-                ConsumerFilter::SelectedConsumer(&self.consumer_name),
-                &content_json,
-                self.message.version,
-            )
-            .await?;
-
-        self.mark_consumed_transactionally().await
-    }
-
-    #[transactional_method]
-    async fn mark_consumed_transactionally(&self) -> Result<(), InternalError> {
-        tracing::debug!(
-            consumer_name = %self.consumer_name,
-            producer_name = %self.message.producer_name,
-            last_consumed_message_id = %self.message.message_id,
-            "Shifting consumption record"
-        );
-
-        self.mark_consumed(&transaction_catalog).await?;
-
-        Ok(())
-    }
-
+    /// Shifts the consumption record, whether or not the consumer was
+    /// interested in the message
     async fn mark_consumed(&self, target_catalog: &dill::Catalog) -> Result<(), InternalError> {
+        tracing::debug!(
+            consumer_name = %self.consumer_name,
+            producer_name = %self.message.producer_name,
+            last_consumed_message_id = %self.message.message_id,
+            "Shifting consumption record"
+        );
+
         let outbox_message_bridge = target_catalog.get_one::<dyn OutboxMessageBridge>().unwrap();
 
         outbox_message_bridge

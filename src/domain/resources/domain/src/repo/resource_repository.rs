@@ -127,6 +127,17 @@ pub trait ResourceRepository: Send + Sync {
         label_value: &str,
     ) -> Result<Vec<ResourceID>, InternalError>;
 
+    /// Resources of the schema that their controller has work for: not being
+    /// deleted and not reconciled at their current generation, or deletion
+    /// requested and not completed. At most `limit` IDs, in ID order, after
+    /// `after` when given, so that a caller pages through them.
+    async fn find_unsettled_resource_ids(
+        &self,
+        schema: &TypeUri,
+        after: Option<&ResourceID>,
+        limit: usize,
+    ) -> Result<Vec<ResourceID>, InternalError>;
+
     /// Label filtering rides on `scope`: each row carries the pairs it must
     /// satisfy, so one call may filter differently per type.
     async fn search_resource_handles(
@@ -445,6 +456,8 @@ pub struct ResourceHandleRow {
 impl ResourceHandleRow {
     pub fn account_handle(&self) -> odf::ResourceOwnerHandle {
         odf::ResourceOwnerHandle {
+            // TODO: Support Org accounts
+            r#type: odf::metadata::auth::User::type_uri().cheap_clone(),
             id: ResourceID::new(self.account_resource_id),
             did: self.account_id.clone(),
             name: odf::AccountName::new_unchecked(&self.account_name),
@@ -482,10 +495,12 @@ impl ResourceSnapshotRow {
 
         ResourceSnapshot {
             id,
-            schema: TypeUri::new_unchecked(self.resource_schema),
+            schema: TypeUri::new_unchecked(&self.resource_schema),
             headers: crate::ResourceHeaders {
                 id,
                 account: odf::ResourceOwnerHandle {
+                    // TODO: Support Org accounts
+                    r#type: odf::metadata::auth::User::type_uri().cheap_clone(),
                     id: ResourceID::new(self.account_resource_id),
                     did: self.account_id,
                     name: odf::AccountName::new_unchecked(&self.account_name),

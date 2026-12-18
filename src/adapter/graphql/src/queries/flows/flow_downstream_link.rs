@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use kamu_adapter_flow_dataset as afs;
 use kamu_adapter_flow_dataset::FLOW_SCOPE_TYPE_DATASET;
 use kamu_adapter_flow_webhook::FLOW_SCOPE_TYPE_WEBHOOK_SUBSCRIPTION;
-use kamu_datasets::DatasetAction;
+use kamu_datasets::DatasetPermission;
 use kamu_flow_system as fs;
 
 use super::Flow;
@@ -30,7 +30,7 @@ pub struct FlowDownstreamLink {
     /// When the downstream flow received the activation
     activated_at: DateTime<Utc>,
     /// Dataset the downstream flow belongs to, if any
-    dataset_id: Option<DatasetID<'static>>,
+    dataset_id: Option<DatasetDid<'static>>,
     /// Null only when `datasetId` is null
     dataset: Option<DatasetAccessResult<'static>>,
     /// Null unless the caller may see the downstream flow: Read on its
@@ -146,9 +146,9 @@ impl FlowDownstreamLink {
         Ok(match flow_state.flow_binding.scope.scope_type() {
             FLOW_SCOPE_TYPE_DATASET => true,
             FLOW_SCOPE_TYPE_WEBHOOK_SUBSCRIPTION => readable_dataset
-                .allowed_dataset_actions(ctx)
+                .granted_dataset_permissions(ctx)
                 .await?
-                .contains(&DatasetAction::Maintain),
+                .contains(&DatasetPermission::Maintain),
             _ => false,
         })
     }
@@ -159,7 +159,7 @@ impl FlowDownstreamLink {
 /// The downstream flow's dataset as the caller may see it, and whether the
 /// caller may see the flow itself
 struct DownstreamFlowAccess {
-    dataset_id: Option<odf::DatasetID>,
+    dataset_id: Option<odf::metadata::datasets::DatasetDid>,
     dataset: Option<DatasetAccessResult<'static>>,
     is_flow_visible: bool,
 }

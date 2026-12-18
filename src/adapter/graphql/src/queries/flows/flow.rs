@@ -49,7 +49,7 @@ impl Flow {
                 flow_related_trigger_states_by_id.remove(&flow_state.flow_binding);
 
             // Construct flow description
-            let flow_description = flow_description_builder.build(ctx, &flow_state).await?;
+            let flow_description = flow_description_builder.build(&flow_state)?;
 
             // Finally, compose all values
             result.push(Self {
@@ -102,7 +102,7 @@ impl Flow {
     }
 
     /// Associated dataset ID, if any
-    async fn dataset_id(&self) -> Option<DatasetID<'static>> {
+    async fn dataset_id(&self) -> Option<DatasetDid<'static>> {
         afs::FlowScopeDataset::maybe_dataset_id_in_scope(&self.flow_state.flow_binding.scope)
             .map(Into::into)
     }

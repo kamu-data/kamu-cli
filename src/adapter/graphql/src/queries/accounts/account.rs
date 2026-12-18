@@ -7,9 +7,14 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_accounts::{AccountNotFoundByIdError, CurrentAccountSubject, DEFAULT_ACCOUNT_NAME};
+use kamu_accounts::{
+    AccountNotFoundByIdError,
+    CurrentAccountSubject,
+    DEFAULT_ACCOUNT_NAME,
+    Principal,
+};
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
-use kamu_datasets::{DatasetAction, DatasetActionAuthorizer, DatasetActionAuthorizerExt};
+use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionCheckerExt};
 use tokio::sync::OnceCell;
 use url::Url;
 
@@ -28,7 +33,7 @@ use crate::utils;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Account {
-    account_id: AccountID<'static>,
+    account_id: AccountDid<'static>,
     account_name: AccountName<'static>,
     full_account_info: OnceCell<Box<kamu_accounts::Account>>,
 }
@@ -45,7 +50,7 @@ pub enum AccountType {
 impl Account {
     const DEFAULT_PER_PAGE: usize = 15;
 
-    pub(crate) fn new(account_id: AccountID<'static>, account_name: AccountName<'static>) -> Self {
+    pub(crate) fn new(account_id: AccountDid<'static>, account_name: AccountName<'static>) -> Self {
         Self {
             account_id,
             account_name,
@@ -55,7 +60,7 @@ impl Account {
 
     pub(crate) fn from_account(account: kamu_accounts::Account) -> Self {
         Self {
-            account_id: AccountID::from(account.id.clone()),
+            account_id: AccountDid::from(account.id.clone()),
             account_name: account.account_name.clone().into(),
             full_account_info: OnceCell::new_with(Some(Box::new(account))),
         }
@@ -63,7 +68,7 @@ impl Account {
 
     pub(crate) async fn from_account_id(
         ctx: &Context<'_>,
-        account_id: odf::AccountID,
+        account_id: odf::metadata::auth::AccountDid,
     ) -> Result<Self, InternalError> {
         let account_entity_data_loader = utils::get_account_entity_data_loader(ctx);
 
@@ -119,10 +124,9 @@ impl Account {
 
                     Some(Self::new(account.id.into(), account.account_name.into()))
                 }
-                CurrentAccountSubject::Logged(l) => Some(Self::new(
-                    l.account_handle.did.clone().into(),
-                    l.account_handle.name.clone().into(),
-                )),
+                CurrentAccountSubject::Logged(l) => {
+                    Some(Self::new(l.did.clone().into(), l.name.clone().into()))
+                }
             })
         }
     }
@@ -130,7 +134,7 @@ impl Account {
     async fn resolve_full_account_info(&self, ctx: &Context<'_>) -> Result<kamu_accounts::Account> {
         let account_entity_data_loader = utils::get_account_entity_data_loader(ctx);
 
-        let account_id: odf::AccountID = self.account_id.clone().into();
+        let account_id: odf::metadata::auth::AccountDid = self.account_id.clone().into();
         let maybe_account = account_entity_data_loader
             .load_one(account_id)
             .await
@@ -159,7 +163,7 @@ impl Account {
         &self.account_name
     }
 
-    pub(crate) fn account_id_internal(&self) -> &odf::AccountID {
+    pub(crate) fn account_id_internal(&self) -> &odf::metadata::auth::AccountDid {
         &self.account_id
     }
 }
@@ -172,7 +176,7 @@ impl Account {
 impl Account {
     /// Unique and stable identifier of this account.
     /// Visible to everyone.
-    async fn id(&self) -> &AccountID<'_> {
+    async fn id(&self) -> &AccountDid<'_> {
         &self.account_id
     }
 
@@ -287,10 +291,11 @@ impl Account {
         page: Option<usize>,
         per_page: Option<usize>,
     ) -> Result<DatasetConnection> {
-        let (dataset_registry, dataset_action_authorizer) = from_catalog_n!(
+        let (dataset_registry, dataset_permission_checker, principal) = from_catalog_n!(
             ctx,
             dyn kamu_datasets::DatasetRegistry,
-            dyn DatasetActionAuthorizer
+            dyn DatasetPermissionChecker,
+            Principal
         );
 
         let page = page.unwrap_or(0);
@@ -300,8 +305,11 @@ impl Account {
 
         let account_owned_datasets_stream =
             dataset_registry.all_dataset_handles_by_owner_id(&self.account_id);
-        let readable_dataset_handles_stream = dataset_action_authorizer
-            .filtered_datasets_stream(account_owned_datasets_stream, DatasetAction::Read);
+        let readable_dataset_handles_stream = dataset_permission_checker.filtered_datasets_stream(
+            &principal,
+            account_owned_datasets_stream,
+            DatasetPermission::Read,
+        );
         let mut accessible_datasets_handles = readable_dataset_handles_stream
             .try_collect::<Vec<_>>()
             .await?;

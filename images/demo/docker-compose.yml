@@ -1,11 +1,9 @@
-version: "3.8"
-
 networks:
     kamu:
 
 services:
     jupyter:
-        image: ghcr.io/kamu-data/kamu-cli-demo-jupyter:0.18.0
+        image: ghcr.io/kamu-data/kamu-cli-demo-jupyter:0.18.1
         # Unfortunately running podman within another container requires elevated permissions
         privileged: true
         command:
@@ -37,7 +35,7 @@ services:
             - rustfs
 
     rustfs:
-        image: ghcr.io/kamu-data/kamu-cli-demo-rustfs:0.18.0
+        image: ghcr.io/kamu-data/kamu-cli-demo-rustfs:0.18.1
         command:
             - "server"
             - "--address"

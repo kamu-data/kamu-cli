@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::collections::HashSet;
+use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 
 use dill::*;
@@ -54,42 +55,65 @@ impl JobExecutions {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Names a startup job and the jobs it depends on
+trait TestJobSpec: Send + Sync + 'static {
+    const JOB_NAME: &'static str;
+    /// What the job records in [`JobExecutions`] when it runs
+    const EXECUTION_NAME: &'static str;
+    const DEPENDS_ON: &'static [&'static str];
+}
+
+struct TestJob<S: TestJobSpec> {
+    job_executions: Arc<JobExecutions>,
+    _spec: PhantomData<fn() -> S>,
+}
+
+#[component(pub)]
+#[interface(dyn InitOnStartup)]
+#[meta(InitOnStartupMeta {
+    job_name: S::JOB_NAME,
+    requires_transaction: false,
+    depends_on: S::DEPENDS_ON,
+})]
+#[scope(Singleton)]
+impl<S: TestJobSpec> TestJob<S> {
+    fn new(job_executions: Arc<JobExecutions>) -> Self {
+        Self {
+            job_executions,
+            _spec: PhantomData,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl<S: TestJobSpec> InitOnStartup for TestJob<S> {
+    async fn run_initialization(&self) -> Result<(), InternalError> {
+        self.job_executions.add_job(S::EXECUTION_NAME);
+        Ok(())
+    }
+}
+
+/// Declares the spec of a [`TestJob`] and names the job `TestJob<suffix>`
 macro_rules! test_startup_job {
     ($job_suffix: ident, $depends_on: expr) => {
-        paste::paste! {
-            test_startup_job!($job_suffix, concat!("TestJob", stringify!($job_suffix)), $depends_on);
-        }
+        test_startup_job!(
+            $job_suffix,
+            concat!("TestJob", stringify!($job_suffix)),
+            $depends_on
+        );
     };
     ($job_suffix: ident, $job_name: expr, $depends_on: expr) => {
         paste::paste! {
-            struct [<"TestJob" $job_suffix>] {
-                job_executions: Arc<JobExecutions>,
+            struct [<TestJobSpec $job_suffix>];
+
+            impl TestJobSpec for [<TestJobSpec $job_suffix>] {
+                const JOB_NAME: &'static str = $job_name;
+                const EXECUTION_NAME: &'static str = concat!("TestJob", stringify!($job_suffix));
+                const DEPENDS_ON: &'static [&'static str] = $depends_on;
             }
 
-            #[component(pub)]
-            #[interface(dyn InitOnStartup)]
-            #[meta(InitOnStartupMeta {
-                job_name: $job_name,
-                requires_transaction: false,
-                depends_on: $depends_on,
-            })]
-            #[scope(Singleton)]
-            impl [<"TestJob" $job_suffix>] {
-                fn new(job_executions: Arc<JobExecutions>) -> Self {
-                    Self {
-                        job_executions,
-                    }
-                }
-            }
-
-            #[async_trait::async_trait]
-            impl InitOnStartup for [<"TestJob" $job_suffix>] {
-                async fn run_initialization(&self) -> Result<(), InternalError> {
-                    self.job_executions.add_job(concat!("TestJob", stringify!($job_suffix)));
-                    Ok(())
-                }
-            }
-        };
+            type [<TestJob $job_suffix>] = TestJob<[<TestJobSpec $job_suffix>]>;
+        }
     };
 }
 

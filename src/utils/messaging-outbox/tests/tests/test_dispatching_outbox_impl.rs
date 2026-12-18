@@ -8,10 +8,9 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use dill::*;
-use internal_error::InternalError;
 use kamu_messaging_outbox_inmem::InMemoryOutboxMessageBridge;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use messaging_outbox::*;
@@ -31,10 +30,10 @@ test_message_type!(A);
 test_message_type!(B);
 test_message_type!(C);
 
-test_message_consumer!(A, A, TEST_PRODUCER_A, Immediate, All);
-test_message_consumer!(B, B, TEST_PRODUCER_B, TransactionalWrapped, All);
-test_message_consumer!(C, CB, TEST_PRODUCER_C, Immediate, All);
-test_message_consumer!(C, CD, TEST_PRODUCER_C, TransactionalWrapped, All);
+test_message_consumer!(A, A, Immediate, All);
+test_message_consumer!(B, B, TransactionalWrapped, All);
+test_message_consumer!(C, CB, Immediate, All);
+test_message_consumer!(C, CD, TransactionalWrapped, All);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -229,9 +228,9 @@ impl DispatchingOutboxHarness {
         b.add::<TestMessageConsumerCB>();
         b.add::<TestMessageConsumerCD>();
 
-        register_message_dispatcher::<TestMessageA>(&mut b, TEST_PRODUCER_A);
-        register_message_dispatcher::<TestMessageB>(&mut b, TEST_PRODUCER_B);
-        register_message_dispatcher::<TestMessageC>(&mut b, TEST_PRODUCER_C);
+        b.add::<MessageDispatcherT<TestMessageA>>();
+        b.add::<MessageDispatcherT<TestMessageB>>();
+        b.add::<MessageDispatcherT<TestMessageC>>();
 
         let catalog = b.build();
 

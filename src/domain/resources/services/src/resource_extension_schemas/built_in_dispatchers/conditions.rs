@@ -10,11 +10,14 @@
 use dill::CatalogBuilder;
 use kamu_resources::{
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
-    ReconciliationErrorCondition,
+    ReconciliationError,
+    ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
     ResourceExtensionScopeMeta,
 };
+
+use crate::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -27,19 +30,24 @@ const CONDITION_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-declare_resource_extension_schema_dispatcher!(
-    dispatcher = ReconciliationErrorConditionDispatcher,
-    value = ReconciliationErrorCondition,
-    schema_id = RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
-    kind = ResourceExtensionKind::Condition,
-    document = None,
-    applications = CONDITION_APPLICATIONS
-);
+pub struct ReconciliationErrorConditionSchema;
+
+impl ResourceExtensionSchemaSpec for ReconciliationErrorConditionSchema {
+    type Value = ReconciliationError;
+
+    const SCHEMA_ID: &'static str = RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
+    const DOCUMENT: Option<&'static str> = None;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = CONDITION_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> =
+        Some(ResourceConditionSchemaMeta { carried: true });
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_built_in_condition_schema_dispatchers(catalog_builder: &mut CatalogBuilder) {
-    catalog_builder.add::<ReconciliationErrorConditionDispatcher>();
+    catalog_builder
+        .add::<ResourceExtensionSchemaDispatcherImpl<ReconciliationErrorConditionSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

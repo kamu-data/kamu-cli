@@ -18,8 +18,12 @@ use kamu_adapter_resources_facade_graphql::RemoteGraphqlResourceFacadeImpl;
 use kamu_resources_facade::ResourceFacade;
 use strum::IntoEnumIterator;
 
-use super::facade_harness_trait::{FacadeContractHarness, TestAccount};
-use super::local_facade_harness::{LocalFacadeHarness, LocalFacadeHarnessOpts};
+use crate::harness::{
+    FacadeContractHarness,
+    LocalFacadeHarness,
+    LocalFacadeHarnessOpts,
+    TestAccount,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -60,7 +64,7 @@ impl RemoteGraphqlFacadeHarness {
             );
 
             let mut b = dill::CatalogBuilder::new_chained(local.base_catalog());
-            b.add_value(subject);
+            subject.register(&mut b);
             kamu_resources_facade::register_dependencies(&mut b);
             let catalog = b.build();
             token_to_catalog.insert(test_token(account), catalog);
@@ -104,7 +108,7 @@ impl RemoteGraphqlFacadeHarness {
         );
 
         let mut b = dill::CatalogBuilder::new_chained(self.local.base_catalog());
-        b.add_value(subject);
+        subject.register(&mut b);
         kamu_resources_facade::register_dependencies(&mut b);
         let catalog = b.build();
 
@@ -184,8 +188,8 @@ impl FacadeContractHarness for RemoteGraphqlFacadeHarness {
         self.local.account_name(account)
     }
 
-    async fn flush_outbox(&self) {
-        self.local.flush_outbox().await;
+    async fn settle(&self) {
+        self.local.settle().await;
     }
 }
 

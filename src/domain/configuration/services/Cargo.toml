@@ -36,7 +36,6 @@ testing = [
 [dependencies]
 crypto-utils = { workspace = true }
 database-common = { workspace = true }
-database-common-macros = { workspace = true }
 event-sourcing = { workspace = true }
 internal-error = { workspace = true }
 kamu-accounts = { workspace = true }
@@ -60,7 +59,7 @@ base64 = { version = "0.23", default-features = false, features = [
 chrono = { version = "0.4", default-features = false, features = [
     "clock",
 ] }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 oop = { version = "0.0.2", optional = true }
 secrecy = { version = "0.10", default-features = false }
 serde = { version = "1.0", features = [
@@ -77,6 +76,7 @@ uuid = { version = "1", default-features = false, features = [
 
 
 [dev-dependencies]
+init-on-startup = { workspace = true }
 kamu-accounts-services = { workspace = true }
 kamu-configuration-services = { workspace = true, features = [
     "testing",

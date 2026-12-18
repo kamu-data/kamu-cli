@@ -15,6 +15,8 @@ mod entities;
 mod message;
 mod repos;
 mod services;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 pub use agent::*;
 pub use consumers::*;

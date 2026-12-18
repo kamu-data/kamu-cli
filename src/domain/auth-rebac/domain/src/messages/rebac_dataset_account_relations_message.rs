@@ -10,7 +10,7 @@
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::AuthorizedAccount;
+use crate::{AuthorizedAccount, MESSAGE_PRODUCER_KAMU_REBAC_DATASET_RELATIONS_SERVICE};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -51,6 +51,8 @@ impl RebacDatasetRelationsMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for RebacDatasetRelationsMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_REBAC_DATASET_RELATIONS_SERVICE;
+
     fn version() -> u32 {
         REBAC_DATASET_ACCOUNT_RELATIONS_MESSAGE_VERSION
     }

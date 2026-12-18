@@ -8,12 +8,12 @@
 // by the Apache License, Version 2.0.
 
 use kamu_resources as domain;
-pub use messaging_outbox;
-pub use paste;
 
 #[cfg(feature = "testing")]
 pub mod testing;
 
+mod background_work_finalizer;
+mod controllers;
 mod crud_dispatchers;
 mod dependencies;
 mod event_stores;
@@ -23,10 +23,13 @@ mod resources;
 mod services;
 mod use_cases;
 
+pub use background_work_finalizer::*;
+pub use controllers::*;
 pub use crud_dispatchers::*;
 pub use dependencies::*;
 pub use event_stores::*;
 pub use message_handlers::*;
 pub use resource_extension_schemas::*;
+pub use resources::*;
 pub use services::*;
 pub use use_cases::*;

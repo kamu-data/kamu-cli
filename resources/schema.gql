@@ -1657,6 +1657,44 @@ type CreateAnnouncementSuccess implements CreateAnnouncementResult {
 }
 
 """
+Outcome of creating an environment variable
+"""
+interface CreateDatasetEnvVarResult {
+	"""
+	Human-readable outcome message
+	"""
+	message: String!
+}
+
+"""
+Environment variable or secret with the given key already exists
+"""
+type CreateDatasetEnvVarResultAlreadyExists implements CreateDatasetEnvVarResult {
+	"""
+	Key that already exists
+	"""
+	envVarKey: String!
+	"""
+	Human-readable error message
+	"""
+	message: String!
+}
+
+"""
+Environment variable was created
+"""
+type CreateDatasetEnvVarResultCreated implements CreateDatasetEnvVarResult {
+	"""
+	Created environment variable
+	"""
+	envVar: ViewDatasetEnvVar!
+	"""
+	Human-readable outcome message
+	"""
+	message: String!
+}
+
+"""
 Outcome of creating a dataset from a snapshot
 """
 interface CreateDatasetFromSnapshotResult {
@@ -2393,6 +2431,70 @@ type DatasetEndpoints {
 }
 
 """
+Environment variable value is empty
+"""
+type DatasetEnvVarEmptyValue implements CreateDatasetEnvVarResult & UpsertDatasetEnvVarResult {
+	"""
+	Key of the rejected environment variable
+	"""
+	envVarKey: String!
+	"""
+	Human-readable error message
+	"""
+	message: String!
+}
+
+"""
+Environment variable key does not match `^[A-Za-z_][A-Za-z0-9_]*$`
+"""
+type DatasetEnvVarInvalidKey implements CreateDatasetEnvVarResult & UpsertDatasetEnvVarResult {
+	"""
+	Rejected key
+	"""
+	envVarKey: String!
+	"""
+	Human-readable error message
+	"""
+	message: String!
+}
+
+"""
+Dataset already has the maximum number of variables or of secrets
+"""
+type DatasetEnvVarTooManyEntries implements CreateDatasetEnvVarResult & UpsertDatasetEnvVarResult {
+	"""
+	Maximum number of variables, or of secrets, per dataset
+	"""
+	maxEntries: Int!
+	"""
+	Human-readable error message
+	"""
+	message: String!
+}
+
+"""
+Environment variable value is longer than allowed
+"""
+type DatasetEnvVarValueTooLong implements CreateDatasetEnvVarResult & UpsertDatasetEnvVarResult {
+	"""
+	Key of the rejected environment variable
+	"""
+	envVarKey: String!
+	"""
+	Length of the rejected value in bytes
+	"""
+	actualLength: Int!
+	"""
+	Maximum value length in bytes
+	"""
+	maxLength: Int!
+	"""
+	Human-readable error message
+	"""
+	message: String!
+}
+
+"""
 Environment variables of a dataset
 """
 type DatasetEnvVars {
@@ -2410,6 +2512,10 @@ type DatasetEnvVars {
 Mutations that manage environment variables of a dataset
 """
 type DatasetEnvVarsMut {
+	"""
+	Creates an environment variable, unless its key is already taken
+	"""
+	createEnvVariable(key: String!, value: String!, isSecret: Boolean!): CreateDatasetEnvVarResult!
 	"""
 	Creates or updates an environment variable, optionally as a secret
 	"""
@@ -2747,9 +2853,9 @@ type DatasetMetadata {
 	"""
 	chain: MetadataChain!
 	"""
-	Last recorded watermark
+	Last recorded watermark, as of the given head or the latest block
 	"""
-	currentWatermark: DateTime
+	currentWatermark(head: Multihash): DateTime
 	"""
 	Latest data schema
 	"""
@@ -2804,7 +2910,7 @@ type DatasetMetadata {
 	Blocks holding the currently effective events of the requested types,
 	as of the given head or the latest block
 	"""
-	metadataProjection(eventTypes: [MetadataEventType!]!, head: Multihash): [MetadataBlockExtended!]!
+	metadataProjection(eventTypes: [MetadataProjectionEventType!]!, head: Multihash): [MetadataBlockExtended!]!
 	"""
 	Experimental: Current archetype as per `kamu.dev/archetype` annotation,
 	if any
@@ -3926,12 +4032,12 @@ Settings of an ingest flow
 """
 input FlowConfigIngestInput {
 	"""
-	Flag indicates to ignore cache during ingest step for API calls
+	Whether to ignore the cache for API calls during ingest
 	"""
 	fetchUncacheable: Boolean!
 	"""
-	Flag indicates to trigger next flow iteration right if `has_more` is
-	true
+	Whether to run the next ingest right away when the source has more
+	data
 	"""
 	fetchNextIteration: Boolean!
 }
@@ -3965,7 +4071,8 @@ Reset the dataset head to its seed block
 """
 input FlowConfigInputResetPropagationModeToSeed {
 	"""
-	Placeholder without meaning, the value is ignored
+	Placeholder without meaning: always null in responses, ignored in
+	requests
 	"""
 	dummy: String
 }
@@ -4005,7 +4112,8 @@ Reset the dataset head to its seed block
 """
 type FlowConfigResetPropagationModeToSeed {
 	"""
-	Placeholder without meaning, always null
+	Placeholder without meaning: always null in responses, ignored in
+	requests
 	"""
 	dummy: String
 }
@@ -4264,7 +4372,7 @@ type FlowDescriptionUnknown {
 """
 Result of a flow that updates a dataset
 """
-union FlowDescriptionUpdateResult = FlowDescriptionUpdateResultUpToDate | FlowDescriptionUpdateResultSuccess | FlowDescriptionUpdateResultUnknown
+union FlowDescriptionUpdateResult = FlowDescriptionUpdateResultUpToDate | FlowDescriptionUpdateResultSuccess
 
 """
 Dataset was updated with new data
@@ -4286,16 +4394,6 @@ type FlowDescriptionUpdateResultSuccess {
 	Whether the source has more data to fetch
 	"""
 	hasMore: Boolean!
-}
-
-"""
-Dataset was updated, but the added data could not be determined
-"""
-type FlowDescriptionUpdateResultUnknown {
-	"""
-	Why the added data could not be determined
-	"""
-	message: String!
 }
 
 """
@@ -5173,7 +5271,8 @@ Run the flow as soon as new input data appears
 """
 type FlowTriggerBatchingRuleImmediate {
 	"""
-	Placeholder without meaning, always true
+	Placeholder without meaning: always true in responses, ignored in
+	requests
 	"""
 	dummy: Boolean!
 }
@@ -5183,7 +5282,8 @@ Run the flow as soon as new input data appears
 """
 input FlowTriggerBatchingRuleImmediateInput {
 	"""
-	Placeholder without meaning, the value is ignored
+	Placeholder without meaning: always true in responses, ignored in
+	requests
 	"""
 	dummy: Boolean!
 }
@@ -5287,7 +5387,7 @@ Trigger stops after a number of failed runs in a row
 """
 type FlowTriggerStopPolicyAfterConsecutiveFailures {
 	"""
-	Number of failed runs in a row that stops the trigger
+	Number of failed runs in a row that stops the trigger, from 1 to 10
 	"""
 	maxFailures: Int!
 }
@@ -5321,7 +5421,8 @@ Trigger never stops because of failures
 """
 type FlowTriggerStopPolicyNever {
 	"""
-	Placeholder without meaning, always true
+	Placeholder without meaning: always true in responses, ignored in
+	requests
 	"""
 	dummy: Boolean!
 }
@@ -5331,7 +5432,8 @@ Trigger never stops because of failures
 """
 input FlowTriggerStopPolicyNeverInput {
 	"""
-	Placeholder without meaning, the value is ignored
+	Placeholder without meaning: always true in responses, ignored in
+	requests
 	"""
 	dummy: Boolean!
 }
@@ -5695,6 +5797,22 @@ type MetadataBlockExtended {
 }
 
 """
+Conditions selecting metadata blocks. Conditions combine with AND.
+"""
+input MetadataBlocksFilter {
+	"""
+	Only blocks whose event is one of these types. Null or empty means all
+	types.
+	"""
+	eventTypes: [MetadataEventType!]
+	"""
+	Only blocks whose hash starts with this prefix, in the multibase form
+	the API returns (`f1620…`). Null or blank means any hash.
+	"""
+	blockHashPrefix: String
+}
+
+"""
 Chain of metadata blocks of a dataset
 """
 type MetadataChain {
@@ -5712,9 +5830,15 @@ type MetadataChain {
 	"""
 	blockByHashEncoded(hash: Multihash!, format: MetadataManifestFormat!): String
 	"""
-	Iterates all metadata blocks in the reverse chronological order
+	Iterates metadata blocks, optionally filtered, in the reverse
+	chronological order
 	"""
-	blocks(page: Int, perPage: Int): MetadataBlockConnection!
+	blocks(		page: Int,		perPage: Int,
+		"""
+		Counts and pages only the matching blocks
+		"""
+		filter: MetadataBlocksFilter
+	): MetadataBlockConnection!
 }
 
 """
@@ -5735,9 +5859,18 @@ Schema: https://opendatafabric.org/schemas/datasets/v1alpha1/MetadataEvent
 union MetadataEvent = AddData | ExecuteTransform | Seed | SetPollingSource | SetTransform | SetVocab | SetAttachments | SetInfo | SetLicense | SetDataSchema | AddPushSource | DisablePushSource | DisablePollingSource
 
 """
-Type of a metadata event
+Type of a metadata event, covering every member of the `MetadataEvent`
+union
 """
 enum MetadataEventType {
+	"""
+	Event that adds a new slice of data
+	"""
+	ADD_DATA
+	"""
+	Event that records a transformation run of a derivative dataset
+	"""
+	EXECUTE_TRANSFORM
 	"""
 	Event that establishes the identity of a dataset
 	"""
@@ -5746,6 +5879,10 @@ enum MetadataEventType {
 	Event that defines a source polled for new data
 	"""
 	SET_POLLING_SOURCE
+	"""
+	Event that defines how a derivative dataset is computed
+	"""
+	SET_TRANSFORM
 	"""
 	Event that defines column names with special meaning
 	"""
@@ -5767,13 +5904,18 @@ enum MetadataEventType {
 	"""
 	SET_DATA_SCHEMA
 	"""
-	Event that defines how a derivative dataset is computed
-	"""
-	SET_TRANSFORM
-	"""
 	Event that adds a source data can be pushed into
 	"""
 	ADD_PUSH_SOURCE
+	"""
+	Event that disables a push source (reserved, not fully supported yet)
+	"""
+	DISABLE_PUSH_SOURCE
+	"""
+	Event that disables the polling source (reserved, not fully supported
+	yet)
+	"""
+	DISABLE_POLLING_SOURCE
 }
 
 """
@@ -5812,6 +5954,48 @@ type MetadataManifestUnsupportedVersion implements CommitResult & CreateDatasetF
 	Description of the problem with the supported version range
 	"""
 	message: String!
+}
+
+"""
+Type of a metadata event that `metadataProjection` can project
+"""
+enum MetadataProjectionEventType {
+	"""
+	Event that establishes the identity of a dataset
+	"""
+	SEED
+	"""
+	Event that defines a source polled for new data
+	"""
+	SET_POLLING_SOURCE
+	"""
+	Event that defines column names with special meaning
+	"""
+	SET_VOCAB
+	"""
+	Event that sets attached files
+	"""
+	SET_ATTACHMENTS
+	"""
+	Event that sets the description, keywords and similar info
+	"""
+	SET_INFO
+	"""
+	Event that sets the license
+	"""
+	SET_LICENSE
+	"""
+	Event that sets the schema of the data
+	"""
+	SET_DATA_SCHEMA
+	"""
+	Event that defines how a derivative dataset is computed
+	"""
+	SET_TRANSFORM
+	"""
+	Event that adds a source data can be pushed into
+	"""
+	ADD_PUSH_SOURCE
 }
 
 """
@@ -7818,7 +8002,7 @@ type ResourceHeaders {
 	"""
 	id: ResourceID!
 	"""
-	Symbolic name of a resource that identifies it within a scope of an onwing account.
+	Symbolic name of a resource that identifies it within a scope of an owning account.
 	"""
 	name: ResourceName!
 	"""
@@ -8141,6 +8325,10 @@ Schema: https://opendatafabric.org/schemas/auth/v1alpha1/ResourceOwnerHandle
 """
 type ResourceOwnerHandle {
 	"""
+	Type URI of the account.
+	"""
+	type: TypeUri!
+	"""
 	ID of the account resource.
 	"""
 	id: ResourceID!
@@ -8161,6 +8349,10 @@ Resolves by `did` if given, else by `name`; any other field present is then
 checked for agreement, so a mismatch is reported rather than ignored.
 """
 input ResourceOwnerRefInput {
+	"""
+	Schema URI identifying the type
+	"""
+	type: TypeRef
 	"""
 	Resource ID of the account, only checked for agreement
 	"""
@@ -8620,7 +8812,7 @@ type ResourcesMut {
 	"""
 	Requests deletion of the resources identified by the given references.
 	Names match live resources only; an id also matches a resource being
-	deleted, which retries its cleanup
+	deleted, whose deletion is then requested again
 	"""
 	delete(resourceRefs: [ResourceRefInput!]!): ResourceDeleteOutcome!
 }
@@ -9205,6 +9397,24 @@ type SetVocab {
 }
 
 """
+Dataset head moved concurrently while the watermark was being set; nothing was committed
+"""
+type SetWatermarkCasFailed implements SetWatermarkResult {
+	"""
+	Head block hash the watermark was being set on top of
+	"""
+	expectedHead: Multihash!
+	"""
+	Current head block hash of the dataset, null if it has none
+	"""
+	actualHead: Multihash
+	"""
+	Human-readable error message
+	"""
+	message: String!
+}
+
+"""
 Watermark cannot be set manually on a derivative dataset
 """
 type SetWatermarkIsDerivative implements SetWatermarkResult {
@@ -9710,6 +9920,11 @@ Name of a resource type
 scalar TypeName
 
 """
+Reference to a resource type by name or by schema URI
+"""
+scalar TypeRef
+
+"""
 URI of a resource type schema
 """
 scalar TypeUri
@@ -10073,12 +10288,14 @@ type VersionedFileEntry {
 	"""
 	extraData: ExtraData!
 	"""
-	Returns encoded content in-band. Should be used for small files only and
-	will return an error if called on large data.
+	Returns encoded content in-band. Should be used for small files only:
+	files over the node's in-band size limit fail with an error whose
+	`extensions.code` is `CONTENT_TOO_LARGE`
 	"""
 	content: Base64Usnp!
 	"""
-	Returns a direct download URL
+	Returns a direct download URL. When the storage cannot issue one, the
+	URL points to the node itself and needs no extra headers
 	"""
 	contentUrl: VersionedFileContentDownload!
 }

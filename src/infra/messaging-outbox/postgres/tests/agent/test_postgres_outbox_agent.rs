@@ -10,6 +10,7 @@
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
+use background_agent_host::CancellationToken;
 use chrono::Utc;
 use database_common::{DatabaseTransactionManager, PostgresTransactionManager, TransactionRef};
 use database_common_macros::transactional_method;
@@ -34,6 +35,8 @@ struct TestMessageTxOrder {
 }
 
 impl Message for TestMessageTxOrder {
+    const PRODUCER_NAME: &'static str = TEST_PRODUCER_TX_ORDER;
+
     fn version() -> u32 {
         1
     }
@@ -97,6 +100,8 @@ struct TestMessageFailing {
 }
 
 impl Message for TestMessageFailing {
+    const PRODUCER_NAME: &'static str = TEST_PRODUCER_FAILING;
+
     fn version() -> u32 {
         1
     }
@@ -381,10 +386,10 @@ impl PostgresOutboxAgentHarness {
         });
 
         b.add::<TestMessageConsumerTxOrder>();
-        register_message_dispatcher::<TestMessageTxOrder>(&mut b, TEST_PRODUCER_TX_ORDER);
+        b.add::<MessageDispatcherT<TestMessageTxOrder>>();
 
         b.add::<TestMessageConsumerFailing>();
-        register_message_dispatcher::<TestMessageFailing>(&mut b, TEST_PRODUCER_FAILING);
+        b.add::<MessageDispatcherT<TestMessageFailing>>();
 
         let catalog = b.build();
         let outbox_agent = catalog.get_one::<dyn OutboxAgent>().unwrap();
@@ -463,7 +468,7 @@ impl PostgresOutboxAgentHarness {
 
     fn spawn_main_loop(&self) -> tokio::task::JoinHandle<()> {
         let outbox_agent = self.outbox_agent.clone();
-        tokio::spawn(async move { outbox_agent.run().await.unwrap() })
+        tokio::spawn(async move { outbox_agent.run(CancellationToken::new()).await.unwrap() })
     }
 
     async fn wait_for_consumed_seq(&self, expected_seq: &[i64], timeout: Duration) -> Vec<i64> {

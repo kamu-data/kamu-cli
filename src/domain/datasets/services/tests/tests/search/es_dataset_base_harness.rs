@@ -153,20 +153,9 @@ impl ElasticsearchDatasetBaseHarness {
             b.add::<InMemoryEmbeddingsCacheRepository>();
 
             // Outbox messages
-            register_message_dispatcher::<AccountLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_ACCOUNTS_SERVICE,
-            );
-
-            register_message_dispatcher::<RebacDatasetPropertiesMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_REBAC_DATASET_PROPERTIES_SERVICE,
-            );
-
-            register_message_dispatcher::<RebacDatasetRelationsMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_REBAC_DATASET_RELATIONS_SERVICE,
-            );
+            b.add::<MessageDispatcherT<AccountLifecycleMessage>>();
+            b.add::<MessageDispatcherT<RebacDatasetPropertiesMessage>>();
+            b.add::<MessageDispatcherT<RebacDatasetRelationsMessage>>();
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
@@ -260,6 +249,14 @@ impl ElasticsearchDatasetBaseHarness {
         self.dataset_base_use_case_harness.no_subject_catalog()
     }
 
+    /// Setup steps that check permissions run as the node, which may change any
+    /// dataset
+    fn node_catalog(&self) -> dill::Catalog {
+        dill::CatalogBuilder::new_chained(self.no_subject_catalog())
+            .add_value(Principal::Node)
+            .build()
+    }
+
     #[inline]
     pub fn search_repo(&self) -> &dyn SearchRepository {
         self.es_base_harness.es_ctx().search_repo()
@@ -275,7 +272,7 @@ impl ElasticsearchDatasetBaseHarness {
 
             let user_specific_catalog = {
                 let mut b = dill::CatalogBuilder::new_chained(self.no_subject_catalog());
-                b.add_value(CurrentAccountSubject::new_test_with(&account_name));
+                CurrentAccountSubject::new_test_with(&account_name).register(&mut b);
                 b.build()
             };
 
@@ -322,7 +319,7 @@ impl ElasticsearchDatasetBaseHarness {
         collaborator_account_ids: &[&odf::AccountID],
     ) {
         let apply_relations_uc = self
-            .no_subject_catalog()
+            .node_catalog()
             .get_one::<dyn ApplyAccountDatasetRelationsUseCase>()
             .unwrap();
 
@@ -344,7 +341,7 @@ impl ElasticsearchDatasetBaseHarness {
         collaborator_account_ids: &[&odf::AccountID],
     ) {
         let apply_relations_uc = self
-            .no_subject_catalog()
+            .node_catalog()
             .get_one::<dyn ApplyAccountDatasetRelationsUseCase>()
             .unwrap();
 
@@ -422,9 +419,9 @@ impl InitOnStartup for PredefinedDatasetsRegistrator {
             let user_specific_catalog = {
                 let mut b = dill::CatalogBuilder::new_chained(&self.catalog);
                 if let Some(account_name) = &alias.account_name {
-                    b.add_value(CurrentAccountSubject::new_test_with(&account_name));
+                    CurrentAccountSubject::new_test_with(&account_name).register(&mut b);
                 } else {
-                    b.add_value(CurrentAccountSubject::new_test());
+                    CurrentAccountSubject::new_test().register(&mut b);
                 }
                 b.build()
             };
@@ -447,7 +444,7 @@ impl InitOnStartup for PredefinedDatasetsRegistrator {
                     .build_typed(),
                     CreateDatasetUseCaseOptions {
                         dataset_visibility: odf::DatasetVisibility::Public,
-                        seed_block_bytes: None,
+                        ..Default::default()
                     },
                 )
                 .await

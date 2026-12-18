@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
-use async_utils::BackgroundAgent;
+use background_agent_host::{BackgroundAgent, CancellationToken};
 use chrono::{DateTime, Duration, DurationRound, TimeZone, Utc};
 use database_common::{DatabaseTransactionRunner, NoOpDatabasePlugin};
 use dill::*;
@@ -19,25 +19,19 @@ use internal_error::InternalError;
 use kamu_accounts::{DEFAULT_ACCOUNT_NAME_STR, TEST_ACCOUNT_ID};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::{DatasetRefUpdatedWatermarkProvider, FlowControllerWebhookDeliver};
+use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
 use kamu_datasets::*;
-use kamu_datasets_inmem::InMemoryDatasetDependencyRepository;
 use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_datasets_services::testing::{FakeDatasetEntryService, FakeDatasetReferenceService};
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::*;
 use kamu_flow_system_services::*;
-use kamu_task_system::{
-    MESSAGE_PRODUCER_KAMU_TASK_AGENT,
-    Task,
-    TaskEventStore,
-    TaskID,
-    TaskProgressMessage,
-};
+use kamu_task_system::{Task, TaskEventStore, TaskID, TaskOutcome, TaskProgressMessage};
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::TaskSchedulerImpl;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use kamu_webhooks_inmem::InMemoryWebhookWatermarkRepository;
-use messaging_outbox::{Outbox, OutboxExt, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::task::yield_now;
 use wakeup_listener::{WakeupListenerConfig, WakeupListenerMetrics};
@@ -131,6 +125,7 @@ impl FlowHarness {
                 b.add::<HeartbeatProbeFlowSystemEventProjector>();
             }
 
+            kamu_datasets_inmem::register_dependencies(&mut b);
             b.add_builder(messaging_outbox::OutboxImmediateImpl::builder(
                 messaging_outbox::ConsumerFilter::AllConsumers,
             ))
@@ -172,7 +167,6 @@ impl FlowHarness {
             .add_value(mock_transform_flow_evaluator)
             .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
             .add::<DependencyGraphServiceImpl>()
-            .add::<InMemoryDatasetDependencyRepository>()
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()
             .add::<InMemoryTaskQueueWakeupSource>()
@@ -193,30 +187,12 @@ impl FlowHarness {
                 },
             );
 
-            register_message_dispatcher::<DatasetLifecycleMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-            );
-            register_message_dispatcher::<DatasetDependenciesMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-            );
-            register_message_dispatcher::<TaskProgressMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_TASK_AGENT,
-            );
-            register_message_dispatcher::<FlowConfigurationUpdatedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_FLOW_CONFIGURATION_SERVICE,
-            );
-            register_message_dispatcher::<FlowTriggerUpdatedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_FLOW_TRIGGER_SERVICE,
-            );
-            register_message_dispatcher::<DatasetExternallyChangedMessage>(
-                &mut b,
-                MESSAGE_PRODUCER_KAMU_HTTP_ADAPTER,
-            );
+            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+            b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
+            b.add::<MessageDispatcherT<TaskProgressMessage>>();
+            b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
+            b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+            b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
             b.build()
         };
@@ -682,9 +658,14 @@ impl FlowHarness {
         self.catalog.get_one::<FlowCompletionMetrics>().unwrap()
     }
 
+    /// The listener that records the flows a scenario runs
+    pub fn flow_listener(&self) -> Arc<FlowSystemTestListener> {
+        self.catalog.get_one::<FlowSystemTestListener>().unwrap()
+    }
+
     /// Every projected activation link, rendered by the test listener
     pub async fn activation_links_report(&self) -> String {
-        let test_flow_listener = self.catalog.get_one::<FlowSystemTestListener>().unwrap();
+        let test_flow_listener = self.flow_listener();
 
         let mut links = Vec::new();
         for flow_id in test_flow_listener.flow_ids() {
@@ -828,7 +809,7 @@ impl FlowHarness {
             .await?;
 
         // Create initial snapshot - the state at moment 0 after flow agent loaded
-        let test_flow_listener = self.catalog.get_one::<FlowSystemTestListener>().unwrap();
+        let test_flow_listener = self.flow_listener();
         test_flow_listener.mark_as_loaded();
         test_flow_listener.make_a_snapshot(self.now());
 
@@ -841,10 +822,10 @@ impl FlowHarness {
             _ = simulation_script() => Ok(()),
 
             // Run flow system event agent
-            _  = self.flow_system_event_agent.run() => Ok(()),
+            _  = self.flow_system_event_agent.run(CancellationToken::new()) => Ok(()),
 
             // Run flow agent
-            res = self.flow_agent.run() => res.int_err(),
+            res = self.flow_agent.run(CancellationToken::new()) => res.int_err(),
         }?;
 
         // Catchup remaining events
@@ -853,6 +834,133 @@ impl FlowHarness {
             .await?;
 
         Ok(())
+    }
+
+    /// Outcome of a dataset update task that moved `HEAD` from `old_head` to `new_head`, with
+    /// nothing more to update and no watermark change
+    pub fn dataset_updated(
+        old_head: &[u8],
+        new_head: &[u8],
+        num_blocks: u64,
+        num_records: u64,
+    ) -> TaskOutcome {
+        Self::dataset_update_outcome(
+            old_head,
+            new_head,
+            false,
+            odf::dataset::MetadataChainIncrementInterval {
+                num_blocks,
+                num_records,
+                updated_watermark: None,
+            },
+        )
+    }
+
+    /// Like [`Self::dataset_updated`], with the source reporting more data to update
+    pub fn dataset_updated_with_more(
+        old_head: &[u8],
+        new_head: &[u8],
+        num_blocks: u64,
+        num_records: u64,
+    ) -> TaskOutcome {
+        Self::dataset_update_outcome(
+            old_head,
+            new_head,
+            true,
+            odf::dataset::MetadataChainIncrementInterval {
+                num_blocks,
+                num_records,
+                updated_watermark: None,
+            },
+        )
+    }
+
+    /// Like [`Self::dataset_updated`], with the update moving the watermark
+    pub fn dataset_updated_with_watermark(
+        old_head: &[u8],
+        new_head: &[u8],
+        num_blocks: u64,
+        num_records: u64,
+        updated_watermark: DateTime<Utc>,
+    ) -> TaskOutcome {
+        Self::dataset_update_outcome(
+            old_head,
+            new_head,
+            false,
+            odf::dataset::MetadataChainIncrementInterval {
+                num_blocks,
+                num_records,
+                updated_watermark: Some(updated_watermark),
+            },
+        )
+    }
+
+    fn dataset_update_outcome(
+        old_head: &[u8],
+        new_head: &[u8],
+        has_more: bool,
+        increment: odf::dataset::MetadataChainIncrementInterval,
+    ) -> TaskOutcome {
+        TaskOutcome::Success(
+            TaskResultDatasetUpdate::Updated {
+                old_head: Some(odf::Multihash::from_digest_sha3_256(old_head)),
+                new_head: odf::Multihash::from_digest_sha3_256(new_head),
+                has_more,
+                increment,
+            }
+            .into_task_result(),
+        )
+    }
+
+    /// Runs the flow system event agent with a shutdown requested before its
+    /// start, until it returns. A run outliving the test's bound ignored the
+    /// shutdown
+    pub async fn run_flow_system_event_agent_shut_down_at_start(&self) {
+        let shutdown = CancellationToken::new();
+        shutdown.cancel();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.flow_system_event_agent.run(shutdown),
+        )
+        .await
+        .expect("the flow system event agent ignored the shutdown")
+        .unwrap();
+    }
+
+    /// Batches the heartbeat probe projector applied, each with whether the
+    /// agent's heartbeat was recent
+    pub fn probe_heartbeats_seen(&self) -> Vec<bool> {
+        self.catalog
+            .get_one::<HeartbeatProbeFlowSystemEventProjector>()
+            .unwrap()
+            .heartbeats_seen()
+    }
+
+    /// Runs the flow agent and the flow system event agent, requests a
+    /// shutdown after `delay` of real time, and returns how each run ended.
+    /// A run outliving the test's bound ignored the shutdown
+    pub async fn run_agents_and_shut_down(
+        &self,
+        delay: std::time::Duration,
+    ) -> (Result<(), InternalError>, Result<(), InternalError>) {
+        use init_on_startup::InitOnStartup;
+        self.flow_agent.run_initialization().await.unwrap();
+
+        let shutdown = CancellationToken::new();
+        let bound = std::time::Duration::from_secs(5);
+        let (flow_agent, flow_system_event_agent, ()) = tokio::join!(
+            tokio::time::timeout(bound, self.flow_agent.run(shutdown.clone())),
+            tokio::time::timeout(bound, self.flow_system_event_agent.run(shutdown.clone())),
+            async {
+                tokio::time::sleep(delay).await;
+                shutdown.cancel();
+            },
+        );
+
+        (
+            flow_agent.expect("the flow agent ignored the shutdown"),
+            flow_system_event_agent.expect("the flow system event agent ignored the shutdown"),
+        )
     }
 }
 

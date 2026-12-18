@@ -19,16 +19,10 @@ use kamu_accounts_inmem::InMemoryDidSecretKeyRepository;
 use kamu_auth_rebac_services::RebacDatasetRegistryFacadeImpl;
 use kamu_core::*;
 use kamu_datasets::*;
-use kamu_datasets_inmem::{
-    InMemoryDatasetDataBlockRepository,
-    InMemoryDatasetDependencyRepository,
-    InMemoryDatasetKeyBlockRepository,
-    InMemoryDatasetReferenceRepository,
-};
 use kamu_datasets_services::testing::FakeConnectingDatasetEntryWriter;
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use kamu_datasets_services::*;
-use messaging_outbox::{Outbox, OutboxImmediateImpl, register_message_dispatcher};
+use messaging_outbox::{MessageDispatcherT, Outbox, OutboxImmediateImpl};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::SystemTimeSourceDefault;
@@ -687,15 +681,15 @@ impl DependencyGraphHarness {
             .add::<RebacDatasetRegistryFacadeImpl>()
             .add::<SystemTimeSourceDefault>();
 
+        kamu_datasets_inmem::register_dependencies(&mut b);
         b.add_builder(messaging_outbox::OutboxImmediateImpl::builder(
             messaging_outbox::ConsumerFilter::AllConsumers,
         ))
         .bind::<dyn Outbox, OutboxImmediateImpl>()
-        .add::<AlwaysHappyDatasetActionAuthorizer>()
+        .add::<AlwaysHappyDatasetPermissionChecker>()
         .add::<DependencyGraphServiceImpl>()
         .add::<InMemoryDidSecretKeyRepository>()
         .add_value(DidSecretEncryptionConfig::sample())
-        .add::<InMemoryDatasetDependencyRepository>()
         .add::<DependencyGraphImmediateListener>()
         .add::<CreateDatasetFromSnapshotUseCaseImpl>()
         .add::<CommitDatasetEventUseCaseImpl>()
@@ -703,35 +697,19 @@ impl DependencyGraphHarness {
         .add::<FakeConnectingDatasetEntryWriter>()
         .add::<CreateDatasetUseCaseHelper>()
         .add::<DatasetReferenceServiceImpl>()
-        .add::<InMemoryDatasetReferenceRepository>()
-        .add::<InMemoryDatasetKeyBlockRepository>()
-        .add::<InMemoryDatasetDataBlockRepository>()
         .add::<DatasetBlockUpdateHandler>();
 
-        register_message_dispatcher::<DatasetLifecycleMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetReferenceMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_REFERENCE_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetDependenciesMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
-        );
-
-        register_message_dispatcher::<DatasetKeyBlocksMessage>(
-            &mut b,
-            MESSAGE_PRODUCER_KAMU_DATASET_KEY_BLOCK_UPDATE_HANDLER,
-        );
+        b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
+        b.add::<MessageDispatcherT<DatasetReferenceMessage>>();
+        b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
+        b.add::<MessageDispatcherT<DatasetKeyBlocksMessage>>();
 
         let catalog_without_subject = b.build();
-        let catalog = CatalogBuilder::new_chained(&catalog_without_subject)
-            .add_value(CurrentAccountSubject::new_test())
-            .build();
+        let catalog = {
+            let mut b = CatalogBuilder::new_chained(&catalog_without_subject);
+            CurrentAccountSubject::new_test().register(&mut b);
+            b.build()
+        };
 
         Self {
             _temp_dir: temp_dir,
@@ -1134,9 +1112,9 @@ impl DependencyGraphHarness {
         // If we have an account name, then we're in multi-tenant mode -- emulating
         // authorization.
         if let Some(account_name) = account_name {
-            CatalogBuilder::new_chained(&self.catalog_without_subject)
-                .add_value(CurrentAccountSubject::new_test_with(account_name))
-                .build()
+            let mut b = CatalogBuilder::new_chained(&self.catalog_without_subject);
+            CurrentAccountSubject::new_test_with(account_name).register(&mut b);
+            b.build()
         } else {
             self.catalog.clone()
         }

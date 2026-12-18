@@ -11,6 +11,8 @@ use cheap_clone::CheapClone;
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
+use crate::MESSAGE_PRODUCER_KAMU_DATASET_KEY_BLOCK_UPDATE_HANDLER;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const DATASET_REFERENCE_OUTBOX_VERSION: u32 = 1;
@@ -45,6 +47,8 @@ impl DatasetKeyBlocksMessage {
 }
 
 impl Message for DatasetKeyBlocksMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_DATASET_KEY_BLOCK_UPDATE_HANDLER;
+
     fn version() -> u32 {
         DATASET_REFERENCE_OUTBOX_VERSION
     }

@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 use serde::{Deserialize, Serialize};
 
-use crate::{TaskID, TaskMetadata, TaskOutcome};
+use crate::{MESSAGE_PRODUCER_KAMU_TASK_AGENT, TaskID, TaskMetadata, TaskOutcome};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -58,6 +58,8 @@ impl TaskProgressMessage {
 }
 
 impl Message for TaskProgressMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_KAMU_TASK_AGENT;
+
     fn version() -> u32 {
         TASK_PROGRESS_OUTBOX_VERSION
     }

@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod resource_bridge_event;
 mod resource_event_store_bridge;
 
-pub use resource_bridge_event::*;
 pub use resource_event_store_bridge::*;

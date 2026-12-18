@@ -34,7 +34,7 @@ kamu-task-system = { workspace = true }
 kamu-webhooks = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
-dill = { version = "0.17", default-features = false }
+dill = { version = "0.18", default-features = false }
 serde = { version = "1", features = [
     "derive",
 ] }
