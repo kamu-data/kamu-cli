@@ -9,35 +9,33 @@
 
 use std::assert_matches;
 use std::collections::VecDeque;
-use std::fs::create_dir;
 use std::future::pending;
 use std::iter::repeat_with;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use background_agent_host::CancellationToken;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use dill::CatalogBuilder;
 use internal_error::InternalError;
 use job_hooks::JobHookError;
 use kamu::*;
-use kamu_accounts::Principal;
 use kamu_adapter_task_dataset::*;
 use kamu_core::engine::*;
 use kamu_core::*;
-use kamu_datasets::{DatasetRegistry, DatasetRegistryExt, ResolvedDatasetsMap};
+use kamu_datasets::ResolvedDatasetsMap;
 use kamu_datasets_services::DatasetOperationGuardImpl;
-use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
-use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{TaskErrorPayload, TaskPayload};
-use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
-use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeFailed, TaskStatus};
+use kamu_resources::ResourceID;
+use kamu_task_system::TaskErrorPayload;
+use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use kamu_task_system_services::{TaskExecution, TaskExecutionError, TaskWorker};
+use odf::metadata::tasks::{TaskOutcome, TaskStatus};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
-use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::sync::Notify;
+
+use crate::tests::utils::JobTaskWorkerHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Real job
@@ -134,7 +132,7 @@ async fn test_transform_task_plans_afresh_when_its_dataset_changed() {
 async fn test_transform_task_fails_when_another_writer_commits_first() {
     let harness = TransformTaskWorkerHarness::with_input_data().await;
     let expected_head = harness.head("bar").await;
-    let concurrent_head = harness.race_next_commit_of_bar().await;
+    let concurrent_head = harness.race_next_commit("bar").await;
 
     let id = harness.run_new_task().await;
 
@@ -161,24 +159,16 @@ async fn test_transform_task_cancelled_during_the_engine_run() {
     let harness = TransformTaskWorkerHarness::with_input_data().await;
     let head = harness.head("bar").await;
     let id = harness.queue_task().await;
-    let mut execution = harness.claim_task(&id).await;
 
     harness.engine().hang(true);
-    let worker = harness.worker();
-    let (end, ()) = tokio::join!(
-        worker.execute(&mut execution, CancellationToken::new()),
-        async {
-            harness.engine().wait_running().await;
-            harness.request_deletion(&id).await;
-            harness
-                .advance_until(async || harness.status(&id).await == TaskStatus::Finished)
-                .await;
-        }
-    );
-    assert_matches!(end, Ok(TaskExecutionEnd::Finished));
-    harness.settle().await;
+    harness
+        .cancel_after(
+            harness.worker().as_ref(),
+            &id,
+            harness.engine().wait_running(),
+        )
+        .await;
 
-    harness.assert_cancelled(&id).await;
     assert_eq!(harness.engine().running(), 0);
     assert_eq!(harness.head("bar").await, head);
 }
@@ -189,19 +179,17 @@ async fn test_transform_task_cancelled_during_the_engine_run() {
 async fn test_transform_task_stops_its_engine_on_a_shutdown() {
     let harness = TransformTaskWorkerHarness::with_input_data().await;
     let id = harness.queue_task().await;
-    let mut execution = harness.claim_task(&id).await;
 
     harness.engine().hang(true);
-    let worker = harness.worker();
-    let shutdown = CancellationToken::new();
-    let (end, ()) = tokio::join!(worker.execute(&mut execution, shutdown.clone()), async {
-        harness.engine().wait_running().await;
-        shutdown.cancel();
-    });
+    harness
+        .shut_down_after(
+            harness.worker().as_ref(),
+            &id,
+            harness.engine().wait_running(),
+        )
+        .await;
 
-    assert_matches!(end, Ok(TaskExecutionEnd::ShutDown));
     assert_eq!(harness.engine().running(), 0);
-    assert_eq!(harness.status(&id).await, TaskStatus::Running);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -394,18 +382,16 @@ async fn test_transform_task_leaves_an_internal_error_to_the_agent() {
 
 /// `Transform` tasks of derivative `bar`, whose input is root `foo`, both owned
 /// by `alice`
-#[oop::extend(BaseTaskServiceHarness, base)]
+#[oop::extend(JobTaskWorkerHarness, base)]
 struct TransformTaskWorkerHarness {
-    base: BaseTaskServiceHarness,
+    base: JobTaskWorkerHarness,
 }
 
 impl TransformTaskWorkerHarness {
-    const OWNER: &str = "alice";
-
     /// `foo` was never pulled
     async fn new() -> Self {
         let harness = Self::build(|b| {
-            Self::register_datasets(b);
+            JobTaskWorkerHarness::register_datasets(b);
             b.add::<TransformJobImpl>()
                 .add::<TransformPlannerImpl>()
                 .add::<TransformExecutorImpl>()
@@ -429,7 +415,9 @@ impl TransformTaskWorkerHarness {
                     .kind(odf::DatasetKind::Derivative)
                     .push_event(
                         MetadataFactory::set_transform()
-                            .inputs_from_refs([Self::dataset_id("foo").as_local_ref()])
+                            .inputs_from_refs([
+                                JobTaskWorkerHarness::dataset_id("foo").as_local_ref()
+                            ])
                             .build(),
                     )
                     .push_event(MetadataFactory::set_data_schema().build())
@@ -470,137 +458,9 @@ impl TransformTaskWorkerHarness {
     }
 
     async fn build(register_job: fn(&mut CatalogBuilder)) -> Self {
-        let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
-            register_workers: Some(register_worker_dependencies),
-            register_additional_dependencies: Some(register_job),
-            transactional: true,
-            fake_time: true,
-            ..BaseTaskServiceHarnessOpts::default()
-        })
-        .await;
-        for name in ["foo", "bar"] {
-            base.add_dataset(Self::OWNER, name).await;
+        Self {
+            base: JobTaskWorkerHarness::new(&["foo", "bar"], register_job).await,
         }
-        Self { base }
-    }
-
-    fn register_datasets(b: &mut CatalogBuilder) {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let datasets_dir = temp_dir.path().join("datasets");
-        let run_info_dir = temp_dir.path().join("run");
-        create_dir(&datasets_dir).unwrap();
-        create_dir(&run_info_dir).unwrap();
-
-        b.add_value(temp_dir)
-            .add_value(RunInfoDir::new(run_info_dir))
-            .add_value(TenancyConfig::SingleTenant)
-            .add_value(Principal::Node)
-            .add_builder(odf::dataset::DatasetStorageUnitLocalFs::builder(
-                datasets_dir,
-            ))
-            .add::<DatasetRegistrySoloUnitBridge>()
-            .add_value(DatasetReferenceRace::default())
-            .add::<RacingDatasetLfsBuilder>();
-    }
-
-    /// The ID `BaseTaskServiceHarness::add_dataset` gives the dataset
-    fn dataset_id(name: &str) -> odf::DatasetID {
-        odf::DatasetID::new_seeded_ed25519(format!("{}/{name}", Self::OWNER).as_bytes())
-    }
-
-    async fn create_dataset(&self, snapshot: odf::DatasetSnapshot) {
-        let dataset_id = Self::dataset_id(snapshot.name.dataset_name.as_str());
-        odf::dataset::testing::create_test_dataset_from_snapshot(
-            self.dataset_registry().as_ref(),
-            self.catalog()
-                .get_one::<dyn odf::DatasetStorageUnitWriter>()
-                .unwrap()
-                .as_ref(),
-            snapshot,
-            dataset_id,
-            self.now(),
-        )
-        .await
-        .unwrap();
-    }
-
-    fn dataset_registry(&self) -> Arc<dyn DatasetRegistry> {
-        self.catalog().get_one().unwrap()
-    }
-
-    async fn head(&self, name: &str) -> odf::Multihash {
-        self.dataset_registry()
-            .get_dataset_by_id(&Self::dataset_id(name))
-            .await
-            .unwrap()
-            .as_metadata_chain()
-            .resolve_ref(&odf::BlockRef::Head)
-            .await
-            .unwrap()
-    }
-
-    /// Appends a block and moves `HEAD` to it, the way another writer would
-    async fn append(&self, name: &str, event: impl Into<odf::MetadataEvent>) -> odf::Multihash {
-        self.append_with(name, event, odf::dataset::AppendOpts::default())
-            .await
-    }
-
-    async fn append_with(
-        &self,
-        name: &str,
-        event: impl Into<odf::MetadataEvent>,
-        opts: odf::dataset::AppendOpts<'_>,
-    ) -> odf::Multihash {
-        let dataset = self
-            .dataset_registry()
-            .get_dataset_by_id(&Self::dataset_id(name))
-            .await
-            .unwrap();
-        let chain = dataset.as_metadata_chain();
-        let head = self.head(name).await;
-        let head_block = chain.get_block(&head).await.unwrap();
-        chain
-            .append(
-                MetadataFactory::metadata_block(event)
-                    .prev(&head, head_block.sequence_number)
-                    .system_time(self.now())
-                    .build(),
-                opts,
-            )
-            .await
-            .unwrap()
-    }
-
-    async fn append_info(&self, name: &str) -> odf::Multihash {
-        self.append(
-            name,
-            MetadataFactory::set_info()
-                .description("concurrent")
-                .build(),
-        )
-        .await
-    }
-
-    /// Another writer moves `HEAD` of `bar` right before the next commit;
-    /// returns the head it moves to
-    async fn race_next_commit_of_bar(&self) -> odf::Multihash {
-        let concurrent_head = self
-            .append_with(
-                "bar",
-                MetadataFactory::set_info()
-                    .description("concurrent")
-                    .build(),
-                odf::dataset::AppendOpts {
-                    update_ref: None,
-                    ..odf::dataset::AppendOpts::default()
-                },
-            )
-            .await;
-        self.catalog()
-            .get_one::<DatasetReferenceRace>()
-            .unwrap()
-            .move_reference_before_next_update(self.catalog(), concurrent_head.clone());
-        concurrent_head
     }
 
     fn worker(&self) -> Arc<TransformTaskWorker> {
@@ -615,23 +475,13 @@ impl TransformTaskWorkerHarness {
         self.catalog().get_one().unwrap()
     }
 
-    /// Applies a task for `bar` and has it admitted
     async fn queue_task(&self) -> ResourceID {
-        let task = self
-            .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/bar"}))
-            .await;
-        self.settle().await;
-        *task.id()
+        self.queue(json!({"kind": "Transform", "target": "Dataset:alice/bar"}))
+            .await
     }
 
     async fn run_task(&self, id: &ResourceID) {
-        let mut execution = self.claim_task(id).await;
-        let end = self
-            .worker()
-            .execute(&mut execution, CancellationToken::new())
-            .await;
-        assert_matches!(end, Ok(TaskExecutionEnd::Finished));
-        self.settle().await;
+        self.run_with(self.worker().as_ref(), id).await;
     }
 
     async fn run_new_task(&self) -> ResourceID {
@@ -642,76 +492,20 @@ impl TransformTaskWorkerHarness {
 
     /// Cuts the execution off once its engine runs
     async fn run_until_engine_hangs(&self, execution: &mut TaskExecution) {
-        let worker = self.worker();
-        let engine = self.engine();
-        tokio::select! {
-            end = worker.execute(execution, CancellationToken::new()) => {
-                panic!("The execution ended early: {end:?}")
-            }
-            () = engine.wait_running() => {}
-        }
-    }
-
-    fn now(&self) -> DateTime<Utc> {
-        self.catalog()
-            .get_one::<dyn SystemTimeSource>()
-            .unwrap()
-            .now()
-    }
-
-    fn advance_clock(&self) {
-        self.catalog()
-            .get_one::<FakeSystemTimeSource>()
-            .unwrap()
-            .advance(TaskExecution::CANCELLATION_CHECK_INTERVAL);
-    }
-
-    async fn advance_until(&self, condition: impl AsyncFn() -> bool) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !condition().await {
-                self.advance_clock();
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
-    }
-
-    async fn status(&self, id: &ResourceID) -> TaskStatus {
-        BaseTaskServiceHarness::lifecycle(&self.task(id).await).status
-    }
-
-    async fn outcome(&self, id: &ResourceID) -> TaskOutcome {
-        BaseTaskServiceHarness::lifecycle(&self.task(id).await)
-            .outcome
-            .unwrap()
+        self.run_until(
+            self.worker().as_ref(),
+            execution,
+            self.engine().wait_running(),
+        )
+        .await;
     }
 
     async fn result(&self, id: &ResourceID) -> TransformResultPayload {
-        let outcome = self.outcome(id).await;
-        let TaskOutcome::Success(success) = outcome else {
-            panic!("The task did not succeed: {outcome:?}");
-        };
-        TaskPayload::from_success(success).unwrap()
-    }
-
-    async fn failure(&self, id: &ResourceID) -> TaskOutcomeFailed {
-        let outcome = self.outcome(id).await;
-        let TaskOutcome::Failed(failed) = outcome else {
-            panic!("The task did not fail: {outcome:?}");
-        };
-        failed
+        self.base.result(id).await
     }
 
     async fn plan(&self, id: &ResourceID) -> Option<TransformPlanPayload> {
-        let plan = self
-            .task(id)
-            .await
-            .status()
-            .conditions
-            .get::<odf::metadata::tasks::TaskPlan>()?
-            .unwrap();
-        Some(TaskPayload::from_plan(plan).unwrap())
+        self.base.plan(id).await
     }
 }
 

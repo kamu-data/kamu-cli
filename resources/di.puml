@@ -399,6 +399,7 @@ class "PasswordPolicyConfig" <<singleton>>
 class "PollingIngestJobImpl"
 class "PollingIngestPlannerImpl"
 class "PollingIngestServiceImpl"
+class "PollingIngestTaskWorker"
 class "Pool<Sqlite>" <<singleton>>
 class "PredefinedAccountsConfig" <<singleton>>
 class "PredefinedAccountsRegistrator"
@@ -567,6 +568,7 @@ class "TaskQueueService"
 class "TaskResourceOperationGuard"
 class "TaskResourcePlacement"
 class "TaskSpecPreApply"
+class "TaskWorkerAgent<PollingIngestTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
 class "TaskWorkerMetrics" <<singleton>>
@@ -1516,6 +1518,15 @@ class "WsSmartTransferProtocolClient"
 "TaskQueueService"  --> "ResourceLifecycleService<TaskResource>"
 "TaskQueueService"  --> "TaskQueueRepository"
 "ProbeTaskWorker"  --> "SystemTimeSource"
+"BackgroundAgent" <|-- "TaskWorkerAgent<PollingIngestTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<PollingIngestTaskWorker>"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "PollingIngestTaskWorker"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<PollingIngestTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<TransformTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<TransformTaskWorker>"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "CatalogWeakRef"

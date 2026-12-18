@@ -32,6 +32,9 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
 pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<TransformTaskWorker>();
     catalog_builder.add::<TaskWorkerAgent<TransformTaskWorker>>();
+
+    catalog_builder.add::<PollingIngestTaskWorker>();
+    catalog_builder.add::<TaskWorkerAgent<PollingIngestTaskWorker>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

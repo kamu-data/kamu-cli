@@ -56,6 +56,14 @@ pub enum JobHookError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The error of a job that takes hooks
+pub trait JobError: From<JobHookError> {
+    /// The error of the hook that ended the job, if one did
+    fn hook_error(&self) -> Option<&JobHookError>;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// One attempt to run a job
 pub struct JobAttempt<'a, TPlan, TResult> {
     /// Unique per attempt: what the attempt stages is kept apart by it

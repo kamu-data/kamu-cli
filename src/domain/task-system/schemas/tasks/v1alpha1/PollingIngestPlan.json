@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngestPlan",
+  "title": "Polling ingest plan",
+  "description": "A TaskPlan: what a polling ingest iteration starts from. Shown for inspection only: a task that is run again plans at the current head of the dataset.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "datasetId",
+    "oldBlockHash"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "PollingIngestPlan"
+    },
+    "datasetId": {
+      "type": "string",
+      "description": "DID of the root dataset"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Expected head of the dataset, which defines the source; the task commits nothing if it has moved"
+    },
+    "prevOffset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Offset of the last record, if any"
+    },
+    "prevSourceState": {
+      "$ref": "https://opendatafabric.org/schemas/sources/v1alpha1/SourceState",
+      "description": "Source state recorded by the last ingest, if any"
+    }
+  }
+}

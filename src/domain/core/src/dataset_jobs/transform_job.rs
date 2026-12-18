@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
-use job_hooks::{JobAttempt, JobHookError};
+use job_hooks::{JobAttempt, JobError, JobHookError};
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
@@ -86,6 +86,18 @@ pub enum TransformJobError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl JobError for TransformJobError {
+    fn hook_error(&self) -> Option<&JobHookError> {
+        if let Self::Hook(e) = self {
+            Some(e)
+        } else {
+            None
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -9,6 +9,7 @@
 
 mod head_moved;
 mod input_dataset_compacted;
+mod polling_ingest_result_payload;
 mod transform_result_payload;
 
 #[cfg(test)]
@@ -16,4 +17,5 @@ mod schema_documents_tests;
 
 pub use head_moved::*;
 pub use input_dataset_compacted::*;
+pub use polling_ingest_result_payload::*;
 pub use transform_result_payload::*;
