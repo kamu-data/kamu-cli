@@ -149,7 +149,7 @@ impl TaskQueueRepository for PostgresTaskQueueRepository {
         Ok(Some(row.try_into()?))
     }
 
-    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, InternalError> {
+    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError> {
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 

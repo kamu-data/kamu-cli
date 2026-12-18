@@ -11,6 +11,7 @@ use std::assert_matches;
 use std::collections::VecDeque;
 use std::fs::create_dir;
 use std::future::pending;
+use std::iter::repeat_with;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -298,11 +299,11 @@ async fn test_transform_task_failures() {
         (
             "invalid query",
             TransformExecuteError::from(EngineError::from(InvalidQueryError::new(
-                "no such column",
+                "no such column, valid ones are secret",
                 vec!["/secret/engine.log".into()],
             )))
             .into(),
-            "The engine rejected the query: no such column",
+            "The engine rejected the query",
             false,
             None,
         ),
@@ -351,16 +352,21 @@ async fn test_transform_task_failures() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_transform_task_keeps_a_long_engine_message_within_the_outcome_limit() {
-    let harness = TransformTaskWorkerHarness::with_job_ending([Err(TransformExecuteError::from(
-        EngineError::from(InvalidQueryError::new("\"".repeat(100_000), vec![])),
+async fn test_transform_job_interrupted_every_time_ends_with_an_error() {
+    let harness = TransformTaskWorkerHarness::with_job_ending(
+        repeat_with(|| Err(JobHookError::Interrupted.into())).take(10),
     )
-    .into())])
     .await;
+    let id = harness.queue_task().await;
+    let mut execution = harness.claim_task(&id).await;
 
-    let id = harness.run_new_task().await;
+    let end = harness
+        .worker()
+        .execute(&mut execution, CancellationToken::new())
+        .await;
 
-    assert!(harness.failure(&id).await.message.ends_with('…'));
+    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
+    assert_eq!(harness.job_script().operation_ids().len(), 10);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

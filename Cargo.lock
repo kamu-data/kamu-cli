@@ -8453,7 +8453,6 @@ dependencies = [
  "database-common-macros",
  "datafusion",
  "dill",
- "format-utils",
  "internal-error",
  "job-hooks",
  "kamu",

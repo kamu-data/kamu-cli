@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use background_agent_host::CancellationToken;
-use format_utils::truncate_to_json_len;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use job_hooks::JobHookError;
 use kamu_core::engine::EngineError;
@@ -86,7 +85,9 @@ impl TaskWorker for TransformTaskWorker {
             };
 
             // Another writer changed the task, such as its labels
-            if let Err(TransformJobError::Hook(JobHookError::Interrupted)) = result {
+            if run < Self::MAX_RUNS
+                && let Err(TransformJobError::Hook(JobHookError::Interrupted)) = result
+            {
                 execution.reload().await?;
                 run += 1;
                 continue;
@@ -100,9 +101,9 @@ impl TaskWorker for TransformTaskWorker {
 }
 
 impl TransformTaskWorker {
-    /// The failure's message comes from the engine, of any length. The limit
-    /// leaves room for the rest of the outcome
-    const MAX_ENGINE_MESSAGE_LEN: usize = 8 * 1024;
+    /// Runs of the job, each interrupted by another writer, before the task
+    /// fails
+    const MAX_RUNS: usize = 10;
 
     fn target(execution: &TaskExecution) -> Result<odf::DatasetHandle, InternalError> {
         let target = execution
@@ -216,10 +217,10 @@ impl TransformTaskWorker {
             },
             TransformJobError::Execute(e) => {
                 let message = match e {
-                    TransformExecuteError::EngineError(EngineError::InvalidQuery(e)) => format!(
-                        "The engine rejected the query: {}",
-                        truncate_to_json_len(e.message.clone(), Self::MAX_ENGINE_MESSAGE_LEN)
-                    ),
+                    // The engine's own message may name columns of the inputs
+                    TransformExecuteError::EngineError(EngineError::InvalidQuery(_)) => {
+                        "The engine rejected the query".to_string()
+                    }
                     TransformExecuteError::EngineError(
                         EngineError::ProcessError(_)
                         | EngineError::ContractError(_)
