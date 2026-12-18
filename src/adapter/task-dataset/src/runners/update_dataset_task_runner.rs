@@ -12,6 +12,7 @@ use std::sync::Arc;
 use internal_error::InternalError;
 use kamu_core::*;
 use kamu_task_system::*;
+use kamu_task_system_services::TaskSpanOutcome;
 
 use super::task_failure_outcomes::{
     dataset_deleted_outcome,
@@ -20,7 +21,6 @@ use super::task_failure_outcomes::{
     ref_cas_failed_outcome,
     ref_moved_outcome,
 };
-use super::task_span_outcome::TaskSpanOutcome;
 use crate::{
     DatasetUpdateJob,
     InputDatasetCompactedError,

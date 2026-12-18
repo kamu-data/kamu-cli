@@ -7,10 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::assert_matches;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use background_agent_host::CancellationToken;
+use chrono::{DateTime, TimeDelta, Utc};
 use database_common::testing::in_committed_transaction;
 use dill::CatalogBuilder;
 use event_sourcing::EventStore;
@@ -60,6 +62,7 @@ use kamu_task_system::{
     KamuTaskKind,
     TaskKind,
     TaskLifecycleConditions,
+    TaskPayload,
     TaskQueueEntry,
     TaskQueueRepository,
     TaskResource,
@@ -74,12 +77,16 @@ use kamu_task_system_inmem::{
     InMemoryTaskQueueState,
     InMemoryTaskWorkerWakeupSource,
 };
+use serde::de::DeserializeOwned;
+use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use uuid::Uuid;
 
-use crate::testing::FakeTaskWorkerDescriptor;
+use crate::testing::{FakeTaskWorkerDescriptor, TaskQueueScript};
 use crate::{
     TaskExecution,
+    TaskExecutionEnd,
     TaskQueueService,
+    TaskWorker,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
 };
@@ -543,6 +550,27 @@ impl BaseTaskServiceHarness {
         .await;
     }
 
+    /// Another transaction requests the deletion between the read and the
+    /// write of the next finish. Needs [`ScriptedTaskQueueRepository`] as the
+    /// queue
+    pub fn request_deletion_during_next_finish(&self, id: ResourceID) {
+        let catalog = self.catalog.clone();
+        self.catalog
+            .get_one::<TaskQueueScript>()
+            .unwrap()
+            .interrupt_next_completion(async move {
+                in_committed_transaction(&catalog, |catalog| async move {
+                    catalog
+                        .get_one::<dyn ResourceLifecycleService<TaskResource>>()
+                        .unwrap()
+                        .request_deletion(&[id])
+                        .await
+                        .unwrap();
+                })
+                .await;
+            });
+    }
+
     pub async fn update_conditions(
         &self,
         task: &TaskResourceState,
@@ -603,6 +631,91 @@ impl BaseTaskServiceHarness {
             entry,
             state,
         )
+    }
+
+    /// Runs the queued task to its end
+    pub async fn run_with(&self, worker: &impl TaskWorker, id: &ResourceID) {
+        let mut execution = self.claim_task(id).await;
+        let end = worker
+            .execute(&mut execution, CancellationToken::new())
+            .await;
+        assert_matches!(end, Ok(TaskExecutionEnd::Finished));
+        self.settle().await;
+    }
+
+    /// Cuts the execution off once `started` completes
+    pub async fn run_until(
+        &self,
+        worker: &impl TaskWorker,
+        execution: &mut TaskExecution,
+        started: impl Future<Output = ()>,
+    ) {
+        tokio::select! {
+            end = worker.execute(execution, CancellationToken::new()) => {
+                panic!("The execution ended early: {end:?}")
+            }
+            () = started => {}
+        }
+    }
+
+    /// Shuts the worker down once `started` completes, and checks that it keeps
+    /// its claim
+    pub async fn shut_down_after(
+        &self,
+        worker: &impl TaskWorker,
+        id: &ResourceID,
+        started: impl Future<Output = ()>,
+    ) {
+        let mut execution = self.claim_task(id).await;
+        let shutdown = CancellationToken::new();
+        let (end, ()) = tokio::join!(worker.execute(&mut execution, shutdown.clone()), async {
+            started.await;
+            shutdown.cancel();
+        });
+        assert_matches!(end, Ok(TaskExecutionEnd::ShutDown));
+        assert_eq!(
+            self.status(id).await,
+            odf::metadata::tasks::TaskStatus::Running
+        );
+    }
+
+    pub fn now(&self) -> DateTime<Utc> {
+        self.catalog
+            .get_one::<dyn SystemTimeSource>()
+            .unwrap()
+            .now()
+    }
+
+    /// Moves the fake clock on
+    pub fn advance_clock(&self, duration: TimeDelta) {
+        self.catalog
+            .get_one::<FakeSystemTimeSource>()
+            .unwrap()
+            .advance(duration);
+    }
+
+    pub async fn status(&self, id: &ResourceID) -> odf::metadata::tasks::TaskStatus {
+        Self::lifecycle(&self.task(id).await).status
+    }
+
+    pub async fn outcome(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcome {
+        Self::lifecycle(&self.task(id).await).outcome.unwrap()
+    }
+
+    pub async fn result<T: DeserializeOwned>(&self, id: &ResourceID) -> T {
+        let outcome = self.outcome(id).await;
+        let odf::metadata::tasks::TaskOutcome::Success(success) = outcome else {
+            panic!("The task did not succeed: {outcome:?}");
+        };
+        TaskPayload::from_success(success).unwrap()
+    }
+
+    pub async fn failure(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcomeFailed {
+        let outcome = self.outcome(id).await;
+        let odf::metadata::tasks::TaskOutcome::Failed(failed) = outcome else {
+            panic!("The task did not fail: {outcome:?}");
+        };
+        failed
     }
 
     /// Takes the claim from its execution, as if it had crashed: the task is

@@ -93,7 +93,7 @@ async fn test_transform_task_retried_after_a_crash_follows_its_saved_plan() {
     let saved_plan = harness.plan(&id).await.unwrap();
 
     harness.append_info("foo").await;
-    harness.advance_clock();
+    harness.advance_clock(TaskExecution::CANCELLATION_CHECK_INTERVAL);
     harness.engine().hang(false);
     harness.run_task(&id).await;
 

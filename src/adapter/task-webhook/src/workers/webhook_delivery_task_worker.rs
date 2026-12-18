@@ -1,0 +1,468 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use std::sync::Arc;
+
+use background_agent_host::CancellationToken;
+use chrono::TimeDelta;
+use database_common::transaction;
+use internal_error::{InternalError, ResultIntoInternal};
+use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch};
+use kamu_task_system::{TaskErrorPayload, TaskPayload, TaskResourceSpec, WebhookDeliveryProgress};
+use kamu_task_system_services::{
+    OnCancellation,
+    TaskContinuation,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskQueueError,
+    TaskQueueService,
+    TaskSpanOutcome,
+    TaskWorker,
+};
+use kamu_webhooks::{
+    PreparedWebhookRequest,
+    WebhookDeliveryAttempt,
+    WebhookDeliveryID,
+    WebhookDeliveryService,
+    WebhookEventType,
+    WebhookResponse,
+    WebhookSendError,
+    WebhookSender,
+    WebhookSubscriptionID,
+    WebhookSubscriptionQueryMode,
+    WebhookSubscriptionQueryService,
+    WebhookSubscriptionStatus,
+    WebhookWatermark,
+};
+use odf::metadata::tasks::TaskOutcome;
+use time_source::SystemTimeSource;
+use uuid::Uuid;
+
+use crate::{
+    WebhookDeliveryFailed,
+    WebhookDeliveryFailureReason,
+    WebhookDeliveryResultPayload,
+    WebhookRetrySchedule,
+};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Sends one event to the receiver of a webhook subscription, at least once and
+/// with the same delivery ID each time. A shutdown or a crash while sending
+/// leaves it unknown whether the receiver got the event, so it is sent again.
+///
+/// The services of the webhooks domain come from the catalog of the execution:
+/// every process registers the worker, but only the API server has them
+#[dill::component(pub)]
+pub struct WebhookDeliveryTaskWorker {
+    time_source: Arc<dyn SystemTimeSource>,
+}
+
+#[common_macros::method_names_consts]
+#[async_trait::async_trait]
+impl TaskWorker for WebhookDeliveryTaskWorker {
+    const KIND: &'static str = "WebhookDelivery";
+    const AGENT_NAME: &'static str =
+        "dev.kamu.adapter.task-webhook.TaskWorkerAgent.WebhookDelivery";
+
+    #[tracing::instrument(level = "info", name = WebhookDeliveryTaskWorker_execute, skip_all, fields(subscription, outcome))]
+    async fn execute(
+        &self,
+        execution: &mut TaskExecution,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        let end = self.deliver(execution, shutdown).await;
+        match &end {
+            Ok(span_outcome) => span_outcome.record(),
+            Err(_) => TaskSpanOutcome::Failed.record(),
+        }
+        Ok(match end? {
+            TaskSpanOutcome::ShutDown => TaskExecutionEnd::ShutDown,
+            TaskSpanOutcome::Succeeded
+            | TaskSpanOutcome::NoOp
+            | TaskSpanOutcome::Failed
+            | TaskSpanOutcome::Cancelled => TaskExecutionEnd::Finished,
+        })
+    }
+}
+
+impl WebhookDeliveryTaskWorker {
+    async fn deliver(
+        &self,
+        execution: &TaskExecution,
+        shutdown: CancellationToken,
+    ) -> Result<TaskSpanOutcome, TaskExecutionError> {
+        let delivery = ClaimedDelivery::of(execution)?;
+        tracing::Span::current().record(
+            "subscription",
+            tracing::field::display(delivery.subscription_id),
+        );
+        let webhook_sender = execution
+            .catalog()
+            .get_one::<dyn WebhookSender>()
+            .int_err()?;
+
+        let mut maybe_progress = execution
+            .state()
+            .status()
+            .conditions
+            .get::<WebhookDeliveryProgress>()
+            .transpose()
+            .int_err()?;
+
+        loop {
+            let (mut progress, request) =
+                match Self::prepare(execution, &delivery, maybe_progress.as_ref()).await? {
+                    Preparation::Prepared(progress, request) => (progress, request),
+                    Preparation::NotWanted => {
+                        tracing::info!("Nothing sent: the subscription does not take the event");
+                        let outcome = TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {});
+                        execution.finish(outcome, OnCancellation::Cancel).await?;
+                        return Ok(TaskSpanOutcome::NoOp);
+                    }
+                    Preparation::Cancelled => {
+                        execution.cancel().await?;
+                        return Ok(TaskSpanOutcome::Cancelled);
+                    }
+                };
+
+            // A cancellation does not interrupt the sending, which the sender
+            // limits in time: the task would not know whether the receiver got
+            // the event
+            let sent = tokio::select! {
+                biased;
+
+                () = shutdown.cancelled() => return Ok(TaskSpanOutcome::ShutDown),
+                sent = webhook_sender.send_webhook(
+                    request.target_url,
+                    request.payload_bytes,
+                    request.headers,
+                ) => sent,
+            };
+
+            let attempt = delivery.attempt(&progress);
+            let sent = SentAttempt::try_from(sent)?;
+            let record = match &sent.result {
+                Ok(response_status) => AttemptRecord::Last(
+                    TaskPayload::to_success(&WebhookDeliveryResultPayload {
+                        attempts: attempt.number,
+                        response_status: *response_status,
+                    })
+                    .int_err()?,
+                ),
+                Err(failure) => {
+                    progress.failed_attempts += 1;
+                    match delivery.retries.delay_after(progress.failed_attempts) {
+                        Some(delay) => AttemptRecord::Retried { progress, delay },
+                        None => AttemptRecord::Last(Self::failed_outcome(failure)?),
+                    }
+                }
+            };
+            Self::record(execution, &delivery, &attempt, sent.maybe_response, &record).await?;
+
+            let delay = match record {
+                AttemptRecord::Last(outcome) => return Ok(TaskSpanOutcome::from(&outcome)),
+                AttemptRecord::Retried { progress, delay } => {
+                    maybe_progress = Some(progress);
+                    delay
+                }
+            };
+            tracing::info!(attempt = attempt.number, %delay, "Waiting to send again");
+            tokio::select! {
+                biased;
+
+                () = shutdown.cancelled() => return Ok(TaskSpanOutcome::ShutDown),
+                () = execution.cancellation_requested() => {
+                    execution.cancel().await?;
+                    return Ok(TaskSpanOutcome::Cancelled);
+                }
+                () = self.time_source.sleep(delay) => {}
+            }
+        }
+    }
+
+    /// Counts the next attempt and signs its request, if the subscription still
+    /// takes the event. The task is written first: an execution that lost its
+    /// claim records no attempt
+    async fn prepare(
+        execution: &TaskExecution,
+        delivery: &ClaimedDelivery,
+        maybe_progress: Option<&WebhookDeliveryProgress>,
+    ) -> Result<Preparation, TaskExecutionError> {
+        execution
+            .redo_interrupted(|| async {
+                let prepared = transaction!(
+                    #[catalog(execution.catalog())]
+                    |task_queue_service: Arc<TaskQueueService>,
+                     webhook_subscription_query_service: Arc<
+                        dyn WebhookSubscriptionQueryService,
+                    >,
+                     webhook_delivery_service: Arc<dyn WebhookDeliveryService>|
+                     -> Result<_, PrepareError> {
+                        if !delivery
+                            .is_wanted(webhook_subscription_query_service.as_ref())
+                            .await?
+                        {
+                            return Ok(Preparation::NotWanted);
+                        }
+
+                        let progress = WebhookDeliveryProgress {
+                            attempt: maybe_progress.map_or(0, |progress| progress.attempt) + 1,
+                            attempt_id: Uuid::new_v4(),
+                            failed_attempts: maybe_progress
+                                .map_or(0, |progress| progress.failed_attempts),
+                        };
+                        let patch = ResourceConditionsPatch::new().set(progress.clone());
+                        match execution
+                            .save_conditions_in(&task_queue_service, &patch)
+                            .await?
+                        {
+                            TaskContinuation::Continue => {}
+                            TaskContinuation::CancellationRequested => {
+                                return Err(PrepareError::Cancelled);
+                            }
+                        }
+
+                        let request = webhook_delivery_service
+                            .prepare_attempt(
+                                &delivery.attempt(&progress),
+                                delivery.subscription_id,
+                                &delivery.event_type,
+                                delivery.payload.clone(),
+                            )
+                            .await?;
+                        Ok(Preparation::Prepared(progress, request))
+                    }
+                );
+                match prepared {
+                    Ok(preparation) => Ok(preparation),
+                    Err(PrepareError::Cancelled) => Ok(Preparation::Cancelled),
+                    Err(PrepareError::Task(err)) => Err(err),
+                }
+            })
+            .await
+    }
+
+    /// Records how an attempt ended, whether cancellation was requested or not:
+    /// the event cannot be taken back. The task is written first, as in
+    /// [`Self::prepare`]
+    async fn record(
+        execution: &TaskExecution,
+        delivery: &ClaimedDelivery,
+        attempt: &WebhookDeliveryAttempt,
+        maybe_response: Option<WebhookResponse>,
+        record: &AttemptRecord,
+    ) -> Result<(), TaskExecutionError> {
+        execution
+            .redo_interrupted(|| async {
+                transaction!(
+                    #[catalog(execution.catalog())]
+                    |task_queue_service: Arc<TaskQueueService>,
+                     webhook_delivery_service: Arc<dyn WebhookDeliveryService>|
+                     -> Result<_, TaskQueueError> {
+                        // A cancellation ends the task before its next attempt
+                        let _: TaskContinuation = match record {
+                            AttemptRecord::Last(outcome) => {
+                                execution
+                                    .finish_in(
+                                        &task_queue_service,
+                                        outcome.clone(),
+                                        OnCancellation::Finish,
+                                    )
+                                    .await?
+                            }
+                            AttemptRecord::Retried { progress, .. } => {
+                                let patch = ResourceConditionsPatch::new().set(progress.clone());
+                                execution
+                                    .save_conditions_in(&task_queue_service, &patch)
+                                    .await?
+                            }
+                        };
+
+                        if let Some(response) = maybe_response.clone() {
+                            webhook_delivery_service
+                                .record_response(
+                                    attempt,
+                                    delivery.subscription_id,
+                                    &delivery.event_type,
+                                    response,
+                                    delivery.maybe_watermark.clone(),
+                                )
+                                .await?;
+                        }
+                        Ok(())
+                    }
+                )
+            })
+            .await
+    }
+
+    fn failed_outcome(failure: &WebhookDeliveryFailed) -> Result<TaskOutcome, InternalError> {
+        let message = match (failure.reason, failure.response_status) {
+            (WebhookDeliveryFailureReason::FailedToConnect, _) => {
+                "Could not connect to the receiver".to_string()
+            }
+            (WebhookDeliveryFailureReason::ConnectionTimeout, _) => {
+                "The receiver did not answer in time".to_string()
+            }
+            (WebhookDeliveryFailureReason::UnsuccessfulResponse, None) => {
+                "The receiver rejected the event".to_string()
+            }
+            (WebhookDeliveryFailureReason::UnsuccessfulResponse, Some(status)) => {
+                format!("The receiver answered with status {status}")
+            }
+        };
+        Ok(TaskOutcome::Failed(
+            odf::metadata::tasks::TaskOutcomeFailed {
+                message,
+                recoverable: true,
+                error: Some(failure.to_task_error().int_err()?),
+            },
+        ))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What the spec of a claimed task asks to deliver
+struct ClaimedDelivery {
+    id: WebhookDeliveryID,
+    subscription_id: WebhookSubscriptionID,
+    event_type: WebhookEventType,
+    payload: serde_json::Value,
+    maybe_watermark: Option<WebhookWatermark>,
+    retries: WebhookRetrySchedule,
+}
+
+impl ClaimedDelivery {
+    fn of(execution: &TaskExecution) -> Result<Self, InternalError> {
+        let TaskResourceSpec::WebhookDelivery(spec) = execution.state().spec() else {
+            return Err(InternalError::new("The task is not a webhook delivery"));
+        };
+        let params = &spec.params;
+        Ok(Self {
+            id: WebhookDeliveryID::new(*execution.id().as_ref()),
+            subscription_id: WebhookSubscriptionID::new(params.subscription),
+            event_type: WebhookEventType::try_new(&params.event_type).int_err()?,
+            payload: serde_json::Value::Object(params.payload.clone()),
+            maybe_watermark: params.watermark.clone().map(Into::into),
+            retries: WebhookRetrySchedule::new(params.retry_policy.as_ref()),
+        })
+    }
+
+    fn attempt(&self, progress: &WebhookDeliveryProgress) -> WebhookDeliveryAttempt {
+        WebhookDeliveryAttempt {
+            delivery_id: self.id,
+            number: progress.attempt,
+            record_id: WebhookDeliveryID::new(progress.attempt_id),
+        }
+    }
+
+    /// Whether the subscription still exists, is enabled and takes the event
+    /// type
+    async fn is_wanted(
+        &self,
+        webhook_subscription_query_service: &dyn WebhookSubscriptionQueryService,
+    ) -> Result<bool, InternalError> {
+        let maybe_subscription = webhook_subscription_query_service
+            .find_webhook_subscription(self.subscription_id, WebhookSubscriptionQueryMode::Active)
+            .await?;
+        Ok(maybe_subscription.is_some_and(|subscription| {
+            subscription.status() == WebhookSubscriptionStatus::Enabled
+                && subscription.event_types().contains(&self.event_type)
+        }))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+enum Preparation {
+    Prepared(WebhookDeliveryProgress, PreparedWebhookRequest),
+    NotWanted,
+    Cancelled,
+}
+
+/// Rolls the preparation back
+#[derive(Debug, thiserror::Error)]
+enum PrepareError {
+    #[error("Cancellation of the task was requested")]
+    Cancelled,
+
+    #[error(transparent)]
+    Task(#[from] TaskQueueError),
+}
+
+impl From<InternalError> for PrepareError {
+    fn from(err: InternalError) -> Self {
+        Self::Task(err.into())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How the sending of an attempt ended
+struct SentAttempt {
+    maybe_response: Option<WebhookResponse>,
+    /// The status of a successful response
+    result: Result<u16, WebhookDeliveryFailed>,
+}
+
+impl TryFrom<Result<WebhookResponse, WebhookSendError>> for SentAttempt {
+    type Error = InternalError;
+
+    fn try_from(sent: Result<WebhookResponse, WebhookSendError>) -> Result<Self, Self::Error> {
+        use WebhookDeliveryFailureReason as Reason;
+
+        let no_response = |reason| Self {
+            maybe_response: None,
+            result: Err(WebhookDeliveryFailed {
+                reason,
+                response_status: None,
+            }),
+        };
+        Ok(match sent {
+            Ok(response) => {
+                let status = response.status_code.as_u16();
+                let result = if response.status_code.is_success() {
+                    Ok(status)
+                } else {
+                    tracing::error!(status, "The receiver rejected the webhook");
+                    Err(WebhookDeliveryFailed {
+                        reason: Reason::UnsuccessfulResponse,
+                        response_status: Some(status),
+                    })
+                };
+                Self {
+                    maybe_response: Some(response),
+                    result,
+                }
+            }
+            // The sender has logged the error
+            Err(WebhookSendError::FailedToConnect(_)) => no_response(Reason::FailedToConnect),
+            Err(WebhookSendError::ConnectionTimeout(_)) => no_response(Reason::ConnectionTimeout),
+            Err(WebhookSendError::Internal(err)) => return Err(err),
+        })
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What the record of an attempt does to the task
+enum AttemptRecord {
+    /// Finishes it
+    Last(TaskOutcome),
+    /// Saves the progress, to send again after the delay
+    Retried {
+        progress: WebhookDeliveryProgress,
+        delay: TimeDelta,
+    },
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

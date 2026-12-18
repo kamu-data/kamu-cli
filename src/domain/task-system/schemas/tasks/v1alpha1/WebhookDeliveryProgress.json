@@ -1,0 +1,30 @@
+{
+  "$schema": "https://opendatafabric.org/schemas/resources/v1alpha1/meta/ResourceCondition",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDeliveryProgress",
+  "title": "Webhook delivery progress",
+  "description": "How often a WebhookDelivery task has sent its event. Every attempt carries the ID of the task as the delivery ID.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [
+    "attempt",
+    "attemptId",
+    "failedAttempts"
+  ],
+  "properties": {
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Number of the latest attempt, as the receiver gets it"
+    },
+    "attemptId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identifies the record of the latest attempt's request and response"
+    },
+    "failedAttempts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Attempts that failed. One cut off while sending, by a crash or a shutdown, is not among them"
+    }
+  }
+}

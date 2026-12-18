@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use background_agent_host::CancellationToken;
-use chrono::{DateTime, Utc};
 use dill::CatalogBuilder;
 use kamu::*;
 use kamu_accounts::Principal;
@@ -26,11 +25,9 @@ use kamu_resources::{DeclarativeResourceState, ResourceID};
 use kamu_task_system::TaskPayload;
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
 use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskOutcomeFailed, TaskStatus};
+use odf::metadata::tasks::TaskStatus;
 use odf::metadata::testing::MetadataFactory;
-use pretty_assertions::assert_eq;
 use serde::de::DeserializeOwned;
-use time_source::{FakeSystemTimeSource, SystemTimeSource};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -190,31 +187,6 @@ impl JobTaskWorkerHarness {
         *task.id()
     }
 
-    /// Runs the queued task to its end
-    pub async fn run_with(&self, worker: &impl TaskWorker, id: &ResourceID) {
-        let mut execution = self.claim_task(id).await;
-        let end = worker
-            .execute(&mut execution, CancellationToken::new())
-            .await;
-        assert_matches!(end, Ok(TaskExecutionEnd::Finished));
-        self.settle().await;
-    }
-
-    /// Cuts the execution off once `started` completes
-    pub async fn run_until(
-        &self,
-        worker: &impl TaskWorker,
-        execution: &mut TaskExecution,
-        started: impl Future<Output = ()>,
-    ) {
-        tokio::select! {
-            end = worker.execute(execution, CancellationToken::new()) => {
-                panic!("The execution ended early: {end:?}")
-            }
-            () = started => {}
-        }
-    }
-
     /// Requests the deletion of a running task once `started` completes, and
     /// checks that its worker cancels it
     pub async fn cancel_after(
@@ -238,73 +210,15 @@ impl JobTaskWorkerHarness {
         self.assert_cancelled(id).await;
     }
 
-    /// Shuts the worker down once `started` completes, and checks that it keeps
-    /// its claim
-    pub async fn shut_down_after(
-        &self,
-        worker: &impl TaskWorker,
-        id: &ResourceID,
-        started: impl Future<Output = ()>,
-    ) {
-        let mut execution = self.claim_task(id).await;
-        let shutdown = CancellationToken::new();
-        let (end, ()) = tokio::join!(worker.execute(&mut execution, shutdown.clone()), async {
-            started.await;
-            shutdown.cancel();
-        });
-        assert_matches!(end, Ok(TaskExecutionEnd::ShutDown));
-        assert_eq!(self.status(id).await, TaskStatus::Running);
-    }
-
-    pub fn now(&self) -> DateTime<Utc> {
-        self.catalog()
-            .get_one::<dyn SystemTimeSource>()
-            .unwrap()
-            .now()
-    }
-
-    pub fn advance_clock(&self) {
-        self.catalog()
-            .get_one::<FakeSystemTimeSource>()
-            .unwrap()
-            .advance(TaskExecution::CANCELLATION_CHECK_INTERVAL);
-    }
-
     async fn advance_until(&self, condition: impl AsyncFn() -> bool) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !condition().await {
-                self.advance_clock();
+                self.advance_clock(TaskExecution::CANCELLATION_CHECK_INTERVAL);
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
         .unwrap();
-    }
-
-    pub async fn status(&self, id: &ResourceID) -> TaskStatus {
-        BaseTaskServiceHarness::lifecycle(&self.task(id).await).status
-    }
-
-    pub async fn outcome(&self, id: &ResourceID) -> TaskOutcome {
-        BaseTaskServiceHarness::lifecycle(&self.task(id).await)
-            .outcome
-            .unwrap()
-    }
-
-    pub async fn result<T: DeserializeOwned>(&self, id: &ResourceID) -> T {
-        let outcome = self.outcome(id).await;
-        let TaskOutcome::Success(success) = outcome else {
-            panic!("The task did not succeed: {outcome:?}");
-        };
-        TaskPayload::from_success(success).unwrap()
-    }
-
-    pub async fn failure(&self, id: &ResourceID) -> TaskOutcomeFailed {
-        let outcome = self.outcome(id).await;
-        let TaskOutcome::Failed(failed) = outcome else {
-            panic!("The task did not fail: {outcome:?}");
-        };
-        failed
     }
 
     pub async fn plan<T: DeserializeOwned>(&self, id: &ResourceID) -> Option<T> {

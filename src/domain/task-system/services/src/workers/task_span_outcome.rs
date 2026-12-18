@@ -16,7 +16,7 @@ use kamu_task_system::TaskOutcome;
 /// failed is in the spans and events inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
-pub(crate) enum TaskSpanOutcome {
+pub enum TaskSpanOutcome {
     Succeeded,
     NoOp,
     Failed,
@@ -27,7 +27,7 @@ pub(crate) enum TaskSpanOutcome {
 impl TaskSpanOutcome {
     /// Records how a task ended on the current span, which must declare the
     /// field
-    pub(crate) fn record(self) {
+    pub fn record(self) {
         let outcome: &'static str = self.into();
         tracing::Span::current().record("outcome", outcome);
     }

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDeliveryResult",
+  "title": "Webhook delivery result",
+  "description": "The result of a successful WebhookDelivery task: the receiver accepted the event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "attempts",
+    "responseStatus"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "WebhookDeliveryResult"
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How often the event was sent"
+    },
+    "responseStatus": {
+      "type": "integer",
+      "description": "HTTP status the receiver answered with"
+    }
+  }
+}

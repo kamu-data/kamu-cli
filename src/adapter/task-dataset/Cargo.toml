@@ -52,9 +52,6 @@ serde = { version = "1", features = [
 ] }
 serde_json = { version = "1", default-features = false }
 serde_with = { version = "3", default-features = false }
-strum = { version = "0.28", features = [
-    "derive",
-] }
 thiserror = { version = "2", default-features = false }
 tokio = { version = "1", default-features = false, features = [
     "macros",
@@ -81,7 +78,6 @@ kamu-datasets-services = { workspace = true, features = [
 kamu-task-system-services = { workspace = true, features = [
     "testing",
 ] }
-time-source = { workspace = true }
 
 chrono = { version = "0.4", default-features = false }
 datafusion = { version = "55", default-features = false }

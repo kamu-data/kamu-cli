@@ -34,7 +34,7 @@ use crate::{TaskQueueError, TaskQueueService};
 /// outlived its claim changes nothing. A write runs in a transaction of its own
 /// and is redone on the current state of the task when another writer
 /// interrupts it. The methods ending in `_in` join a transaction of the caller
-/// and leave redoing it to the caller
+/// and leave redoing it to the caller, which [`Self::redo_interrupted`] does
 pub struct TaskExecution {
     catalog: dill::Catalog,
     time_source: Arc<dyn SystemTimeSource>,
@@ -185,23 +185,25 @@ impl TaskExecution {
     }
 
     /// [`Self::finish`] in the transaction of `task_queue_service`, so that the
-    /// outcome and the caller's own changes are kept or lost together. Writes
-    /// nothing when cancellation was requested: the caller then rolls its
-    /// changes back and calls [`Self::cancel`]
+    /// outcome and the caller's own changes are kept or lost together. With
+    /// [`OnCancellation::Cancel`] it writes nothing when cancellation was
+    /// requested, and says so: the caller then rolls its changes back and calls
+    /// [`Self::cancel`]
     pub async fn finish_in(
         &self,
         task_queue_service: &TaskQueueService,
         outcome: odf::metadata::tasks::TaskOutcome,
+        on_cancellation: OnCancellation,
     ) -> Result<TaskContinuation, TaskQueueError> {
         let task = task_queue_service.load_claimed(&self.entry).await?;
-        let continuation = Self::continuation(&task);
-        if continuation == TaskContinuation::Continue {
-            let now = self.time_source.now();
-            task_queue_service
-                .finish(&task, self.attempt_id(), outcome, now)
-                .await?;
+        if on_cancellation == OnCancellation::Cancel && Self::is_cancellation_requested(&task) {
+            return Ok(TaskContinuation::CancellationRequested);
         }
-        Ok(continuation)
+        let now = self.time_source.now();
+        task_queue_service
+            .finish(&task, self.attempt_id(), outcome, now)
+            .await?;
+        Ok(TaskContinuation::Continue)
     }
 
     /// Finishes the task as cancelled
@@ -327,7 +329,9 @@ impl TaskExecution {
         state.headers().deletion_requested_at.is_some()
     }
 
-    async fn redo_interrupted<T, F, Fut>(&self, write: F) -> Result<T, TaskExecutionError>
+    /// Runs `write`, a transaction of the caller that changes the task, again
+    /// for as long as other writers interrupt it, up to a limit
+    pub async fn redo_interrupted<T, F, Fut>(&self, write: F) -> Result<T, TaskExecutionError>
     where
         F: Fn() -> Fut,
         Fut: Future<Output = Result<T, TaskQueueError>>,

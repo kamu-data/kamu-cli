@@ -24,19 +24,18 @@ use kamu_resources::{
     ResourceConditionsPatch,
     ResourceID,
     ResourceLifecycleMessage,
-    ResourceLifecycleService,
     ResourceName,
     ResourcePhase,
     TypeUri,
     owner_ids,
 };
-use kamu_task_system::{
-    ExecutionAttemptsExhausted,
-    TaskErrorPayload,
-    TaskResource,
-    TaskWorkersConfig,
+use kamu_task_system::{ExecutionAttemptsExhausted, TaskErrorPayload, TaskWorkersConfig};
+use kamu_task_system_services::testing::{
+    BaseTaskServiceHarness,
+    BaseTaskServiceHarnessOpts,
+    ScriptedTaskQueueRepository,
+    TaskQueueScript,
 };
-use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
 use kamu_task_system_services::{
     OnCancellation,
     ProbeTaskWorker,
@@ -53,10 +52,9 @@ use kamu_task_system_services::{
 use messaging_outbox::{Message, OutboxMessageBoundary, OutboxMessageBridge};
 use pretty_assertions::{assert_eq, assert_matches, assert_ne};
 use serde_json::json;
-use time_source::FakeSystemTimeSource;
 use uuid::Uuid;
 
-use crate::tests::utils::{RunningAgent, ScriptedTaskQueueRepository, TaskQueueScript};
+use crate::tests::utils::RunningAgent;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -222,7 +220,7 @@ async fn test_a_returned_error_fails_the_task() {
     harness.run_until_finished(&id).await;
 
     assert_eq!(
-        harness.failed_outcome(&id).await,
+        harness.failure(&id).await,
         odf::metadata::tasks::TaskOutcomeFailed {
             message: "Internal error".to_string(),
             recoverable: true,
@@ -324,7 +322,7 @@ async fn test_a_shutdown_requeues_without_counting_an_attempt() {
         odf::metadata::tasks::TaskStatus::Queued
     );
 
-    harness.advance(TimeDelta::minutes(1));
+    harness.advance_clock(TimeDelta::minutes(1));
     harness.script().push(Behavior::Finish);
     harness.run_until_finished(&id).await;
 
@@ -441,9 +439,7 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
             Err(TaskQueueError::ClaimLost)
         );
         assert_matches!(
-            stale
-                .finish_in(&service, TaskExecutionHarness::no_op())
-                .await,
+            TaskExecutionHarness::finish_in(&stale, &service).await,
             Err(TaskQueueError::ClaimLost)
         );
     })
@@ -565,8 +561,7 @@ async fn test_writes_in_a_transaction_of_the_caller_end_with_it() {
             TaskContinuation::Continue
         );
         assert_eq!(
-            execution
-                .finish_in(&service, TaskExecutionHarness::no_op())
+            TaskExecutionHarness::finish_in(execution, &service)
                 .await
                 .unwrap(),
             TaskContinuation::Continue
@@ -597,9 +592,7 @@ async fn test_a_finish_in_a_transaction_of_the_caller_reports_an_interruption() 
     in_rolled_back_transaction(harness.catalog(), |catalog| async move {
         let service = catalog.get_one::<TaskQueueService>().unwrap();
         assert_matches!(
-            execution
-                .finish_in(&service, TaskExecutionHarness::no_op())
-                .await,
+            TaskExecutionHarness::finish_in(execution, &service).await,
             Err(TaskQueueError::Interrupted)
         );
     })
@@ -624,8 +617,7 @@ async fn test_a_finish_in_a_transaction_of_the_caller_gives_way_to_a_cancellatio
     in_committed_transaction(harness.catalog(), |catalog| async move {
         let service = catalog.get_one::<TaskQueueService>().unwrap();
         assert_eq!(
-            execution
-                .finish_in(&service, TaskExecutionHarness::no_op())
+            TaskExecutionHarness::finish_in(execution, &service)
                 .await
                 .unwrap(),
             TaskContinuation::CancellationRequested
@@ -770,26 +762,6 @@ impl TaskExecutionHarness {
         self.catalog().get_one().unwrap()
     }
 
-    /// Another transaction requests the deletion between the read and the
-    /// write of the next finish
-    fn request_deletion_during_next_finish(&self, id: ResourceID) {
-        let catalog = self.catalog().clone();
-        self.catalog()
-            .get_one::<TaskQueueScript>()
-            .unwrap()
-            .interrupt_next_completion(async move {
-                in_committed_transaction(&catalog, |catalog| async move {
-                    catalog
-                        .get_one::<dyn ResourceLifecycleService<TaskResource>>()
-                        .unwrap()
-                        .request_deletion(&[id])
-                        .await
-                        .unwrap();
-                })
-                .await;
-            });
-    }
-
     /// Applies a probe with the spec fields and has it admitted
     async fn apply(&self, fields: serde_json::Value) -> ResourceID {
         let task = self
@@ -799,16 +771,6 @@ impl TaskExecutionHarness {
         *task.id()
     }
 
-    async fn status(&self, id: &ResourceID) -> odf::metadata::tasks::TaskStatus {
-        BaseTaskServiceHarness::lifecycle(&self.task(id).await).status
-    }
-
-    async fn outcome(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcome {
-        BaseTaskServiceHarness::lifecycle(&self.task(id).await)
-            .outcome
-            .unwrap()
-    }
-
     async fn timing_started_at(&self, id: &ResourceID) -> DateTime<Utc> {
         BaseTaskServiceHarness::lifecycle(&self.task(id).await)
             .timing
@@ -816,35 +778,21 @@ impl TaskExecutionHarness {
             .unwrap()
     }
 
-    async fn failed_outcome(&self, id: &ResourceID) -> odf::metadata::tasks::TaskOutcomeFailed {
-        let odf::metadata::tasks::TaskOutcome::Failed(failed) = self.outcome(id).await else {
-            panic!("task {id} did not fail");
-        };
-        failed
-    }
-
     async fn assert_failed<P>(&self, id: &ResourceID, expected: &P)
     where
         P: TaskErrorPayload + Debug + PartialEq,
     {
-        let failed = self.failed_outcome(id).await;
+        let failed = self.failure(id).await;
         assert!(failed.recoverable);
         let error = P::from_task_error(&failed.error.unwrap()).unwrap().unwrap();
         assert_eq!(error, *expected);
-    }
-
-    fn advance(&self, duration: TimeDelta) {
-        self.catalog()
-            .get_one::<FakeSystemTimeSource>()
-            .unwrap()
-            .advance(duration);
     }
 
     /// Moves the clock in steps, as the worker starts each wait only after the
     /// one before it ended
     async fn advance_until_finished(&self, id: &ResourceID, step: TimeDelta) {
         self.wait_until("the task to finish", async || {
-            self.advance(step);
+            self.advance_clock(step);
             self.status(id).await == odf::metadata::tasks::TaskStatus::Finished
         })
         .await;
@@ -881,6 +829,16 @@ impl TaskExecutionHarness {
 
     fn no_op() -> odf::metadata::tasks::TaskOutcome {
         odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {})
+    }
+
+    /// Finishes unless cancellation was requested
+    async fn finish_in(
+        execution: &TaskExecution,
+        service: &TaskQueueService,
+    ) -> Result<TaskContinuation, TaskQueueError> {
+        execution
+            .finish_in(service, Self::no_op(), OnCancellation::Cancel)
+            .await
     }
 
     /// A condition a worker saves while it runs
