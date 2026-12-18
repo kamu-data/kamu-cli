@@ -1111,7 +1111,7 @@ async fn test_flow_self_healed() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_aborted_flows_are_announced() {
+async fn test_aborted_flows_stop_running_and_are_announced() {
     let flow_binding = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"foo"));
     let event_time = Utc::now();
     let finished = |flow_id, task_outcome| {
@@ -1124,14 +1124,31 @@ async fn test_aborted_flows_are_announced() {
             next_attempt_at: None,
         })
     };
-    let events = [
-        FlowEvent::Aborted(FlowEventAborted {
+    let running = |flow_id| {
+        FlowEvent::TaskRunning(FlowEventTaskRunning {
             event_time,
-            flow_id: FlowID::new(1),
+            flow_id: FlowID::new(flow_id),
             flow_binding: flow_binding.clone(),
-        }),
-        finished(2, TaskOutcome::Cancelled),
-        finished(3, TaskOutcome::Success(TaskResult::empty())),
+            task_id: TaskID::new(flow_id),
+        })
+    };
+    let aborted = FlowEvent::Aborted(FlowEventAborted {
+        event_time,
+        flow_id: FlowID::new(1),
+        flow_binding: flow_binding.clone(),
+    });
+    // Each event with `running_since` of the process after it. The success of a
+    // task alone does not end the run: the completion of the flow does
+    let events = [
+        (running(1), Some(event_time)),
+        (aborted, None),
+        (running(2), Some(event_time)),
+        (finished(2, TaskOutcome::Cancelled), None),
+        (running(3), Some(event_time)),
+        (
+            finished(3, TaskOutcome::Success(TaskResult::empty())),
+            Some(event_time),
+        ),
     ];
 
     let mut mock_outbox = MockOutbox::new();
@@ -1151,13 +1168,18 @@ async fn test_aborted_flows_are_announced() {
             })
             .returning(|_, _, _| Ok(()));
     }
+    let mut mock_flow_trigger_service = MockFlowTriggerService::new();
+    mock_flow_trigger_service
+        .expect_find_trigger()
+        .times(3)
+        .returning(|_| Ok(None));
     let harness = FlowProcessStateProjectorHarness::new(
-        MockFlowTriggerService::new(),
+        mock_flow_trigger_service,
         MockFlowSchedulingService::new(),
         mock_outbox,
     );
 
-    for (event_id, flow_event) in (1..).zip(events) {
+    for (event_id, (flow_event, expected_running_since)) in (1..).zip(events) {
         harness
             .projector
             .apply(&FlowSystemEvent {
@@ -1169,6 +1191,18 @@ async fn test_aborted_flows_are_announced() {
             })
             .await
             .unwrap();
+
+        let state = harness
+            .flow_process_state_query
+            .try_get_process_state(&flow_binding)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state.running_since(),
+            expected_running_since,
+            "event {event_id}"
+        );
     }
 }
 
