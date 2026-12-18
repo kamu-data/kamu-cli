@@ -22,3 +22,14 @@ kamu_cli_run_api_server_e2e_test!(
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_task_is_cancelled_by_maintainers_of_its_target,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

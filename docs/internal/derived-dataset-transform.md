@@ -332,6 +332,7 @@ A successful run leaves nothing behind ([§10](#10-local-files)).
 | --- | --- | --- | --- | --- |
 | `kamu pull <derivative>` | `PullCommand` → `PullDatasetUseCaseImpl` → `PullTransformJob` → `TransformJob` → planner, executor | per pull ([dataset-pull.md](dataset-pull.md#7-authorization)) | pull planning in one transaction per pull; per job, the rule of [§4.4](#44-transactions) ([dataset-pull.md](dataset-pull.md#62-per-job-runners)) | after each job |
 | Transform flow | `DerivedDatasetFlowSensor` → `FlowControllerTransform` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner::run_transform_update` → `TransformJob` | `Transform` in the job, which always passes for `Principal::Node`, as which the task runs; the GraphQL mutations that configure or trigger the flow check access ([flow-system.md](flow-system.md#12-graphql-api)) | the rule of [§4.4](#44-transactions), when the task runs | once |
+| `Transform` task resource, applied directly or created by the transform flow in the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) | `TransformTaskWorker` → `TransformJob` ([task-resources.md](task-resources.md#transform)) | as for the flow; applied directly, at apply ([task-resources.md](task-resources.md#2-task-resource)) | the rule of [§4.4](#44-transactions), with the task's changes in the same transactions | once |
 | `kamu verify <derivative>` | `VerifyCommand` → `VerifyJob` → `VerificationPlan::build` → `build_transform_verification_plan`; then `VerificationServiceImpl` → `execute_verify_transform` | Read on the target; with replay, also Read on every input the replay reads (`get_verification_inputs`), checked before replaying (`Verify` through [`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs)) | the job's: authorization and the replay plan in one, the replay with none open; a replay that cannot be planned fails after the integrity checks, which explain a damaged chain better | never |
 
 **`kamu pull`.** Planning, depth ordering, concurrency and authorization belong to pull
@@ -350,12 +351,10 @@ live here:
   has no schema); or `UpToDate`, also when an input was never pulled. `evaluate_transform_status`
   fails on a changed input list (`InputsChanged`); the evaluator turns that into `UpToDate` with a
   warning, so the sensor waits instead of failing.
-- In the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) a `Transform` task resource
-  replaces the update task: `TransformTaskWorker` runs the same `TransformJob`
-  ([task-resources.md](task-resources.md)).
 - The update task runs the transform under the rule of [§4.4](#44-transactions) and never resets
   the derivative; how it maps a diverged or never-pulled input to its outcome is owned by
-  [task-system.md](task-system.md#71-update-dataset).
+  [task-system.md](task-system.md#71-update-dataset), and for the task resource by
+  [task-resources.md](task-resources.md#transform).
 
 **Verify.** `build_transform_verification_plan` collects the `ExecuteTransform` blocks in the
 requested range and rebuilds a request for each from the block's own inputs, offsets, checkpoint

@@ -77,6 +77,18 @@ pub const KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM: &str = indoc::indoc!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+pub const KAMU_CONFIG_WITH_NEW_TASK_SYSTEM: &str = indoc::indoc!(
+    r#"
+    kind: CLIConfig
+    version: 1
+    content:
+      flowSystem:
+        taskSystem: New
+    "#
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Default, PartialEq)]
 enum PotentialWorkspace {
     NoWorkspace,

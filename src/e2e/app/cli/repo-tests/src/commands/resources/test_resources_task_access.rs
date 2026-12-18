@@ -108,6 +108,63 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Whoever maintains a dataset of another account cancels its tasks. A probe
+/// that shares the dataset's concurrency key keeps the task queued meanwhile
+pub async fn test_resources_task_is_cancelled_by_maintainers_of_its_target(
+    anonymous: KamuApiServerClient,
+) {
+    let [alice, mut reader, mut maintainer] =
+        make_logged_clients(&anonymous, ["alice", "reader", "maintainer"]).await;
+    let reader_id = reader.auth().logged_account_id();
+    let maintainer_id = maintainer.auth().logged_account_id();
+    let harness = TaskAccessHarness::new(anonymous, alice).await;
+    let dataset_id = harness.create_private_dataset("scores").await;
+    for (account_id, role) in [
+        (&reader_id, AccountToDatasetRelation::Reader),
+        (&maintainer_id, AccountToDatasetRelation::Maintainer),
+    ] {
+        harness.grant(&dataset_id, account_id, role).await;
+    }
+
+    // The key of the dataset's tasks is its resource ID, which their specs name
+    harness.admin.apply_compaction("alice/scores").await;
+    let owner = harness.login("alice").await;
+    let compaction = owner
+        .get_one(["get", "tasks/%", "--include-deleted"])
+        .await
+        .into_json();
+    let key = compaction["spec"]["target"]["id"].as_str().unwrap();
+    harness
+        .admin
+        .apply_probe_with_key("blocker", "24h", key)
+        .await;
+    harness.admin.wait_any_running().await;
+
+    harness
+        .admin
+        .apply_transform("transform", "alice/scores")
+        .await;
+    let task_id = owner.resource_id("tasks", "transform").await;
+    let cancel = ["delete", &task_id, "--force", "--wait"];
+
+    let stranger = harness.login("bob").await;
+    stranger
+        .assert_failure(cancel, Some(&[r"Resource with id .+ was not found"]))
+        .await;
+    let reader = harness.login("reader").await;
+    reader.assert_failure(cancel, Some(&["Unauthorized"])).await;
+    let task = reader.get_one(["get", &task_id]).await;
+    assert_eq!(task.phase(), "Ready");
+
+    let maintainer = harness.login("maintainer").await;
+    maintainer
+        .assert_success(cancel, Some(&["Deleted: Task/transform"]))
+        .await;
+    assert_eq!(owner.wait_outcome("transform").await, "Cancelled");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Without a server the CLI looks the target datasets up in the workspace
 pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet) {
     let ctx = ResourceCtx::Local(kamu);
