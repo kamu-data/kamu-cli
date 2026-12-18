@@ -98,6 +98,39 @@ async fn test_polling_ingest_stopped_on_commit() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_polling_ingest_redoes_interrupted_commit_without_another_fetch() {
+    // The mock service expects a single ingest
+    let harness = PollingIngestJobHarness::updating().await;
+    let (_, new_head) = harness.prepare_new_head().await;
+
+    let hooks = RecordingHooks::interrupting_commits(2);
+    let result = harness.run(&hooks).await;
+
+    assert_matches!(result, Ok(PollingIngestResult::Updated { .. }));
+    assert_eq!(hooks.planned().len(), 1);
+    assert_eq!(hooks.committed().len(), 3);
+    assert_eq!(harness.get_head(&harness.foo).await, new_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_polling_ingest_fails_when_every_commit_is_interrupted() {
+    let harness = PollingIngestJobHarness::updating().await;
+    let (old_head, _) = harness.prepare_new_head().await;
+
+    let hooks = RecordingHooks::interrupting_commits(usize::MAX);
+    let result = harness.run(&hooks).await;
+
+    // Not an interruption, after which the caller would run the job again
+    assert_matches!(result, Err(PollingIngestJobError::Internal(_)));
+    assert_eq!(hooks.committed().len(), 10);
+    assert_eq!(harness.get_head(&harness.foo).await, old_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_polling_ingest_access_refused() {
     let harness = PollingIngestJobHarness::denying_access().await;
 

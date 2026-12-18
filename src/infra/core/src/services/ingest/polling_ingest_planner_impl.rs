@@ -26,6 +26,15 @@ impl PollingIngestPlanner for PollingIngestPlannerImpl {
         &self,
         target: ResolvedDataset,
     ) -> Result<PollingIngestPlan, PollingIngestPlanError> {
+        // The scan below panics on a derivative. A root without a polling source
+        // passes it, and is refused when the plan is built
+        if target.get_kind() != odf::DatasetKind::Root {
+            return Err(PollingSourceNotDefinedError {
+                dataset_handle: target.get_handle().clone(),
+            }
+            .into());
+        }
+
         let metadata_state =
             DataWriterMetadataState::build(target.clone(), &odf::BlockRef::Head, None, None)
                 .await?;

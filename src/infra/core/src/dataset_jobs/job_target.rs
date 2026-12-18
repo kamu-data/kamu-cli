@@ -63,6 +63,19 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Commits in a row that another writer may interrupt before the job fails
+pub(crate) const MAX_COMMIT_ATTEMPTS: usize = 10;
+
+/// Why a job failed after [`MAX_COMMIT_ATTEMPTS`]. Not an interruption, after
+/// which the caller would run the whole job again
+pub(crate) fn too_many_interrupted_commits() -> InternalError {
+    InternalError::new(format!(
+        "Each of {MAX_COMMIT_ATTEMPTS} attempts to commit was interrupted by another writer"
+    ))
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Moves the job target's `HEAD` from `old_head` to `new_head` in the current
 /// transaction, re-resolving the target first: the blocks were written with no
 /// transaction open, and the dataset may have been deleted meanwhile. Without

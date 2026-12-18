@@ -29,7 +29,12 @@ use kamu_core::{
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
-use super::job_target::{authorize_and_resolve_job_target, commit_job_head};
+use super::job_target::{
+    MAX_COMMIT_ATTEMPTS,
+    authorize_and_resolve_job_target,
+    commit_job_head,
+    too_many_interrupted_commits,
+};
 use crate::IngestEnvVarsResolver;
 use crate::utils::span_outcome::SpanOutcome;
 
@@ -100,29 +105,38 @@ impl PollingIngestJobImpl {
             )
             .await?;
 
-        // 3: Commit, if the iteration appended blocks
-        if let PollingIngestResult::Updated {
+        let PollingIngestResult::Updated {
             old_head, new_head, ..
         } = &result
-        {
-            transaction!(
-                |transaction_catalog, dataset_registry: Arc<dyn DatasetRegistry>| {
-                    attempt
-                        .hooks
-                        .on_commit(&transaction_catalog, &result)
-                        .await?;
-                    commit_job_head::<PollingIngestJobError>(
-                        dataset_registry.as_ref(),
-                        target_handle,
-                        Some(old_head),
-                        new_head,
-                    )
+        else {
+            return Ok(result);
+        };
+
+        // 3: Commit the appended blocks. An interrupted commit is redone alone: some
+        // sources, such as MQTT, do not deliver the same data to another fetch
+        for _ in 0..MAX_COMMIT_ATTEMPTS {
+            let committed = transaction!(|transaction_catalog,
+                                          dataset_registry: Arc<dyn DatasetRegistry>|
+             -> Result<_, PollingIngestJobError> {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, &result)
                     .await?;
-                }
-            );
+                commit_job_head::<PollingIngestJobError>(
+                    dataset_registry.as_ref(),
+                    target_handle,
+                    Some(old_head),
+                    new_head,
+                )
+                .await
+            });
+            if let Err(PollingIngestJobError::Hook(JobHookError::Interrupted)) = committed {
+                continue;
+            }
+            return committed.map(|()| result);
         }
 
-        Ok(result)
+        Err(too_many_interrupted_commits().into())
     }
 
     fn span_outcome(result: &Result<PollingIngestResult, PollingIngestJobError>) -> SpanOutcome {

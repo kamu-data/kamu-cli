@@ -46,7 +46,9 @@ pub enum JobHookError {
     #[error("Job stopped by its caller")]
     Stopped,
 
-    /// Another writer changed what the hook writes; the job can be run again
+    /// Another writer changed what the hook writes. The job redoes an
+    /// interrupted commit itself; interrupted while planning, it ends and can
+    /// be run again
     #[error("Job progress changed concurrently")]
     Interrupted,
 

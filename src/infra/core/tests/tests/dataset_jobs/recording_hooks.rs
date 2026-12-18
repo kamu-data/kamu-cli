@@ -21,6 +21,7 @@ pub struct RecordingHooks<TPlan> {
     committed: Mutex<Vec<(odf::Multihash, odf::Multihash)>>,
     stop_when_planned: bool,
     stop_on_commit: bool,
+    interrupted_commits: usize,
 }
 
 impl<TPlan> Default for RecordingHooks<TPlan> {
@@ -30,6 +31,7 @@ impl<TPlan> Default for RecordingHooks<TPlan> {
             committed: Mutex::default(),
             stop_when_planned: false,
             stop_on_commit: false,
+            interrupted_commits: 0,
         }
     }
 }
@@ -49,11 +51,19 @@ impl<TPlan: Clone> RecordingHooks<TPlan> {
         }
     }
 
+    /// Another writer interrupts the first `times` commits
+    pub fn interrupting_commits(times: usize) -> Self {
+        Self {
+            interrupted_commits: times,
+            ..Self::default()
+        }
+    }
+
     pub fn planned(&self) -> Vec<TPlan> {
         self.planned.lock().unwrap().clone()
     }
 
-    /// The heads before and after each commit
+    /// The heads before and after each commit, also one that did not succeed
     pub fn committed(&self) -> Vec<(odf::Multihash, odf::Multihash)> {
         self.committed.lock().unwrap().clone()
     }
@@ -87,10 +97,11 @@ where
         _transaction_catalog: &dill::Catalog,
         result: &TResult,
     ) -> Result<(), JobHookError> {
-        self.committed
-            .lock()
-            .unwrap()
-            .push(result.committed_heads().expect("Nothing to commit"));
+        let mut committed = self.committed.lock().unwrap();
+        committed.push(result.committed_heads().expect("Nothing to commit"));
+        if committed.len() <= self.interrupted_commits {
+            return Err(JobHookError::Interrupted);
+        }
         Self::answer(self.stop_on_commit)
     }
 }

@@ -35,7 +35,12 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::job_target::{commit_job_head, resolve_job_target};
+use super::job_target::{
+    MAX_COMMIT_ATTEMPTS,
+    commit_job_head,
+    resolve_job_target,
+    too_many_interrupted_commits,
+};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -128,29 +133,38 @@ impl TransformJobImpl {
             .await;
         let result = result?;
 
-        // 3: Commit, if the engine appended blocks
-        if let TransformResult::Updated {
+        let TransformResult::Updated {
             old_head, new_head, ..
         } = &result
-        {
-            transaction!(
-                |transaction_catalog, dataset_registry: Arc<dyn DatasetRegistry>| {
-                    attempt
-                        .hooks
-                        .on_commit(&transaction_catalog, &result)
-                        .await?;
-                    commit_job_head::<TransformJobError>(
-                        dataset_registry.as_ref(),
-                        target_handle,
-                        Some(old_head),
-                        new_head,
-                    )
+        else {
+            return Ok(result);
+        };
+
+        // 3: Commit the appended blocks. An interrupted commit is redone alone, without
+        // another run of the engine
+        for _ in 0..MAX_COMMIT_ATTEMPTS {
+            let committed = transaction!(|transaction_catalog,
+                                          dataset_registry: Arc<dyn DatasetRegistry>|
+             -> Result<_, TransformJobError> {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, &result)
                     .await?;
-                }
-            );
+                commit_job_head::<TransformJobError>(
+                    dataset_registry.as_ref(),
+                    target_handle,
+                    Some(old_head),
+                    new_head,
+                )
+                .await
+            });
+            if let Err(TransformJobError::Hook(JobHookError::Interrupted)) = committed {
+                continue;
+            }
+            return committed.map(|()| result);
         }
 
-        Ok(result)
+        Err(too_many_interrupted_commits().into())
     }
 
     /// `None` when the stored plan no longer holds and a fresh one is needed

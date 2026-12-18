@@ -472,9 +472,9 @@ transactions the task joins (`JobTaskWorker`):
 | Executes: runs an engine, downloads | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the work. The agent aborts a run before its claim is given to another |
 | Moves `HEAD` | Finishes as `Success` with its result in the same transaction: both happen or neither |
 
-When another writer changed the task in one of these transactions, such as its labels, the worker runs the
-job again, the execution included, up to 10 times. Each run has an operation ID of its own, so it never uses
-the files of an earlier one.
+When another writer changed the task meanwhile, such as its labels, an interrupted commit is redone by the
+[job](dataset-operations.md#1-components), and a job interrupted while planning is run again by the worker, up to
+10 times. Each run has an operation ID of its own, so it never uses the files of an earlier one.
 
 An operation with nothing to do ends as `NoOp`. Failures that all of them share:
 
