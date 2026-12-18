@@ -197,7 +197,8 @@ The encryption key is passed to the domain whenever it is configured, whatever
 ## 6. Delivery
 
 How the task reaches the worker is in [task-system.md](task-system.md#74-webhook-delivery). The
-worker, `WebhookDeliveryWorkerImpl::deliver_webhook`:
+worker, `WebhookDeliveryWorkerImpl::deliver_webhook`, runs three steps; `WebhookDeliveryService` does
+the first and the last in the worker's transactions:
 
 1. **Prepare** (own transaction): load the subscription (its status is not checked), serialize the
    payload once, build the headers and signature over those exact bytes, and insert a
@@ -370,8 +371,8 @@ position the receiver answered with 2xx:
 | Delivery answered 2xx | set to the watermark the delivery plan carries, in the transaction that records the response. A delivery still running when its event type is disabled or its subscription removed sets it again; nothing reads it then, and enabling the event type replaces it with a starting value |
 
 The deliver controller puts the new watermark (`{ "head": new_hash }`) into the logical plan next
-to the payload, and `WebhookDeliveryWorkerImpl` stores it once the receiver accepts the delivery.
-Plans and tasks created before watermarks existed carry none and leave it unchanged.
+to the payload, and `WebhookDeliveryService::record_response` stores it once the receiver accepts the
+delivery. Plans and tasks created before watermarks existed carry none and leave it unchanged.
 
 Subscriptions created before watermarks existed got one from the backfill migration: the `new_hash`
 (or version 1 `newHash`) of their newest 2xx delivery, else the dataset's current head; removed
@@ -492,7 +493,7 @@ The startup checks are in `src/app/cli/src/app.rs`; the full reference is genera
 | Event type catalog | [`webhook_event_type_catalog.rs`](../../src/domain/webhooks/domain/src/entities/webhook_event/webhook_event_type_catalog.rs) |
 | Use cases and validation | [`use_cases/`](../../src/domain/webhooks/services/src/use_cases/) (`helpers.rs`) |
 | Secret generation and encryption | [`webhook_secret_generator_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_secret_generator_impl.rs), [`webhook_subscription_secret.rs`](../../src/domain/webhooks/domain/src/entities/webhook_subscription/webhook_subscription_secret.rs) |
-| Signing, headers, sending, delivery | [`webhook_signer_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_signer_impl.rs), [`webhook_headers.rs`](../../src/domain/webhooks/services/src/services/webhook_headers.rs), [`webhook_sender_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_sender_impl.rs), [`webhook_delivery_worker_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_delivery_worker_impl.rs) |
+| Signing, headers, sending, delivery | [`webhook_signer_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_signer_impl.rs), [`webhook_headers.rs`](../../src/domain/webhooks/services/src/services/webhook_headers.rs), [`webhook_sender_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_sender_impl.rs), [`webhook_delivery_service_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_delivery_service_impl.rs), [`webhook_delivery_worker_impl.rs`](../../src/domain/webhooks/services/src/services/webhook_delivery_worker_impl.rs) |
 | Dataset deletion | [`webhook_dataset_removal_handler.rs`](../../src/domain/webhooks/services/src/services/webhook_dataset_removal_handler.rs) |
 | Outbox messages | [`messages/`](../../src/domain/webhooks/domain/src/messages/) |
 | Storage | [`src/infra/webhooks/`](../../src/infra/webhooks/) |

@@ -14,6 +14,7 @@ use crate::*;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
+    catalog_builder.add::<WebhookDeliveryServiceImpl>();
     catalog_builder.add::<WebhookDeliveryWorkerImpl>();
     catalog_builder.add::<WebhookSignerImpl>();
     catalog_builder.add::<WebhookSenderImpl>();
