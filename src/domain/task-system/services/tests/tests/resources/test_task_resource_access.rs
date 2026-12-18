@@ -22,6 +22,7 @@ use kamu_task_system::TaskResourceSpecInput;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
+use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -64,6 +65,31 @@ async fn test_only_administrators_create_tasks() {
 
     let state = harness.apply_task_as_admin(spec).await;
     assert_eq!(state.headers().account, dataset.account);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_only_the_node_creates_webhook_deliveries() {
+    let harness = BaseTaskServiceHarness::new().await;
+    let dataset = harness.add_dataset("alice", "foo").await;
+    let spec = BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4());
+
+    for actor in ["alice", ADMIN] {
+        assert_matches!(
+            harness.apply_task(actor, None, None, spec.clone()).await,
+            Err(ApplyResourceUseCaseError::Access(_)),
+            "{actor}"
+        );
+        assert_matches!(
+            harness.plan_task(actor, None, None, spec.clone()).await,
+            Err(ApplyResourceUseCaseError::Access(_)),
+            "{actor}"
+        );
+    }
+
+    let task = harness.apply_task_as_node("alice", spec).await;
+    assert_eq!(task.headers().account, dataset.account);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -127,54 +153,56 @@ async fn test_access_to_a_task_follows_access_to_its_target() {
     let dataset = harness.add_dataset("alice", "foo").await;
     harness.grant("bob", &dataset, DatasetPermission::Maintain);
     harness.grant("carol", &dataset, DatasetPermission::Read);
-    let task = harness
+    let transform = harness
         .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
         .await;
-    let account = &task.headers().account;
-
-    let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
+    let webhook_delivery = harness
+        .apply_task_as_node(
+            "alice",
+            BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
+        )
+        .await;
 
     // Read, delete, update. Only administrators update a task, as they create it
     let cases = [
-        ("alice", Outcome::Allowed, Outcome::Allowed, Outcome::Denied),
-        ("bob", Outcome::Allowed, Outcome::Allowed, Outcome::Denied),
-        ("carol", Outcome::Allowed, Outcome::Denied, Outcome::Denied),
-        ("dave", Outcome::Hidden, Outcome::Hidden, Outcome::Denied),
-        (ADMIN, Outcome::Allowed, Outcome::Allowed, Outcome::Allowed),
+        (
+            "alice",
+            [Outcome::Allowed, Outcome::Allowed, Outcome::Denied],
+        ),
+        ("bob", [Outcome::Allowed, Outcome::Allowed, Outcome::Denied]),
+        (
+            "carol",
+            [Outcome::Allowed, Outcome::Denied, Outcome::Denied],
+        ),
+        ("dave", [Outcome::Hidden, Outcome::Hidden, Outcome::Denied]),
+        (
+            ADMIN,
+            [Outcome::Allowed, Outcome::Allowed, Outcome::Allowed],
+        ),
     ];
 
-    for (actor, read, delete, update) in cases {
-        let read_request = ResourceOperationRequest {
-            account,
-            operation: ResourceOperation::Read { resource: &task },
-        };
-        let delete_request = ResourceOperationRequest {
-            account,
-            operation: ResourceOperation::Delete { resource: &task },
-        };
-        let update_request = ResourceOperationRequest {
-            account,
-            operation: ResourceOperation::Update {
-                current: &task,
+    for task in [&transform, &webhook_delivery] {
+        let account = &task.headers().account;
+        let kind = task.spec().kind();
+        let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
+
+        let operations = [
+            ResourceOperation::Read { resource: task },
+            ResourceOperation::Delete { resource: task },
+            ResourceOperation::Update {
+                current: task,
                 new_spec: &new_spec,
             },
-        };
+        ]
+        .map(|operation| ResourceOperationRequest { account, operation });
 
-        assert_eq!(
-            Outcome::of(harness.check_operation(actor, &read_request).await),
-            read,
-            "{actor}"
-        );
-        assert_eq!(
-            Outcome::of(harness.check_operation(actor, &delete_request).await),
-            delete,
-            "{actor}"
-        );
-        assert_eq!(
-            Outcome::of(harness.check_operation(actor, &update_request).await),
-            update,
-            "{actor}"
-        );
+        for (actor, expected) in &cases {
+            let mut outcomes = Vec::new();
+            for request in &operations {
+                outcomes.push(Outcome::of(harness.check_operation(actor, request).await));
+            }
+            assert_eq!(outcomes, expected, "{actor}, {kind}");
+        }
     }
 }
 

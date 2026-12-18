@@ -23,7 +23,7 @@ use kamu_resources::{
     ResourceOperationRequest,
 };
 use kamu_resources_services::DefaultResourceOperationGuard;
-use kamu_task_system::{TaskResource, TaskResourceState};
+use kamu_task_system::{KamuTaskKind, TaskResource, TaskResourceState};
 
 use crate::{TaskTargetAccessHelper, TaskTargetCheck};
 
@@ -106,6 +106,11 @@ impl TaskResourceOperationGuard {
         odf::AccessError::Unauthorized("Only administrators can create tasks directly".into())
             .into()
     }
+
+    fn webhook_delivery_denied() -> ResourceOperationError {
+        odf::AccessError::Unauthorized("Only the node can create webhook delivery tasks".into())
+            .into()
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -129,6 +134,15 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
         principal: &odf::metadata::auth::PrincipalHandle,
         request: &ResourceOperationRequest<'_, TaskResource>,
     ) -> Result<(), ResourceOperationError> {
+        // The worker signs whatever payload the spec gives with the secret of
+        // the subscription, so whoever creates one can forge an event
+        if let ResourceOperation::Create { spec } = &request.operation
+            && spec.kind() == KamuTaskKind::WebhookDelivery.uri()
+            && !principal.is_node()
+        {
+            return Err(Self::webhook_delivery_denied());
+        }
+
         if self
             .target_access_helper
             .is_administrator(principal)

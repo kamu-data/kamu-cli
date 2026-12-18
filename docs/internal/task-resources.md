@@ -131,12 +131,13 @@ implement `TaskErrorPayload`, which writes them as an ODF `TaskError` with a sho
 classified has no `error` at all.
 
 **Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
-owns its target, and an explicit account that differs is rejected. Administrators and the node pass
-every check.
+owns its target, and an explicit account that differs is rejected. The node passes every check, and so
+do administrators, except that they cannot create a `WebhookDelivery`.
 
 | Operation | Allowed to |
 | --- | --- |
 | Create, update | Administrators only, until execution identity is enforced |
+| Create a `WebhookDelivery` | The node only, for flows: the payload is signed with the subscription's secret, so whoever creates one can forge an event |
 | Read | The account itself, and anyone who reads the target |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
 | List another account | Administrators; with `--target`, anyone who reads all the given datasets |
