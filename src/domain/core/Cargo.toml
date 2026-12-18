@@ -37,12 +37,12 @@ utoipa = [
 container-runtime = { workspace = true }
 file-utils = { workspace = true }
 internal-error = { workspace = true }
+job-hooks = { workspace = true }
 kamu-accounts = { workspace = true }
 kamu-datasets = { workspace = true }
 odf = { workspace = true, features = [
     "datafusion",
 ] }
-random-strings = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
 base64 = { version = "0.23", default-features = false }

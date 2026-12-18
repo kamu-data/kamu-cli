@@ -74,8 +74,6 @@ pub trait TransformPlanner: Send + Sync {
 /// The transform a derivative dataset defines
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransformDescription {
-    /// Hash of the `SetTransform` block in effect
-    pub transform_block: odf::Multihash,
     /// The query and the engine that runs it
     pub transform: odf::metadata::Transform,
     /// Input datasets, in `SetTransform` order

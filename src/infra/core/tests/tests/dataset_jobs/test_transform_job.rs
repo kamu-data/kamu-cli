@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, TimeZone, Utc};
+use job_hooks::{JobHookError, JobHooks};
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_core::testing::ReportedHeads;
@@ -77,7 +78,7 @@ async fn test_transform_plans_afresh_on_mismatch() {
     let harness = TransformJobHarness::new().await;
     let fresh_plan = harness.elaborate().await;
     let mut stored_plan = fresh_plan.clone();
-    stored_plan.query_inputs[0].watermark = None;
+    stored_plan.query_inputs[0].prev_offset = Some(0);
 
     harness.assert_transforms_by(stored_plan, fresh_plan).await;
 }
@@ -153,10 +154,7 @@ async fn test_transform_stopped_when_planned() {
     };
     let result = harness.run(None, &hooks).await;
 
-    assert_matches!(
-        result,
-        Err(TransformJobError::Hook(DatasetJobHookError::Stopped))
-    );
+    assert_matches!(result, Err(TransformJobError::Hook(JobHookError::Stopped)));
     assert_eq!(harness.executed(), vec![]);
     assert_eq!(harness.get_head(&harness.bar).await, old_head);
 }
@@ -174,10 +172,7 @@ async fn test_transform_stopped_on_commit() {
     };
     let result = harness.run(None, &hooks).await;
 
-    assert_matches!(
-        result,
-        Err(TransformJobError::Hook(DatasetJobHookError::Stopped))
-    );
+    assert_matches!(result, Err(TransformJobError::Hook(JobHookError::Stopped)));
     assert_eq!(harness.executed().len(), 1);
     assert_eq!(harness.get_head(&harness.bar).await, old_head);
 }
@@ -419,9 +414,9 @@ impl RecordingHooks {
         self.committed.lock().unwrap().clone()
     }
 
-    fn answer(stop: bool) -> Result<(), DatasetJobHookError> {
+    fn answer(stop: bool) -> Result<(), JobHookError> {
         if stop {
-            Err(DatasetJobHookError::Stopped)
+            Err(JobHookError::Stopped)
         } else {
             Ok(())
         }
@@ -429,12 +424,12 @@ impl RecordingHooks {
 }
 
 #[async_trait::async_trait]
-impl DatasetJobHooks<TransformPlanPayload, TransformResult> for RecordingHooks {
+impl JobHooks<TransformPlanPayload, TransformResult> for RecordingHooks {
     async fn on_planned(
         &self,
         _transaction_catalog: &dill::Catalog,
         plan: &TransformPlanPayload,
-    ) -> Result<(), DatasetJobHookError> {
+    ) -> Result<(), JobHookError> {
         self.planned.lock().unwrap().push(plan.clone());
         Self::answer(self.stop_when_planned)
     }
@@ -443,7 +438,7 @@ impl DatasetJobHooks<TransformPlanPayload, TransformResult> for RecordingHooks {
         &self,
         _transaction_catalog: &dill::Catalog,
         result: &TransformResult,
-    ) -> Result<(), DatasetJobHookError> {
+    ) -> Result<(), JobHookError> {
         let TransformResult::Updated {
             old_head, new_head, ..
         } = result

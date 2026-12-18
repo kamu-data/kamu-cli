@@ -56,7 +56,7 @@ impl CompactionDatasetTaskRunner {
             Ok(result) => Ok(TaskOutcome::Success(into_task_result(result))),
             Err(e) => Self::failed_outcome(&target, e),
         };
-        TaskSpanOutcome::record(&outcome);
+        TaskSpanOutcome::from(&outcome).record();
         outcome
     }
 

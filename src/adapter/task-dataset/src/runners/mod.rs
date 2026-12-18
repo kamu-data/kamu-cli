@@ -15,4 +15,5 @@ mod update_dataset_task_runner;
 
 pub use compaction_dataset_task_runner::*;
 pub use reset_dataset_task_runner::*;
+pub(crate) use task_span_outcome::*;
 pub use update_dataset_task_runner::*;

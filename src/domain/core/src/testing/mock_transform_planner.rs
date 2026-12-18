@@ -41,7 +41,6 @@ impl MockTransformPlanner {
                         block_ref: odf::BlockRef::Head,
                         head: odf::Multihash::from_digest_sha3_256(b"elaborated-head"),
                         transform: Self::mock_transform(),
-                        transform_block: odf::Multihash::from_digest_sha3_256(b"set-transform"),
                         system_time: Utc::now(),
                         schema: None,
                         prev_offset: None,

@@ -76,9 +76,23 @@ impl TaskExecution {
         &self.entry.entry().task_id
     }
 
-    /// The task as its claim or the last [`Self::save_conditions`] saw it
+    /// The task as its claim, [`Self::save_conditions`] or [`Self::reload`] last
+    /// saw it
     pub fn state(&self) -> &TaskResourceState {
         &self.state
+    }
+
+    /// Reads the task again, after a write in the caller's transaction was
+    /// interrupted
+    pub async fn reload(&mut self) -> Result<(), InternalError> {
+        self.state = Self::read(&self.catalog, &self.entry).await?;
+        Ok(())
+    }
+
+    /// Resolves what the worker needs for this execution. It belongs to no
+    /// transaction
+    pub fn catalog(&self) -> &dill::Catalog {
+        &self.catalog
     }
 
     /// Identifies this execution among all executions of the task. Whatever it

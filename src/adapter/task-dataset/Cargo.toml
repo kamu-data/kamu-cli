@@ -29,25 +29,37 @@ testing = [
 
 
 [dependencies]
+background-agent-host = { workspace = true }
 common-macros = { workspace = true }
 database-common = { workspace = true }
 database-common-macros = { workspace = true }
+format-utils = { workspace = true }
 internal-error = { workspace = true }
+job-hooks = { workspace = true }
 kamu-core = { workspace = true }
 kamu-datasets = { workspace = true }
+kamu-resources = { workspace = true }
 kamu-task-system = { workspace = true }
+kamu-task-system-services = { workspace = true }
 odf = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
+chrono = { version = "0.4", default-features = false, features = [
+    "serde",
+] }
 dill = { version = "0.18", default-features = false }
 serde = { version = "1", features = [
     "derive",
 ] }
 serde_json = { version = "1", default-features = false }
+serde_with = { version = "3", default-features = false }
 strum = { version = "0.28", features = [
     "derive",
 ] }
 thiserror = { version = "2", default-features = false }
+tokio = { version = "1", default-features = false, features = [
+    "macros",
+] }
 tracing = "0.1"
 
 
@@ -67,12 +79,19 @@ kamu-datasets-inmem = { workspace = true }
 kamu-datasets-services = { workspace = true, features = [
     "testing",
 ] }
+kamu-task-system-services = { workspace = true, features = [
+    "testing",
+] }
+time-source = { workspace = true }
 
 chrono = { version = "0.4", default-features = false }
 datafusion = { version = "55", default-features = false }
 oop = "0.0.2"
 pretty_assertions = { version = "1" }
+tempfile = "3"
 tokio = { version = "1", default-features = false, features = [
     "macros",
     "rt",
+    "sync",
+    "time",
 ] }

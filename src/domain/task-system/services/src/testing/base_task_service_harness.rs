@@ -24,6 +24,7 @@ use kamu_auth_rebac_services::{
     RebacServiceImpl,
 };
 use kamu_datasets::{
+    ClassifyByAllowanceDatasetPermissionError,
     DatasetEntry,
     DatasetEntryService,
     DatasetPermission,
@@ -201,19 +202,26 @@ impl BaseTaskServiceHarness {
 
     fn permission_checker(grants: Grants) -> MockDatasetPermissionChecker {
         let mut checker = MockDatasetPermissionChecker::new();
+        checker.expect_classify_dataset_handles_by_allowance().returning({
+            let grants = grants.clone();
+            move |principal, handles, permission| {
+                Ok(MockDatasetPermissionChecker::classify_handles(
+                    handles,
+                    |handle| {
+                        (!Self::is_allowed(&grants, principal, &handle.id, permission)).then(|| {
+                            ClassifyByAllowanceDatasetPermissionError::not_enough_permissions(
+                                handle.as_local_ref(),
+                                permission,
+                            )
+                        })
+                    },
+                ))
+            }
+        });
         checker
             .expect_check_permission()
             .returning(move |principal, dataset_id, permission| {
-                let allowed = match principal {
-                    Principal::Node => true,
-                    Principal::Anonymous => false,
-                    Principal::User(account) => grants
-                        .lock()
-                        .unwrap()
-                        .get(&(account.name.clone(), dataset_id.clone()))
-                        .is_some_and(|granted| Self::rank(*granted) >= Self::rank(permission)),
-                };
-                if allowed {
+                if Self::is_allowed(&grants, principal, dataset_id, permission) {
                     Ok(())
                 } else {
                     Err(DatasetPermissionError::Access(
@@ -222,6 +230,23 @@ impl BaseTaskServiceHarness {
                 }
             });
         checker
+    }
+
+    fn is_allowed(
+        grants: &Grants,
+        principal: &Principal,
+        dataset_id: &odf::DatasetID,
+        permission: DatasetPermission,
+    ) -> bool {
+        match principal {
+            Principal::Node => true,
+            Principal::Anonymous => false,
+            Principal::User(account) => grants
+                .lock()
+                .unwrap()
+                .get(&(account.name.clone(), dataset_id.clone()))
+                .is_some_and(|granted| Self::rank(*granted) >= Self::rank(permission)),
+        }
     }
 
     fn rank(permission: DatasetPermission) -> u8 {
@@ -524,16 +549,12 @@ impl BaseTaskServiceHarness {
     /// Claims the task, next in the queue of its kind, and records it
     /// `Running`, as the worker runtime does
     pub async fn claim_task(&self, id: &ResourceID) -> TaskExecution {
+        let task_kind = self.task(id).await.spec().task_kind();
         let (entry, state) = in_committed_transaction(&self.catalog, |catalog| async move {
             catalog
                 .get_one::<TaskQueueService>()
                 .unwrap()
-                .claim_next(
-                    &TaskKind::try_new("Probe").unwrap(),
-                    &WorkerId::new("test"),
-                    &[],
-                    Utc::now(),
-                )
+                .claim_next(&task_kind, &WorkerId::new("test"), &[], Utc::now())
                 .await
                 .unwrap()
                 .unwrap()

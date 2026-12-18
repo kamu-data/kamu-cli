@@ -7,10 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::BTreeMap;
-
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::TaskPayload;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -20,14 +20,7 @@ pub trait TaskErrorPayload: Serialize + DeserializeOwned {
     const KIND: &'static str;
 
     fn to_task_error(&self) -> Result<odf::metadata::tasks::TaskError, serde_json::Error> {
-        use serde::ser::Error as _;
-
-        let serde_json::Value::Object(fields) = serde_json::to_value(self)? else {
-            return Err(serde_json::Error::custom(
-                "a task error payload must be an object",
-            ));
-        };
-        let mut entries: BTreeMap<_, _> = fields.into_iter().collect();
+        let mut entries = TaskPayload::to_entries(self)?;
         entries.insert("kind".to_string(), Self::KIND.into());
         Ok(odf::metadata::tasks::TaskError { entries })
     }

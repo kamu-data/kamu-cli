@@ -13,35 +13,35 @@ use thiserror::Error;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Lets the caller of a dataset job, such as a task, record its progress in
-/// the job's own transactions: what a hook writes and what the job does in the
-/// same transaction are kept or lost together. An error of a hook rolls the
+/// Lets the caller of a job, such as a task, record its progress in the job's
+/// own transactions: what a hook writes and what the job does in the same
+/// transaction are kept or lost together. An error of a hook rolls the
 /// transaction back and ends the job.
 ///
 /// `TPlan` is the stored form of the job's plan, `TResult` the job's result
 #[async_trait::async_trait]
-pub trait DatasetJobHooks<TPlan, TResult>: Send + Sync {
+pub trait JobHooks<TPlan, TResult>: Send + Sync {
     /// Runs last in the transaction that made the plan, also when it is the
     /// stored plan of the attempt
     async fn on_planned(
         &self,
         transaction_catalog: &dill::Catalog,
         plan: &TPlan,
-    ) -> Result<(), DatasetJobHookError>;
+    ) -> Result<(), JobHookError>;
 
-    /// Runs in the transaction that moves `HEAD`, before it moves. Not called
-    /// when the job has nothing to commit
+    /// Runs in the transaction that commits the result, before the commit. Not
+    /// called when the job has nothing to commit
     async fn on_commit(
         &self,
         transaction_catalog: &dill::Catalog,
         result: &TResult,
-    ) -> Result<(), DatasetJobHookError>;
+    ) -> Result<(), JobHookError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Error)]
-pub enum DatasetJobHookError {
+pub enum JobHookError {
     /// The caller no longer wants the job to commit
     #[error("Job stopped by its caller")]
     Stopped,
@@ -56,22 +56,22 @@ pub enum DatasetJobHookError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// One attempt to run a dataset job
-pub struct DatasetJobAttempt<'a, TPlan, TResult> {
+/// One attempt to run a job
+pub struct JobAttempt<'a, TPlan, TResult> {
     /// Unique per attempt: what the attempt stages is kept apart by it
     pub operation_id: String,
     /// The plan an earlier attempt recorded, followed while it still holds
     pub maybe_stored_plan: Option<TPlan>,
-    pub hooks: &'a dyn DatasetJobHooks<TPlan, TResult>,
+    pub hooks: &'a dyn JobHooks<TPlan, TResult>,
 }
 
-impl<TPlan: Sync, TResult: Sync> DatasetJobAttempt<'_, TPlan, TResult> {
-    /// For a caller that records no progress, such as `kamu pull`
+impl<TPlan: Sync, TResult: Sync> JobAttempt<'_, TPlan, TResult> {
+    /// For a caller that records no progress, such as a CLI command
     pub fn untracked() -> Self {
         Self {
             operation_id: get_random_name(None, 10),
             maybe_stored_plan: None,
-            hooks: &NoDatasetJobHooks,
+            hooks: &NoJobHooks,
         }
     }
 }
@@ -79,15 +79,15 @@ impl<TPlan: Sync, TResult: Sync> DatasetJobAttempt<'_, TPlan, TResult> {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Hooks that do nothing
-struct NoDatasetJobHooks;
+struct NoJobHooks;
 
 #[async_trait::async_trait]
-impl<TPlan: Sync, TResult: Sync> DatasetJobHooks<TPlan, TResult> for NoDatasetJobHooks {
+impl<TPlan: Sync, TResult: Sync> JobHooks<TPlan, TResult> for NoJobHooks {
     async fn on_planned(
         &self,
         _transaction_catalog: &dill::Catalog,
         _plan: &TPlan,
-    ) -> Result<(), DatasetJobHookError> {
+    ) -> Result<(), JobHookError> {
         Ok(())
     }
 
@@ -95,7 +95,7 @@ impl<TPlan: Sync, TResult: Sync> DatasetJobHooks<TPlan, TResult> for NoDatasetJo
         &self,
         _transaction_catalog: &dill::Catalog,
         _result: &TResult,
-    ) -> Result<(), DatasetJobHookError> {
+    ) -> Result<(), JobHookError> {
         Ok(())
     }
 }

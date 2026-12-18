@@ -55,7 +55,7 @@ impl ResetDatasetTaskRunner {
             )),
             Err(e) => Self::failed_outcome(target, e),
         };
-        TaskSpanOutcome::record(&outcome);
+        TaskSpanOutcome::from(&outcome).record();
         outcome
     }
 

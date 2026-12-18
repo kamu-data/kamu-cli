@@ -1,6 +1,6 @@
 # Task Resources — Architecture
 
-> **Status:** in progress; so far only the test kind `Probe` has a worker. The flow system runs its
+> **Status:** in progress; so far `Transform` and the test kind `Probe` have workers. The flow system runs its
 > work as the tasks of [task-system.md](task-system.md), except for system flows in the `New` mode of
 > [`flowSystem.taskSystem`](flow-system.md#activation).
 > Type names and paths below are drawn from source — when they drift, treat the source as canonical
@@ -125,8 +125,8 @@ plan and apply, and an identical one is a no-op.
 - `cancellationRequestedAt` is written only by the transition into `Finished`, whose writer sees
   whether deletion was requested before the task finished.
 
-Error payloads of a failed outcome (`UnsupportedTaskKind`, `ExecutionAttemptsExhausted`) implement
-`TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`. A failure no worker
+Error payloads of a failed outcome (such as `UnsupportedTaskKind` and `ExecutionAttemptsExhausted`)
+implement `TaskErrorPayload`, which writes them as an ODF `TaskError` with a short `kind`. A failure no worker
 classified has no `error` at all.
 
 **Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
@@ -448,10 +448,10 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
    `ProbeTaskWorker` is the smallest example.
 2. Return `Finished` after ending the claim and `ShutDown` on a shutdown. Pass on the errors of
    `TaskExecution`, `ClaimLost` included.
-3. Add the worker and its `TaskWorkerAgent` to `register_worker_dependencies`. Admission then accepts
+3. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Probe` is the only kind with a worker.
+`Transform` and `Probe` are the kinds with a worker.
 
 ### Rejected approaches
 
@@ -477,7 +477,8 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 | Condition schemas | `src/domain/task-system/services/src/resource_extension_schemas/` |
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
-| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| Workers of dataset tasks and their payloads: `TransformTaskWorker`, `TransformResultPayload` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |

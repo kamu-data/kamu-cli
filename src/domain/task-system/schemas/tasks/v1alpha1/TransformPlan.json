@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TransformPlan",
+  "title": "Transform plan",
+  "description": "A TaskPlan: the logical form of the TransformRequest sent to an engine, with the blocks it is based on. Holds no paths: they follow from the blocks.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "datasetId",
+    "oldBlockHash",
+    "systemTime",
+    "transform",
+    "queryInputs"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "TransformPlan"
+    },
+    "datasetId": {
+      "type": "string",
+      "description": "DID of the derivative dataset"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Expected head of the dataset; the task commits nothing if it has moved"
+    },
+    "systemTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "System time of the new records"
+    },
+    "transform": {
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/Transform",
+      "description": "Transform in effect at oldBlockHash"
+    },
+    "queryInputs": {
+      "type": "array",
+      "description": "Slice of each input, in SetTransform order, as the ExecuteTransform event will record it",
+      "items": {
+        "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/ExecuteTransformInput"
+      }
+    }
+  }
+}

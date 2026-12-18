@@ -25,6 +25,7 @@ use kamu_adapter_flow_dataset::{
 use kamu_adapter_flow_webhook::FLOW_TYPE_WEBHOOK_DELIVER;
 use kamu_adapter_http::AccessToken;
 use kamu_adapter_oauth::GithubAuthenticationConfig;
+use kamu_adapter_task_dataset::TransformTaskWorker;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
@@ -112,7 +113,9 @@ fn test_di_cli_graph_validates(
         .build()
         .get_one::<TaskWorkerRegistry>()
         .unwrap();
-    assert!(registry.serves(&TaskKind::try_new(ProbeTaskWorker::KIND).unwrap()));
+    for task_kind in [ProbeTaskWorker::KIND, TransformTaskWorker::KIND] {
+        assert!(registry.serves(&TaskKind::try_new(task_kind).unwrap()));
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -197,11 +200,13 @@ fn test_di_server_background_catalog_acts_as_node(
     let background_agents = background_catalog
         .get::<dill::AllOf<dyn BackgroundAgent>>()
         .unwrap();
-    assert!(
-        background_agents
-            .iter()
-            .any(|agent| agent.agent_name() == ProbeTaskWorker::AGENT_NAME)
-    );
+    for agent_name in [ProbeTaskWorker::AGENT_NAME, TransformTaskWorker::AGENT_NAME] {
+        assert!(
+            background_agents
+                .iter()
+                .any(|agent| agent.agent_name() == agent_name)
+        );
+    }
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();
