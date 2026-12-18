@@ -412,6 +412,42 @@ impl BaseTaskServiceHarness {
             .state
     }
 
+    /// Applies `spec` in the account of `owner` as the node, the way the flow
+    /// system does, and returns the stored task
+    pub async fn apply_task_as_node(
+        &self,
+        owner: &str,
+        spec: serde_json::Value,
+    ) -> TaskResourceState {
+        let mut params = self.apply_params(owner, Some(owner), None, spec).await;
+        params.provenance = request_creation_provenance(
+            &Principal::Node,
+            &RequestOrigin::Internal {
+                producer: "test".to_string(),
+                detail: None,
+            },
+        )
+        .unwrap();
+        self.apply_use_case()
+            .apply(params)
+            .await
+            .unwrap()
+            .expect_applied()
+            .state
+    }
+
+    /// A `WebhookDelivery` spec for a subscription of `dataset`, `owner/name`
+    pub fn webhook_delivery_spec(dataset: &str, subscription: Uuid) -> serde_json::Value {
+        serde_json::json!({
+            "kind": KamuTaskKind::WebhookDelivery.uri(),
+            "target": format!("Dataset:{dataset}"),
+            "subscription": subscription,
+            "eventType": "DATASET.REF.UPDATED",
+            "payload": {"key": "value"},
+            "watermark": {"position": 1},
+        })
+    }
+
     /// A `Probe` spec with the given fields
     pub fn probe_spec(fields: serde_json::Value) -> serde_json::Value {
         let mut spec = fields;

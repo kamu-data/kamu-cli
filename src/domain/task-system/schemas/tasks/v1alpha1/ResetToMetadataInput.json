@@ -18,7 +18,9 @@
       "const": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata"
     },
     "target": {
-      "description": "Dataset to reset"
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetRef",
+      "description": "Dataset to reset",
+      "unevaluatedProperties": false
     }
   },
   "unevaluatedProperties": false

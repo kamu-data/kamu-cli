@@ -262,6 +262,7 @@ mod tests {
             (
                 json!({
                     "kind": format!("{kamu}WebhookDelivery"),
+                    "target": "Dataset:foo",
                     "subscription": subscription,
                     "eventType": "DATASET.REF.UPDATED",
                     "payload": {"a": 1},
@@ -270,6 +271,7 @@ mod tests {
                 }),
                 json!({
                     "kind": format!("{kamu}WebhookDelivery"),
+                    "target": stored_target(),
                     "subscription": subscription,
                     "eventType": "DATASET.REF.UPDATED",
                     "payload": {"a": 1},
@@ -328,6 +330,7 @@ mod tests {
             (
                 json!({
                     "kind": format!("{kamu}WebhookDelivery"),
+                    "target": "Dataset:foo",
                     "subscription": subscription,
                     "eventType": "DATASET.REF.UPDATED",
                     "payload": {},

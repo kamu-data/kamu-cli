@@ -147,6 +147,7 @@ fn full_manifest(kind: KamuTaskKind) -> Value {
         }),
         KamuTaskKind::ResetToMetadata => json!({"target": "Dataset:alice/foo"}),
         KamuTaskKind::WebhookDelivery => json!({
+            "target": "Dataset:alice/foo",
             "subscription": Uuid::from_u128(1),
             "eventType": "DATASET.REF.UPDATED",
             "payload": {},
