@@ -366,6 +366,14 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = inmem,
+    fixture = kamu_flow_system_repo_tests::test_flow_process_state::test_aborted_flow_stops_running,
+    harness = InMemoryFlowProcessStateHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = inmem,
     fixture = kamu_flow_system_repo_tests::test_flow_process_state::test_delete_process,
     harness = InMemoryFlowProcessStateHarness
 );

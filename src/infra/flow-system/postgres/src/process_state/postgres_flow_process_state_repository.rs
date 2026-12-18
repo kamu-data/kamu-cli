@@ -358,6 +358,28 @@ impl FlowProcessStateRepository for PostgresFlowProcessStateRepository {
         Ok(process_state)
     }
 
+    #[tracing::instrument(level = "debug", skip_all, fields(?flow_binding))]
+    async fn on_flow_aborted(
+        &self,
+        flow_binding: &FlowBinding,
+        aborted_at: DateTime<Utc>,
+    ) -> Result<(), FlowProcessFlowEventError> {
+        let mut process_state = match self.load_process_state(flow_binding).await {
+            Ok(process_state) => process_state,
+            Err(FlowProcessLoadError::NotFound(_)) => return Ok(()),
+            Err(FlowProcessLoadError::Internal(e)) => return Err(e.into()),
+        };
+
+        if process_state.on_aborted(self.time_source.now(), aborted_at) {
+            self.save_process_state_from_flow_event(
+                &process_state,
+                process_state.last_applied_event_id(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     #[tracing::instrument(level = "debug", skip_all, fields(?scope))]
     async fn delete_process_states_by_scope(
         &self,

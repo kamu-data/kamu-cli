@@ -672,7 +672,7 @@ stop policy, `consecutive_failures`, `last_success_at`, `last_failure_at`, `last
 | Flow `ScheduledForActivation` | `next_planned_at` (enabled only) | — |
 | Flow `TaskRunning` | `running_since` | — |
 | Flow `Completed` | while enabled: success resets failures (and self-heals an auto-stop); failure counts up unless already auto-stopped | see below |
-| Flow `Aborted`, or `TaskFinished` as cancelled | — | posts `FlowProcessLifecycleMessage::FlowAborted` |
+| Flow `Aborted`, or `TaskFinished` as cancelled | clears `running_since`; a process already deleted with its scope is not created again | posts `FlowProcessLifecycleMessage::FlowAborted` |
 | Trigger `AutoStopped` / `ScopeRemoved`, configuration events | ignored | — |
 
 On `Completed`:

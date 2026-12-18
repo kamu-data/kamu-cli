@@ -106,11 +106,13 @@ impl FlowProcessStateProjector {
                     .await?;
             }
 
-            FlowEvent::Aborted(_) => self.announce_flow_aborted(&flow_event).await?,
+            FlowEvent::Aborted(_) => {
+                self.handle_flow_aborted_event(&flow_event).await?;
+            }
 
             // Aborts the flow without an `Aborted` event
             FlowEvent::TaskFinished(e) if e.task_outcome == TaskOutcome::Cancelled => {
-                self.announce_flow_aborted(&flow_event).await?;
+                self.handle_flow_aborted_event(&flow_event).await?;
             }
 
             FlowEvent::Initiated(_)
@@ -127,7 +129,22 @@ impl FlowProcessStateProjector {
         Ok(())
     }
 
-    async fn announce_flow_aborted(&self, flow_event: &FlowEvent) -> Result<(), InternalError> {
+    async fn handle_flow_aborted_event(&self, flow_event: &FlowEvent) -> Result<(), InternalError> {
+        // The process is no longer running
+        match self
+            .flow_process_state_repository
+            .on_flow_aborted(flow_event.flow_binding(), flow_event.event_time())
+            .await
+        {
+            Ok(()) => {}
+            Err(FlowProcessFlowEventError::ConcurrentModification(e)) => {
+                return Err(e.int_err());
+            }
+            Err(FlowProcessFlowEventError::Internal(e)) => {
+                return Err(e);
+            }
+        }
+
         self.outbox
             .post_message(
                 MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR,
