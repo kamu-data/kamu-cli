@@ -487,6 +487,11 @@ the flow records, so that flows store the same for both task systems:
 | Any other `Failed` | `Failed` with `TaskError::general`, which keeps the message | the default |
 | `Cancelled` | `Cancelled` | the default |
 
+A `WebhookDelivery` follows the defaults, except that `Failed` with `WebhookDeliveryFailed` becomes
+`TaskErrorWebhookDelivery`. That error names the receiver's URL, which the task
+[leaves out](task-resources.md#webhookdelivery), so `FlowControllerWebhookDeliver` reads it from the
+subscription, a removed one included. If it finds none, the flow records the general error.
+
 A `NoOp` does not say whether the ingest skipped its source as [uncacheable](polling-ingest.md#4-call-sequence),
 which the flow shows. `FlowControllerIngest` asks the metadata of the dataset (`IngestFlowEvaluator`). If that
 fails, it logs the error and records the source as cacheable: an error here would keep the flow from finishing.
@@ -747,6 +752,9 @@ These controllers also build a `Task` resource; the others build none:
 - **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner.
 - **`FlowControllerIngest`**: a `PollingIngest` of the dataset, in the account of its owner, with
   `fetch_uncacheable` of the configuration.
+- **`FlowControllerWebhookDeliver`**: a `WebhookDelivery` to the subscription, in the account of the
+  owner of its dataset. The flow of a subscription without a dataset, or of a deleted one, stays in the
+  legacy task system.
 
 A dataset with a pull alias is synced instead, which only the legacy task system does, so its transform or
 ingest flow stays there (`DatasetUpdateKindResolver`). So does the flow of a dataset that is deleted or has
@@ -766,11 +774,11 @@ The webhook deliver flow is entirely driven by flow-system machinery:
   stop policy `AfterConsecutiveFailures(webhooks.maxConsecutiveFailures)`); disabling pauses it.
   `WebhookTriggerStartupRecoveryJob` reconciles triggers with subscription statuses on startup
   ([webhooks.md](webhooks.md#8-flow-integration)).
-- **Payload.** Built by `build_task_logical_plan` from all the flow's `ResourceUpdate` causes, so a
+- **Payload.** Built with the task from all the flow's `ResourceUpdate` causes, so a
   batch of updates is one delivery, from the head the receiver already knows to the dataset's head
   when the delivery is built; its shape is in [webhooks.md](webhooks.md#payload).
 - **Failure.** Delivery errors are recoverable task errors
-  ([task-system.md](task-system.md#74-webhook-delivery)), retried only under a default retry policy
+  ([webhooks.md](webhooks.md#6-delivery)), retried only under a default retry policy
   for the flow type (`flowSystem.defaultRetryPolicies`, empty unless configured), since webhook
   bindings have no configuration; after the stop policy's consecutive failures the trigger is
   auto-stopped, and `FlowWebhooksEventBridge`, seeing `StoppedAutomatically` on a subscription

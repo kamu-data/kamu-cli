@@ -470,6 +470,8 @@ The success result is `TaskResultDatasetReset { reset_result: ResetResult { old_
 
 ### 7.4 Webhook delivery
 
+With `flowSystem.taskSystem: New`, a [`Task` resource](task-resources.md#webhookdelivery) does this instead.
+
 **Planning** (`DeliverWebhookTaskPlanner`, no database access) copies the subscription ID, event
 type, payload and watermark from the logical plan into `TaskDefinitionWebhookDeliver`, adding the
 task ID.
