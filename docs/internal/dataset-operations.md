@@ -77,7 +77,7 @@ flowchart LR
   each time (the shared steps are in
   [`job_target.rs`](../../src/infra/core/src/dataset_jobs/job_target.rs)). Jobs own these transactions; nothing above them opens one around an operation
   ([database-transactions.md](database-transactions.md#31-who-owns-a-transaction)).
-- **Job hooks** (`JobHooks`, taken by `TransformJob`) let a caller that records progress write
+- **Job hooks** (`JobHooks`, taken by `TransformJob` and `PollingIngestJob`) let a caller that records progress write
   it in the job's own transactions: the plan in the first, the result in the one that moves `HEAD`.
   A hook that fails rolls its transaction back and ends the job. The worker of `Transform` tasks uses them
   (`TaskJobHooks`); `kamu pull` and the task runners pass `JobAttempt::untracked()`, whose hooks do nothing.

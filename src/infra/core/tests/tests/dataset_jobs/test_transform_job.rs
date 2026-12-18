@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, TimeZone, Utc};
-use job_hooks::{JobHookError, JobHooks};
+use job_hooks::JobHookError;
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_core::testing::ReportedHeads;
@@ -21,6 +21,8 @@ use kamu_datasets::{CreateDatasetResult, MockDatasetPermissionChecker, ResolvedD
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::SystemTimeSourceStub;
+
+use super::recording_hooks::RecordingHooks;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -148,10 +150,7 @@ async fn test_transform_stopped_when_planned() {
     let harness = TransformJobHarness::new().await;
     let (old_head, _) = harness.prepare_new_head().await;
 
-    let hooks = RecordingHooks {
-        stop_when_planned: true,
-        ..RecordingHooks::default()
-    };
+    let hooks = RecordingHooks::stopping_when_planned();
     let result = harness.run(None, &hooks).await;
 
     assert_matches!(result, Err(TransformJobError::Hook(JobHookError::Stopped)));
@@ -166,10 +165,7 @@ async fn test_transform_stopped_on_commit() {
     let harness = TransformJobHarness::new().await;
     let (old_head, _) = harness.prepare_new_head().await;
 
-    let hooks = RecordingHooks {
-        stop_on_commit: true,
-        ..RecordingHooks::default()
-    };
+    let hooks = RecordingHooks::stopping_on_commit();
     let result = harness.run(None, &hooks).await;
 
     assert_matches!(result, Err(TransformJobError::Hook(JobHookError::Stopped)));
@@ -305,7 +301,7 @@ impl TransformJobHarness {
     async fn run(
         &self,
         maybe_stored_plan: Option<TransformPlanPayload>,
-        hooks: &RecordingHooks,
+        hooks: &RecordingHooks<TransformPlanPayload>,
     ) -> Result<TransformResult, TransformJobError> {
         let attempt = TransformJobAttempt {
             operation_id: Self::OPERATION_ID.to_string(),
@@ -336,7 +332,7 @@ impl TransformJobHarness {
         assert_eq!(self.get_head(&self.bar).await, new_head);
     }
 
-    fn assert_nothing_done(&self, hooks: &RecordingHooks) {
+    fn assert_nothing_done(&self, hooks: &RecordingHooks<TransformPlanPayload>) {
         assert_eq!(hooks.planned(), vec![]);
         assert_eq!(self.executed(), vec![]);
         assert_eq!(hooks.committed(), vec![]);
@@ -390,66 +386,6 @@ impl TransformJobHarness {
                 .await
                 .unwrap();
         }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Records what the job reports, and stops it when asked to
-#[derive(Default)]
-struct RecordingHooks {
-    planned: Mutex<Vec<TransformPlanPayload>>,
-    committed: Mutex<Vec<(odf::Multihash, odf::Multihash)>>,
-    stop_when_planned: bool,
-    stop_on_commit: bool,
-}
-
-impl RecordingHooks {
-    fn planned(&self) -> Vec<TransformPlanPayload> {
-        self.planned.lock().unwrap().clone()
-    }
-
-    /// The heads before and after each commit
-    fn committed(&self) -> Vec<(odf::Multihash, odf::Multihash)> {
-        self.committed.lock().unwrap().clone()
-    }
-
-    fn answer(stop: bool) -> Result<(), JobHookError> {
-        if stop {
-            Err(JobHookError::Stopped)
-        } else {
-            Ok(())
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl JobHooks<TransformPlanPayload, TransformResult> for RecordingHooks {
-    async fn on_planned(
-        &self,
-        _transaction_catalog: &dill::Catalog,
-        plan: &TransformPlanPayload,
-    ) -> Result<(), JobHookError> {
-        self.planned.lock().unwrap().push(plan.clone());
-        Self::answer(self.stop_when_planned)
-    }
-
-    async fn on_commit(
-        &self,
-        _transaction_catalog: &dill::Catalog,
-        result: &TransformResult,
-    ) -> Result<(), JobHookError> {
-        let TransformResult::Updated {
-            old_head, new_head, ..
-        } = result
-        else {
-            panic!("Nothing to commit");
-        };
-        self.committed
-            .lock()
-            .unwrap()
-            .push((old_head.clone(), new_head.clone()));
-        Self::answer(self.stop_on_commit)
     }
 }
 

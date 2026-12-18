@@ -7,119 +7,51 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use chrono::{DateTime, Utc};
-use internal_error::{ErrorIntoInternal, InternalError};
 use serde::{Deserialize, Serialize};
+use serde_with::serde_as;
 
-use crate::{PollingIngestOptions, PollingIngestPlan};
+use crate::PollingIngestPlan;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Compact form of a polling ingest plan, stored before fetching to rebuild the
-/// same plan later.
+/// Stored form of a polling ingest plan, which shows what an iteration started
+/// from.
 ///
-/// It names the head the plan was made at; metadata at a fixed head is
-/// immutable, so planning at that head reproduces the plan. It holds no
-/// environment variable values and no local paths.
+/// Planning again at the same head gives the same plan, so it is never turned
+/// back into one. It holds no environment variable values and no local paths.
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename = "PollingIngestPlan", rename_all = "camelCase")]
 pub struct PollingIngestPlanPayload {
     /// The root dataset
     pub dataset_id: odf::DatasetID,
     /// Head of the dataset the plan is based on
-    pub expected_head: odf::Multihash,
-    /// Hash of the `SetPollingSource` block in effect at `expected_head`
-    pub source_block: odf::Multihash,
-    /// Source state recorded by the last ingest
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_source_state: Option<PollingIngestPlanSourceState>,
+    pub old_block_hash: odf::Multihash,
     /// Offset of the last record
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prev_offset: Option<u64>,
-    /// Watermark of the last ingest
+    /// Source state recorded by the last ingest
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prev_watermark: Option<DateTime<Utc>>,
-    /// Fetch a source even when it has no source state to compare with
-    pub fetch_uncacheable: bool,
+    #[serde_as(as = "Option<odf::metadata::serde::yaml::sources::SourceState>")]
+    pub prev_source_state: Option<odf::metadata::SourceState>,
 }
 
 impl PollingIngestPlanPayload {
-    pub fn from_plan(
-        dataset_id: odf::DatasetID,
-        plan: &PollingIngestPlan,
-        options: &PollingIngestOptions,
-    ) -> Result<Self, InternalError> {
+    pub fn from_plan(dataset_id: odf::DatasetID, plan: &PollingIngestPlan) -> Self {
         let state = plan.metadata_state();
-        Ok(Self {
+        Self {
             dataset_id,
-            expected_head: plan.expected_head().clone(),
-            source_block: plan.source_block().clone(),
-            previous_source_state: state
-                .prev_source_state
-                .as_ref()
-                .map(PollingIngestPlanSourceState::try_from)
-                .transpose()?,
+            old_block_hash: plan.expected_head().clone(),
             prev_offset: state.prev_offset,
-            prev_watermark: state.prev_watermark,
-            fetch_uncacheable: options.fetch_uncacheable,
-        })
+            prev_source_state: state.prev_source_state.clone(),
+        }
     }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PollingIngestPlanSourceState {
-    pub kind: PollingIngestPlanSourceStateKind,
-    pub value: String,
-}
-
-impl TryFrom<&odf::metadata::SourceState> for PollingIngestPlanSourceState {
-    type Error = InternalError;
-
-    fn try_from(state: &odf::metadata::SourceState) -> Result<Self, Self::Error> {
-        let kind = state
-            .kind
-            .parse::<PollingIngestPlanSourceStateKind>()
-            .map_err(|_| {
-                format!("Unsupported polling source state kind {}", state.kind).int_err()
-            })?;
-
-        Ok(Self {
-            kind,
-            value: state.value.clone(),
-        })
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Kinds of `odf::metadata::SourceState` a polling ingest plan can carry.
-/// Their strings are the `odf::metadata::SourceState::KIND_*` constants.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    strum::EnumString,
-    strum::IntoStaticStr,
-)]
-pub enum PollingIngestPlanSourceStateKind {
-    #[strum(serialize = "odf/etag")]
-    ETag,
-    #[strum(serialize = "odf/last-modified")]
-    LastModified,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use serde_json::json;
 
     use super::*;
@@ -128,71 +60,53 @@ mod tests {
     fn test_plan_payload_json() {
         let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
         let head = odf::Multihash::from_digest_sha3_256(b"head");
-        let source_block = odf::Multihash::from_digest_sha3_256(b"source");
-        let payload = PollingIngestPlanPayload {
+        let first_ingest = PollingIngestPlanPayload {
             dataset_id: dataset_id.clone(),
-            expected_head: head.clone(),
-            source_block: source_block.clone(),
-            previous_source_state: Some(PollingIngestPlanSourceState {
-                kind: PollingIngestPlanSourceStateKind::ETag,
+            old_block_hash: head.clone(),
+            prev_offset: None,
+            prev_source_state: None,
+        };
+        let next_ingest = PollingIngestPlanPayload {
+            prev_offset: Some(9),
+            prev_source_state: Some(odf::metadata::SourceState {
+                source_name: "default".to_string(),
+                kind: odf::metadata::SourceState::KIND_ETAG.to_string(),
                 value: "abc".to_string(),
             }),
-            prev_offset: Some(9),
-            prev_watermark: Some(Utc.with_ymd_and_hms(2050, 1, 1, 0, 0, 0).unwrap()),
-            fetch_uncacheable: true,
+            ..first_ingest.clone()
         };
 
-        let value = serde_json::to_value(&payload).unwrap();
-
-        assert_eq!(
-            value,
-            json!({
-                "kind": "PollingIngestPlan",
-                "datasetId": dataset_id.to_string(),
-                "expectedHead": head.to_string(),
-                "sourceBlock": source_block.to_string(),
-                "previousSourceState": { "kind": "ETag", "value": "abc" },
-                "prevOffset": 9,
-                "prevWatermark": "2050-01-01T00:00:00Z",
-                "fetchUncacheable": true,
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<PollingIngestPlanPayload>(value).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn test_plan_payload_json_omits_absent_fields() {
-        let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
-        let head = odf::Multihash::from_digest_sha3_256(b"head");
-        let payload = PollingIngestPlanPayload {
-            dataset_id: dataset_id.clone(),
-            expected_head: head.clone(),
-            source_block: head.clone(),
-            previous_source_state: None,
-            prev_offset: None,
-            prev_watermark: None,
-            fetch_uncacheable: false,
-        };
-
-        let value = serde_json::to_value(&payload).unwrap();
-
-        assert_eq!(
-            value,
-            json!({
-                "kind": "PollingIngestPlan",
-                "datasetId": dataset_id.to_string(),
-                "expectedHead": head.to_string(),
-                "sourceBlock": head.to_string(),
-                "fetchUncacheable": false,
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<PollingIngestPlanPayload>(value).unwrap(),
-            payload
-        );
+        for (payload, expected) in [
+            (
+                first_ingest,
+                json!({
+                    "kind": "PollingIngestPlan",
+                    "datasetId": dataset_id.to_string(),
+                    "oldBlockHash": head.to_string(),
+                }),
+            ),
+            (
+                next_ingest,
+                json!({
+                    "kind": "PollingIngestPlan",
+                    "datasetId": dataset_id.to_string(),
+                    "oldBlockHash": head.to_string(),
+                    "prevOffset": 9,
+                    "prevSourceState": {
+                        "sourceName": "default",
+                        "kind": "odf/etag",
+                        "value": "abc",
+                    },
+                }),
+            ),
+        ] {
+            let value = serde_json::to_value(&payload).unwrap();
+            assert_eq!(value, expected);
+            assert_eq!(
+                serde_json::from_value::<PollingIngestPlanPayload>(value).unwrap(),
+                payload
+            );
+        }
     }
 }
 

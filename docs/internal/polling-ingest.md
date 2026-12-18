@@ -105,11 +105,10 @@ the plan, execute and commit steps every operation shares
 - **Commit.** The job moves `HEAD` only when the iteration appended blocks
   ([§9](#9-committing-and-concurrency)).
 
-`PollingIngestPlanPayload` is the plan's stored form, for a caller that stores a plan before
-running it (only tests do). It records the expected head and what planning found there, never the
-writer state itself. `rebuild_ingest` turns it back into a plan, failing with `HeadMoved` when the
-head is no longer the expected one and with `Mismatch` when what it finds differs, which only a
-defect can cause.
+A caller that records its progress passes [hooks](dataset-operations.md#1-components), which the job calls in
+both transactions. `on_planned` gets `PollingIngestPlanPayload`, the plan's stored form: the head, the
+last offset and the source state the iteration starts from. It is stored for people to see and never read
+back, since planning again at the same head gives the same plan.
 
 Environment variable values are never part of a plan or a task definition. `IngestEnvVarsResolver` is
 their only path: it returns an empty map unless secrets encryption is configured and enabled
@@ -275,8 +274,8 @@ skipped as up to date unless `fetch_uncacheable` is set.
 | `CacheDir/fetch-*`, `prepare-*` | fetched and prepared input | see below |
 | `CacheDir/fetch-savepoint-<hash>` | savepoints | by eviction |
 
-Prepared files are deleted after staging, or when reading or preprocessing fails. A fetch target
-that no savepoint refers to (a failed, up-to-date or zero-copy fetch) is deleted right away; other
+Prepared files are deleted after staging, also when the ingest fails or is aborted. A fetch target
+that no savepoint refers to (a failed, aborted, up-to-date or zero-copy fetch) is deleted right away; other
 fetched files stay until eviction.
 
 The operation directory the writer stages into is owned by

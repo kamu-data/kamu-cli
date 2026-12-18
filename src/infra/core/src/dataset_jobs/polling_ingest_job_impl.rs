@@ -11,21 +11,23 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use job_hooks::JobHookError;
 use kamu_accounts::Principal;
 use kamu_core::{
     DataWriterMetadataState,
     PollingIngestJob,
+    PollingIngestJobAttempt,
     PollingIngestJobError,
     PollingIngestListener,
     PollingIngestOptions,
     PollingIngestPlan,
     PollingIngestPlanError,
+    PollingIngestPlanPayload,
     PollingIngestPlanner,
     PollingIngestResult,
     PollingIngestService,
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
-use random_strings::get_random_name;
 
 use super::job_target::{authorize_and_resolve_job_target, commit_job_head};
 use crate::IngestEnvVarsResolver;
@@ -48,10 +50,12 @@ impl PollingIngestJobImpl {
         options: PollingIngestOptions,
         maybe_continuation: Option<Box<DataWriterMetadataState>>,
         maybe_listener: Option<Arc<dyn PollingIngestListener>>,
+        attempt: PollingIngestJobAttempt<'_>,
     ) -> Result<PollingIngestResult, PollingIngestJobError> {
         // 1: Authorize and plan
         let (target, plan, env_vars) =
-            transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+            transaction!(|transaction_catalog,
+                          dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn PollingIngestPlanner>,
                           env_vars_resolver: Arc<IngestEnvVarsResolver>| {
@@ -74,6 +78,12 @@ impl PollingIngestJobImpl {
                     .map_err(PollingIngestPlanError::Internal)?;
                 target.detach_from_transaction();
 
+                let payload = PollingIngestPlanPayload::from_plan(target_handle.id.clone(), &plan);
+                attempt
+                    .hooks
+                    .on_planned(&transaction_catalog, &payload)
+                    .await?;
+
                 (target, plan, env_vars)
             });
 
@@ -85,7 +95,7 @@ impl PollingIngestJobImpl {
                 plan,
                 options,
                 &env_vars,
-                &get_random_name(None, 10),
+                &attempt.operation_id,
                 maybe_listener,
             )
             .await?;
@@ -95,15 +105,21 @@ impl PollingIngestJobImpl {
             old_head, new_head, ..
         } = &result
         {
-            transaction!(|dataset_registry: Arc<dyn DatasetRegistry>| {
-                commit_job_head::<PollingIngestJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                    Some(old_head),
-                    new_head,
-                )
-                .await?;
-            });
+            transaction!(
+                |transaction_catalog, dataset_registry: Arc<dyn DatasetRegistry>| {
+                    attempt
+                        .hooks
+                        .on_commit(&transaction_catalog, &result)
+                        .await?;
+                    commit_job_head::<PollingIngestJobError>(
+                        dataset_registry.as_ref(),
+                        target_handle,
+                        Some(old_head),
+                        new_head,
+                    )
+                    .await?;
+                }
+            );
         }
 
         Ok(result)
@@ -116,6 +132,9 @@ impl PollingIngestJobImpl {
             Err(PollingIngestJobError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(PollingIngestJobError::RefCASFailed(_)) => SpanOutcome::RefMoved,
             Err(PollingIngestJobError::Access(_)) => SpanOutcome::NotAllowed,
+            Err(PollingIngestJobError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
+                SpanOutcome::Stopped
+            }
             // A dataset without a polling source has nothing to ingest, which its callers report
             // as up to date
             Err(PollingIngestJobError::Planning(PollingIngestPlanError::SourceNotDefined(_))) => {
@@ -126,6 +145,7 @@ impl PollingIngestJobImpl {
                     PollingIngestPlanError::ScanMetadata(_) | PollingIngestPlanError::Internal(_),
                 )
                 | PollingIngestJobError::Ingest(_)
+                | PollingIngestJobError::Hook(JobHookError::Internal(_))
                 | PollingIngestJobError::Internal(_),
             ) => SpanOutcome::Failed,
         }
@@ -142,9 +162,10 @@ impl PollingIngestJob for PollingIngestJobImpl {
         options: PollingIngestOptions,
         maybe_continuation: Option<Box<DataWriterMetadataState>>,
         maybe_listener: Option<Arc<dyn PollingIngestListener>>,
+        attempt: PollingIngestJobAttempt<'_>,
     ) -> Result<PollingIngestResult, PollingIngestJobError> {
         let result = self
-            .ingest_and_commit(target, options, maybe_continuation, maybe_listener)
+            .ingest_and_commit(target, options, maybe_continuation, maybe_listener, attempt)
             .await;
         Self::span_outcome(&result).record();
         result

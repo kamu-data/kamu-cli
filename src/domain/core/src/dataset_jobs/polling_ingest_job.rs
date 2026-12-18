@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
+use job_hooks::{JobAttempt, JobHookError};
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
@@ -19,6 +20,7 @@ use crate::{
     PollingIngestListener,
     PollingIngestOptions,
     PollingIngestPlanError,
+    PollingIngestPlanPayload,
     PollingIngestResult,
     map_set_chain_ref_error,
 };
@@ -28,7 +30,10 @@ use crate::{
 /// Runs one polling ingest iteration of one dataset. In a short transaction it
 /// authorizes the ingest for the acting principal, plans it and resolves the
 /// dataset's environment variables; it fetches and stages data with no
-/// transaction open, and moves `HEAD` with a compare-and-swap in another one
+/// transaction open, and moves `HEAD` with a compare-and-swap in another one.
+///
+/// It calls the hooks of `attempt` in both transactions. It always plans at the
+/// current head and ignores a stored plan of `attempt`
 #[async_trait::async_trait]
 pub trait PollingIngestJob: Send + Sync {
     /// `maybe_continuation` is the writer state the previous iteration of the
@@ -40,8 +45,12 @@ pub trait PollingIngestJob: Send + Sync {
         options: PollingIngestOptions,
         maybe_continuation: Option<Box<DataWriterMetadataState>>,
         maybe_listener: Option<Arc<dyn PollingIngestListener>>,
+        attempt: PollingIngestJobAttempt<'_>,
     ) -> Result<PollingIngestResult, PollingIngestJobError>;
 }
+
+pub type PollingIngestJobAttempt<'a> =
+    JobAttempt<'a, PollingIngestPlanPayload, PollingIngestResult>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -76,6 +85,10 @@ pub enum PollingIngestJobError {
     /// `HEAD` moved since planning; nothing was committed
     #[error(transparent)]
     RefCASFailed(#[from] odf::dataset::RefCASError),
+
+    /// A hook of the attempt ended the job; nothing was committed
+    #[error(transparent)]
+    Hook(#[from] JobHookError),
 
     #[error(transparent)]
     Internal(#[from] InternalError),
