@@ -110,16 +110,7 @@ impl TransformTaskWorker {
             .spec()
             .target()
             .ok_or_else(|| InternalError::new("The transform task has no target"))?;
-        Ok(odf::DatasetHandle::new(
-            target.did.clone(),
-            odf::DatasetAlias::new(
-                Some(odf::AccountName::new_unchecked(
-                    target.account.name.as_str(),
-                )),
-                odf::DatasetName::new_unchecked(target.name.as_str()),
-            ),
-            target.kind,
-        ))
+        Ok(target.clone().into())
     }
 
     /// The plan an earlier run saved

@@ -21,6 +21,26 @@ use futures::TryStreamExt;
 use init_on_startup::InitOnStartup;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
+use kamu_adapter_flow_dataset::{
+    FlowDatasetAdapterDependencyOpts,
+    MockTransformFlowEvaluator,
+    TransformFlowEvaluator,
+    transform_dataset_binding,
+};
+use kamu_adapter_task_dataset::{TaskResultDatasetUpdate, TransformResultPayload};
+use kamu_core::{
+    DatasetUpdateKind,
+    DatasetUpdateKindResolver,
+    MockDatasetUpdateKindResolver,
+    TransformStatus,
+};
+use kamu_datasets::{
+    DatasetDependenciesMessage,
+    DatasetExternallyChangedMessage,
+    DatasetLifecycleMessage,
+    MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
+};
+use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::{
     InMemoryFlowActivationLinkRepository,
@@ -63,6 +83,7 @@ use kamu_task_system::{
     TaskID,
     TaskMetadata,
     TaskOutcome,
+    TaskPayload,
     TaskProgressMessage,
     TaskResourceSpec,
     TaskResult,
@@ -860,6 +881,71 @@ async fn test_system_gc_flow_needs_the_system_scope() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_passes_its_result_on_in_both_task_systems() {
+    let old_head = odf::Multihash::from_digest_sha3_256(b"old");
+    let new_head = odf::Multihash::from_digest_sha3_256(b"new");
+    let increment = odf::dataset::MetadataChainIncrementInterval {
+        num_blocks: 1,
+        num_records: 5,
+        updated_watermark: None,
+    };
+    let expected = TaskResultDatasetUpdate::Updated {
+        old_head: Some(old_head.clone()),
+        new_head: new_head.clone(),
+        has_more: false,
+        increment,
+    }
+    .into_task_result();
+
+    for task_system in [FlowTaskSystem::Legacy, FlowTaskSystem::New] {
+        let (harness, flow_id, downstream_binding) =
+            FlowTaskResourcesHarness::with_transform_flows(task_system).await;
+
+        match task_system {
+            FlowTaskSystem::Legacy => {
+                let outcome = TaskOutcome::Success(expected.clone());
+                harness.run_legacy_attempt(flow_id, outcome).await;
+            }
+            FlowTaskSystem::New => {
+                let outcome = TaskPayload::to_success(&TransformResultPayload {
+                    old_block_hash: old_head.clone(),
+                    new_block_hash: new_head.clone(),
+                    num_blocks: increment.num_blocks,
+                    num_records: increment.num_records,
+                    new_offset_interval: None,
+                    new_watermark: increment.updated_watermark,
+                })
+                .unwrap();
+                let task_resource_id = harness.run_attempt(flow_id, outcome).await;
+                let task = harness.task(&task_resource_id).await;
+                assert_eq!(task.spec().kind(), "Transform");
+                assert_eq!(task.headers().account.name, TEST_ACCOUNT);
+            }
+        }
+
+        assert_eq!(
+            harness.flow(flow_id).await.outcome,
+            Some(FlowOutcome::Success(expected.clone()))
+        );
+        let downstream_flow_id = harness.pending_flow_of(&downstream_binding).await;
+        let downstream_flow = harness.flow(downstream_flow_id.unwrap()).await;
+        assert_matches!(
+            downstream_flow.primary_activation_cause(),
+            FlowActivationCause::ResourceUpdate(FlowActivationCauseResourceUpdate {
+                changes: ResourceChanges::NewData(ResourceDataChanges {
+                    blocks_added: 1,
+                    records_added: 5,
+                    new_watermark: None,
+                }),
+                ..
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -893,6 +979,40 @@ impl FlowTaskResourcesHarness {
         .await;
         base.ensure_test_account(TEST_ACCOUNT).await;
         Self { base }
+    }
+
+    /// The transform flow of one dataset, and the binding of the transform flow
+    /// of another that reacts to it
+    async fn with_transform_flows(task_system: FlowTaskSystem) -> (Self, FlowID, FlowBinding) {
+        let harness = Self::serving(task_system, &["Transform"]).await;
+        let input = harness.add_dataset(TEST_ACCOUNT, "input").await.did;
+        let downstream = harness.add_dataset(TEST_ACCOUNT, "downstream").await.did;
+        harness
+            .outbox()
+            .post_message(
+                MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
+                DatasetDependenciesMessage::updated(&downstream, vec![input.clone()], vec![]),
+            )
+            .await
+            .unwrap();
+        harness.settle().await;
+
+        harness.start_flow_agent().await;
+        let downstream_binding = transform_dataset_binding(&downstream);
+        let reactive_rule = FlowTriggerRule::Reactive(ReactiveRule::empty());
+        harness
+            .set_trigger_of(
+                harness.time_source().now(),
+                downstream_binding.clone(),
+                reactive_rule,
+            )
+            .await;
+        harness.settle().await;
+
+        let flow_id = harness
+            .create_flow_of(transform_dataset_binding(&input), None)
+            .await;
+        (harness, flow_id, downstream_binding)
     }
 
     /// The new task system, with a flow that runs a `Task` resource
@@ -958,6 +1078,35 @@ impl FlowTaskResourcesHarness {
         .add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>()
         .add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
         register_dependencies(b);
+        Self::register_transform_flows(b);
+    }
+
+    /// The dataset flows, where every dataset is updated by a transform and was
+    /// up to date when its trigger was set
+    fn register_transform_flows(b: &mut CatalogBuilder) {
+        let mut mock_dataset_update_kind_resolver = MockDatasetUpdateKindResolver::new();
+        mock_dataset_update_kind_resolver
+            .expect_resolve_update_kind()
+            .returning(|_| Ok(DatasetUpdateKind::Transform));
+        let mut mock_transform_flow_evaluator = MockTransformFlowEvaluator::new();
+        mock_transform_flow_evaluator
+            .expect_evaluate_transform_status()
+            .returning(|_| Ok(TransformStatus::UpToDate));
+
+        b.add_value(mock_dataset_update_kind_resolver)
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
+            .add_value(mock_transform_flow_evaluator)
+            .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
+            .add::<DependencyGraphServiceImpl>()
+            .add::<MessageDispatcherT<DatasetLifecycleMessage>>()
+            .add::<MessageDispatcherT<DatasetDependenciesMessage>>()
+            .add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
+        kamu_adapter_flow_dataset::register_dependencies(
+            b,
+            FlowDatasetAdapterDependencyOpts {
+                with_default_transform_evaluator: false,
+            },
+        );
     }
 
     fn flow_event_store(&self) -> Arc<dyn FlowEventStore> {
@@ -1211,8 +1360,13 @@ impl FlowTaskResourcesHarness {
     }
 
     async fn pending_flow(&self, flow_id: FlowID) -> Option<FlowID> {
+        self.pending_flow_of(&self.flow_binding(flow_id).await)
+            .await
+    }
+
+    async fn pending_flow_of(&self, binding: &FlowBinding) -> Option<FlowID> {
         self.flow_event_store()
-            .try_get_pending_flow(&self.flow_binding(flow_id).await)
+            .try_get_pending_flow(binding)
             .await
             .unwrap()
     }
@@ -1256,13 +1410,18 @@ impl FlowTaskResourcesHarness {
     }
 
     async fn set_trigger_at(&self, time: DateTime<Utc>, flow_id: FlowID, rule: FlowTriggerRule) {
+        self.set_trigger_of(time, self.flow_binding(flow_id).await, rule)
+            .await;
+    }
+
+    async fn set_trigger_of(
+        &self,
+        time: DateTime<Utc>,
+        binding: FlowBinding,
+        rule: FlowTriggerRule,
+    ) {
         self.flow_trigger_service()
-            .set_trigger(
-                time,
-                self.flow_binding(flow_id).await,
-                rule,
-                FlowTriggerStopPolicy::default(),
-            )
+            .set_trigger(time, binding, rule, FlowTriggerStopPolicy::default())
             .await
             .unwrap();
     }

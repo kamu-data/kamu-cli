@@ -19,6 +19,8 @@ use serde::de::DeserializeOwned;
 pub struct TaskPayload;
 
 impl TaskPayload {
+    const RESULT_FIELD: &'static str = "result";
+
     pub fn to_plan(
         payload: &impl Serialize,
     ) -> Result<odf::metadata::tasks::TaskPlan, serde_json::Error> {
@@ -38,10 +40,22 @@ impl TaskPayload {
     pub fn to_success(
         payload: &impl Serialize,
     ) -> Result<odf::metadata::tasks::TaskOutcome, serde_json::Error> {
-        let entries = [("result".to_string(), serde_json::to_value(payload)?)].into();
+        let entries = [(
+            Self::RESULT_FIELD.to_string(),
+            serde_json::to_value(payload)?,
+        )]
+        .into();
         Ok(odf::metadata::tasks::TaskOutcome::Success(
             odf::metadata::tasks::TaskOutcomeSuccess { entries },
         ))
+    }
+
+    /// The payload a task succeeded with
+    pub fn from_success<P: DeserializeOwned>(
+        mut success: odf::metadata::tasks::TaskOutcomeSuccess,
+    ) -> Result<P, serde_json::Error> {
+        let result = success.entries.remove(Self::RESULT_FIELD);
+        serde_json::from_value(result.unwrap_or_default())
     }
 
     pub(super) fn to_entries(

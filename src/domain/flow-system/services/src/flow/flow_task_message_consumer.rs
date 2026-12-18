@@ -20,6 +20,7 @@ use kamu_flow_system::{
     MESSAGE_CONSUMER_KAMU_FLOW_TASK,
     MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR,
     SaveError,
+    get_flow_controller_from_catalog,
 };
 use kamu_resources::{
     GenericResourceQueryService,
@@ -32,7 +33,7 @@ use kamu_resources::{
     ResourceSchemaProvider,
 };
 use kamu_resources_services::{ConflictRetry, ResourceProcessingError};
-use kamu_task_system::{TaskError, TaskOutcome, TaskResource, TaskResult};
+use kamu_task_system::TaskResource;
 use messaging_outbox::{
     InitialConsumerBoundary,
     MessageConsumer,
@@ -164,7 +165,8 @@ impl FlowTaskMessageConsumer {
         let event_time = updated.event_time;
 
         let flow_exists =
-            transaction!(|flow_event_store: Arc<dyn FlowEventStore>,
+            transaction!(|transaction_catalog,
+                          flow_event_store: Arc<dyn FlowEventStore>,
                           flow_task_progress_service: Arc<FlowTaskProgressService>|
              -> Result<_, ResourceProcessingError> {
                 let Some(flow_id) = flow_event_store
@@ -197,8 +199,13 @@ impl FlowTaskMessageConsumer {
                             .await
                     }
                     FlowTaskProgress::Finished(outcome) => {
+                        let outcome = get_flow_controller_from_catalog(
+                            &transaction_catalog,
+                            &flow.flow_binding.flow_type,
+                        )?
+                        .map_task_outcome(&flow, outcome.clone())?;
                         flow_task_progress_service
-                            .on_task_finished(&mut flow, task_id, event_time, outcome)
+                            .on_task_finished(&mut flow, task_id, event_time, &outcome)
                             .await
                     }
                 };
@@ -286,7 +293,7 @@ enum FlowTaskProgress {
     /// Not run yet, or queued again after its worker stopped
     Waiting,
     Running,
-    Finished(TaskOutcome),
+    Finished(odf::metadata::tasks::TaskOutcome),
 }
 
 impl FlowTaskProgress {
@@ -313,23 +320,9 @@ impl FlowTaskProgress {
                             updated.resource.id
                         ))
                     })?;
-                Self::Finished(Self::flow_task_outcome(outcome))
+                Self::Finished(outcome)
             }
         }))
-    }
-
-    /// The outcome as flows record it. A `Probe`, the only kind flows can run
-    /// as a resource, has no result to pass on
-    fn flow_task_outcome(outcome: odf::metadata::tasks::TaskOutcome) -> TaskOutcome {
-        use odf::metadata::tasks::TaskOutcome as Outcome;
-
-        match outcome {
-            Outcome::Success(_) | Outcome::NoOp(_) => TaskOutcome::Success(TaskResult::empty()),
-            Outcome::Failed(failed) => {
-                TaskOutcome::Failed(TaskError::general(failed.message, failed.recoverable))
-            }
-            Outcome::Cancelled(_) => TaskOutcome::Cancelled,
-        }
     }
 }
 

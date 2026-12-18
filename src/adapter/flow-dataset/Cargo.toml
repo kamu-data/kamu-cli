@@ -59,6 +59,9 @@ kamu = { workspace = true, features = [
     "testing",
 ] }
 kamu-accounts = { workspace = true }
+kamu-core = { workspace = true, features = [
+    "testing",
+] }
 kamu-datasets-services = { workspace = true, features = [
     "testing",
 ] }

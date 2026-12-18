@@ -12,12 +12,37 @@ use std::sync::Arc;
 use chrono::Utc;
 use kamu_accounts::TEST_ACCOUNT_ID;
 use kamu_adapter_flow_dataset::*;
-use kamu_adapter_task_dataset::{LogicalPlanDatasetUpdate, TaskResultDatasetUpdate};
-use kamu_core::PullResultUpToDate;
+use kamu_adapter_task_dataset::{
+    DatasetRefMovedError,
+    HeadMoved,
+    InputDatasetCompacted,
+    InputDatasetCompactedError,
+    LogicalPlanDatasetUpdate,
+    TaskErrorDatasetCommit,
+    TaskErrorDatasetUpdate,
+    TaskResultDatasetUpdate,
+    TransformResultPayload,
+};
+use kamu_core::{
+    AmbiguousPullSourceError,
+    DatasetUpdateKind,
+    DatasetUpdateKindResolver,
+    MockDatasetUpdateKindResolver,
+    PullResultUpToDate,
+    ResolveDatasetUpdateKindError,
+};
+use kamu_datasets::DatasetEntry;
 use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::*;
-use kamu_task_system::LogicalPlan;
+use kamu_task_system::{
+    LogicalPlan,
+    TaskError,
+    TaskErrorPayload,
+    TaskOutcome,
+    TaskPayload,
+    TaskResourceSpecInput,
+};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use odf::dataset::MetadataChainIncrementInterval;
 use serde_json::json;
@@ -157,8 +182,174 @@ async fn test_transform_propagate_success_updated_notifies_dispatcher() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_transform_task_resource_belongs_to_the_owner_of_the_dataset() {
+    let harness =
+        FlowControllerTransformHarness::with_update_kind(|| Ok(DatasetUpdateKind::Transform));
+    let dataset_id = harness.add_derivative("alice", "foo");
+    let flow = harness
+        .make_transform_flow(FlowID::new(1), &dataset_id)
+        .await;
+
+    let task = harness.build_task_resource(&flow).await.unwrap();
+
+    pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+    let TaskResourceSpecInput::Canonical(spec) = task.spec else {
+        panic!("The spec is not canonical: {:?}", task.spec);
+    };
+    assert_eq!(spec.kind(), "Transform");
+    let target = spec.target().unwrap();
+    assert_eq!(target.did, dataset_id);
+    assert_eq!(target.account, task.account);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_a_synced_dataset_stays_in_the_legacy_task_system() {
+    for resolve in [
+        || {
+            Ok(DatasetUpdateKind::SyncFrom {
+                remote_ref: "remote/foo".parse().unwrap(),
+            })
+        },
+        || {
+            Err(ResolveDatasetUpdateKindError::AmbiguousSource(
+                AmbiguousPullSourceError,
+            ))
+        },
+    ] {
+        let harness = FlowControllerTransformHarness::with_update_kind(resolve);
+        let dataset_id = harness.add_derivative("alice", "foo");
+        let flow = harness
+            .make_transform_flow(FlowID::new(1), &dataset_id)
+            .await;
+
+        assert!(harness.build_task_resource(&flow).await.is_none());
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() {
+    let harness = FlowControllerTransformHarness::new();
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"deleted");
+    let flow = harness
+        .make_transform_flow(FlowID::new(1), &dataset_id)
+        .await;
+
+    assert!(harness.build_task_resource(&flow).await.is_none());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_task_outcomes_are_recorded_as_those_of_legacy_tasks() {
+    use odf::metadata::tasks as t;
+
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+    let input_id = odf::DatasetID::new_seeded_ed25519(b"input");
+    let old_head = odf::Multihash::from_digest_sha3_256(b"old");
+    let new_head = odf::Multihash::from_digest_sha3_256(b"new");
+    let watermark = Utc::now();
+
+    let cases = [
+        (
+            TaskPayload::to_success(&TransformResultPayload {
+                old_block_hash: old_head.clone(),
+                new_block_hash: new_head.clone(),
+                num_blocks: 1,
+                num_records: 5,
+                new_offset_interval: Some(odf::metadata::OffsetInterval { start: 0, end: 4 }),
+                new_watermark: Some(watermark),
+            })
+            .unwrap(),
+            TaskOutcome::Success(
+                TaskResultDatasetUpdate::Updated {
+                    old_head: Some(old_head.clone()),
+                    new_head: new_head.clone(),
+                    has_more: false,
+                    increment: MetadataChainIncrementInterval {
+                        num_blocks: 1,
+                        num_records: 5,
+                        updated_watermark: Some(watermark),
+                    },
+                }
+                .into_task_result(),
+            ),
+        ),
+        (
+            t::TaskOutcome::NoOp(t::TaskOutcomeNoOp {}),
+            TaskOutcome::Success(
+                TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Transform).into_task_result(),
+            ),
+        ),
+        (
+            FlowControllerTransformHarness::failed(
+                false,
+                Some(
+                    InputDatasetCompacted::new(input_id.clone())
+                        .to_task_error()
+                        .unwrap(),
+                ),
+            ),
+            TaskOutcome::Failed(
+                TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
+                    dataset_id: input_id,
+                })
+                .into_task_error(),
+            ),
+        ),
+        (
+            FlowControllerTransformHarness::failed(
+                true,
+                Some(
+                    HeadMoved {
+                        expected_head: Some(old_head.clone()),
+                        actual_head: Some(new_head.clone()),
+                    }
+                    .to_task_error()
+                    .unwrap(),
+                ),
+            ),
+            TaskOutcome::Failed(
+                TaskErrorDatasetCommit::RefMoved(DatasetRefMovedError {
+                    dataset_id: dataset_id.clone(),
+                    block_ref: odf::BlockRef::Head,
+                    expected_block_hash: Some(old_head),
+                    actual_block_hash: Some(new_head),
+                })
+                .into_task_error(),
+            ),
+        ),
+        (
+            FlowControllerTransformHarness::failed(true, None),
+            TaskOutcome::Failed(TaskError::general("The engine failed", true)),
+        ),
+        (
+            t::TaskOutcome::Cancelled(t::TaskOutcomeCancelled {}),
+            TaskOutcome::Cancelled,
+        ),
+    ];
+
+    let harness = FlowControllerTransformHarness::new();
+    let flow = harness
+        .make_transform_flow(FlowID::new(1), &dataset_id)
+        .await;
+    for (outcome, expected) in cases {
+        pretty_assertions::assert_eq!(
+            harness.controller.map_task_outcome(&flow, outcome).unwrap(),
+            expected
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 struct FlowControllerTransformHarness {
     controller: Arc<FlowControllerTransform>,
+    dataset_entry_service: Arc<FakeDatasetEntryService>,
     flow_event_store: Arc<dyn FlowEventStore>,
 }
 
@@ -168,6 +359,30 @@ impl FlowControllerTransformHarness {
     }
 
     fn with_overrides(mock_flow_sensor_dispatcher: MockFlowSensorDispatcher) -> Self {
+        Self::build(
+            mock_flow_sensor_dispatcher,
+            MockDatasetUpdateKindResolver::new(),
+        )
+    }
+
+    fn with_update_kind(
+        resolve: fn() -> Result<DatasetUpdateKind, ResolveDatasetUpdateKindError>,
+    ) -> Self {
+        let mut mock_dataset_update_kind_resolver = MockDatasetUpdateKindResolver::new();
+        mock_dataset_update_kind_resolver
+            .expect_resolve_update_kind()
+            .times(1)
+            .returning(move |_| resolve());
+        Self::build(
+            MockFlowSensorDispatcher::new(),
+            mock_dataset_update_kind_resolver,
+        )
+    }
+
+    fn build(
+        mock_flow_sensor_dispatcher: MockFlowSensorDispatcher,
+        mock_dataset_update_kind_resolver: MockDatasetUpdateKindResolver,
+    ) -> Self {
         let mut b = dill::CatalogBuilder::new();
         b.add::<FlowControllerTransform>()
             .add::<InMemoryFlowEventStore>()
@@ -176,14 +391,43 @@ impl FlowControllerTransformHarness {
             .add::<WakeupListenerMetrics>()
             .add_value(mock_flow_sensor_dispatcher)
             .bind::<dyn FlowSensorDispatcher, MockFlowSensorDispatcher>()
+            .add_value(mock_dataset_update_kind_resolver)
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
             .add::<FakeDatasetEntryService>()
             .add::<SystemTimeSourceDefault>();
 
         let catalog = b.build();
         Self {
             controller: catalog.get_one().unwrap(),
+            dataset_entry_service: catalog.get_one().unwrap(),
             flow_event_store: catalog.get_one().unwrap(),
         }
+    }
+
+    fn add_derivative(&self, owner: &str, name: &str) -> odf::DatasetID {
+        let dataset_id = odf::DatasetID::new_seeded_ed25519(name.as_bytes());
+        let owner = odf::ResourceOwnerHandle::new_test(owner);
+        self.dataset_entry_service.add_entry(DatasetEntry::new(
+            dataset_id.clone(),
+            DatasetEntry::generate_resource_id(),
+            owner.did,
+            owner.name,
+            odf::DatasetName::new_unchecked(name),
+            Utc::now(),
+            odf::DatasetKind::Derivative,
+        ));
+        dataset_id
+    }
+
+    fn failed(
+        recoverable: bool,
+        error: Option<odf::metadata::tasks::TaskError>,
+    ) -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
+            message: "The engine failed".to_string(),
+            recoverable,
+            error,
+        })
     }
 
     async fn make_transform_flow(&self, flow_id: FlowID, dataset_id: &odf::DatasetID) -> FlowState {
@@ -200,6 +444,13 @@ impl FlowControllerTransformHarness {
         );
         flow.save(self.flow_event_store.as_ref()).await.unwrap();
         flow.into()
+    }
+
+    async fn build_task_resource(&self, flow_state: &FlowState) -> Option<FlowTaskResource> {
+        self.controller
+            .build_task_resource(flow_state)
+            .await
+            .unwrap()
     }
 
     async fn build_task_logical_plan(&self, flow_state: &FlowState) -> LogicalPlan {

@@ -76,7 +76,9 @@ kamu-adapter-flow-dataset = { workspace = true, features = [
 kamu-adapter-flow-webhook = { workspace = true }
 kamu-adapter-task-dataset = { workspace = true }
 kamu-adapter-task-webhook = { workspace = true }
-kamu-core = { workspace = true }
+kamu-core = { workspace = true, features = [
+    "testing",
+] }
 kamu-datasets = { workspace = true }
 kamu-datasets-inmem = { workspace = true }
 kamu-datasets-services = { workspace = true, features = [
