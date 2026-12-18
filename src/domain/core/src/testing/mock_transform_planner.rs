@@ -118,7 +118,7 @@ impl MockTransformPlanner {
             dataset_handle: handle.clone(),
             alias: handle.name.to_string(),
             vocab: odf::metadata::DatasetVocabulary::default(),
-            prev_block_hash: None,
+            prev_block_hash: Some(odf::Multihash::from_digest_sha3_256(b"input-head")),
             new_block_hash: None,
             prev_offset: None,
             new_offset: None,

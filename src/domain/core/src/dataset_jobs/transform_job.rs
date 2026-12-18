@@ -14,9 +14,12 @@ use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
 use crate::{
+    DatasetJobAttempt,
+    DatasetJobHookError,
     TransformElaborateError,
     TransformExecuteError,
     TransformListener,
+    TransformPlanPayload,
     TransformResult,
     map_set_chain_ref_error,
 };
@@ -27,15 +30,21 @@ use crate::{
 /// authorizes writing the derivative and reading its inputs for the acting
 /// principal, and elaborates the transform at the current heads; the engine
 /// runs with no transaction open, and `HEAD` moves with a compare-and-swap in
-/// another one
+/// another one.
+///
+/// It follows the stored plan of `attempt` while that plan still holds, and
+/// calls the hooks of `attempt` in both transactions
 #[async_trait::async_trait]
 pub trait TransformJob: Send + Sync {
     async fn run(
         &self,
         target: &odf::DatasetHandle,
         maybe_listener: Option<Arc<dyn TransformListener>>,
+        attempt: TransformJobAttempt<'_>,
     ) -> Result<TransformResult, TransformJobError>;
 }
+
+pub type TransformJobAttempt<'a> = DatasetJobAttempt<'a, TransformPlanPayload, TransformResult>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -71,6 +80,10 @@ pub enum TransformJobError {
     /// `HEAD` moved since elaboration; nothing was committed
     #[error(transparent)]
     RefCASFailed(#[from] odf::dataset::RefCASError),
+
+    /// A hook of the attempt ended the job; nothing was committed
+    #[error(transparent)]
+    Hook(#[from] DatasetJobHookError),
 
     #[error(transparent)]
     Internal(#[from] InternalError),

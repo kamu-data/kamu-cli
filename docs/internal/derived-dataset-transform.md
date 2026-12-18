@@ -246,6 +246,10 @@ re-resolves the target by ID in each of its transactions:
 `kamu pull` and the update task both plan when the job runs, not when the pull or the task was
 planned ([§6](#6-entry-points)).
 
+A caller may pass hooks with its attempt ([dataset-operations.md](dataset-operations.md#1-components)).
+`on_planned` runs last in the first transaction, with the `TransformPlanPayload` of the request;
+`on_commit` runs in the last one, before `HEAD` moves.
+
 ### 4.5 Rebuilding a stored plan
 
 A caller that stores a plan before running the engine must be able to rebuild the same request
@@ -264,6 +268,10 @@ staging paths, which are derived from the heads again.
 
 Metadata at a fixed head is immutable, so the rebuilt request equals the original; the method
 checks this by mapping the result back and comparing it with the stored payload.
+
+`TransformJob` rebuilds the plan its attempt carries instead of elaborating, so a repeated attempt
+processes the heads the first one planned. After `HeadMoved` or `Mismatch` it elaborates at the
+current heads. Either way it checks access again.
 
 ---
 
@@ -406,8 +414,8 @@ moves it with a CAS on the head elaboration saw ([§4.4](#44-transactions)). The
 ## 9. Errors
 
 `TransformJob` fails with `TransformJobError`: the elaboration and execution errors
-(`TransformElaborateError`, `TransformExecuteError`), or `NotFound`, `Access`, `RefCASFailed` and
-`Internal`. `kamu pull` reports the phase errors as `TransformError`, which also wraps the
+(`TransformElaborateError`, `TransformExecuteError`), or `NotFound`, `Access`, `RefCASFailed`,
+`Hook` and `Internal`. `kamu pull` reports the phase errors as `TransformError`, which also wraps the
 `TransformPlanError` of pull planning ([dataset-pull.md](dataset-pull.md#62-per-job-runners));
 `rebuild_transform`, `evaluate_transform_status` and the verification plan have error types of
 their own. Which engine errors carry log paths is in

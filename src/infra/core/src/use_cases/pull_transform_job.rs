@@ -81,7 +81,11 @@ impl PullTransformJob {
     ) -> Result<TransformResult, PullError> {
         match self
             .transform_job
-            .run(target_handle, Some(listener.clone()))
+            .run(
+                target_handle,
+                Some(listener.clone()),
+                TransformJobAttempt::untracked(),
+            )
             .await
         {
             Err(TransformJobError::Elaborate(TransformElaborateError::InvalidInputInterval(e)))
@@ -96,7 +100,15 @@ impl PullTransformJob {
                     )));
                 };
 
-                match self.transform_job.run(target_handle, Some(listener)).await {
+                match self
+                    .transform_job
+                    .run(
+                        target_handle,
+                        Some(listener),
+                        TransformJobAttempt::untracked(),
+                    )
+                    .await
+                {
                     Ok(transform_result) => Ok(Self::combine_with_reset(
                         old_head,
                         new_head,
@@ -156,6 +168,7 @@ impl PullTransformJob {
             TransformJobError::RefCASFailed(e) => PullError::RefMoved(e),
             TransformJobError::Elaborate(e) => TransformError::from(e).into(),
             TransformJobError::Execute(e) => TransformError::from(e).into(),
+            TransformJobError::Hook(e) => PullError::Internal(e.int_err()),
             TransformJobError::Internal(e) => PullError::Internal(e),
         }
     }

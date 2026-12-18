@@ -119,7 +119,11 @@ impl UpdateDatasetTaskRunner {
         &self,
         target_handle: &odf::DatasetHandle,
     ) -> Result<TaskOutcome, InternalError> {
-        match self.transform_job.run(target_handle, None).await {
+        match self
+            .transform_job
+            .run(target_handle, None, TransformJobAttempt::untracked())
+            .await
+        {
             Ok(TransformResult::Updated {
                 old_head,
                 new_head,
@@ -160,6 +164,7 @@ impl UpdateDatasetTaskRunner {
             Err(TransformJobError::NotFound(_)) => Ok(dataset_deleted_outcome(target_handle)),
             Err(TransformJobError::RefCASFailed(e)) => Ok(ref_cas_failed_outcome(target_handle, e)),
             Err(TransformJobError::Access(e)) => Ok(operation_not_allowed_outcome(&e)),
+            Err(TransformJobError::Hook(e)) => Err(e.int_err()),
             Err(TransformJobError::Internal(e)) => Err(e),
         }
     }

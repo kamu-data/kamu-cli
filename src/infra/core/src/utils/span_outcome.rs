@@ -24,6 +24,8 @@ pub(crate) enum SpanOutcome {
     DatasetDeleted,
     RefMoved,
     NotAllowed,
+    /// The caller of the job ended it before it committed
+    Stopped,
     Failed,
 }
 
