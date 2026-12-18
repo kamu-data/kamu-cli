@@ -35,7 +35,7 @@
     },
     "prevSourceState": {
       "$ref": "https://opendatafabric.org/schemas/sources/v1alpha1/SourceState",
-      "description": "Source state recorded by the last ingest, if any"
+      "description": "Source state recorded by the last ingest, if any. Left out when its value is over 8 KiB"
     }
   }
 }

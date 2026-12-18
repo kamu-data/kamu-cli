@@ -69,6 +69,12 @@ impl FetchService {
         }
     }
 
+    /// The requested number of records after which a source stops, or the
+    /// configured one
+    pub(crate) fn target_records_per_slice(&self, maybe_requested: Option<u64>) -> u64 {
+        maybe_requested.unwrap_or(self.source_config.target_records_per_slice)
+    }
+
     // Because of the conditional compilation,
     // we find easier to allow this rule here.
     #[allow(
@@ -89,7 +95,7 @@ impl FetchService {
     ) -> Result<FetchResult, PollingIngestError> {
         let listener = maybe_listener.unwrap_or_else(|| Arc::new(NullFetchProgressListener));
         let target_records_per_slice =
-            maybe_target_records_per_slice.unwrap_or(self.source_config.target_records_per_slice);
+            self.target_records_per_slice(maybe_target_records_per_slice);
 
         match fetch_step {
             FetchStep::Url(furl) => {

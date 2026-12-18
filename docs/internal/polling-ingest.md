@@ -190,8 +190,9 @@ Fetching can be slow and expensive, while reading and merging can fail for reaso
 by editing the source (a bad preprocess query, a schema mismatch). After a successful fetch the
 service writes a `FetchSavepoint` — creation time, new source state, event time, a reference to the
 fetched data, `has_more` — to `cache/fetch-savepoint-<hash>`, where the hash covers the dataset
-ID and the flatbuffers form of the fetch step and the previous source state. The next iteration of
-the same dataset with the same fetch step and the same committed state resumes from the savepoint
+ID, the flatbuffers form of the fetch step and the previous source state, and for container and EVM sources
+the number of records to stop at, so that a smaller slice can replace one too large to process. The next
+iteration of the same dataset with all of these unchanged resumes from the savepoint
 instead of fetching again; datasets with identical fetch steps never share savepoints.
 
 - A savepoint is ignored when the dataset has no source state and `fetch_uncacheable` is set, and

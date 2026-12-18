@@ -177,9 +177,7 @@ impl PollingIngestServiceImpl {
         args.listener
             .on_stage_progress(PollingIngestStage::Prepare, 0, TotalSteps::Exact(1));
 
-        let prepare_result = self
-            .prepare(&args, &savepoint, self.run_info_dir.clone())
-            .await?;
+        let prepare_result = self.prepare(&args, &savepoint).await?;
 
         let stage_result = self
             .read_and_stage(&args, &savepoint, &prepare_result)
@@ -318,8 +316,13 @@ impl PollingIngestServiceImpl {
             .prev_source_state()
             .and_then(PollingSourceState::try_from_source_state);
 
-        let savepoint_path =
-            self.get_savepoint_path(args.target.get_id(), fetch_step, prev_source_state.as_ref());
+        let savepoint_path = self.get_savepoint_path(
+            args.target.get_id(),
+            fetch_step,
+            self.fetch_service
+                .target_records_per_slice(args.options.target_records_per_slice),
+            prev_source_state.as_ref(),
+        );
         let savepoint = self.read_fetch_savepoint(&savepoint_path)?;
 
         if let Some(savepoint) = savepoint {
@@ -400,13 +403,14 @@ impl PollingIngestServiceImpl {
         }
     }
 
-    /// Names the savepoint by a hash of the dataset ID, the fetch step and the
-    /// source state of the previous commit, so a run only resumes a savepoint
-    /// of the same increment
+    /// Names the savepoint by a hash of the dataset ID, the fetch step, the
+    /// slice size of a source that observes it, and the source state of the
+    /// previous commit, so a run only resumes a savepoint of the same increment
     fn get_savepoint_path(
         &self,
         dataset_id: &odf::DatasetID,
         fetch_step: &odf::metadata::FetchStep,
+        target_records_per_slice: u64,
         source_state: Option<&PollingSourceState>,
     ) -> PathBuf {
         use odf::metadata::serde::flatbuffers::{
@@ -427,6 +431,15 @@ impl PollingIngestServiceImpl {
 
         let mut hashed = dataset_id.to_string().into_bytes();
         hashed.extend_from_slice(fb.finished_data());
+        match fetch_step {
+            odf::metadata::FetchStep::Container(_) | odf::metadata::FetchStep::EthereumLogs(_) => {
+                hashed.extend_from_slice(&target_records_per_slice.to_le_bytes());
+            }
+            // Fetched whole, or never resumed from a savepoint
+            odf::metadata::FetchStep::Url(_)
+            | odf::metadata::FetchStep::FilesGlob(_)
+            | odf::metadata::FetchStep::Mqtt(_) => {}
+        }
         let hash = odf::Multihash::from_digest_sha3_256(&hashed);
 
         self.cache_dir.join(format!("fetch-savepoint-{hash}"))
@@ -481,7 +494,6 @@ impl PollingIngestServiceImpl {
         &self,
         args: &IngestIterationArgs<'_>,
         fetch_result: &FetchSavepoint,
-        run_info_dir: Arc<RunInfoDir>,
     ) -> Result<PrepStepResult, PollingIngestError> {
         let prep_steps = args.polling_source.prepare.clone().unwrap_or_default();
 
@@ -497,6 +509,7 @@ impl PollingIngestServiceImpl {
                 TempPath::try_from_path(self.cache_dir.join(get_random_name(Some("prepare-"), 10)))
                     .int_err()?;
             let target_path = prepared.to_path_buf();
+            let log_dir = args.operation_dir.clone();
 
             tracing::debug!(
                 ?src_path,
@@ -508,7 +521,7 @@ impl PollingIngestServiceImpl {
             // TODO: Make async
             tokio::task::spawn_blocking(move || {
                 let prep_service = PrepService::new();
-                prep_service.prepare(&prep_steps, &src_path, &target_path, &run_info_dir)
+                prep_service.prepare(&prep_steps, &src_path, &target_path, &log_dir)
             })
             .await
             .int_err()??;

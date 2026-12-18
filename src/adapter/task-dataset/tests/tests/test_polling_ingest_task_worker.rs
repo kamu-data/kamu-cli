@@ -79,6 +79,25 @@ async fn test_polling_ingest_task_without_new_data_is_a_no_op() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_polling_ingest_task_leaves_a_large_source_state_out_of_its_plan() {
+    let harness = PollingIngestTaskWorkerHarness::polling_url().await;
+    let large_etag = "v".repeat(70 * 1024);
+    harness.source.publish("A,1000\n", Some(&large_etag));
+    harness.run_new_task(json!({})).await;
+
+    let id = harness.run_new_task(json!({})).await;
+
+    // The fetch still knows the state: the source was not downloaded again
+    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_eq!(harness.source.downloads(), 1);
+    let plan = harness.plan(&id).await.unwrap();
+    assert_eq!(plan.prev_offset, Some(0));
+    assert_eq!(plan.prev_source_state, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_polling_ingest_task_fetches_an_uncacheable_source_on_request() {
     let harness = PollingIngestTaskWorkerHarness::polling_url().await;
     harness.source.publish("A,1000\n", None);

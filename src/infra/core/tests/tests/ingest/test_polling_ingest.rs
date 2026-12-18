@@ -1657,30 +1657,12 @@ async fn test_ingest_polling_source_without_state_is_skipped_unless_fetching_unc
 async fn test_ingest_polling_source_stops_at_the_requested_slice_size() {
     let harness = IngestTestHarness::new();
     let target = harness
-        .create_csv_dataset_fetching(
-            odf::metadata::FetchStep::Container(odf::metadata::FetchStepContainer {
-                image: docker_images::BUSYBOX.to_owned(),
-                command: Some(vec!["sh".to_owned()]),
-                args: Some(vec![
-                    "-c".to_owned(),
-                    "echo city,population; seq $ODF_BATCH_SIZE | sed 's/$/,1000/'".to_owned(),
-                ]),
-                env: None,
-            }),
-            None,
+        .create_container_polling_dataset(
+            "echo city,population; seq $ODF_BATCH_SIZE | sed 's/$/,1000/'",
         )
         .await;
 
-    let result = harness
-        .ingest_with(
-            target,
-            PollingIngestOptions {
-                target_records_per_slice: Some(3),
-                ..PollingIngestOptions::default()
-            },
-        )
-        .await
-        .unwrap();
+    let result = harness.ingest_slice(target, 3).await.unwrap();
 
     assert_matches!(
         result,
@@ -1688,6 +1670,35 @@ async fn test_ingest_polling_source_stops_at_the_requested_slice_size() {
             increment: odf::dataset::MetadataChainIncrementInterval { num_records: 3, .. },
             ..
         }
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(containerized, engine, ingest, datafusion)]
+#[test_log::test(tokio::test)]
+async fn test_ingest_polling_smaller_slice_does_not_resume_a_larger_one() {
+    let harness = IngestTestHarness::new();
+    // Only a slice of one record can be read
+    let target = harness
+        .create_container_polling_dataset(
+            "echo city,population; if [ $ODF_BATCH_SIZE = 1 ]; then echo A,1000; else echo \
+             A,not-a-number; fi",
+        )
+        .await;
+
+    for _ in 0..2 {
+        assert_matches!(
+            harness.ingest_slice(target.clone(), 3).await,
+            Err(PollingIngestError::ExecutionError(_))
+        );
+        // The second run resumes from the savepoint of the first
+        assert_eq!(harness.downloaded_files().len(), 1);
+    }
+
+    assert_matches!(
+        harness.ingest_slice(target, 1).await,
+        Ok(PollingIngestResult::Updated { .. })
     );
 }
 
@@ -1795,6 +1806,21 @@ impl IngestTestHarness {
                 headers: None,
             }),
             preprocess,
+        )
+        .await
+    }
+
+    /// A root dataset polling a container, whose shell `script` prints CSV with
+    /// `city` and `population`
+    async fn create_container_polling_dataset(&self, script: &str) -> ResolvedDataset {
+        self.create_csv_dataset_fetching(
+            odf::metadata::FetchStep::Container(odf::metadata::FetchStepContainer {
+                image: docker_images::BUSYBOX.to_owned(),
+                command: Some(vec!["sh".to_owned()]),
+                args: Some(vec!["-c".to_owned(), script.to_owned()]),
+                env: None,
+            }),
+            None,
         )
         .await
     }
@@ -2024,6 +2050,21 @@ impl IngestTestHarness {
     ) -> Result<PollingIngestResult, PollingIngestError> {
         self.ingest_with(target, PollingIngestOptions::default())
             .await
+    }
+
+    async fn ingest_slice(
+        &self,
+        target: ResolvedDataset,
+        target_records_per_slice: u64,
+    ) -> Result<PollingIngestResult, PollingIngestError> {
+        self.ingest_with(
+            target,
+            PollingIngestOptions {
+                target_records_per_slice: Some(target_records_per_slice),
+                ..PollingIngestOptions::default()
+            },
+        )
+        .await
     }
 
     async fn ingest_with(

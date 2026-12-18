@@ -232,7 +232,7 @@ including CSV and JSON values the readers decode only when the data is written.
 
 | Directory | Holds | Cleaned |
 | --- | --- | --- |
-| `RunInfoDir/ingest-<operation_id>/` | push input copies, reader temp files, `out/data.parquet` before commit | removed on success, after the staged file moved into the data repo; kept on failure, then cleared when the process next starts |
+| `RunInfoDir/ingest-<operation_id>/` | push input copies, reader temp files, the stderr of each prepare command, `out/data.parquet` before commit | removed on success, after the staged file moved into the data repo; kept on failure, then cleared when the process next starts |
 
 The fetch and preprocess directories and the cache belong to polling
 ([polling-ingest.md](polling-ingest.md#11-local-files)).

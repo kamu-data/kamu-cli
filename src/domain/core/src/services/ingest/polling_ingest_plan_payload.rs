@@ -30,20 +30,28 @@ pub struct PollingIngestPlanPayload {
     /// Offset of the last record
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prev_offset: Option<u64>,
-    /// Source state recorded by the last ingest
+    /// Source state recorded by the last ingest, unless it is
+    /// [too large to show](Self::MAX_SOURCE_STATE_LEN)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde_as(as = "Option<odf::metadata::serde::yaml::sources::SourceState>")]
     pub prev_source_state: Option<odf::metadata::SourceState>,
 }
 
 impl PollingIngestPlanPayload {
+    /// A container can record a state of any size, and the stored plan is
+    /// limited. In bytes of its value; JSON escapes take up to 6 times as many
+    const MAX_SOURCE_STATE_LEN: usize = 8 * 1024;
+
     pub fn from_plan(dataset_id: odf::DatasetID, plan: &PollingIngestPlan) -> Self {
         let state = plan.metadata_state();
         Self {
             dataset_id,
             old_block_hash: plan.expected_head().clone(),
             prev_offset: state.prev_offset,
-            prev_source_state: state.prev_source_state.clone(),
+            prev_source_state: state
+                .prev_source_state
+                .clone()
+                .filter(|source_state| source_state.value.len() <= Self::MAX_SOURCE_STATE_LEN),
         }
     }
 }
