@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 
 use chrono::DateTime;
-use kamu_core::TransformPlanPayload;
+use kamu_core::{PollingIngestPlanPayload, TransformPlanPayload};
 use kamu_task_system::TaskErrorPayload;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -87,6 +87,54 @@ fn test_transform_result_document_matches() {
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformResult.json"),
         &serde_json::to_value(result).unwrap(),
         &["newOffsetInterval", "newWatermark"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_polling_ingest_plan_document_matches() {
+    let plan = PollingIngestPlanPayload {
+        dataset_id: odf::DatasetID::new_seeded_ed25519(b"foo"),
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        prev_offset: Some(9),
+        prev_source_state: Some(odf::metadata::SourceState {
+            source_name: "default".to_string(),
+            kind: odf::metadata::SourceState::KIND_ETAG.to_string(),
+            value: "abc".to_string(),
+        }),
+    };
+
+    check(
+        "PollingIngestPlan",
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestPlan.json"
+        ),
+        &serde_json::to_value(plan).unwrap(),
+        &["prevOffset", "prevSourceState"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_polling_ingest_result_document_matches() {
+    let result = PollingIngestResultPayload {
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+        num_blocks: 1,
+        num_records: 10,
+        new_watermark: Some(DateTime::UNIX_EPOCH),
+        has_more: true,
+    };
+
+    check(
+        "PollingIngestResult",
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestResult.json"
+        ),
+        &serde_json::to_value(result).unwrap(),
+        &["newWatermark"],
     );
 }
 
