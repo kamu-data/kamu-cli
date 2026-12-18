@@ -10,17 +10,23 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use internal_error::InternalError;
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_flow_dataset::{DATASET_RESOURCE_TYPE, DatasetResourceUpdateDetails};
 use kamu_adapter_task_webhook as atw;
 use kamu_datasets::{DatasetEntryService, DatasetIncrementQueryService, DatasetReferenceService};
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TaskErrorPayload;
 use kamu_webhooks::{
-    ResultIntoInternal,
     WebhookEventType,
     WebhookEventTypeCatalog,
+    WebhookSendConnectionTimeoutError,
+    WebhookSendFailedToConnectError,
+    WebhookSubscriptionQueryMode,
+    WebhookSubscriptionQueryService,
+    WebhookUnsuccessfulResponseError,
     WebhookWatermark,
+    WebhooksConfig,
 };
 
 use crate::{
@@ -48,6 +54,8 @@ pub struct FlowControllerWebhookDeliver {
     dataset_reference_service: Arc<dyn DatasetReferenceService>,
     dataset_increment_query_service: Arc<dyn DatasetIncrementQueryService>,
     watermark_provider: Arc<DatasetRefUpdatedWatermarkProvider>,
+    subscription_query_service: Arc<dyn WebhookSubscriptionQueryService>,
+    webhooks_config: Arc<WebhooksConfig>,
 }
 
 /// Webhook payload with the watermark to record once the receiver accepts it
@@ -168,6 +176,76 @@ impl FlowControllerWebhookDeliver {
             watermark: Some(DatasetRefUpdatedWatermark { head: new_head }.into()),
         })
     }
+
+    /// The failure as the legacy task system records it. The task does not name
+    /// the receiver's URL, so it is taken from the subscription
+    async fn map_failure(
+        &self,
+        flow: &fs::FlowState,
+        failed: odf::metadata::tasks::TaskOutcomeFailed,
+    ) -> Result<ts::TaskError, InternalError> {
+        if let Some(error) = &failed.error
+            && let Some(delivery_failed) = atw::WebhookDeliveryFailed::from_task_error(error)
+            && let Some(target_url) = self.find_target_url(flow).await
+        {
+            let delivery_failed = delivery_failed.int_err()?;
+            let error = match delivery_failed.reason {
+                atw::WebhookDeliveryFailureReason::FailedToConnect => {
+                    atw::TaskErrorWebhookDelivery::FailedToConnect(
+                        WebhookSendFailedToConnectError { target_url },
+                    )
+                }
+                atw::WebhookDeliveryFailureReason::ConnectionTimeout => {
+                    atw::TaskErrorWebhookDelivery::ConnectionTimeout(
+                        WebhookSendConnectionTimeoutError {
+                            target_url,
+                            timeout: self.webhooks_config.delivery_timeout.to_std().int_err()?,
+                        },
+                    )
+                }
+                atw::WebhookDeliveryFailureReason::UnsuccessfulResponse => {
+                    atw::TaskErrorWebhookDelivery::UnsuccessfulResponse(
+                        WebhookUnsuccessfulResponseError {
+                            target_url,
+                            status_code: delivery_failed.response_status.ok_or_else(|| {
+                                InternalError::new("Unsuccessful webhook response has no status")
+                            })?,
+                        },
+                    )
+                }
+            };
+            return Ok(error.into_task_error());
+        }
+        Ok(ts::TaskError::general(failed.message, failed.recoverable))
+    }
+
+    /// `None` also when the lookup fails: the URL only adds detail to an error,
+    /// and must not keep the flow from finishing
+    async fn find_target_url(&self, flow: &fs::FlowState) -> Option<url::Url> {
+        let subscription_id =
+            FlowScopeSubscription::new(&flow.flow_binding.scope).subscription_id();
+        match self
+            .subscription_query_service
+            .find_webhook_subscription(
+                subscription_id,
+                WebhookSubscriptionQueryMode::IncludingRemoved,
+            )
+            .await
+        {
+            Ok(maybe_subscription) => {
+                maybe_subscription.map(|subscription| subscription.target_url().clone())
+            }
+            Err(e) => {
+                tracing::error!(
+                    error = ?e,
+                    error_msg = %e,
+                    %subscription_id,
+                    "Could not look up the subscription of a failed webhook delivery",
+                );
+                None
+            }
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -245,6 +323,69 @@ impl fs::FlowController for FlowControllerWebhookDeliver {
             webhook_watermark: content.watermark,
         }
         .into_logical_plan())
+    }
+
+    /// A subscription outside of a dataset, or of a deleted one, is left to the
+    /// legacy task system
+    #[tracing::instrument(name = "FlowControllerWebhookDeliver::build_task_resource", skip_all)]
+    async fn build_task_resource(
+        &self,
+        flow: &fs::FlowState,
+    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+        let subscription_scope = FlowScopeSubscription::new(&flow.flow_binding.scope);
+
+        let Some(dataset_id) = subscription_scope.maybe_dataset_id() else {
+            return Ok(None);
+        };
+        let Some(target) = self
+            .dataset_entry_service
+            .resolve_dataset_handle(&dataset_id.clone().into(), None)
+            .await
+            .int_err()?
+        else {
+            return Ok(None);
+        };
+
+        let event_type = subscription_scope.event_type();
+        let content = self
+            .build_payload(&event_type, Some(&dataset_id), flow)
+            .await?;
+
+        Ok(Some(fs::FlowTaskResource {
+            account: target.account.clone(),
+            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::WebhookDelivery(
+                ts::TaskSpecWebhookDelivery {
+                    common: ts::TaskSpecCommon::default(),
+                    params: ts::WebhookDeliveryParams {
+                        target: Some(target),
+                        subscription: *subscription_scope.subscription_id().as_ref(),
+                        event_type: event_type.to_string(),
+                        payload: serde_json::from_value(content.payload).int_err()?,
+                        watermark: content.watermark.map(Into::into),
+                        // The flow itself retries, by its own policy
+                        retry_policy: None,
+                    },
+                },
+            )),
+        }))
+    }
+
+    async fn map_task_outcome(
+        &self,
+        flow: &fs::FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<ts::TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        Ok(match outcome {
+            Outcome::Success(_) | Outcome::NoOp(_) => {
+                ts::TaskOutcome::Success(ts::TaskResult::empty())
+            }
+            Outcome::Failed(failed) => {
+                ts::TaskOutcome::Failed(self.map_failure(flow, failed).await?)
+            }
+            Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
+        })
     }
 
     #[tracing::instrument(name = "FlowControllerWebhookDeliver::propagate_success", skip_all)]

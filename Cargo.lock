@@ -9424,6 +9424,7 @@ dependencies = [
  "kamu-wakeup-listener-inmem",
  "kamu-webhooks",
  "kamu-webhooks-inmem",
+ "kamu-webhooks-services",
  "messaging-outbox",
  "mockall",
  "observability",
