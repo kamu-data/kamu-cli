@@ -15,7 +15,7 @@ use kamu_resources::ResourceConditionsPatch;
 use kamu_task_system::TaskPayload;
 use serde::Serialize;
 
-use crate::{TaskContinuation, TaskExecution, TaskQueueError, TaskQueueService};
+use crate::{OnCancellation, TaskContinuation, TaskExecution, TaskQueueError, TaskQueueService};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -83,7 +83,11 @@ where
             .int_err()?;
         let outcome = TaskPayload::to_success(&TResultPayload::try_from(result)?).int_err()?;
 
-        Self::answer(self.execution.finish_in(&task_queue_service, outcome).await)
+        Self::answer(
+            self.execution
+                .finish_in(&task_queue_service, outcome, OnCancellation::Cancel)
+                .await,
+        )
     }
 }
 

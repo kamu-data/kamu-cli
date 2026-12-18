@@ -21,9 +21,12 @@ use kamu_task_system::{
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_URI,
     TASK_CONDITION_TIMING_SCHEMA_DOC,
     TASK_CONDITION_TIMING_SCHEMA_URI,
+    TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC,
+    TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI,
     TaskExecutionIdentity,
     TaskResource,
     TaskTiming,
+    WebhookDeliveryProgress,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -134,6 +137,25 @@ impl ResourceExtensionSchemaSpec for TaskExecutionIdentityConditionSchema {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Not carried in messages, as [`TaskPlanConditionSchema`]
+pub struct WebhookDeliveryProgressConditionSchema;
+
+impl ResourceExtensionSchemaSpec for WebhookDeliveryProgressConditionSchema {
+    type Value = WebhookDeliveryProgress;
+
+    const SCHEMA_ID: &'static str = TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI;
+    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
+    const DOCUMENT: Option<&'static str> =
+        Some(TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC);
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
+        carried: false,
+        max_serialized_size: Some(1024),
+    });
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub(crate) fn register_task_condition_schema_dispatchers(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>>();
     catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TaskOutcomeConditionSchema>>();
@@ -141,6 +163,8 @@ pub(crate) fn register_task_condition_schema_dispatchers(catalog_builder: &mut C
     catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>>();
     catalog_builder
         .add::<ResourceExtensionSchemaDispatcherImpl<TaskExecutionIdentityConditionSchema>>();
+    catalog_builder
+        .add::<ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

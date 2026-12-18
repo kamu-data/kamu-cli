@@ -26,12 +26,14 @@ use kamu_adapter_flow_webhook::FLOW_TYPE_WEBHOOK_DELIVER;
 use kamu_adapter_http::AccessToken;
 use kamu_adapter_oauth::GithubAuthenticationConfig;
 use kamu_adapter_task_dataset::{PollingIngestTaskWorker, TransformTaskWorker};
+use kamu_adapter_task_webhook::WebhookDeliveryTaskWorker;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
 use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
 use kamu_task_system::TaskKind;
 use kamu_task_system_services::{ProbeTaskWorker, TaskWorker, TaskWorkerRegistry};
+use kamu_webhooks::{WebhookDeliveryService, WebhookSender, WebhookSubscriptionQueryService};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -208,6 +210,7 @@ fn test_di_server_background_catalog_acts_as_node(
         ProbeTaskWorker::AGENT_NAME,
         TransformTaskWorker::AGENT_NAME,
         PollingIngestTaskWorker::AGENT_NAME,
+        WebhookDeliveryTaskWorker::AGENT_NAME,
     ] {
         assert!(
             background_agents
@@ -215,6 +218,22 @@ fn test_di_server_background_catalog_acts_as_node(
                 .any(|agent| agent.agent_name() == agent_name)
         );
     }
+
+    // What a webhook delivery asks the catalog for as it runs. The database ones
+    // need a transaction, so they are only looked up
+    background_catalog.get_one::<dyn WebhookSender>().unwrap();
+    assert_eq!(
+        background_catalog
+            .builders_for::<dyn WebhookDeliveryService>()
+            .count(),
+        1
+    );
+    assert_eq!(
+        background_catalog
+            .builders_for::<dyn WebhookSubscriptionQueryService>()
+            .count(),
+        1
+    );
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();

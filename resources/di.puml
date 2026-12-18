@@ -462,6 +462,7 @@ class "ResourceExtensionSchemaDispatcherImpl<TaskOutcomeConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<TaskPlanConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>"
 class "ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>"
+class "ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>"
 class "ResourceExtensionSchemaRegistry" <<singleton>>
 class "ResourceExtensionSchemaResolver"
 class "ResourceFacadeFactoryImpl"
@@ -571,6 +572,7 @@ class "TaskSpecPreApply"
 class "TaskWorkerAgent<PollingIngestTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<WebhookDeliveryTaskWorker>" <<singleton>>
 class "TaskWorkerMetrics" <<singleton>>
 class "TaskWorkerRegistry" <<singleton>>
 class "TaskWorkersConfig" <<singleton>>
@@ -599,6 +601,7 @@ class "ViewVersionedFileHistoryUseCaseImpl"
 class "WakeupListenerConfig" <<singleton>>
 class "WakeupListenerMetrics" <<singleton>>
 class "Web3AuthEip4361NonceServiceImpl"
+class "WebhookDeliveryTaskWorker"
 class "WebhooksConfig" <<singleton>>
 class "WorkspaceLayout" <<singleton>>
 class "WorkspaceService"
@@ -906,6 +909,7 @@ class "WsSmartTransferProtocolClient"
 "WsSmartTransferProtocolClient"  --> "OdfServerAccessTokenResolver"
 "AuthenticationProvider" <|-- "OAuthGithub"
 "OAuthGithub"  --> "GithubAuthenticationConfig"
+"WebhookDeliveryTaskWorker"  --> "SystemTimeSource"
 "MessageConsumer" <|-- "RebacDatasetLifecycleMessageConsumer"
 "MessageConsumerT<DatasetLifecycleMessage>" <|-- "RebacDatasetLifecycleMessageConsumer"
 "RebacDatasetLifecycleMessageConsumer"  --> "DeleteDatasetRebacPropertiesUseCase"
@@ -1331,6 +1335,7 @@ class "WsSmartTransferProtocolClient"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskPlanConditionSchema>"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskStatusConditionSchema>"
 "ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>"
+"ResourceExtensionSchemaDispatcher" <|-- "ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>"
 "ResourceExtensionSchemaRegistry"  --> "Catalog"
 "HousekeepingJob" <|-- "ResourceRetentionJob"
 "ResourceRetentionJob"  --> "CatalogWeakRef"
@@ -1536,6 +1541,15 @@ class "WsSmartTransferProtocolClient"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkersConfig"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkerMetrics"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<WebhookDeliveryTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<WebhookDeliveryTaskWorker>"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "WebhookDeliveryTaskWorker"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<ProbeTaskWorker>"
 "TaskWorkerAgent<ProbeTaskWorker>"  --> "CatalogWeakRef"

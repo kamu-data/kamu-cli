@@ -10,45 +10,14 @@
 //! Keeps the published schema documents in step with the types that read and
 //! write the same JSON
 
-use std::collections::BTreeSet;
-
 use chrono::DateTime;
 use kamu_core::{PollingIngestPlanPayload, TransformPlanPayload};
-use kamu_task_system::TaskErrorPayload;
-use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use kamu_task_system_services::testing::{
+    assert_error_document_matches,
+    assert_payload_document_matches,
+};
 
 use super::*;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Checks the document against a payload that gives every field, of which
-/// `optional` may be left out
-fn check(name: &str, document: &str, payload: &Value, optional: &[&str]) {
-    let document: Value = serde_json::from_str(document).unwrap();
-    assert_eq!(
-        document["$id"],
-        json!(format!("https://kamu.dev/schemas/tasks/v1alpha1/{name}"))
-    );
-    assert_eq!(document["properties"]["kind"]["const"], json!(name));
-    assert_eq!(payload["kind"], json!(name));
-
-    let fields = keys(payload);
-    assert_eq!(keys(&document["properties"]), fields, "{name}");
-
-    let required: BTreeSet<String> = document["required"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|field| field.as_str().unwrap().to_string())
-        .collect();
-    let optional = optional.iter().map(ToString::to_string).collect();
-    assert_eq!(&fields - &required, optional, "{name}");
-}
-
-fn keys(object: &Value) -> BTreeSet<String> {
-    object.as_object().unwrap().keys().cloned().collect()
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -61,7 +30,7 @@ fn test_transform_plan_document_matches() {
         query_inputs: vec![],
     };
 
-    check(
+    assert_payload_document_matches(
         "TransformPlan",
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformPlan.json"),
         &serde_json::to_value(plan).unwrap(),
@@ -82,7 +51,7 @@ fn test_transform_result_document_matches() {
         new_watermark: Some(DateTime::UNIX_EPOCH),
     };
 
-    check(
+    assert_payload_document_matches(
         "TransformResult",
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformResult.json"),
         &serde_json::to_value(result).unwrap(),
@@ -105,7 +74,7 @@ fn test_polling_ingest_plan_document_matches() {
         }),
     };
 
-    check(
+    assert_payload_document_matches(
         "PollingIngestPlan",
         include_str!(
             "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestPlan.json"
@@ -128,7 +97,7 @@ fn test_polling_ingest_result_document_matches() {
         has_more: true,
     };
 
-    check(
+    assert_payload_document_matches(
         "PollingIngestResult",
         include_str!(
             "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestResult.json"
@@ -142,24 +111,20 @@ fn test_polling_ingest_result_document_matches() {
 
 #[test]
 fn test_error_payload_documents_match() {
-    fn check_error<P: TaskErrorPayload>(payload: &P, document: &str) {
-        let error = payload.to_task_error().unwrap();
-        check(P::KIND, document, &json!(error.entries), &[]);
-        assert!(P::from_task_error(&error).unwrap().is_ok());
-    }
-
-    check_error(
+    assert_error_document_matches(
         &HeadMoved {
             expected_head: Some(odf::Multihash::from_digest_sha3_256(b"expected")),
             actual_head: None,
         },
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/HeadMoved.json"),
+        &[],
     );
-    check_error(
+    assert_error_document_matches(
         &InputDatasetCompacted::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
         include_str!(
             "../../../../domain/task-system/schemas/tasks/v1alpha1/InputDatasetCompacted.json"
         ),
+        &[],
     );
 }
 

@@ -16,10 +16,9 @@ use kamu_task_system_services::{
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
+    TaskSpanOutcome,
 };
 use odf::metadata::tasks::TaskOutcome;
-
-use crate::runners::TaskSpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
