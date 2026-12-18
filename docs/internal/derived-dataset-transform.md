@@ -253,8 +253,9 @@ A caller may pass hooks with its attempt, as the worker does ([dataset-operation
 
 A caller that stores a plan before running the engine must be able to rebuild the same request
 after a restart. `TransformPlanPayload::from_request` maps a request to that logical form: the
-head, the system time, the transform, and per input the slice that `ExecuteTransform` will record. It
-names no data, checkpoint or staging paths, which are derived from the heads again.
+head, the system time, and per input the slice that `ExecuteTransform` will record. It leaves out what
+the heads determine, which is derived again: the transform, whose queries may be large, and the data and
+checkpoint paths. Staging paths are chosen per run.
 
 `rebuild_transform(target, stored)` reads the target's current `HEAD` itself:
 

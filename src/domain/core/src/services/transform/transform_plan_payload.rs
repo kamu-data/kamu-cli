@@ -22,7 +22,8 @@ use crate::engine::TransformRequestExt;
 ///
 /// It names the blocks and the system time the request was elaborated at:
 /// metadata at a fixed head is immutable, so elaborating at these pins
-/// reproduces the request. It holds no data, checkpoint or staging paths.
+/// reproduces the request. It holds nothing that follows from the blocks, such
+/// as the transform with its queries, which may be large, or the data paths.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename = "TransformPlan", rename_all = "camelCase")]
@@ -33,9 +34,6 @@ pub struct TransformPlanPayload {
     pub old_block_hash: odf::Multihash,
     /// System time of the new records
     pub system_time: DateTime<Utc>,
-    /// The transform in effect at `old_block_hash`
-    #[serde_as(as = "odf::metadata::serde::yaml::datasets::Transform")]
-    pub transform: odf::metadata::Transform,
     /// Slice of each input, in `SetTransform` order, as `ExecuteTransform` will
     /// record it
     #[serde_as(as = "Vec<odf::metadata::serde::yaml::datasets::ExecuteTransformInput>")]
@@ -48,7 +46,6 @@ impl TransformPlanPayload {
             dataset_id: request.dataset_handle.id.clone(),
             old_block_hash: request.head.clone(),
             system_time: request.system_time,
-            transform: request.transform.clone(),
             query_inputs: request
                 .inputs
                 .iter()
@@ -78,7 +75,6 @@ impl TransformPlanPayload {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
-    use odf::metadata::testing::MetadataFactory;
 
     use super::*;
 
@@ -89,10 +85,6 @@ mod tests {
             dataset_id: odf::DatasetID::new_seeded_ed25519(b"bar"),
             old_block_hash: odf::Multihash::from_digest_sha3_256(b"head"),
             system_time: Utc.with_ymd_and_hms(2050, 1, 1, 12, 0, 0).unwrap(),
-            transform: MetadataFactory::transform()
-                .engine("datafusion")
-                .query("SELECT * FROM foo")
-                .build(),
             query_inputs: vec![odf::metadata::ExecuteTransformInput {
                 dataset_id: input_id.clone(),
                 prev_block_hash: None,
@@ -111,11 +103,6 @@ mod tests {
                 "datasetId": payload.dataset_id.to_string(),
                 "oldBlockHash": payload.old_block_hash.to_string(),
                 "systemTime": "2050-01-01T12:00:00Z",
-                "transform": {
-                    "kind": "Sql",
-                    "engine": "datafusion",
-                    "queries": [{ "query": "SELECT * FROM foo" }],
-                },
                 "queryInputs": [{
                     "datasetId": input_id.to_string(),
                     "newBlockHash": odf::Multihash::from_digest_sha3_256(b"foo-head").to_string(),
