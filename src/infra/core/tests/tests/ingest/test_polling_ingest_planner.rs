@@ -70,6 +70,26 @@ async fn test_plan_ingest_without_polling_source() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_plan_ingest_of_derivative() {
+    let harness = PollingIngestPlannerHarness::new();
+    let foo = harness
+        .create_root_dataset(&BaseRepoHarness::alias("foo"))
+        .await;
+    let bar = harness
+        .create_derived_dataset(
+            &BaseRepoHarness::alias("bar"),
+            vec![foo.dataset_handle.as_local_ref()],
+        )
+        .await;
+
+    let res = harness.plan(&bar).await;
+
+    assert_matches!(res, Err(PollingIngestPlanError::SourceNotDefined(_)));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_resolve_env_vars_when_disabled() {
     let harness = PollingIngestPlannerHarness::with_env_vars(SecretsEncryptionConfig {
         enabled: false,

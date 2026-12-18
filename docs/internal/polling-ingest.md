@@ -99,7 +99,7 @@ the plan, execute and commit steps every operation shares
   state at the current head (`PollingIngestPlanner::plan_ingest`), or from the writer state the
   previous iteration ended with, when the caller passes it on. `IngestEnvVarsResolver::resolve`
   resolves the dataset's environment variables in the same transaction. Planning fails with
-  `SourceNotDefined` when the dataset has no `SetPollingSource`.
+  `SourceNotDefined` when the dataset has no `SetPollingSource`, as a derivative never has.
 - **Execute.** `PollingIngestService::ingest` runs one iteration (below) and appends blocks without
   moving `HEAD`.
 - **Commit.** The job moves `HEAD` only when the iteration appended blocks

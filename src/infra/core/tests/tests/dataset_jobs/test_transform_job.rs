@@ -45,6 +45,38 @@ async fn test_transform_calls_hooks_and_commits() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_transform_redoes_interrupted_commit_without_another_engine_run() {
+    let harness = TransformJobHarness::new().await;
+    let (_, new_head) = harness.prepare_new_head().await;
+
+    let hooks = RecordingHooks::interrupting_commits(2);
+    let result = harness.run(None, &hooks).await;
+
+    assert_matches!(result, Ok(TransformResult::Updated { .. }));
+    assert_eq!(harness.executed().len(), 1);
+    assert_eq!(hooks.committed().len(), 3);
+    assert_eq!(harness.get_head(&harness.bar).await, new_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_fails_when_every_commit_is_interrupted() {
+    let harness = TransformJobHarness::new().await;
+    let (old_head, _) = harness.prepare_new_head().await;
+
+    let hooks = RecordingHooks::interrupting_commits(usize::MAX);
+    let result = harness.run(None, &hooks).await;
+
+    // Not an interruption, after which the caller would run the job again
+    assert_matches!(result, Err(TransformJobError::Internal(_)));
+    assert_eq!(harness.executed().len(), 1);
+    assert_eq!(harness.get_head(&harness.bar).await, old_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_transform_follows_stored_plan() {
     let harness = TransformJobHarness::new().await;
     let stored_plan = harness.elaborate().await;
