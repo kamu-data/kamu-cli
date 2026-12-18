@@ -519,8 +519,8 @@ Limits:
 
 - A task that stops after reading MQTT messages and before its commit loses them
   ([polling-ingest.md](polling-ingest.md#behaviour-by-design)).
-- A source state larger than the [limit](#2-task-resource) of `TaskPlan` fails the task. A container can write one of
-  any size; those of other sources are short.
+- The saved plan leaves out a source state over 8 KiB, which a container can write, to stay within the
+  [limit](#2-task-resource) of `TaskPlan`. The fetch still uses it.
 
 ### Rejected approaches
 
