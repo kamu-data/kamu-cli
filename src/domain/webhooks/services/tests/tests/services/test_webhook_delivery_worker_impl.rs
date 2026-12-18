@@ -284,11 +284,45 @@ async fn test_deliver_webhook_bad_status_failure() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_every_attempt_names_the_same_delivery() {
+    let harness = TestWebhookDeliveryWorkerHarness::new(MockWebhookSender::new());
+    let subscription_id = WebhookSubscriptionID::new(uuid::Uuid::new_v4());
+    harness.new_webhook_subscription(subscription_id).await;
+
+    let first = WebhookDeliveryAttempt::only(WebhookDeliveryID::new(uuid::Uuid::new_v4()));
+    let second = WebhookDeliveryAttempt {
+        number: 2,
+        record_id: WebhookDeliveryID::new(uuid::Uuid::new_v4()),
+        ..first.clone()
+    };
+
+    for attempt in [first, second] {
+        let sent_headers = harness.prepare_attempt(&attempt, subscription_id).await;
+
+        assert_eq!(
+            sent_headers[HEADER_WEBHOOK_DELIVERY_ID],
+            attempt.delivery_id.to_string()
+        );
+        assert_eq!(
+            sent_headers[HEADER_WEBHOOK_DELIVERY_ATTEMPT],
+            attempt.number.to_string()
+        );
+        assert_eq!(
+            harness.recorded_headers(attempt.record_id).await,
+            sent_headers
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 struct TestWebhookDeliveryWorkerHarness {
     webhook_subscription_event_store: Arc<dyn WebhookSubscriptionEventStore>,
     webhook_delivery_repo: Arc<dyn WebhookDeliveryRepository>,
     webhook_watermark_repo: Arc<dyn WebhookWatermarkRepository>,
     webhook_delivery_worker: Arc<dyn WebhookDeliveryWorker>,
+    webhook_delivery_service: Arc<dyn WebhookDeliveryService>,
     webhook_secret_generator: Arc<dyn WebhookSecretGenerator>,
 }
 
@@ -296,6 +330,7 @@ impl TestWebhookDeliveryWorkerHarness {
     fn new(mock_sender: MockWebhookSender) -> Self {
         let mut b = dill::CatalogBuilder::new();
         b.add::<WebhookDeliveryWorkerImpl>()
+            .add::<WebhookDeliveryServiceImpl>()
             .add::<WebhookSignerImpl>()
             .add::<WebhookSecretGeneratorImpl>()
             .add_value(WebhooksConfig::default())
@@ -314,6 +349,7 @@ impl TestWebhookDeliveryWorkerHarness {
             webhook_delivery_repo: catalog.get_one().unwrap(),
             webhook_watermark_repo: catalog.get_one().unwrap(),
             webhook_delivery_worker: catalog.get_one().unwrap(),
+            webhook_delivery_service: catalog.get_one().unwrap(),
             webhook_secret_generator: catalog.get_one().unwrap(),
         }
     }
@@ -333,6 +369,33 @@ impl TestWebhookDeliveryWorkerHarness {
             )
             .await
             .unwrap()
+    }
+
+    async fn prepare_attempt(
+        &self,
+        attempt: &WebhookDeliveryAttempt,
+        subscription_id: WebhookSubscriptionID,
+    ) -> http::HeaderMap {
+        self.webhook_delivery_service
+            .prepare_attempt(
+                attempt,
+                subscription_id,
+                &WebhookEventTypeCatalog::dataset_ref_updated(),
+                serde_json::json!({"key": "value"}),
+            )
+            .await
+            .unwrap()
+            .headers
+    }
+
+    async fn recorded_headers(&self, record_id: WebhookDeliveryID) -> http::HeaderMap {
+        self.webhook_delivery_repo
+            .get_by_webhook_delivery_id(record_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .request
+            .headers
     }
 
     async fn new_webhook_subscription(&self, subscription_id: WebhookSubscriptionID) {

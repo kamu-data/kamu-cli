@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod webhook_dataset_removal_handler;
+mod webhook_delivery_service_impl;
 mod webhook_delivery_worker_impl;
 mod webhook_headers;
 mod webhook_secret_generator_impl;
@@ -17,6 +18,7 @@ mod webhook_subscription_query_service_impl;
 mod webhook_watermark_initializer;
 
 pub use webhook_dataset_removal_handler::*;
+pub use webhook_delivery_service_impl::*;
 pub use webhook_delivery_worker_impl::*;
 pub use webhook_headers::*;
 pub use webhook_secret_generator_impl::*;
