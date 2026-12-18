@@ -12,12 +12,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
-use kamu_core::{
-    DatasetUpdateKind,
-    DatasetUpdateKindResolver,
-    PullResultUpToDate,
-    ResolveDatasetUpdateKindError,
-};
+use kamu_core::{DatasetUpdateKind, DatasetUpdateKindResolver, PullResultUpToDate};
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
@@ -27,6 +22,7 @@ use crate::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetUpdateSource,
+    DatasetUpdateTaskHelper,
     DerivedDatasetFlowSensor,
     FLOW_TYPE_DATASET_TRANSFORM,
     FlowScopeDataset,
@@ -34,16 +30,33 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[dill::component]
+pub struct FlowControllerTransform {
+    catalog: dill::Catalog,
+    flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+    dataset_update_task_helper: DatasetUpdateTaskHelper,
+}
+
+#[dill::component(pub)]
 #[dill::interface(dyn fs::FlowController)]
 #[dill::meta(fs::FlowControllerMeta {
     flow_type: FLOW_TYPE_DATASET_TRANSFORM,
 })]
-pub struct FlowControllerTransform {
-    catalog: dill::Catalog,
-    flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
-    dataset_entry_service: Arc<dyn DatasetEntryService>,
-    dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
+impl FlowControllerTransform {
+    pub fn new(
+        catalog: dill::Catalog,
+        flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+        dataset_entry_service: Arc<dyn DatasetEntryService>,
+        dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
+    ) -> Self {
+        Self {
+            catalog,
+            flow_sensor_dispatcher,
+            dataset_update_task_helper: DatasetUpdateTaskHelper::new(
+                dataset_entry_service,
+                dataset_update_kind_resolver,
+            ),
+        }
+    }
 }
 
 impl FlowControllerTransform {
@@ -65,30 +78,18 @@ impl FlowControllerTransform {
         flow: &fs::FlowState,
         failed: odf::metadata::tasks::TaskOutcomeFailed,
     ) -> Result<ts::TaskError, InternalError> {
-        if let Some(error) = &failed.error {
-            if let Some(compacted) = ats::InputDatasetCompacted::from_task_error(error) {
-                let dataset_id = compacted.int_err()?.input_dataset.did.ok_or_else(|| {
-                    InternalError::new("The compacted input of a transform task has no DID")
-                })?;
-                return Ok(ats::TaskErrorDatasetUpdate::InputDatasetCompacted(
-                    ats::InputDatasetCompactedError { dataset_id },
-                )
-                .into_task_error());
-            }
-            if let Some(head_moved) = ats::HeadMoved::from_task_error(error) {
-                let head_moved = head_moved.int_err()?;
-                return Ok(
-                    ats::TaskErrorDatasetCommit::RefMoved(ats::DatasetRefMovedError {
-                        dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
-                        block_ref: odf::BlockRef::Head,
-                        expected_block_hash: head_moved.expected_head,
-                        actual_block_hash: head_moved.actual_head,
-                    })
-                    .into_task_error(),
-                );
-            }
+        if let Some(error) = &failed.error
+            && let Some(compacted) = ats::InputDatasetCompacted::from_task_error(error)
+        {
+            let dataset_id = compacted.int_err()?.input_dataset.did.ok_or_else(|| {
+                InternalError::new("The compacted input of a transform task has no DID")
+            })?;
+            return Ok(ats::TaskErrorDatasetUpdate::InputDatasetCompacted(
+                ats::InputDatasetCompactedError { dataset_id },
+            )
+            .into_task_error());
         }
-        Ok(ts::TaskError::general(failed.message, failed.recoverable))
+        DatasetUpdateTaskHelper::map_failure(flow, failed)
     }
 }
 
@@ -146,35 +147,18 @@ impl fs::FlowController for FlowControllerTransform {
         .into_logical_plan())
     }
 
-    /// Left to the legacy task system: a dataset with a pull alias, which is
-    /// synced instead, and an ambiguous alias or a deleted dataset, which fail
-    /// the legacy task with their reason
+    /// A dataset with a pull alias, which is synced instead, is left to the
+    /// legacy task system
     #[tracing::instrument(name = "FlowControllerTransform::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
     async fn build_task_resource(
         &self,
         flow: &fs::FlowState,
     ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
-        let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
-
-        let Some(target) = self
-            .dataset_entry_service
-            .resolve_dataset_handle(&dataset_id.into(), None)
-            .await
-            .int_err()?
+        let Some((target, DatasetUpdateKind::Transform)) =
+            self.dataset_update_task_helper.resolve_target(flow).await?
         else {
             return Ok(None);
         };
-
-        match self
-            .dataset_update_kind_resolver
-            .resolve_update_kind(&target.clone().into())
-            .await
-        {
-            Ok(DatasetUpdateKind::Transform) => {}
-            Ok(DatasetUpdateKind::PollingIngest | DatasetUpdateKind::SyncFrom { .. })
-            | Err(ResolveDatasetUpdateKindError::AmbiguousSource(_)) => return Ok(None),
-            Err(ResolveDatasetUpdateKindError::Internal(e)) => return Err(e),
-        }
 
         Ok(Some(fs::FlowTaskResource {
             account: target.account.clone(),
@@ -189,7 +173,7 @@ impl fs::FlowController for FlowControllerTransform {
         }))
     }
 
-    fn map_task_outcome(
+    async fn map_task_outcome(
         &self,
         flow: &fs::FlowState,
         outcome: odf::metadata::tasks::TaskOutcome,

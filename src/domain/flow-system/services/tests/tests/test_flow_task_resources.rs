@@ -1104,7 +1104,7 @@ impl FlowTaskResourcesHarness {
         kamu_adapter_flow_dataset::register_dependencies(
             b,
             FlowDatasetAdapterDependencyOpts {
-                with_default_transform_evaluator: false,
+                with_default_flow_evaluators: false,
             },
         );
     }

@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use async_graphql::value;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use indoc::indoc;
-use kamu::TransformPlannerImpl;
+use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
 use kamu_core::{DatasetUpdateKindResolver, MockDatasetUpdateKindResolver, TenancyConfig};
@@ -136,6 +136,7 @@ impl BaseGQLFlowRunsHarness {
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()
             .add::<InMemoryTaskQueueWakeupSource>()
+            .add::<PollingIngestPlannerImpl>()
             .add::<TransformPlannerImpl>()
             .add::<FakeDependencyGraphIndexer>()
             .add::<DeleteDatasetUseCaseImpl>();

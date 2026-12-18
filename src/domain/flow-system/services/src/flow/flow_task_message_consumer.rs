@@ -203,7 +203,8 @@ impl FlowTaskMessageConsumer {
                             &transaction_catalog,
                             &flow.flow_binding.flow_type,
                         )?
-                        .map_task_outcome(&flow, outcome.clone())?;
+                        .map_task_outcome(&flow, outcome.clone())
+                        .await?;
                         flow_task_progress_service
                             .on_task_finished(&mut flow, task_id, event_time, &outcome)
                             .await

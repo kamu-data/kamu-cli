@@ -59,6 +59,9 @@ kamu = { workspace = true, features = [
     "testing",
 ] }
 kamu-accounts = { workspace = true }
+kamu-adapter-flow-dataset = { workspace = true, features = [
+    "testing",
+] }
 kamu-core = { workspace = true, features = [
     "testing",
 ] }
