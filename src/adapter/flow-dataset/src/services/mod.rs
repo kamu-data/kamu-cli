@@ -9,8 +9,14 @@
 
 mod dataset_resource_upstream_flow_extractor;
 mod flow_datasets_event_bridge;
+mod ingest_flow_evaluator;
+mod ingest_flow_evaluator_impl;
+mod transform_flow_evaluator;
 mod transform_flow_evaluator_impl;
 
 pub use dataset_resource_upstream_flow_extractor::*;
 pub use flow_datasets_event_bridge::*;
+pub use ingest_flow_evaluator::*;
+pub use ingest_flow_evaluator_impl::*;
+pub use transform_flow_evaluator::*;
 pub use transform_flow_evaluator_impl::*;

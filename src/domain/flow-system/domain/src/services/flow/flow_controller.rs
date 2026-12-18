@@ -53,7 +53,7 @@ pub trait FlowController: Send + Sync {
     /// The outcome of a [task built as a resource](Self::build_task_resource)
     /// as the flow records it. A controller whose tasks have typed results or
     /// errors converts them here
-    fn map_task_outcome(
+    async fn map_task_outcome(
         &self,
         _flow: &FlowState,
         outcome: odf::metadata::tasks::TaskOutcome,

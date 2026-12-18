@@ -58,6 +58,7 @@ impl PollingIngestServiceImpl {
         listener: Arc<dyn PollingIngestListener>,
     ) -> Result<PollingIngestResult, PollingIngestError> {
         let polling_source = plan.polling_source().clone();
+        let uncacheable = plan.is_uncacheable();
 
         let ctx = ingest_common::new_session_context(
             &self.engine_config,
@@ -89,6 +90,7 @@ impl PollingIngestServiceImpl {
             options,
             env_vars,
             polling_source,
+            uncacheable,
             listener,
             ctx: new_ctx,
             data_writer: &mut data_writer,
@@ -159,10 +161,7 @@ impl PollingIngestServiceImpl {
         args.listener
             .on_stage_progress(PollingIngestStage::CheckCache, 0, TotalSteps::Exact(1));
 
-        let uncacheable = args.data_writer.prev_offset().is_some()
-            && args.data_writer.prev_source_state().is_none()
-            && !matches!(args.polling_source.fetch, odf::metadata::FetchStep::Mqtt(_));
-
+        let uncacheable = args.uncacheable;
         if uncacheable && !args.options.fetch_uncacheable {
             tracing::info!("Skipping fetch of uncacheable source");
             return Ok(PollingIngestResult::UpToDate { uncacheable });
@@ -616,6 +615,7 @@ struct IngestIterationArgs<'a> {
     options: PollingIngestOptions,
     env_vars: &'a IngestEnvVars,
     polling_source: odf::metadata::SetPollingSource,
+    uncacheable: bool,
     listener: Arc<dyn PollingIngestListener>,
     ctx: SessionContext,
     data_writer: &'a mut DataWriterDataFusion,

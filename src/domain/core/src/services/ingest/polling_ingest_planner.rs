@@ -65,6 +65,18 @@ impl PollingIngestPlan {
         source
     }
 
+    /// Whether the source can tell nothing about changes since the last ingest,
+    /// so that it is fetched again only
+    /// [on request](PollingIngestOptions::fetch_uncacheable)
+    pub fn is_uncacheable(&self) -> bool {
+        self.metadata_state.prev_offset.is_some()
+            && self.metadata_state.prev_source_state.is_none()
+            && !matches!(
+                self.polling_source().fetch,
+                odf::metadata::FetchStep::Mqtt(_)
+            )
+    }
+
     pub fn metadata_state(&self) -> &DataWriterMetadataState {
         &self.metadata_state
     }

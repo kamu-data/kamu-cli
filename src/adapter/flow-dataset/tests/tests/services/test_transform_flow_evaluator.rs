@@ -117,22 +117,6 @@ impl TransformFlowEvaluatorHarness {
         )
         .await;
     }
-
-    async fn append_event(&self, created: &CreateDatasetResult, event: odf::MetadataEvent) {
-        let chain = created.dataset.as_metadata_chain();
-        let head = self.get_head(created).await;
-        let head_block = chain.get_block(&head).await.unwrap();
-        chain
-            .append(
-                MetadataFactory::metadata_block(event)
-                    .prev(&head, head_block.sequence_number)
-                    .system_time(self.system_time_source().now())
-                    .build(),
-                odf::dataset::AppendOpts::default(),
-            )
-            .await
-            .unwrap();
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

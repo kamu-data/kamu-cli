@@ -7993,6 +7993,7 @@ dependencies = [
  "internal-error",
  "kamu",
  "kamu-accounts",
+ "kamu-adapter-flow-dataset",
  "kamu-adapter-task-dataset",
  "kamu-core",
  "kamu-datasets",

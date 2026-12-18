@@ -12,6 +12,13 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_core::{
+    DatasetUpdateKind,
+    DatasetUpdateKindResolver,
+    PollingIngestResultUpToDate,
+    PullResultUpToDate,
+};
+use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
 
@@ -19,25 +26,98 @@ use crate::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetUpdateSource,
+    DatasetUpdateTaskHelper,
     FLOW_TYPE_DATASET_INGEST,
     FlowConfigRuleIngest,
     FlowScopeDataset,
+    IngestFlowEvaluator,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[dill::component]
-#[dill::interface(dyn fs::FlowController)]
-#[dill::meta(fs::FlowControllerMeta {
-    flow_type: FLOW_TYPE_DATASET_INGEST,
-})]
 pub struct FlowControllerIngest {
     catalog: dill::Catalog,
     flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
     flow_run_service: Arc<dyn fs::FlowRunService>,
+    ingest_flow_evaluator: Arc<dyn IngestFlowEvaluator>,
+    dataset_update_task_helper: DatasetUpdateTaskHelper,
+}
+
+#[dill::component(pub)]
+#[dill::interface(dyn fs::FlowController)]
+#[dill::meta(fs::FlowControllerMeta {
+    flow_type: FLOW_TYPE_DATASET_INGEST,
+})]
+impl FlowControllerIngest {
+    pub fn new(
+        catalog: dill::Catalog,
+        flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+        flow_run_service: Arc<dyn fs::FlowRunService>,
+        ingest_flow_evaluator: Arc<dyn IngestFlowEvaluator>,
+        dataset_entry_service: Arc<dyn DatasetEntryService>,
+        dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
+    ) -> Self {
+        Self {
+            catalog,
+            flow_sensor_dispatcher,
+            flow_run_service,
+            ingest_flow_evaluator,
+            dataset_update_task_helper: DatasetUpdateTaskHelper::new(
+                dataset_entry_service,
+                dataset_update_kind_resolver,
+            ),
+        }
+    }
 }
 
 impl FlowControllerIngest {
+    fn fetch_uncacheable(flow: &fs::FlowState) -> Result<bool, InternalError> {
+        if let Some(config_snapshot) = flow.config_snapshot.as_ref()
+            && config_snapshot.rule_type == FlowConfigRuleIngest::TYPE_ID
+        {
+            Ok(FlowConfigRuleIngest::from_flow_config(config_snapshot)?.fetch_uncacheable)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn map_result(result: ats::PollingIngestResultPayload) -> ts::TaskResult {
+        ats::TaskResultDatasetUpdate::Updated {
+            old_head: Some(result.old_block_hash),
+            new_head: result.new_block_hash,
+            has_more: result.has_more,
+            increment: odf::dataset::MetadataChainIncrementInterval {
+                num_blocks: result.num_blocks,
+                num_records: result.num_records,
+                updated_watermark: result.new_watermark,
+            },
+        }
+        .into_task_result()
+    }
+
+    /// The outcome of the task does not say why there was nothing to ingest, so
+    /// the metadata of the dataset is asked
+    async fn up_to_date_result(&self, flow: &fs::FlowState) -> ts::TaskResult {
+        let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
+        let uncacheable = self
+            .ingest_flow_evaluator
+            .is_source_uncacheable(&dataset_id)
+            .await
+            .unwrap_or_else(|e| {
+                // Only a hint for the user: an error must not keep the flow from finishing
+                tracing::error!(
+                    error = ?e,
+                    error_msg = %e,
+                    "Could not check whether the source is uncacheable",
+                );
+                false
+            });
+        ats::TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::PollingIngest(
+            PollingIngestResultUpToDate { uncacheable },
+        ))
+        .into_task_result()
+    }
+
     async fn run_next_iteration_ingest(
         &self,
         flow_state: &fs::FlowState,
@@ -79,19 +159,58 @@ impl fs::FlowController for FlowControllerIngest {
     ) -> Result<ts::LogicalPlan, InternalError> {
         let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
 
-        let mut fetch_uncacheable = false;
-        if let Some(config_snapshot) = flow.config_snapshot.as_ref()
-            && config_snapshot.rule_type == FlowConfigRuleIngest::TYPE_ID
-        {
-            let ingest_rule = FlowConfigRuleIngest::from_flow_config(config_snapshot)?;
-            fetch_uncacheable = ingest_rule.fetch_uncacheable;
-        }
-
         Ok(ats::LogicalPlanDatasetUpdate {
             dataset_id,
-            fetch_uncacheable,
+            fetch_uncacheable: Self::fetch_uncacheable(flow)?,
         }
         .into_logical_plan())
+    }
+
+    /// A dataset with a pull alias, which is synced instead, is left to the
+    /// legacy task system
+    #[tracing::instrument(name = "FlowControllerIngest::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
+    async fn build_task_resource(
+        &self,
+        flow: &fs::FlowState,
+    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+        let Some((target, DatasetUpdateKind::PollingIngest)) =
+            self.dataset_update_task_helper.resolve_target(flow).await?
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(fs::FlowTaskResource {
+            account: target.account.clone(),
+            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::PollingIngest(
+                ts::TaskSpecPollingIngest {
+                    common: ts::TaskSpecCommon::default(),
+                    params: ts::PollingIngestParams {
+                        target: Some(target),
+                        fetch_uncacheable: Some(Self::fetch_uncacheable(flow)?),
+                        target_records_per_slice: None,
+                    },
+                },
+            )),
+        }))
+    }
+
+    async fn map_task_outcome(
+        &self,
+        flow: &fs::FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<ts::TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        Ok(match outcome {
+            Outcome::Success(success) => ts::TaskOutcome::Success(Self::map_result(
+                ts::TaskPayload::from_success(success).int_err()?,
+            )),
+            Outcome::NoOp(_) => ts::TaskOutcome::Success(self.up_to_date_result(flow).await),
+            Outcome::Failed(failed) => {
+                ts::TaskOutcome::Failed(DatasetUpdateTaskHelper::map_failure(flow, failed)?)
+            }
+            Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
+        })
     }
 
     #[tracing::instrument(name = "FlowControllerIngest::propagate_success", skip_all, fields(flow_id = %success_flow_state.flow_id))]

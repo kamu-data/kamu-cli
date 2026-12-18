@@ -168,6 +168,8 @@ impl FlowHarness {
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
             .add_value(mock_transform_flow_evaluator)
             .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
+            .add_value(MockIngestFlowEvaluator::new())
+            .bind::<dyn IngestFlowEvaluator, MockIngestFlowEvaluator>()
             .add_value(MockDatasetUpdateKindResolver::new())
             .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
             .add::<DependencyGraphServiceImpl>()
@@ -187,7 +189,7 @@ impl FlowHarness {
             kamu_adapter_flow_dataset::register_dependencies(
                 &mut b,
                 kamu_adapter_flow_dataset::FlowDatasetAdapterDependencyOpts {
-                    with_default_transform_evaluator: false,
+                    with_default_flow_evaluators: false,
                 },
             );
 
