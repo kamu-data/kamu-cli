@@ -49,6 +49,7 @@ serde = { version = "1", features = [
 ] }
 serde_json = { version = "1", default-features = false }
 tracing = "0.1"
+url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 
 
@@ -77,4 +78,3 @@ test-log = { version = "0.2", features = [
 ] }
 tokio = { version = "1", default-features = false, features = [
 ] }
-url = { version = "2", default-features = false }

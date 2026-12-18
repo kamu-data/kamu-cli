@@ -31,7 +31,12 @@ use kamu_task_system::{Task, TaskEventStore, TaskID, TaskOutcome, TaskProgressMe
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::TaskSchedulerImpl;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
-use kamu_webhooks_inmem::InMemoryWebhookWatermarkRepository;
+use kamu_webhooks::WebhooksConfig;
+use kamu_webhooks_inmem::{
+    InMemoryWebhookSubscriptionEventStore,
+    InMemoryWebhookWatermarkRepository,
+};
+use kamu_webhooks_services::WebhookSubscriptionQueryServiceImpl;
 use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::task::yield_now;
@@ -181,7 +186,10 @@ impl FlowHarness {
             .add::<FakeDatasetReferenceService>()
             .add::<FlowControllerWebhookDeliver>()
             .add::<DatasetRefUpdatedWatermarkProvider>()
-            .add::<InMemoryWebhookWatermarkRepository>();
+            .add::<InMemoryWebhookWatermarkRepository>()
+            .add::<InMemoryWebhookSubscriptionEventStore>()
+            .add::<WebhookSubscriptionQueryServiceImpl>()
+            .add_value(WebhooksConfig::default());
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
