@@ -206,10 +206,11 @@ task deleted. Each step reads the task anew; a step another writer interrupts is
 A task past `Pending` that needs reconciliation again, such as after a label edit, only gets its
 generation recorded as reconciled.
 
-Admission checks no permissions and does not look the target up again. Apply checks the caller. A
-worker of a dataset kind runs its [operation job](dataset-operations.md#5-who-runs-it) as the
-execution identity, and the job checks the permission the operation needs, so a change in between is
-seen there. Admission runs right after apply, so a check there would catch nothing these two miss.
+Admission checks no permissions and does not look the target up again. Apply checks the caller. The
+[operation job](dataset-operations.md#5-who-runs-it) that a worker of a dataset kind runs checks the
+permission the operation needs, so a change in between is seen there; until execution identity is
+enforced, it runs as the node, which passes. Admission runs right after apply, so a check there would
+catch nothing these two miss.
 
 **Cancellation and finalization** of a task whose deletion was requested:
 
@@ -449,10 +450,40 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
    `ProbeTaskWorker` is the smallest example.
 2. Return `Finished` after ending the claim and `ShutDown` on a shutdown. Pass on the errors of
    `TaskExecution`, `ClaimLost` included.
-3. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
+3. For an operation of a dataset, run its [job](dataset-operations.md#1-components) and pass `TaskJobHooks`,
+   which saves the plan and finishes the task in the job's own transactions. `TransformTaskWorker` is the
+   example ([below](#transform)).
+4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
 `Transform` and `Probe` are the kinds with a worker.
+
+### Transform
+
+`TransformTaskWorker` runs one transform of a derivative through `TransformJob`, whose transactions the
+task joins:
+
+| The job | The task |
+| --- | --- |
+| Plans | Saves `TaskPlan` with a `TransformPlan` in the same transaction. A later attempt [rebuilds it](derived-dataset-transform.md#45-rebuilding-a-stored-plan), so it processes the same input |
+| Runs the engine | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the engine. The agent aborts a run before its claim is given to another |
+| Moves `HEAD` | Finishes as `Success` with a `TransformResult` in the same transaction: both happen or neither |
+
+When another writer changed the task in that moment, such as its labels, the worker runs the job again from
+the saved plan, the engine included. Each run has an operation ID of its own, so it never uses the files of
+an earlier one.
+
+A transform without new input, or with an input that was never pulled, ends as `NoOp`. Failures:
+
+| Failure | `error` | Recoverable |
+| --- | --- | --- |
+| An input was compacted or reset | `InputDatasetCompacted`, with the DID of the input | no |
+| Another writer moved `HEAD` | `HeadMoved`, with the expected and the found head | yes |
+| The dataset or an input does not exist, or the task may not use it: one message for both | — | no |
+| The engine failed or could not start, the output does not fit the schema, the transform is missing or its inputs changed | — | as the job's error says |
+
+A message is a fixed sentence, since whoever reads the target may not be allowed to see the names of its
+inputs. Only an invalid query also shows the engine's message. The details go to the log.
 
 ### Rejected approaches
 

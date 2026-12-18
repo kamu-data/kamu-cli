@@ -85,8 +85,10 @@ flowchart LR
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,
   `kamu reset` and `kamu verify` run their one job directly. `PushIngestDataUseCase` is not a job:
   it runs in the request's or the command's transaction ([push-ingest.md](push-ingest.md)).
-- **Task runners** map a task definition to a job and the job's result to a task outcome. They run
-  as `Principal::Node` ([§5](#5-who-runs-it)).
+- **Task runners** of the legacy task system map a task definition to a job and the job's result to a
+  task outcome. **Task workers** do the same for `Task` resources
+  ([task-resources.md](task-resources.md#6-running-a-task)). Both run as `Principal::Node`
+  ([§5](#5-who-runs-it)).
 - **Telemetry:** each job records one `outcome` on its `<Job>Impl_run` span
   ([`span_outcome.rs`](../../src/infra/core/src/utils/span_outcome.rs)). `dataset_deleted` also
   covers a dataset the principal can no longer read, which the guard reports as not found;
@@ -231,6 +233,7 @@ Consequences shared by every operation:
 | --- | --- | --- |
 | CLI command, GraphQL mutation, REST request | the caller | in the job, through `DatasetOperationGuard`, per operation and dataset; `kamu pull` and `kamu push` also check the whole batch before running any job |
 | Task run by a flow | `Principal::Node` | when the flow is configured or triggered, by the GraphQL mutations ([flow-system.md](flow-system.md#12-graphql-api)); the job's own check always passes for the node |
+| `Task` resource applied directly | `Principal::Node` | at apply, which only administrators may do ([task-resources.md](task-resources.md#2-task-resource)); the job's own check always passes for the node |
 
 Why background work runs as the node, and how its catalog is built, is owned by
 [identity.md](identity.md#background-work-runs-as-the-node). The permission each operation needs is

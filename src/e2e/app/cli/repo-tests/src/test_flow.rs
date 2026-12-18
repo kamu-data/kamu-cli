@@ -1409,6 +1409,24 @@ pub async fn test_trigger_flow_execute_transform(mut kamu_api_server_client: Kam
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the flow reports the same, and its work
+/// was a `Task` resource
+pub async fn test_trigger_flow_execute_transform_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_execute_transform(client.clone()).await;
+
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    let tasks = ctx
+        .list_json(&["tasks", "--target", "leaderboard", "--include-deleted"])
+        .await;
+    let [task] = tasks.as_array().unwrap().as_slice() else {
+        panic!("expected one task: {tasks:#}");
+    };
+    pretty_assertions::assert_eq!(task["Kind"], "Transform", "{task:#}");
+    pretty_assertions::assert_eq!(task["Outcome"], "Success", "{task:#}");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_trigger_flow_execute_transform_no_set_transform(
     mut kamu_api_server_client: KamuApiServerClient,
 ) {
