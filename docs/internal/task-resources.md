@@ -1,8 +1,9 @@
 # Task Resources — Architecture
 
 > **Status:** in progress; so far `Transform` and the test kind `Probe` have workers. The flow system runs its
-> work as the tasks of [task-system.md](task-system.md), except for system flows in the `New` mode of
-> [`flowSystem.taskSystem`](flow-system.md#activation).
+> work as the tasks of [task-system.md](task-system.md). In the `New` mode of
+> [`flowSystem.taskSystem`](flow-system.md#activation), some flows
+> [run theirs as `Task` resources](flow-system.md#10-flow-types).
 > Type names and paths below are drawn from source — when they drift, treat the source as canonical
 > and update this page.
 

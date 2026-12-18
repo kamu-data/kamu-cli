@@ -20,6 +20,7 @@ use kamu_accounts::{DEFAULT_ACCOUNT_NAME_STR, TEST_ACCOUNT_ID};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::{DatasetRefUpdatedWatermarkProvider, FlowControllerWebhookDeliver};
 use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
+use kamu_core::{DatasetUpdateKindResolver, MockDatasetUpdateKindResolver};
 use kamu_datasets::*;
 use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_datasets_services::testing::{FakeDatasetEntryService, FakeDatasetReferenceService};
@@ -167,6 +168,8 @@ impl FlowHarness {
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
             .add_value(mock_transform_flow_evaluator)
             .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
+            .add_value(MockDatasetUpdateKindResolver::new())
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
             .add::<DependencyGraphServiceImpl>()
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()

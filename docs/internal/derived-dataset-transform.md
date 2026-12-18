@@ -350,6 +350,9 @@ live here:
   has no schema); or `UpToDate`, also when an input was never pulled. `evaluate_transform_status`
   fails on a changed input list (`InputsChanged`); the evaluator turns that into `UpToDate` with a
   warning, so the sensor waits instead of failing.
+- In the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) a `Transform` task resource
+  replaces the update task: `TransformTaskWorker` runs the same `TransformJob`
+  ([task-resources.md](task-resources.md)).
 - The update task runs the transform under the rule of [§4.4](#44-transactions) and never resets
   the derivative; how it maps a diverged or never-pulled input to its outcome is owned by
   [task-system.md](task-system.md#71-update-dataset).

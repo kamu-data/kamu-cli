@@ -686,7 +686,7 @@ impl TransformTaskWorkerHarness {
         let TaskOutcome::Success(success) = outcome else {
             panic!("The task did not succeed: {outcome:?}");
         };
-        serde_json::from_value(success.entries["result"].clone()).unwrap()
+        TaskPayload::from_success(success).unwrap()
     }
 
     async fn failure(&self, id: &ResourceID) -> TaskOutcomeFailed {

@@ -475,13 +475,17 @@ its own consumer in front:
 
 `FlowTaskMessageConsumer` takes the progress from the message and never reads the resource, so a flow
 completes even if its task was purged meanwhile. It ignores a task that is not the latest of the flow
-(`FlowState::last_task_resource_id`). The flow records the outcome as:
+(`FlowState::last_task_resource_id`). `FlowController::map_task_outcome` turns the outcome into the one
+the flow records, so that flows store the same for both task systems:
 
-| Outcome of the resource | Outcome on the flow |
-| --- | --- |
-| `Success`, `NoOp` | `Success` with an empty result |
-| `Failed` | `Failed` with `TaskError::general`, which keeps the message |
-| `Cancelled` | `Cancelled` |
+| Outcome of the resource | Outcome on the flow, by default | For a `Transform` |
+| --- | --- | --- |
+| `Success` | `Success` with an empty result | `TaskResultDatasetUpdate::Updated` |
+| `NoOp` | `Success` with an empty result | `TaskResultDatasetUpdate::UpToDate` |
+| `Failed` with `InputDatasetCompacted` | as any failure | `TaskErrorDatasetUpdate::InputDatasetCompacted` |
+| `Failed` with `HeadMoved` | as any failure | `TaskErrorDatasetCommit::RefMoved` |
+| Any other `Failed` | `Failed` with `TaskError::general`, which keeps the message | the default |
+| `Cancelled` | `Cancelled` | the default |
 
 #### Repeated and skipped states
 
@@ -732,9 +736,16 @@ not change.
 | `dev.kamu.flow.webhook.deliver` | `FlowControllerWebhookDeliver` | webhook subscription | — | `LogicalPlanWebhookDeliver` | `DatasetUpdatedWebhookSensor` |
 | `dev.kamu.flow.system.gc` | `FlowControllerSystemGC` | system | — | `LogicalPlanProbe` (a 20 s placeholder) | — |
 
-`FlowControllerSystemGC` also builds a `Task` resource: a `Probe` with the same 20 seconds, owned by the
-[node](identity.md#the-principal). The other controllers build none. No API sets a trigger for the GC
-flow.
+Two controllers also build a `Task` resource; the others build none:
+
+- **`FlowControllerSystemGC`**: a `Probe` with the same 20 seconds, owned by the
+  [node](identity.md#the-principal).
+- **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner. A dataset with
+  a pull alias is synced instead, which only the legacy task system does, so its flow stays there
+  (`DatasetUpdateKindResolver`). So does the flow of a dataset that is deleted or has several pull
+  aliases, whose legacy task reports the failure.
+
+No API sets a trigger for the GC flow.
 
 Flow type strings, scope attribute names and configuration `TYPE_ID`s are persisted in events;
 use the `kamu-renaming-a-concept` skill before changing any of them.
@@ -991,7 +1002,8 @@ Wakeup channels and their SQLite polling equivalents are in
    `TYPE_ID`. `from_flow_config` does not check the type, so check `rule_type` before decoding.
 5. **Controller**: a dill component implementing `FlowController` with `FlowControllerMeta`.
    `build_task_logical_plan` reads the scope and the config snapshot; `build_task_resource` does the
-   same for a task that can run as a `Task` resource ([§7](#activation)); `propagate_success`
+   same for a task that can run as a `Task` resource ([§7](#activation)), and `map_task_outcome` converts
+   its typed results and errors ([§7](#progress-of-a-task)); `propagate_success`
    dispatches to sensors if others depend on this flow. Override `ensure_flow_sensor` if the type
    supports reactive triggers.
 6. **Sensor**, for reactive triggers: implement `FlowSensor`; keep it idempotent, since it is
