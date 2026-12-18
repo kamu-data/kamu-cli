@@ -8,5 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod format_collection;
+mod truncate_to_json_len;
 
 pub use format_collection::*;
+pub use truncate_to_json_len::*;

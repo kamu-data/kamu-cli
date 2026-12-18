@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TransformResult",
+  "title": "Transform result",
+  "description": "The result of a successful Transform task: what it committed to the derivative dataset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "oldBlockHash",
+    "newBlockHash",
+    "numBlocks",
+    "numRecords"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "TransformResult"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset before the transform"
+    },
+    "newBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset after the transform"
+    },
+    "numBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks the transform appended"
+    },
+    "numRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records the transform appended"
+    },
+    "newOffsetInterval": {
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/OffsetInterval",
+      "description": "Offsets of the appended records, if any"
+    },
+    "newWatermark": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Watermark of the dataset, when the transform changed it"
+    }
+  }
+}

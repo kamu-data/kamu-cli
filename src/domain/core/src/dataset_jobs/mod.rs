@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 mod compaction_job;
-mod dataset_job_hooks;
 mod polling_ingest_job;
 mod reset_job;
 mod set_chain_ref_error;
@@ -18,7 +17,6 @@ mod transform_job;
 mod verify_job;
 
 pub use compaction_job::*;
-pub use dataset_job_hooks::*;
 pub use polling_ingest_job::*;
 pub use reset_job::*;
 pub(crate) use set_chain_ref_error::*;

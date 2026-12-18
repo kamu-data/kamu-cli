@@ -127,6 +127,7 @@ members = [
     "src/utils/http-common",
     "src/utils/init-on-startup",
     "src/utils/internal-error",
+    "src/utils/job-hooks",
     "src/utils/kamu-cli-puppet",
     "src/utils/messaging-outbox",
     "src/utils/multiformats",
@@ -167,6 +168,7 @@ graphql-http = { version = "0.275.0", path = "src/utils/graphql-http", default-f
 http-common = { version = "0.275.0", path = "src/utils/http-common", default-features = false }
 init-on-startup = { version = "0.275.0", path = "src/utils/init-on-startup", default-features = false }
 internal-error = { version = "0.275.0", path = "src/utils/internal-error", default-features = false }
+job-hooks = { version = "0.275.0", path = "src/utils/job-hooks", default-features = false }
 kamu-cli-puppet = { version = "0.275.0", path = "src/utils/kamu-cli-puppet", default-features = false }
 kamu-datafusion-cli = { version = "0.275.0", path = "src/utils/datafusion-cli", default-features = false }
 messaging-outbox = { version = "0.275.0", path = "src/utils/messaging-outbox", default-features = false }

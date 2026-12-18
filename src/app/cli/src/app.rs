@@ -586,6 +586,7 @@ pub fn configure_base_catalog(
     kamu_configuration_services::register_dependencies(&mut b);
     kamu_storage_services::register_dependencies(&mut b);
     kamu_task_system_services::register_dependencies(&mut b);
+    kamu_adapter_task_dataset::register_worker_dependencies(&mut b);
 
     kamu_auth_rebac_services::register_dependencies(&mut b, workspace_status.is_indexing_needed());
 

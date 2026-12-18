@@ -12,9 +12,9 @@ use std::sync::Arc;
 use database_common::transaction;
 use dill::{component, interface};
 use internal_error::InternalError;
+use job_hooks::JobHookError;
 use kamu_accounts::Principal;
 use kamu_core::{
-    DatasetJobHookError,
     TransformElaborateError,
     TransformElaboration,
     TransformExecutionPlan,
@@ -182,9 +182,9 @@ impl TransformJobImpl {
             Err(TransformJobError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(TransformJobError::RefCASFailed(_)) => SpanOutcome::RefMoved,
             Err(TransformJobError::Access(_)) => SpanOutcome::NotAllowed,
-            Err(TransformJobError::Hook(
-                DatasetJobHookError::Stopped | DatasetJobHookError::Interrupted,
-            )) => SpanOutcome::Stopped,
+            Err(TransformJobError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
+                SpanOutcome::Stopped
+            }
             // An input without new data leaves nothing to transform; a flow treats it as up to
             // date, while `kamu pull` reports it
             Err(TransformJobError::Elaborate(TransformElaborateError::InputNotPulled(_))) => {
@@ -198,7 +198,7 @@ impl TransformJobImpl {
                     | TransformElaborateError::Internal(_),
                 )
                 | TransformJobError::Execute(_)
-                | TransformJobError::Hook(DatasetJobHookError::Internal(_))
+                | TransformJobError::Hook(JobHookError::Internal(_))
                 | TransformJobError::Internal(_),
             ) => SpanOutcome::Failed,
         }

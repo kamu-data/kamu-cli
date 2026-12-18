@@ -50,7 +50,7 @@ impl UpdateDatasetTaskRunner {
         task_update: TaskDefinitionDatasetUpdate,
     ) -> Result<TaskOutcome, InternalError> {
         let outcome = self.run_update_job(task_update).await;
-        TaskSpanOutcome::record(&outcome);
+        TaskSpanOutcome::from(&outcome).record();
         outcome
     }
 

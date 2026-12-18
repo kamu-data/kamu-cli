@@ -1037,7 +1037,7 @@ async fn test_transform_rebuild_detects_mismatch() {
 
     // A stored plan whose input interval disagrees with what its pinned heads produce
     let mut tampered = stored.clone();
-    tampered.query_inputs[0].offset_interval = None;
+    tampered.query_inputs[0].new_offset = None;
     assert_matches!(
         harness
             .rebuild_transform(bar_target.clone(), &tampered)
@@ -1079,7 +1079,7 @@ async fn test_transform_rebuild_after_ref_moved() {
     assert_matches!(
         harness.rebuild_transform(bar_target, &stored).await,
         Err(TransformRebuildError::HeadMoved(TransformHeadMovedError { expected_head, .. }))
-            if expected_head == stored.expected_head
+            if expected_head == stored.old_block_hash
     );
 }
 
@@ -1641,10 +1641,6 @@ async fn test_transform_verification_plan_uses_transform_in_effect() {
 
     assert_eq!(operation.steps.len(), 1);
     assert_eq!(operation.steps[0].request.transform, original.transform);
-    assert_eq!(
-        operation.steps[0].request.transform_block,
-        original.transform_block
-    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

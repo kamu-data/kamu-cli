@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/HeadMoved",
+  "title": "Head moved",
+  "description": "A TaskError: another writer moved the head of the dataset during the task, which committed nothing. Recoverable.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "expectedHead",
+    "actualHead"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "HeadMoved"
+    },
+    "expectedHead": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Head the task was based on"
+    },
+    "actualHead": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Head the task found, when known"
+    }
+  }
+}

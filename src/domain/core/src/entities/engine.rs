@@ -81,8 +81,6 @@ pub struct TransformRequestExt {
     pub head: odf::Multihash,
     /// Transformation that will be applied to produce new data
     pub transform: odf::metadata::Transform,
-    /// Hash of the `SetTransform` block that defines the transformation
-    pub transform_block: odf::Multihash,
     /// System time to use for new records
     pub system_time: DateTime<Utc>,
     /// Expected data schema (if already defined)

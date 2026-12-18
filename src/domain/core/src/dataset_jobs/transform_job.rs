@@ -10,12 +10,11 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
+use job_hooks::{JobAttempt, JobHookError};
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
 use crate::{
-    DatasetJobAttempt,
-    DatasetJobHookError,
     TransformElaborateError,
     TransformExecuteError,
     TransformListener,
@@ -44,7 +43,7 @@ pub trait TransformJob: Send + Sync {
     ) -> Result<TransformResult, TransformJobError>;
 }
 
-pub type TransformJobAttempt<'a> = DatasetJobAttempt<'a, TransformPlanPayload, TransformResult>;
+pub type TransformJobAttempt<'a> = JobAttempt<'a, TransformPlanPayload, TransformResult>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -83,7 +82,7 @@ pub enum TransformJobError {
 
     /// A hook of the attempt ended the job; nothing was committed
     #[error(transparent)]
-    Hook(#[from] DatasetJobHookError),
+    Hook(#[from] JobHookError),
 
     #[error(transparent)]
     Internal(#[from] InternalError),
