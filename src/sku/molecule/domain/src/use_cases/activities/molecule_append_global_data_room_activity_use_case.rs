@@ -19,7 +19,7 @@ use crate::MoleculeDataRoomActivityPayloadRecord;
 pub trait MoleculeAppendGlobalDataRoomActivityUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         source_event_time: Option<DateTime<Utc>>,
         activity_record: MoleculeDataRoomActivityPayloadRecord,
     ) -> Result<(), MoleculeAppendDataRoomActivityError>;

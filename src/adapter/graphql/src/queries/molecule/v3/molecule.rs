@@ -76,7 +76,7 @@ impl MoleculeV3 {
     }
 
     async fn get_molecule_projects_mapping(
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         molecule_view_projects_uc: &dyn MoleculeViewProjectsUseCase,
         mode: MoleculeViewProjectsMode,
     ) -> Result<HashMap<kamu_molecule_domain::OclId, Arc<MoleculeProject>>, GqlError> {

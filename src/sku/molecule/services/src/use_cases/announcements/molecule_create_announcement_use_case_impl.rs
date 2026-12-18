@@ -83,7 +83,7 @@ impl MoleculeCreateAnnouncementUseCase for MoleculeCreateAnnouncementUseCaseImpl
     )]
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         molecule_project: &MoleculeProject,
         source_event_time: Option<DateTime<Utc>>,
         announcement: MoleculeAnnouncementPayloadRecord,
@@ -107,7 +107,7 @@ impl MoleculeCreateAnnouncementUseCase for MoleculeCreateAnnouncementUseCaseImpl
 
         let global_announcements_writer = self
             .announcements_service
-            .global_writer(&molecule_subject.account_handle.name, true) // TODO: try to create once as start-up job?
+            .global_writer(&molecule_subject.name, true) // TODO: try to create once as start-up job?
             .await
             .map_err(MoleculeDatasetErrorExt::adapt::<MoleculeCreateAnnouncementError>)?;
 
@@ -158,7 +158,7 @@ impl MoleculeCreateAnnouncementUseCase for MoleculeCreateAnnouncementUseCaseImpl
                         MoleculeAnnouncementMessage::published(
                             source_event_time.unwrap_or(insertion_system_time),
                             insertion_system_time,
-                            molecule_subject.account_handle.did.clone(),
+                            molecule_subject.did.clone(),
                             molecule_project.ocl_id.clone(),
                             project_announcement_record.payload,
                         ),

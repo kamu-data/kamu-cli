@@ -19,7 +19,7 @@ use crate::{MoleculeAnnouncementPayloadRecord, MoleculeProject};
 pub trait MoleculeCreateAnnouncementUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         molecule_project: &MoleculeProject,
         source_event_time: Option<DateTime<Utc>>,
         announcement_record: MoleculeAnnouncementPayloadRecord,

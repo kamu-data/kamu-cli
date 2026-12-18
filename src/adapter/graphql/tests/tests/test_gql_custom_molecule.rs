@@ -14,13 +14,7 @@ use base64::Engine as _;
 use bon::bon;
 use chrono::Utc;
 use indoc::indoc;
-use kamu_accounts::{
-    AccountHandle,
-    AccountQuotaService,
-    CurrentAccountSubject,
-    LoggedAccount,
-    QuotaType,
-};
+use kamu_accounts::{AccountHandle, AccountQuotaService, CurrentAccountSubject, QuotaType};
 use kamu_adapter_graphql::data_loader::{account_entity_data_loader, dataset_handle_data_loader};
 use kamu_adapter_graphql::traits::ResponseExt;
 use kamu_core::*;
@@ -29,7 +23,7 @@ use kamu_datasets::{
     CreateDatasetResult,
     DatasetRegistry,
     DatasetRegistryExt,
-    MockDatasetActionAuthorizer,
+    MockDatasetPermissionChecker,
 };
 use kamu_molecule_domain::{MoleculeCreateProjectUseCase, OclId, Symbol};
 use kamu_search::*;
@@ -1089,9 +1083,7 @@ async fn test_molecule_disable_enable_project(search_variant: GraphQLMoleculeHar
         .build()
         .await;
 
-    let molecule_subject = LoggedAccount {
-        account_handle: harness.molecule_account_handle.clone(),
-    };
+    let molecule_subject = harness.molecule_account_handle.clone();
 
     let create_project_uc = harness
         .catalog_authorized
@@ -13363,7 +13355,7 @@ impl GraphQLMoleculeHarness {
     async fn new(
         search_variant: GraphQLMoleculeHarnessSearchVariant,
         tenancy_config: TenancyConfig,
-        mock_dataset_action_authorizer: Option<MockDatasetActionAuthorizer>,
+        mock_dataset_permission_checker: Option<MockDatasetPermissionChecker>,
         #[builder(default = PredefinedAccountOpts {
             is_admin: false,
             can_provision_accounts: true,
@@ -13382,7 +13374,7 @@ impl GraphQLMoleculeHarness {
             let b = BaseGQLDatasetHarness::builder()
                 .tenancy_config(tenancy_config)
                 .outbox_provider(OutboxProvider::Dispatching)
-                .maybe_mock_dataset_action_authorizer(mock_dataset_action_authorizer);
+                .maybe_mock_dataset_permission_checker(mock_dataset_permission_checker);
             if let Some(es_base_harness) = &maybe_es_base_harness {
                 b.base_catalog(es_base_harness.catalog())
                     .system_time_source_provider(SystemTimeSourceProvider::Inherited)
@@ -13423,6 +13415,7 @@ impl GraphQLMoleculeHarness {
             .add::<kamu::PushIngestPlannerImpl>()
             .add::<kamu::PushIngestExecutorImpl>()
             .add::<kamu::PushIngestDataUseCaseImpl>()
+            .add::<kamu_datasets_services::DatasetOperationGuardImpl>()
             .add::<kamu_wakeup_listener_inmem::InMemoryWakeupHub>()
             .add::<wakeup_listener::WakeupListenerMetrics>()
             .add::<kamu_adapter_http::platform::UploadServiceLocal>()
@@ -13465,9 +13458,9 @@ impl GraphQLMoleculeHarness {
             ..
         } = authentication_catalogs_ext(
             &base_catalog,
-            Some(CurrentAccountSubject::Logged(LoggedAccount {
-                account_handle: molecule_account_handle.clone(),
-            })),
+            Some(CurrentAccountSubject::Logged(
+                molecule_account_handle.clone(),
+            )),
             predefined_account_opts,
         )
         .await;
@@ -13479,10 +13472,7 @@ impl GraphQLMoleculeHarness {
         // Ensure search indexes schemas are properly initialized
         if elasticsearch_backed {
             let indexing_catalog = dill::CatalogBuilder::new_chained(&catalog_no_subject)
-                .add_value(KamuBackgroundCatalog::new(
-                    catalog_no_subject,
-                    CurrentAccountSubject::new_test(),
-                ))
+                .add_value(KamuBackgroundCatalog::new(catalog_no_subject))
                 .build();
             ElasticsearchBaseHarness::run_initial_indexing(&indexing_catalog).await;
         }

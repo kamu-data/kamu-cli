@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use kamu_datasets::CollectionPath;
 use messaging_outbox::Message;
 
-use crate::{MoleculeDataRoomEntry, OclId};
+use crate::{MESSAGE_PRODUCER_MOLECULE_DATA_ROOM_SERVICE, MoleculeDataRoomEntry, OclId};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -143,6 +143,8 @@ impl MoleculeDataRoomMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for MoleculeDataRoomMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_MOLECULE_DATA_ROOM_SERVICE;
+
     fn version() -> u32 {
         MOLECULE_DATA_ROOM_MESSAGE_OUTBOX_VERSION
     }

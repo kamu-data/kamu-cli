@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use internal_error::ResultIntoInternal;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_core::PushIngestResult;
 use kamu_molecule_domain::*;
 use messaging_outbox::{Outbox, OutboxExt};
@@ -41,14 +41,14 @@ impl MoleculeDisableProjectUseCase for MoleculeDisableProjectUseCaseImpl {
     )]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         source_event_time: Option<DateTime<Utc>>,
         ocl_id: OclId,
     ) -> Result<MoleculeProject, MoleculeDisableProjectError> {
         // Gain write access to projects dataset
         let projects_writer = self
             .projects_service
-            .writer(&molecule_subject.account_handle.name, false)
+            .writer(&molecule_subject.name, false)
             .await
             .map_err(MoleculeDatasetErrorExt::adapt::<MoleculeDisableProjectError>)?;
 
@@ -101,7 +101,7 @@ impl MoleculeDisableProjectUseCase for MoleculeDisableProjectUseCaseImpl {
                         MoleculeProjectMessage::disabled(
                             source_event_time.unwrap_or(insertion_system_time),
                             insertion_system_time,
-                            molecule_subject.account_handle.did.clone(),
+                            molecule_subject.did.clone(),
                             new_changelog_record.payload.odf_account_id.clone(),
                             new_changelog_record.payload.ocl_id.clone(),
                             new_changelog_record.payload.symbol.clone(),

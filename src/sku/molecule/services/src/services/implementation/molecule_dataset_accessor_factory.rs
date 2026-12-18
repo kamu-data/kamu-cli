@@ -23,7 +23,7 @@ use kamu_core::{
 };
 use kamu_datasets::{
     CreateDatasetFromSnapshotUseCase,
-    DatasetAction,
+    DatasetPermission,
     ReadCheckedDataset,
     ResolvedDataset,
     WriteCheckedDataset,
@@ -51,7 +51,7 @@ impl MoleculeDatasetAccessorFactory {
     ) -> Result<MoleculeDatasetReader, RebacDatasetRefUnresolvedError> {
         let resolved_dataset = self
             .rebac_dataset_registry_facade
-            .resolve_dataset_by_ref(dataset_ref, DatasetAction::Read)
+            .resolve_dataset_by_ref(dataset_ref, DatasetPermission::Read)
             .await?;
 
         Ok(MoleculeDatasetReader {
@@ -68,7 +68,7 @@ impl MoleculeDatasetAccessorFactory {
     ) -> Result<MoleculeDatasetWriter, RebacDatasetRefUnresolvedError> {
         let resolved_dataset = match self
             .rebac_dataset_registry_facade
-            .resolve_dataset_by_ref(dataset_ref, DatasetAction::Write)
+            .resolve_dataset_by_ref(dataset_ref, DatasetPermission::Write)
             .await
         {
             Ok(ds) => Ok(ds),
@@ -141,7 +141,9 @@ impl MoleculeDatasetWriter {
             .map_err(|e| match e {
                 PushIngestDataError::Execution(e) => e,
                 PushIngestDataError::Internal(e) => PushIngestError::Internal(e),
-                e @ PushIngestDataError::Planning(_) => PushIngestError::Internal(e.int_err()),
+                e @ (PushIngestDataError::Planning(_)
+                | PushIngestDataError::NotFound(_)
+                | PushIngestDataError::Access(_)) => PushIngestError::Internal(e.int_err()),
             })?;
 
         Ok(res)

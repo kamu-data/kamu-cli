@@ -107,6 +107,10 @@ interface "MessageConsumerT<DatasetDependenciesMessage>" <<i>>
 interface "MessageConsumerT<DatasetKeyBlocksMessage>" <<i>>
 interface "MessageConsumerT<DatasetLifecycleMessage>" <<i>>
 interface "MessageConsumerT<DatasetReferenceMessage>" <<i>>
+interface "MessageConsumerT<MoleculeActivityMessage>" <<i>>
+interface "MessageConsumerT<MoleculeAnnouncementMessage>" <<i>>
+interface "MessageConsumerT<MoleculeDataRoomMessage>" <<i>>
+interface "MessageConsumerT<MoleculeProjectMessage>" <<i>>
 interface "MessageConsumerT<RebacDatasetPropertiesMessage>" <<i>>
 interface "MessageConsumerT<RebacDatasetRelationsMessage>" <<i>>
 interface "MessageConsumerT<ResourceLifecycleMessage>" <<i>>
@@ -373,31 +377,19 @@ class "LocalResourceFacadeImpl"
 class "LoginFlowService"
 class "LoginPasswordAuthProvider"
 class "LoginService"
-<<<<<<< HEAD
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-class "MessageDispatcherT" <<singleton>>
-=======
 class "MessageDispatcherT<AccountLifecycleMessage>" <<singleton>>
 class "MessageDispatcherT<DatasetDependenciesMessage>" <<singleton>>
 class "MessageDispatcherT<DatasetExternallyChangedMessage>" <<singleton>>
 class "MessageDispatcherT<DatasetKeyBlocksMessage>" <<singleton>>
 class "MessageDispatcherT<DatasetLifecycleMessage>" <<singleton>>
 class "MessageDispatcherT<DatasetReferenceMessage>" <<singleton>>
+class "MessageDispatcherT<MoleculeActivityMessage>" <<singleton>>
+class "MessageDispatcherT<MoleculeAnnouncementMessage>" <<singleton>>
+class "MessageDispatcherT<MoleculeDataRoomMessage>" <<singleton>>
+class "MessageDispatcherT<MoleculeProjectMessage>" <<singleton>>
 class "MessageDispatcherT<RebacDatasetPropertiesMessage>" <<singleton>>
 class "MessageDispatcherT<RebacDatasetRelationsMessage>" <<singleton>>
 class "MessageDispatcherT<ResourceLifecycleMessage>" <<singleton>>
->>>>>>> v0.274.0
 class "MetadataChainDbBackedConfig" <<singleton>>
 class "MetadataQueryServiceImpl"
 class "ModifyAccountPasswordUseCaseImpl"
@@ -1264,23 +1256,23 @@ class "WsSmartTransferProtocolClient"
 "SearchEntitySchemaProvider" <|-- "MoleculeSearchSchemaProvider"
 "MoleculeSearchSchemaProvider"  --> "Catalog"
 "MessageConsumer" <|-- "MoleculeActivitySearchUpdater"
-"MessageConsumerT" <|-- "MoleculeActivitySearchUpdater"
+"MessageConsumerT<MoleculeActivityMessage>" <|-- "MoleculeActivitySearchUpdater"
 "MoleculeActivitySearchUpdater"  --> "SearchService"
 "MessageConsumer" <|-- "MoleculeAnnouncementSearchUpdater"
-"MessageConsumerT" <|-- "MoleculeAnnouncementSearchUpdater"
+"MessageConsumerT<MoleculeAnnouncementMessage>" <|-- "MoleculeAnnouncementSearchUpdater"
 "MoleculeAnnouncementSearchUpdater"  --> "EmbeddingsProvider"
 "MoleculeAnnouncementSearchUpdater"  --> "SearchService"
 "MessageConsumer" <|-- "MoleculeDataRoomSearchUpdater"
-"MessageConsumerT" <|-- "MoleculeDataRoomSearchUpdater"
+"MessageConsumerT<MoleculeDataRoomMessage>" <|-- "MoleculeDataRoomSearchUpdater"
 "MoleculeDataRoomSearchUpdater"  --> "EmbeddingsProvider"
 "MoleculeDataRoomSearchUpdater"  --> "SearchService"
 "MessageConsumer" <|-- "MoleculeProjectSearchUpdater"
-"MessageConsumerT" <|-- "MoleculeProjectSearchUpdater"
+"MessageConsumerT<MoleculeProjectMessage>" <|-- "MoleculeProjectSearchUpdater"
 "MoleculeProjectSearchUpdater"  --> "SearchService"
 "MoleculeAnnouncementsService" <|-- "MoleculeAnnouncementsServiceImpl"
 "MoleculeAnnouncementsServiceImpl"  --> "MoleculeDatasetAccessorFactory"
 "MessageConsumer" <|-- "MoleculeAsyncGlobalActivityWriter"
-"MessageConsumerT" <|-- "MoleculeAsyncGlobalActivityWriter"
+"MessageConsumerT<MoleculeActivityMessage>" <|-- "MoleculeAsyncGlobalActivityWriter"
 "MoleculeAsyncGlobalActivityWriter"  --> "MoleculeGlobalDataRoomActivitiesService"
 "MoleculeAsyncGlobalActivityWriter"  --> "Outbox"
 "MoleculeDataRoomCollectionService" <|-- "MoleculeDataRoomCollectionServiceImpl"
@@ -1576,6 +1568,10 @@ class "WsSmartTransferProtocolClient"
 "MessageDispatcher" <|-- "MessageDispatcherT<DatasetKeyBlocksMessage>"
 "MessageDispatcher" <|-- "MessageDispatcherT<DatasetLifecycleMessage>"
 "MessageDispatcher" <|-- "MessageDispatcherT<DatasetReferenceMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<MoleculeActivityMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<MoleculeAnnouncementMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<MoleculeDataRoomMessage>"
+"MessageDispatcher" <|-- "MessageDispatcherT<MoleculeProjectMessage>"
 "MessageDispatcher" <|-- "MessageDispatcherT<ResourceLifecycleMessage>"
 "OutboxDispatchingImpl"  --> "Catalog"
 "OutboxDispatchingImpl"  --> "OutboxImmediateImpl"

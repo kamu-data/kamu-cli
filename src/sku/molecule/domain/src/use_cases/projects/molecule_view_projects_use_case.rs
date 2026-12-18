@@ -9,7 +9,7 @@
 
 use database_common::{EntityPageListing, PaginationOpts};
 use internal_error::InternalError;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 
 use crate::{MoleculeGetDatasetError, MoleculeProject};
 
@@ -19,7 +19,7 @@ use crate::{MoleculeGetDatasetError, MoleculeProject};
 pub trait MoleculeViewProjectsUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         mode: MoleculeViewProjectsMode,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectListing, MoleculeViewProjectsError>;

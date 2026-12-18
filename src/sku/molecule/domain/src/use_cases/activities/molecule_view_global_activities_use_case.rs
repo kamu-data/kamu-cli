@@ -24,7 +24,7 @@ use crate::{
 pub trait MoleculeViewGlobalActivitiesUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         mode: MoleculeViewGlobalActivitiesMode,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,

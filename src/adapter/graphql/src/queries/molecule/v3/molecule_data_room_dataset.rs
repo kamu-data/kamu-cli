@@ -297,8 +297,8 @@ impl MoleculeDataRoomEntry {
     }
 
     #[graphql(name = "ref")]
-    async fn reference(&self) -> DatasetID<'_> {
-        DatasetID::from(&self.entity.reference)
+    async fn reference(&self) -> DatasetDid<'_> {
+        DatasetDid::from(&self.entity.reference)
     }
 
     // TODO: Do we need these fields here? -->

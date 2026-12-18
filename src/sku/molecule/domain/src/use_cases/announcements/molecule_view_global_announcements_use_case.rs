@@ -18,7 +18,7 @@ use crate::{MoleculeAnnouncementsFilters, MoleculeGlobalAnnouncement};
 pub trait MoleculeViewGlobalAnnouncementsUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         mode: MoleculeViewGlobalAnnouncementsMode,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::PaginationOpts;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_auth_rebac::RebacDatasetRefUnresolvedError;
 use kamu_molecule_domain::{
     molecule_activity_search_schema as activity_schema,
@@ -42,7 +42,7 @@ pub struct MoleculeViewGlobalActivitiesUseCaseImpl {
 impl MoleculeViewGlobalActivitiesUseCaseImpl {
     async fn global_activities_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalActivityListing, MoleculeViewGlobalActivitiesError> {
@@ -115,14 +115,14 @@ impl MoleculeViewGlobalActivitiesUseCaseImpl {
 
     async fn global_data_room_activities_listing_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         filters: Option<MoleculeActivitiesFilters>,
         kind_selection: &MoleculeActivityKindSelection,
     ) -> Result<MoleculeGlobalActivityListing, MoleculeViewGlobalActivitiesError> {
         // Get read access to global activities dataset
         let data_room_activities_reader = match self
             .global_data_room_activities_service
-            .reader(&molecule_subject.account_handle.name)
+            .reader(&molecule_subject.name)
             .await
         {
             Ok(reader) => Ok(reader),
@@ -220,7 +220,7 @@ impl MoleculeViewGlobalActivitiesUseCaseImpl {
 
     async fn global_announcement_activities_listing_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         filters: Option<MoleculeActivitiesFilters>,
     ) -> Result<MoleculeGlobalActivityListing, MoleculeViewGlobalActivitiesError> {
         let announcements_listing = self
@@ -262,14 +262,14 @@ impl MoleculeViewGlobalActivitiesUseCaseImpl {
 
     async fn global_activities_from_search(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         maybe_activities_filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalActivityListing, MoleculeViewGlobalActivitiesError> {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -338,7 +338,7 @@ impl MoleculeViewGlobalActivitiesUseCase for MoleculeViewGlobalActivitiesUseCase
     #[tracing::instrument(level = "debug", name = MoleculeViewGlobalActivitiesUseCaseImpl_execute, skip_all, fields(?pagination))]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         mode: MoleculeViewGlobalActivitiesMode,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,

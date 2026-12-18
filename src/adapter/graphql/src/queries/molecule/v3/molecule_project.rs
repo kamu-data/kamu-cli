@@ -209,7 +209,7 @@ pub struct MoleculeProjectActivityFilters {
     pub by_kinds: Option<Vec<MoleculeActivityKindInput>>,
     /// Only activity of the data room entries that link these datasets;
     /// leaves out announcements
-    pub by_refs: Option<Vec<DatasetID<'static>>>,
+    pub by_refs: Option<Vec<DatasetDid<'static>>>,
 }
 
 impl From<MoleculeProjectActivityFilters> for kamu_molecule_domain::MoleculeActivitiesFilters {

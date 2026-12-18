@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::PaginationOpts;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_auth_rebac::RebacDatasetRefUnresolvedError;
 use kamu_molecule_domain::{molecule_project_search_schema as project_schema, *};
 use kamu_search::*;
@@ -33,15 +33,11 @@ pub struct MoleculeViewProjectsUseCaseImpl {
 impl MoleculeViewProjectsUseCaseImpl {
     async fn projects_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectListing, MoleculeViewProjectsError> {
         // Gain read access to projects dataset
-        let projects_reader = match self
-            .projects_service
-            .reader(&molecule_subject.account_handle.name)
-            .await
-        {
+        let projects_reader = match self.projects_service.reader(&molecule_subject.name).await {
             Ok(reader) => reader,
 
             // No projects dataset yet is fine, just return empty listing
@@ -101,13 +97,13 @@ impl MoleculeViewProjectsUseCaseImpl {
 
     async fn projects_from_search(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectListing, MoleculeViewProjectsError> {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -145,7 +141,7 @@ impl MoleculeViewProjectsUseCase for MoleculeViewProjectsUseCaseImpl {
     #[tracing::instrument(level = "debug", name = MoleculeViewProjectsUseCaseImpl_execute, skip_all, fields(?mode, ?pagination))]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         mode: MoleculeViewProjectsMode,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectListing, MoleculeViewProjectsError> {

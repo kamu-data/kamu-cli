@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use kamu_molecule_domain::*;
-use messaging_outbox::register_message_dispatcher;
+use messaging_outbox::MessageDispatcherT;
 
 use crate::*;
 
@@ -80,22 +80,10 @@ pub fn register_dependencies(
 
     b.add::<MoleculeSearchUseCaseImpl>();
 
-    register_message_dispatcher::<MoleculeProjectMessage>(
-        b,
-        MESSAGE_PRODUCER_MOLECULE_PROJECT_SERVICE,
-    );
-    register_message_dispatcher::<MoleculeDataRoomMessage>(
-        b,
-        MESSAGE_PRODUCER_MOLECULE_DATA_ROOM_SERVICE,
-    );
-    register_message_dispatcher::<MoleculeAnnouncementMessage>(
-        b,
-        MESSAGE_PRODUCER_MOLECULE_ANNOUNCEMENT_SERVICE,
-    );
-    register_message_dispatcher::<MoleculeActivityMessage>(
-        b,
-        MESSAGE_PRODUCER_MOLECULE_ACTIVITY_SERVICE,
-    );
+    b.add::<MessageDispatcherT<MoleculeProjectMessage>>();
+    b.add::<MessageDispatcherT<MoleculeDataRoomMessage>>();
+    b.add::<MessageDispatcherT<MoleculeAnnouncementMessage>>();
+    b.add::<MessageDispatcherT<MoleculeActivityMessage>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

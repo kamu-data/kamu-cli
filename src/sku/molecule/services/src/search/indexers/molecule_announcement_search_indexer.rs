@@ -10,7 +10,7 @@
 use chrono::{DateTime, Utc};
 use database_common::PaginationOpts;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     MoleculeAnnouncementPayloadRecord,
     MoleculeGlobalAnnouncement,
@@ -138,13 +138,13 @@ impl MoleculeAnnouncementIndexingHelper<'_> {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) async fn index_announcements(
-    organization_account: &LoggedAccount,
+    organization_account: &AccountHandle,
     catalog: &dill::Catalog,
     repo: &dyn SearchRepository,
 ) -> Result<usize, InternalError> {
     tracing::info!(
-        organization_account_name = organization_account.account_handle.name.as_str(),
-        organization_account_id = organization_account.account_handle.did.to_string(),
+        organization_account_name = organization_account.name.as_str(),
+        organization_account_id = organization_account.did.to_string(),
         "Indexing global announcements for Molecule organization account",
     );
 
@@ -186,10 +186,7 @@ pub(crate) async fn index_announcements(
         for announcement in announcements_listing.list {
             // Serialize announcement into search document
             let document = indexing_helper
-                .index_announcement_from_global_entity(
-                    &organization_account.account_handle.did,
-                    &announcement,
-                )
+                .index_announcement_from_global_entity(&organization_account.did, &announcement)
                 .await?;
 
             operations.push(SearchIndexUpdateOperation::Index {
@@ -216,8 +213,8 @@ pub(crate) async fn index_announcements(
     }
 
     tracing::info!(
-        organization_account_name = organization_account.account_handle.name.as_str(),
-        organization_account_id = organization_account.account_handle.did.to_string(),
+        organization_account_name = organization_account.name.as_str(),
+        organization_account_id = organization_account.did.to_string(),
         indexed_documents_count = total_documents_count,
         "Indexed global announcements for Molecule organization account",
     );

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::PaginationOpts;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     molecule_announcement_search_schema as announcement_schema,
     molecule_search_schema_common as molecule_schema,
@@ -102,7 +102,7 @@ impl MoleculeViewProjectAnnouncementsUseCaseImpl {
 
     async fn project_announcements_from_search(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         maybe_announcements_filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
@@ -110,7 +110,7 @@ impl MoleculeViewProjectAnnouncementsUseCaseImpl {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -171,7 +171,7 @@ impl MoleculeViewProjectAnnouncementsUseCase for MoleculeViewProjectAnnouncement
     )]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         mode: MoleculeViewProjectAnnouncementsMode,
         filters: Option<MoleculeAnnouncementsFilters>,

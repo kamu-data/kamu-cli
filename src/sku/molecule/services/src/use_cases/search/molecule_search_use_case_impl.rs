@@ -45,7 +45,7 @@ pub struct MoleculeSearchUseCaseImpl {
 impl MoleculeSearchUseCaseImpl {
     async fn search_via_changelog(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         prompt: &str,
         filters: Option<MoleculeSearchFilters>,
         pagination: PaginationOpts,
@@ -125,7 +125,7 @@ impl MoleculeSearchUseCaseImpl {
 
     async fn get_global_data_room_activities_listing(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         prompt: &str,
         filters: Option<MoleculeSearchFilters>,
         search_entity_kinds: &HashSet<MoleculeSearchEntityKind>,
@@ -137,7 +137,7 @@ impl MoleculeSearchUseCaseImpl {
         // Get read access to global activities dataset
         let data_room_activities_reader = match self
             .global_data_room_activities_service
-            .reader(&molecule_subject.account_handle.name)
+            .reader(&molecule_subject.name)
             .await
         {
             Ok(reader) => Ok(reader),
@@ -202,7 +202,7 @@ impl MoleculeSearchUseCaseImpl {
 
     async fn get_global_announcement_activities_listing(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         prompt: &str,
         filters: Option<MoleculeSearchFilters>,
         search_entity_kinds: &HashSet<MoleculeSearchEntityKind>,
@@ -214,7 +214,7 @@ impl MoleculeSearchUseCaseImpl {
         // Get read access to global announcements dataset
         let announcements_reader = match self
             .announcements_service
-            .global_reader(&molecule_subject.account_handle.name)
+            .global_reader(&molecule_subject.name)
             .await
         {
             Ok(reader) => Ok(reader),
@@ -282,7 +282,7 @@ impl MoleculeSearchUseCaseImpl {
 
     async fn search_via_search_index(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         prompt: &str,
         maybe_search_filters: Option<MoleculeSearchFilters>,
         pagination: PaginationOpts,
@@ -293,7 +293,7 @@ impl MoleculeSearchUseCaseImpl {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -553,7 +553,7 @@ impl MoleculeSearchUseCase for MoleculeSearchUseCaseImpl {
     ]
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         mode: MoleculeSearchMode,
         prompt: &str,
         filters: Option<MoleculeSearchFilters>,

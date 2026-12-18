@@ -38,7 +38,7 @@ impl MoleculeAnnouncementsDatasetMut {
         ctx: &Context<'_>,
         headline: String,
         body: String,
-        #[graphql(desc = "List of dataset DIDs to link")] attachments: Option<Vec<DatasetID<'_>>>,
+        #[graphql(desc = "List of dataset DIDs to link")] attachments: Option<Vec<DatasetDid<'_>>>,
         access_level: MoleculeAccessLevel,
         change_by: String,
         categories: Vec<String>,

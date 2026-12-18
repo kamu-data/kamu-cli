@@ -13,7 +13,7 @@ use database_common::PaginationOpts;
 use internal_error::ErrorIntoInternal;
 use kamu_auth_rebac::{RebacDatasetRefUnresolvedError, RebacDatasetRegistryFacade};
 use kamu_datasets::{
-    DatasetAction,
+    DatasetPermission,
     ReadCheckedDataset,
     ViewVersionedFileHistoryError,
     ViewVersionedFileHistoryUseCase,
@@ -43,7 +43,7 @@ impl MoleculeViewVersionedFileHistoryUseCaseImpl {
             .rebac_registry_facade
             .resolve_dataset_by_ref(
                 &versioned_file_dataset_id.as_local_ref(),
-                DatasetAction::Read,
+                DatasetPermission::Read,
             )
             .await
             .map_err(|e| match e {

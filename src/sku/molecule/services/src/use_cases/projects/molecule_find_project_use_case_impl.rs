@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::PaginationOpts;
 use internal_error::ResultIntoInternal;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     molecule_project_search_schema as project_schema,
     molecule_search_schema_common as molecule_schema,
@@ -36,13 +36,13 @@ pub struct MoleculeFindProjectUseCaseImpl {
 impl MoleculeFindProjectUseCaseImpl {
     async fn find_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         ocl_id: &OclId,
     ) -> Result<Option<MoleculeProject>, MoleculeFindProjectError> {
         // Gain read access to projects dataset
         let projects_reader = self
             .projects_service
-            .reader(&molecule_subject.account_handle.name)
+            .reader(&molecule_subject.name)
             .await
             .map_err(MoleculeDatasetErrorExt::adapt::<MoleculeFindProjectError>)?;
 
@@ -59,13 +59,13 @@ impl MoleculeFindProjectUseCaseImpl {
 
     async fn find_from_search(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         ocl_id: &OclId,
     ) -> Result<Option<MoleculeProject>, MoleculeFindProjectError> {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -109,7 +109,7 @@ impl MoleculeFindProjectUseCase for MoleculeFindProjectUseCaseImpl {
     #[tracing::instrument(level = "debug", name = MoleculeFindProjectUseCaseImpl_execute, skip_all, fields(?mode, ocl_id))]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         mode: MoleculeViewProjectsMode,
         ocl_id: OclId,
     ) -> Result<Option<MoleculeProject>, MoleculeFindProjectError> {

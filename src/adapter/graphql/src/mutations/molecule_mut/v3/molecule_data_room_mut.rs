@@ -257,7 +257,7 @@ impl MoleculeDataRoomMut {
         &self,
         ctx: &Context<'_>,
         content_args: ContentArgs,
-        reference: DatasetID<'static>,
+        reference: DatasetDid<'static>,
         access_level: MoleculeAccessLevel,
         change_by: String,
         description: Option<String>,
@@ -508,7 +508,7 @@ impl MoleculeDataRoomMut {
         &self,
         ctx: &Context<'_>,
         #[graphql(desc = "Base64-encoded file content (url-safe, no padding)")] content: Base64Usnp,
-        #[graphql(name = "ref")] reference: Option<DatasetID<'static>>,
+        #[graphql(name = "ref")] reference: Option<DatasetDid<'static>>,
         path: Option<CollectionPathV2<'static>>,
         #[graphql(desc = "Media type of content (e.g. application/pdf)")] content_type: Option<
             String,
@@ -618,7 +618,7 @@ impl MoleculeDataRoomMut {
         &self,
         ctx: &Context<'_>,
         upload_token: String,
-        #[graphql(name = "ref")] reference: Option<DatasetID<'static>>,
+        #[graphql(name = "ref")] reference: Option<DatasetDid<'static>>,
         path: Option<CollectionPathV2<'static>>,
         access_level: MoleculeAccessLevel,
         change_by: String,
@@ -838,7 +838,7 @@ impl MoleculeDataRoomMut {
     async fn update_file_metadata(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "ref")] reference: DatasetID<'static>,
+        #[graphql(name = "ref")] reference: DatasetDid<'static>,
         #[graphql(
             desc = "Expected head block hash of the versioned file to prevent concurrent updates"
         )]
@@ -1083,7 +1083,7 @@ impl MoleculeDataRoomPathOccupied {
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct MoleculeDataRoomUpdateEntryByRefNotFound {
-    pub r#ref: DatasetID<'static>,
+    pub r#ref: DatasetDid<'static>,
 }
 
 #[ComplexObject]
@@ -1209,7 +1209,7 @@ impl MoleculeDataRoomUpdateFileMetadataResultSuccess {
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct MoleculeDataRoomUpdateFileMetadataResultFileNotFound {
-    pub r#ref: DatasetID<'static>,
+    pub r#ref: DatasetDid<'static>,
 }
 #[ComplexObject]
 impl MoleculeDataRoomUpdateFileMetadataResultFileNotFound {

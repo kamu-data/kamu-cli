@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::InternalError;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 
 use crate::{MoleculeGetDatasetError, MoleculeProject, MoleculeViewProjectsMode, OclId};
 
@@ -18,7 +18,7 @@ use crate::{MoleculeGetDatasetError, MoleculeProject, MoleculeViewProjectsMode, 
 pub trait MoleculeFindProjectUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         mode: MoleculeViewProjectsMode,
         ocl_id: OclId,
     ) -> Result<Option<MoleculeProject>, MoleculeFindProjectError>;

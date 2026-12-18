@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use internal_error::InternalError;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_datasets::CollectionPath;
 
 use crate::{MoleculeProject, MoleculeUpdateDataRoomEntryResult};
@@ -20,7 +20,7 @@ use crate::{MoleculeProject, MoleculeUpdateDataRoomEntryResult};
 pub trait MoleculeMoveDataRoomEntryUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         source_event_time: Option<DateTime<Utc>>,
         path_from: CollectionPath,

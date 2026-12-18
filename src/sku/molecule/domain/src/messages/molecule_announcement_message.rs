@@ -10,7 +10,11 @@
 use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 
-use crate::{MoleculeAnnouncementPayloadRecord, OclId};
+use crate::{
+    MESSAGE_PRODUCER_MOLECULE_ANNOUNCEMENT_SERVICE,
+    MoleculeAnnouncementPayloadRecord,
+    OclId,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -47,6 +51,8 @@ impl MoleculeAnnouncementMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for MoleculeAnnouncementMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_MOLECULE_ANNOUNCEMENT_SERVICE;
+
     fn version() -> u32 {
         MOLECULE_ANNOUNCEMENT_MESSAGE_OUTBOX_VERSION
     }

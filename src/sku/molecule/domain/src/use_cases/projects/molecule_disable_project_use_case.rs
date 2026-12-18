@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use internal_error::InternalError;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 
 use crate::{MoleculeGetDatasetError, MoleculeProject, OclId};
 
@@ -19,7 +19,7 @@ use crate::{MoleculeGetDatasetError, MoleculeProject, OclId};
 pub trait MoleculeDisableProjectUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         source_event_time: Option<DateTime<Utc>>,
         ocl_id: OclId,
     ) -> Result<MoleculeProject, MoleculeDisableProjectError>;

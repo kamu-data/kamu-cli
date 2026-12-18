@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use internal_error::{ErrorIntoInternal, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_datasets::{CollectionPath, CollectionPathV2};
 use kamu_molecule_domain::*;
 use messaging_outbox::{Outbox, OutboxExt};
@@ -40,7 +40,7 @@ impl MoleculeUpdateDataRoomEntryUseCase for MoleculeUpdateDataRoomEntryUseCaseIm
     )]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         source_event_time: Option<DateTime<Utc>>,
         path: CollectionPath,
@@ -114,7 +114,7 @@ impl MoleculeUpdateDataRoomEntryUseCase for MoleculeUpdateDataRoomEntryUseCaseIm
                 MESSAGE_PRODUCER_MOLECULE_DATA_ROOM_SERVICE,
                 MoleculeDataRoomMessage::updated(
                     data_room_entry.system_time,
-                    molecule_subject.account_handle.did.clone(),
+                    molecule_subject.did.clone(),
                     molecule_project.account_id.clone(),
                     molecule_project.ocl_id.clone(),
                     data_room_entry.clone(),

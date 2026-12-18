@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     MoleculeDataRoomEntriesListing,
     MoleculeDataRoomEntry,
@@ -125,13 +125,13 @@ impl MoleculeDataRoomEntryIndexingHelper<'_> {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) async fn index_data_room_entries(
-    organization_account: &LoggedAccount,
+    organization_account: &AccountHandle,
     catalog: &dill::Catalog,
     repo: &dyn SearchRepository,
 ) -> Result<usize, InternalError> {
     tracing::info!(
-        organization_account_name = organization_account.account_handle.name.as_str(),
-        organization_account_id = organization_account.account_handle.did.to_string(),
+        organization_account_name = organization_account.name.as_str(),
+        organization_account_id = organization_account.did.to_string(),
         "Indexing data room entries for Molecule organization account",
     );
 
@@ -157,8 +157,8 @@ pub(crate) async fn index_data_room_entries(
     .await?;
 
     tracing::info!(
-        organization_account_name = organization_account.account_handle.name.as_str(),
-        organization_account_id = organization_account.account_handle.did.to_string(),
+        organization_account_name = organization_account.name.as_str(),
+        organization_account_id = organization_account.did.to_string(),
         indexed_documents_count = total_documents_count,
         "Indexed data room entries for Molecule organization account",
     );
@@ -196,7 +196,7 @@ impl IndexingDependencies {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 struct ProjectIndexingData {
-    molecule_subject: LoggedAccount,
+    molecule_subject: AccountHandle,
     project: MoleculeProject,
     entries_result: Result<MoleculeDataRoomEntriesListing, InternalError>,
     versioned_files_map: HashMap<odf::DatasetID, MoleculeVersionedFileEntry>,
@@ -205,7 +205,7 @@ struct ProjectIndexingData {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 async fn process_projects_in_batches(
-    molecule_subject: &LoggedAccount,
+    molecule_subject: &AccountHandle,
     projects: &[MoleculeProject],
     dependencies: &IndexingDependencies,
     repo: &dyn SearchRepository,
@@ -258,7 +258,7 @@ async fn process_projects_in_batches(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 async fn load_project_indexing_data(
-    molecule_subject: LoggedAccount,
+    molecule_subject: AccountHandle,
     project: MoleculeProject,
     dependencies: IndexingDependencies,
 ) -> ProjectIndexingData {
@@ -374,7 +374,7 @@ async fn index_project_data(
 
     // Create indexing helper
     let indexing_helper = MoleculeDataRoomEntryIndexingHelper {
-        molecule_account_id: &project_data.molecule_subject.account_handle.did,
+        molecule_account_id: &project_data.molecule_subject.did,
         embeddings_provider: dependencies.embeddings_provider.as_ref(),
     };
 

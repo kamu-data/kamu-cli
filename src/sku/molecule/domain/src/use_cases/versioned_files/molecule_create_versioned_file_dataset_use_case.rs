@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::InternalError;
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 
 use crate::MoleculeProject;
 
@@ -18,7 +18,7 @@ use crate::MoleculeProject;
 pub trait MoleculeCreateVersionedFileDatasetUseCase: Send + Sync {
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         path: kamu_datasets::CollectionPathV2,
     ) -> Result<odf::DatasetID, MoleculeCreateVersionedFileDatasetError>;

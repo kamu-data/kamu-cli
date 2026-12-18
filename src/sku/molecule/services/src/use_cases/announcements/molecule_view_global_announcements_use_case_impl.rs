@@ -36,14 +36,14 @@ pub struct MoleculeViewGlobalAnnouncementsUseCaseImpl {
 impl MoleculeViewGlobalAnnouncementsUseCaseImpl {
     async fn global_announcements_from_source(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalAnnouncementListing, MoleculeViewGlobalAnnouncementsError> {
         // Gain read access to global announcements dataset
         let global_announcements_reader = match self
             .announcements_service
-            .global_reader(&molecule_subject.account_handle.name)
+            .global_reader(&molecule_subject.name)
             .await
         {
             Ok(reader) => reader,
@@ -115,14 +115,14 @@ impl MoleculeViewGlobalAnnouncementsUseCaseImpl {
 
     async fn global_announcements_from_search(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         maybe_announcements_filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalAnnouncementListing, MoleculeViewGlobalAnnouncementsError> {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -173,7 +173,7 @@ impl MoleculeViewGlobalAnnouncementsUseCase for MoleculeViewGlobalAnnouncementsU
     )]
     async fn execute(
         &self,
-        molecule_subject: &kamu_accounts::LoggedAccount,
+        molecule_subject: &kamu_accounts::AccountHandle,
         mode: MoleculeViewGlobalAnnouncementsMode,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,

@@ -10,7 +10,7 @@
 use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 
-use crate::MoleculeDataRoomActivityPayloadRecord;
+use crate::{MESSAGE_PRODUCER_MOLECULE_ACTIVITY_SERVICE, MoleculeDataRoomActivityPayloadRecord};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -62,6 +62,8 @@ impl MoleculeActivityMessage {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Message for MoleculeActivityMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_MOLECULE_ACTIVITY_SERVICE;
+
     fn version() -> u32 {
         MOLECULE_ACTIVITY_MESSAGE_OUTBOX_VERSION
     }

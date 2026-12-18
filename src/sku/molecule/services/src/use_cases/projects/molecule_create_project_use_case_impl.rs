@@ -12,12 +12,12 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{ErrorIntoInternal, ResultIntoInternal};
 use kamu_accounts::{
+    AccountHandle,
     AccountService,
     AccountServiceExt,
     CreateAccountError,
     CreateAccountUseCase,
     CreateDerivedAccountUseCaseOptions,
-    LoggedAccount,
 };
 use kamu_auth_rebac::RebacService;
 use kamu_core::PushIngestResult;
@@ -55,14 +55,14 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
     )]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         source_event_time: Option<DateTime<Utc>>,
         ocl_id: OclId,
         symbol: Symbol,
     ) -> Result<MoleculeProject, MoleculeCreateProjectError> {
         // The project account `<org>.<symbol>` must belong to the creating org:
         // symbols like `dev` or `sandbox.x` would name another org or its project
-        let org_account_name = molecule_subject.account_handle.name.as_str();
+        let org_account_name = molecule_subject.name.as_str();
         let derived_account_name = format!("{org_account_name}.{symbol}");
         if !molecule_org_account_owns(org_account_name, &derived_account_name) {
             return Err(odf::AccessError::Unauthorized(
@@ -78,7 +78,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
         // Gain write access to `projects` dataset
         let projects_writer = self
             .projects_service
-            .writer(&molecule_subject.account_handle.name, true)
+            .writer(&molecule_subject.name, true)
             .await
             .map_err(MoleculeDatasetErrorExt::adapt::<MoleculeCreateProjectError>)?;
 
@@ -117,7 +117,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
         // Create a project account
         let molecule_account = self
             .account_service
-            .try_get_account_by_id(&molecule_subject.account_handle.did)
+            .try_get_account_by_id(&molecule_subject.did)
             .await?
             .unwrap();
 
@@ -169,6 +169,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
                 CreateDatasetUseCaseOptions {
                     dataset_visibility: odf::DatasetVisibility::Private,
                     seed_block_bytes: None,
+                    initial_head: None,
                 },
             )
             .await
@@ -183,6 +184,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
                 CreateDatasetUseCaseOptions {
                     dataset_visibility: odf::DatasetVisibility::Private,
                     seed_block_bytes: None,
+                    initial_head: None,
                 },
             )
             .await
@@ -191,7 +193,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
         // Give maintainer permissions to molecule
         self.rebac_service
             .set_account_dataset_relation(
-                &molecule_subject.account_handle.did,
+                &molecule_subject.did,
                 kamu_auth_rebac::AccountToDatasetRelation::Maintainer,
                 &data_room_create_res.dataset_handle.id,
             )
@@ -200,7 +202,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
 
         self.rebac_service
             .set_account_dataset_relation(
-                &molecule_subject.account_handle.did,
+                &molecule_subject.did,
                 kamu_auth_rebac::AccountToDatasetRelation::Maintainer,
                 &announcements_create_res.dataset_handle.id,
             )
@@ -247,7 +249,7 @@ impl MoleculeCreateProjectUseCase for MoleculeCreateProjectUseCaseImpl {
                         MoleculeProjectMessage::created(
                             source_event_time.unwrap_or(insertion_system_time),
                             insertion_system_time,
-                            molecule_subject.account_handle.did.clone(),
+                            molecule_subject.did.clone(),
                             project_account.id,
                             ocl_id,
                             symbol,

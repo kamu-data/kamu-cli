@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::ResultIntoInternal;
-use kamu_accounts::{AccountService, LoggedAccount};
+use kamu_accounts::{AccountHandle, AccountService};
 use kamu_auth_rebac::RebacService;
 use kamu_datasets::{
     CreateDatasetFromSnapshotUseCase,
@@ -74,7 +74,7 @@ impl MoleculeCreateVersionedFileDatasetUseCase for MoleculeCreateVersionedFileDa
     )]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         path: kamu_datasets::CollectionPathV2,
     ) -> Result<odf::DatasetID, MoleculeCreateVersionedFileDatasetError> {
@@ -103,7 +103,7 @@ impl MoleculeCreateVersionedFileDatasetUseCase for MoleculeCreateVersionedFileDa
         // Give maintainer permissions to molecule
         self.rebac_service
             .set_account_dataset_relation(
-                &molecule_subject.account_handle.did,
+                &molecule_subject.did,
                 kamu_auth_rebac::AccountToDatasetRelation::Maintainer,
                 versioned_file_dataset.get_id(),
             )

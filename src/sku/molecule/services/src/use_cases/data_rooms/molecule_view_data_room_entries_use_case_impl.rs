@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::PaginationOpts;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_datasets::CollectionPath;
 use kamu_molecule_domain::{
     molecule_data_room_entry_search_schema as data_room_entry_schema,
@@ -81,7 +81,7 @@ impl MoleculeViewDataRoomEntriesUseCaseImpl {
 
     async fn list_latest_entries_via_search(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         path_prefix: Option<CollectionPath>,
         max_depth: Option<usize>,
@@ -91,7 +91,7 @@ impl MoleculeViewDataRoomEntriesUseCaseImpl {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -182,7 +182,7 @@ impl MoleculeViewDataRoomEntriesUseCase for MoleculeViewDataRoomEntriesUseCaseIm
     )]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         mode: MoleculeViewDataRoomEntriesMode,
         path_prefix: Option<CollectionPath>,

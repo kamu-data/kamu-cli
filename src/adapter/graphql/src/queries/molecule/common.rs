@@ -7,19 +7,19 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_accounts::{CurrentAccountSubject, LoggedAccount};
+use kamu_accounts::{AccountHandle, CurrentAccountSubject};
 use kamu_molecule_domain::MOLECULE_ORG_ACCOUNTS;
 
 use crate::prelude::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub fn molecule_subject(ctx: &Context<'_>) -> Result<LoggedAccount> {
+pub fn molecule_subject(ctx: &Context<'_>) -> Result<AccountHandle> {
     // Check auth
     let subject = from_catalog_n!(ctx, CurrentAccountSubject);
     let subject_molecule = match subject.as_ref() {
         CurrentAccountSubject::Logged(subj)
-            if MOLECULE_ORG_ACCOUNTS.contains(&subj.account_handle.name.as_str()) =>
+            if MOLECULE_ORG_ACCOUNTS.contains(&subj.name.as_str()) =>
         {
             subj
         }

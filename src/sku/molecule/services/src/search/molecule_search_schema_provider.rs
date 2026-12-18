@@ -12,10 +12,10 @@ use std::sync::Arc;
 use database_common::DatabaseTransactionRunner;
 use internal_error::{ErrorIntoInternal, InternalError};
 use kamu_accounts::{
+    AccountHandle,
     AccountRepository,
     CurrentAccountSubject,
     GetAccountByNameError,
-    LoggedAccount,
 };
 use kamu_core::KamuBackgroundCatalog;
 use kamu_molecule_domain::{
@@ -52,7 +52,7 @@ impl MoleculeSearchSchemaProvider {
         index_fn: F,
     ) -> Result<usize, InternalError>
     where
-        F: Fn(LoggedAccount, dill::Catalog, Arc<dyn SearchRepository>) -> Fut,
+        F: Fn(AccountHandle, dill::Catalog, Arc<dyn SearchRepository>) -> Fut,
         Fut: std::future::Future<Output = Result<usize, InternalError>>,
     {
         let background_catalog = self.catalog.get_one::<KamuBackgroundCatalog>().unwrap();
@@ -90,15 +90,14 @@ impl MoleculeSearchSchemaProvider {
                 continue;
             };
 
-            let logged_account = LoggedAccount {
-                account_handle: (&org_account).into(),
-            };
+            let logged_account = AccountHandle::from(&org_account);
 
             // Create catalog scoped to organization account
-            let org_account_catalog =
-                dill::CatalogBuilder::new_chained(background_catalog.base_catalog())
-                    .add_value(CurrentAccountSubject::Logged(logged_account.clone()))
-                    .build();
+            let org_account_catalog = {
+                let mut b = dill::CatalogBuilder::new_chained(background_catalog.base_catalog());
+                CurrentAccountSubject::Logged(logged_account.clone()).register(&mut b);
+                b.build()
+            };
 
             // Run indexing on behalf of organization account under a dedicated transaction
             let count = DatabaseTransactionRunner::new(org_account_catalog)

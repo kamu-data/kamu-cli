@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     MoleculeProject,
     MoleculeViewProjectsMode,
@@ -94,13 +94,13 @@ pub(crate) fn partial_update_project_when_ban_status_changed(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub(crate) async fn index_projects(
-    organization_account: &LoggedAccount,
+    organization_account: &AccountHandle,
     catalog: &dill::Catalog,
     repo: &dyn SearchRepository,
 ) -> Result<usize, InternalError> {
     tracing::info!(
-        organization_account_name = organization_account.account_handle.name.as_str(),
-        organization_account_id = organization_account.account_handle.did.to_string(),
+        organization_account_name = organization_account.name.as_str(),
+        organization_account_id = organization_account.did.to_string(),
         "Indexing projects for Molecule organization account",
     );
 
@@ -124,8 +124,7 @@ pub(crate) async fn index_projects(
     // Index each project
     for project in projects_listing.list {
         // Serialize project into search document
-        let document =
-            index_project_from_entity(&organization_account.account_handle.did, &project);
+        let document = index_project_from_entity(&organization_account.did, &project);
 
         // Note: for now, use OCL ID as document ID
         // This should be revised after implementing non-tokenized projects
@@ -160,8 +159,8 @@ pub(crate) async fn index_projects(
     }
 
     tracing::info!(
-        organization_account_name = organization_account.account_handle.name.as_str(),
-        organization_account_id = organization_account.account_handle.did.to_string(),
+        organization_account_name = organization_account.name.as_str(),
+        organization_account_id = organization_account.did.to_string(),
         indexed_documents_count = total_documents_count,
         "Indexed projects for Molecule organization account",
     );

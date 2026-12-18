@@ -10,7 +10,7 @@
 use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
 
-use crate::{OclId, Symbol};
+use crate::{MESSAGE_PRODUCER_MOLECULE_PROJECT_SERVICE, OclId, Symbol};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -126,6 +126,8 @@ impl MoleculeProjectMessage {
 }
 
 impl Message for MoleculeProjectMessage {
+    const PRODUCER_NAME: &'static str = MESSAGE_PRODUCER_MOLECULE_PROJECT_SERVICE;
+
     fn version() -> u32 {
         MOLECULE_PROJECT_MESSAGE_OUTBOX_VERSION
     }

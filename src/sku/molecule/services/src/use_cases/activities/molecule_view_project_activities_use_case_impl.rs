@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::PaginationOpts;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::LoggedAccount;
+use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     molecule_activity_search_schema as activity_schema,
     molecule_announcement_search_schema as announcement_schema,
@@ -41,7 +41,7 @@ pub struct MoleculeViewProjectActivitiesUseCaseImpl {
 impl MoleculeViewProjectActivitiesUseCaseImpl {
     async fn project_activities_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
@@ -287,7 +287,7 @@ impl MoleculeViewProjectActivitiesUseCaseImpl {
 
     async fn announcement_activities_listing_from_source(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         filters: Option<MoleculeActivitiesFilters>,
     ) -> Result<MoleculeProjectActivityListing, MoleculeViewDataRoomActivitiesError> {
@@ -328,7 +328,7 @@ impl MoleculeViewProjectActivitiesUseCaseImpl {
 
     async fn project_activities_from_search(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         maybe_activities_filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
@@ -336,7 +336,7 @@ impl MoleculeViewProjectActivitiesUseCaseImpl {
         let ctx = SearchContext {
             catalog: &self.catalog,
             security: SearchSecurityContext::Restricted {
-                current_principal_ids: vec![molecule_subject.account_handle.did.to_string()],
+                current_principal_ids: vec![molecule_subject.did.to_string()],
             },
         };
 
@@ -416,7 +416,7 @@ impl MoleculeViewProjectActivitiesUseCase for MoleculeViewProjectActivitiesUseCa
     #[tracing::instrument(level = "debug", name = MoleculeViewProjectActivitiesUseCaseImpl_execute, skip_all, fields(?pagination))]
     async fn execute(
         &self,
-        molecule_subject: &LoggedAccount,
+        molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
         mode: MoleculeViewProjectActivitiesMode,
         filters: Option<MoleculeActivitiesFilters>,
