@@ -655,11 +655,7 @@ async fn test_task_resource_finishing_despite_its_deletion_keeps_the_schedule() 
 
     harness.request_deletion(&task_resource_id).await;
     execution
-        .finish(
-            FlowTaskResourcesHarness::success(),
-            OnCancellation::Finish,
-            |_| async { Ok(()) },
-        )
+        .finish(FlowTaskResourcesHarness::success(), OnCancellation::Finish)
         .await
         .unwrap();
     harness.settle().await;
@@ -1064,7 +1060,7 @@ impl FlowTaskResourcesHarness {
 
     async fn finish(&self, execution: &TaskExecution, outcome: odf::metadata::tasks::TaskOutcome) {
         execution
-            .finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) })
+            .finish(outcome, OnCancellation::Cancel)
             .await
             .unwrap();
     }

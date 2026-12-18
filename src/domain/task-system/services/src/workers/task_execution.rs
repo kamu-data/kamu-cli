@@ -30,9 +30,11 @@ use crate::{TaskQueueError, TaskQueueService};
 
 /// The run of a claimed task, from its claim to the end of the claim: the
 /// worker does the work through it, and the agent ends it when the worker did
-/// not. Every write runs in a transaction of its own and only while the claim
-/// is held, so an execution that outlived its claim changes nothing. A write
-/// another writer interrupts is redone on the current state of the task
+/// not. Every write runs only while the claim is held, so an execution that
+/// outlived its claim changes nothing. A write runs in a transaction of its own
+/// and is redone on the current state of the task when another writer
+/// interrupts it. The methods ending in `_in` join a transaction of the caller
+/// and leave redoing it to the caller
 pub struct TaskExecution {
     catalog: dill::Catalog,
     time_source: Arc<dyn SystemTimeSource>,
@@ -96,18 +98,23 @@ impl TaskExecution {
             .redo_interrupted(|| async {
                 transaction!(
                     |task_queue_service: Arc<TaskQueueService>| -> Result<_, TaskQueueError> {
-                        let task = task_queue_service.load_claimed(&self.entry).await?;
-                        task_queue_service.update_conditions(&task, patch).await
+                        self.write_conditions(&task_queue_service, patch).await
                     }
                 )
             })
             .await?;
 
-        Ok(if Self::is_cancellation_requested(&self.state) {
-            TaskContinuation::CancellationRequested
-        } else {
-            TaskContinuation::Continue
-        })
+        Ok(Self::continuation(&self.state))
+    }
+
+    /// [`Self::save_conditions`] in the transaction of `task_queue_service`
+    pub async fn save_conditions_in(
+        &self,
+        task_queue_service: &TaskQueueService,
+        patch: &ResourceConditionsPatch,
+    ) -> Result<TaskContinuation, TaskQueueError> {
+        let state = self.write_conditions(task_queue_service, patch).await?;
+        Ok(Self::continuation(&state))
     }
 
     /// Completes once the deletion of the task was requested, to race against
@@ -136,46 +143,56 @@ impl TaskExecution {
     }
 
     /// Records the outcome, ends the claim and requests the deletion of the
-    /// task, in one transaction with `commit`, the worker's own changes.
-    /// `commit` gets the transaction's catalog, and runs again when the
-    /// transaction is redone. `on_cancellation` decides what happens when
-    /// cancellation was requested, up to the moment the transaction commits
-    pub async fn finish<F, Fut>(
+    /// task. `on_cancellation` decides what happens when cancellation was
+    /// requested, up to the moment the transaction commits
+    pub async fn finish(
         &self,
         outcome: odf::metadata::tasks::TaskOutcome,
         on_cancellation: OnCancellation,
-        commit: F,
-    ) -> Result<(), TaskExecutionError>
-    where
-        F: Fn(dill::Catalog) -> Fut + Send + Sync,
-        Fut: Future<Output = Result<(), InternalError>> + Send,
-    {
+    ) -> Result<(), TaskExecutionError> {
         self.redo_interrupted(|| async {
-            transaction!(|transaction_catalog,
-                          task_queue_service: Arc<TaskQueueService>|
-             -> Result<_, TaskQueueError> {
-                let task = task_queue_service.load_claimed(&self.entry).await?;
-                let outcome = match on_cancellation {
-                    OnCancellation::Cancel if Self::is_cancellation_requested(&task) => {
-                        Self::cancelled()
-                    }
-                    OnCancellation::Cancel | OnCancellation::Finish => {
-                        commit(transaction_catalog.clone()).await?;
-                        outcome.clone()
-                    }
-                };
-                let now = self.time_source.now();
-                task_queue_service
-                    .finish(&task, self.attempt_id(), outcome, now)
-                    .await
-            })
+            transaction!(
+                |task_queue_service: Arc<TaskQueueService>| -> Result<_, TaskQueueError> {
+                    let task = task_queue_service.load_claimed(&self.entry).await?;
+                    let outcome = match on_cancellation {
+                        OnCancellation::Cancel if Self::is_cancellation_requested(&task) => {
+                            Self::cancelled()
+                        }
+                        OnCancellation::Cancel | OnCancellation::Finish => outcome.clone(),
+                    };
+                    let now = self.time_source.now();
+                    task_queue_service
+                        .finish(&task, self.attempt_id(), outcome, now)
+                        .await
+                }
+            )
         })
         .await
     }
 
+    /// [`Self::finish`] in the transaction of `task_queue_service`, so that the
+    /// outcome and the caller's own changes are kept or lost together. Writes
+    /// nothing when cancellation was requested: the caller then rolls its
+    /// changes back and calls [`Self::cancel`]
+    pub async fn finish_in(
+        &self,
+        task_queue_service: &TaskQueueService,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<TaskContinuation, TaskQueueError> {
+        let task = task_queue_service.load_claimed(&self.entry).await?;
+        let continuation = Self::continuation(&task);
+        if continuation == TaskContinuation::Continue {
+            let now = self.time_source.now();
+            task_queue_service
+                .finish(&task, self.attempt_id(), outcome, now)
+                .await?;
+        }
+        Ok(continuation)
+    }
+
     /// Finishes the task as cancelled
     pub async fn cancel(&self) -> Result<(), TaskExecutionError> {
-        self.end(Self::cancelled(), OnCancellation::Finish).await
+        self.finish(Self::cancelled(), OnCancellation::Finish).await
     }
 
     /// Fails the task, recoverably, for an execution that returned an error: an
@@ -190,7 +207,7 @@ impl TaskExecution {
                 recoverable: true,
                 error: None,
             });
-        self.end(outcome, OnCancellation::Finish).await
+        self.finish(outcome, OnCancellation::Finish).await
     }
 
     /// Queues the task again after its execution crashed, counting the attempt,
@@ -212,7 +229,7 @@ impl TaskExecution {
             attempts,
             last_error: last_error.to_string(),
         };
-        self.end(Self::failed(message, &payload)?, OnCancellation::Cancel)
+        self.finish(Self::failed(message, &payload)?, OnCancellation::Cancel)
             .await
     }
 
@@ -245,14 +262,13 @@ impl TaskExecution {
         .await
     }
 
-    /// [`Self::finish`] without changes of a worker's own
-    async fn end(
+    async fn write_conditions(
         &self,
-        outcome: odf::metadata::tasks::TaskOutcome,
-        on_cancellation: OnCancellation,
-    ) -> Result<(), TaskExecutionError> {
-        self.finish(outcome, on_cancellation, |_| async { Ok(()) })
-            .await
+        task_queue_service: &TaskQueueService,
+        patch: &ResourceConditionsPatch,
+    ) -> Result<TaskResourceState, TaskQueueError> {
+        let task = task_queue_service.load_claimed(&self.entry).await?;
+        task_queue_service.update_conditions(&task, patch).await
     }
 
     fn cancelled() -> odf::metadata::tasks::TaskOutcome {
@@ -285,6 +301,14 @@ impl TaskExecution {
         )
     }
 
+    fn continuation(state: &TaskResourceState) -> TaskContinuation {
+        if Self::is_cancellation_requested(state) {
+            TaskContinuation::CancellationRequested
+        } else {
+            TaskContinuation::Continue
+        }
+    }
+
     fn is_cancellation_requested(state: &TaskResourceState) -> bool {
         state.headers().deletion_requested_at.is_some()
     }
@@ -312,7 +336,7 @@ impl TaskExecution {
 /// What [`TaskExecution::finish`] does when cancellation was requested
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnCancellation {
-    /// The task ends as cancelled and keeps none of the worker's changes
+    /// The task ends as cancelled
     Cancel,
     /// The outcome is recorded all the same: for work that can no longer be
     /// taken back

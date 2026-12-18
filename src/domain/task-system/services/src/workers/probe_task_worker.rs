@@ -53,7 +53,7 @@ impl TaskWorker for ProbeTaskWorker {
             () = execution.cancellation_requested() => execution.cancel().await?,
             () = self.time_source.sleep(duration) => {
                 let outcome = Self::outcome(&spec.params);
-                execution.finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) }).await?;
+                execution.finish(outcome, OnCancellation::Cancel).await?;
             }
         }
         Ok(TaskExecutionEnd::Finished)

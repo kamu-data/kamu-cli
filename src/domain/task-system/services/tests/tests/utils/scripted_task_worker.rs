@@ -97,9 +97,7 @@ impl<K: ScriptedTaskKind> TaskWorker for ScriptedTaskWorker<K> {
                 let outcome = odf::metadata::tasks::TaskOutcome::NoOp(
                     odf::metadata::tasks::TaskOutcomeNoOp {},
                 );
-                execution
-                    .finish(outcome, OnCancellation::Finish, |_| async { Ok(()) })
-                    .await?;
+                execution.finish(outcome, OnCancellation::Finish).await?;
                 Ok(TaskExecutionEnd::Finished)
             }
             WorkerCommand::Fail => Err(InternalError::new("scripted failure").into()),

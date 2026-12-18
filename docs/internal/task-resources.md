@@ -362,9 +362,9 @@ ends early, by an error, a panic or the host's abort after the shutdown bound, t
 and aborted with it, and the next run waits until they have ended before it hands the claims of
 its kind back. One process runs every worker, so no claim belongs to an execution
 elsewhere, and no lease or reaper is needed. A graceful shutdown cancels the executions instead and
-waits for them, giving their claims back. The runtime waits only for an execution's own future, so a
-worker must not use `spawn_blocking` or detach any other work: such work outlives an abort of the
-future awaiting it and would run next to the attempt that replaces it.
+waits for them, giving their claims back. The runtime waits only for an execution's own future. Work
+handed to another thread, as with `spawn_blocking`, outlives an abort of that future and runs next to
+the attempt that replaces it, so it may only read, or write files of its own attempt.
 
 **Interrupted changes.** When another writer changed the task during a change above, its transaction
 is rolled back. A claim is made again at once; a claim's end is redone up to 10 times
@@ -401,14 +401,15 @@ included, at the cost of a reschedule attempt each.
 `TaskExecution` is the run of a claimed task, from its claim to the end of the claim. A worker does
 the work through it, and the agent ends the claim when the worker did not
 ([§5](#5-worker-runtime)). Each method that writes changes the queue entry and the task through
-`TaskQueueService`, in one transaction of its own.
+`TaskQueueService`, in one transaction: its own, or the caller's for the methods ending in `_in`.
 
 **For the worker:**
 
 | Method | Use |
 | --- | --- |
 | `save_conditions` | Records a plan or progress. Its result says whether cancellation was requested |
-| `finish` | The worker's own changes, the outcome, the end of the claim and the deletion request, all in one transaction. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled without the worker's changes, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
+| `finish` | The outcome, the end of the claim and the deletion request. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
+| `save_conditions_in`, `finish_in` | The same in a transaction that also holds changes of the operation, such as a dataset's new `HEAD`: both are kept or lost together. `finish_in` writes nothing when cancellation was requested; the caller rolls back and calls `cancel` |
 | `cancel` | `finish` with `Cancelled` |
 | `cancellation_requested` | A future to race against long work; it reads the task every 5 seconds |
 | `attempt_id` | The identity an attempt stages its output under, so that a retry never uses what an abandoned attempt left |
@@ -430,8 +431,8 @@ task and then panic: what it recorded stands.
 - The **claim token** stops an execution that lost its claim: the write fails with `ClaimLost`, and the
   worker stops at once. The check locks the entry until the transaction ends.
 - The **status generation** detects a writer racing this transaction, such as a deletion request. The
-  transaction is rolled back and redone, up to 10 times, so the changes a worker passes to `finish`
-  may run more than once, and must be confined to the transaction.
+  transaction is rolled back and redone, up to 10 times. The `_in` methods report
+  `TaskQueueError::Interrupted` instead, and redoing the transaction is up to the caller.
 
 **Lock order.** A transaction changes a queue entry that others can see before its task. A claim can
 only lock them in that order, and the opposite one deadlocks with it on Postgres.

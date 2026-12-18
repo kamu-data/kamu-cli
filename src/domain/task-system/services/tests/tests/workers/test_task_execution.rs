@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use background_agent_host::{BackgroundAgent, CancellationToken};
 use chrono::{DateTime, TimeDelta, Utc};
+use database_common::testing::{in_committed_transaction, in_rolled_back_transaction};
 use dill::CatalogBuilder;
 use internal_error::InternalError;
 use kamu_resources::{
@@ -23,12 +24,18 @@ use kamu_resources::{
     ResourceConditionsPatch,
     ResourceID,
     ResourceLifecycleMessage,
+    ResourceLifecycleService,
     ResourceName,
     ResourcePhase,
     TypeUri,
     owner_ids,
 };
-use kamu_task_system::{ExecutionAttemptsExhausted, TaskErrorPayload, TaskWorkersConfig};
+use kamu_task_system::{
+    ExecutionAttemptsExhausted,
+    TaskErrorPayload,
+    TaskResource,
+    TaskWorkersConfig,
+};
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
 use kamu_task_system_services::{
     OnCancellation,
@@ -37,6 +44,8 @@ use kamu_task_system_services::{
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
+    TaskQueueError,
+    TaskQueueService,
     TaskWorker,
     TaskWorkerAgent,
     register_worker_dependencies,
@@ -47,7 +56,7 @@ use serde_json::json;
 use time_source::FakeSystemTimeSource;
 use uuid::Uuid;
 
-use crate::tests::utils::RunningAgent;
+use crate::tests::utils::{RunningAgent, ScriptedTaskQueueRepository, TaskQueueScript};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -413,26 +422,33 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
     BaseTaskServiceHarness::abandon_claim(&stale).await;
     let requeued = harness.task(&id).await;
 
-    let commits = AtomicUsize::new(0);
     assert_matches!(
         stale.save_conditions(&TaskExecutionHarness::plan()).await,
         Err(TaskExecutionError::ClaimLost)
     );
     assert_matches!(
         stale
-            .finish(
-                TaskExecutionHarness::no_op(),
-                OnCancellation::Finish,
-                |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    async { Ok(()) }
-                }
-            )
+            .finish(TaskExecutionHarness::no_op(), OnCancellation::Finish)
             .await,
         Err(TaskExecutionError::ClaimLost)
     );
+    in_committed_transaction(harness.catalog(), |catalog| async move {
+        let service = catalog.get_one::<TaskQueueService>().unwrap();
+        assert_matches!(
+            stale
+                .save_conditions_in(&service, &TaskExecutionHarness::plan())
+                .await,
+            Err(TaskQueueError::ClaimLost)
+        );
+        assert_matches!(
+            stale
+                .finish_in(&service, TaskExecutionHarness::no_op())
+                .await,
+            Err(TaskQueueError::ClaimLost)
+        );
+    })
+    .await;
 
-    assert_eq!(commits.into_inner(), 0);
     let unchanged = harness.task(&id).await;
     assert_eq!(unchanged.headers(), requeued.headers());
     assert_eq!(unchanged.status(), requeued.status());
@@ -474,23 +490,12 @@ async fn test_a_finish_interrupted_by_another_writer_is_redone() {
     let id = harness.apply(json!({})).await;
     let execution = harness.claim_task(&id).await;
 
-    let commits = AtomicUsize::new(0);
+    harness.request_deletion_during_next_finish(id);
     execution
-        .finish(
-            TaskExecutionHarness::no_op(),
-            OnCancellation::Finish,
-            |_| async {
-                // Another transaction changes the task while the first attempt runs
-                if commits.fetch_add(1, Ordering::SeqCst) == 0 {
-                    harness.request_deletion(&id).await;
-                }
-                Ok(())
-            },
-        )
+        .finish(TaskExecutionHarness::no_op(), OnCancellation::Finish)
         .await
         .unwrap();
 
-    assert_eq!(commits.into_inner(), 2);
     assert_matches!(
         harness.outcome(&id).await,
         odf::metadata::tasks::TaskOutcome::NoOp(_)
@@ -514,21 +519,12 @@ async fn test_a_finish_gives_way_to_a_cancellation_requested_before_it() {
     let execution = harness.claim_task(&id).await;
     harness.request_deletion(&id).await;
 
-    let commits = AtomicUsize::new(0);
     execution
-        .finish(
-            TaskExecutionHarness::no_op(),
-            OnCancellation::Cancel,
-            |_| async {
-                commits.fetch_add(1, Ordering::SeqCst);
-                Ok(())
-            },
-        )
+        .finish(TaskExecutionHarness::no_op(), OnCancellation::Cancel)
         .await
         .unwrap();
     harness.settle().await;
 
-    assert_eq!(commits.into_inner(), 0);
     harness.assert_cancelled(&id).await;
 }
 
@@ -540,23 +536,106 @@ async fn test_a_finish_gives_way_to_a_cancellation_interrupting_it() {
     let id = harness.apply(json!({})).await;
     let execution = harness.claim_task(&id).await;
 
-    let commits = AtomicUsize::new(0);
+    harness.request_deletion_during_next_finish(id);
     execution
-        .finish(
-            TaskExecutionHarness::no_op(),
-            OnCancellation::Cancel,
-            |_| async {
-                commits.fetch_add(1, Ordering::SeqCst);
-                harness.request_deletion(&id).await;
-                Ok(())
-            },
-        )
+        .finish(TaskExecutionHarness::no_op(), OnCancellation::Cancel)
         .await
         .unwrap();
     harness.settle().await;
 
-    // Only the attempt that was rolled back
-    assert_eq!(commits.into_inner(), 1);
+    harness.assert_cancelled(&id).await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_writes_in_a_transaction_of_the_caller_end_with_it() {
+    let harness = TaskExecutionHarness::with_scripted_worker(1).await;
+    let id = harness.apply(json!({})).await;
+    let execution = &harness.claim_task(&id).await;
+    let claimed = harness.task(&id).await;
+
+    let save_and_finish = |catalog: dill::Catalog| async move {
+        let service = catalog.get_one::<TaskQueueService>().unwrap();
+        assert_eq!(
+            execution
+                .save_conditions_in(&service, &TaskExecutionHarness::plan())
+                .await
+                .unwrap(),
+            TaskContinuation::Continue
+        );
+        assert_eq!(
+            execution
+                .finish_in(&service, TaskExecutionHarness::no_op())
+                .await
+                .unwrap(),
+            TaskContinuation::Continue
+        );
+    };
+
+    in_rolled_back_transaction(harness.catalog(), save_and_finish).await;
+    assert_eq!(harness.task(&id).await.status(), claimed.status());
+
+    // The claim is still held
+    in_committed_transaction(harness.catalog(), save_and_finish).await;
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
+    assert!(harness.queue_is_empty().await);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_a_finish_in_a_transaction_of_the_caller_reports_an_interruption() {
+    let harness = TaskExecutionHarness::with_scripted_worker(1).await;
+    let id = harness.apply(json!({})).await;
+    let execution = &harness.claim_task(&id).await;
+
+    harness.request_deletion_during_next_finish(id);
+    in_rolled_back_transaction(harness.catalog(), |catalog| async move {
+        let service = catalog.get_one::<TaskQueueService>().unwrap();
+        assert_matches!(
+            execution
+                .finish_in(&service, TaskExecutionHarness::no_op())
+                .await,
+            Err(TaskQueueError::Interrupted)
+        );
+    })
+    .await;
+
+    assert_eq!(
+        harness.status(&id).await,
+        odf::metadata::tasks::TaskStatus::Running
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_a_finish_in_a_transaction_of_the_caller_gives_way_to_a_cancellation() {
+    let harness = TaskExecutionHarness::with_scripted_worker(1).await;
+    let id = harness.apply(json!({})).await;
+    let execution = &harness.claim_task(&id).await;
+    harness.request_deletion(&id).await;
+    let requested = harness.task(&id).await;
+
+    in_committed_transaction(harness.catalog(), |catalog| async move {
+        let service = catalog.get_one::<TaskQueueService>().unwrap();
+        assert_eq!(
+            execution
+                .finish_in(&service, TaskExecutionHarness::no_op())
+                .await
+                .unwrap(),
+            TaskContinuation::CancellationRequested
+        );
+    })
+    .await;
+    assert_eq!(harness.task(&id).await.status(), requested.status());
+
+    execution.cancel().await.unwrap();
+    harness.settle().await;
     harness.assert_cancelled(&id).await;
 }
 
@@ -657,6 +736,10 @@ impl TaskExecutionHarness {
         start_agent: StartAgent,
     ) -> Self {
         let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
+            register_task_queue: |b| {
+                b.add_value(TaskQueueScript::default());
+                b.add::<ScriptedTaskQueueRepository>();
+            },
             register_workers: Some(register_workers),
             workers_config,
             transactional: true,
@@ -685,6 +768,26 @@ impl TaskExecutionHarness {
 
     fn script(&self) -> Arc<ExecutionScript> {
         self.catalog().get_one().unwrap()
+    }
+
+    /// Another transaction requests the deletion between the read and the
+    /// write of the next finish
+    fn request_deletion_during_next_finish(&self, id: ResourceID) {
+        let catalog = self.catalog().clone();
+        self.catalog()
+            .get_one::<TaskQueueScript>()
+            .unwrap()
+            .interrupt_next_completion(async move {
+                in_committed_transaction(&catalog, |catalog| async move {
+                    catalog
+                        .get_one::<dyn ResourceLifecycleService<TaskResource>>()
+                        .unwrap()
+                        .request_deletion(&[id])
+                        .await
+                        .unwrap();
+                })
+                .await;
+            });
     }
 
     /// Applies a probe with the spec fields and has it admitted
@@ -797,7 +900,7 @@ enum ClaimEnding {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Stages output under its attempt's identity, commits it when it finishes the
+/// Stages output under its attempt's identity, commits it once it finished the
 /// task, and ends as [`ExecutionScript`] says
 #[dill::component(pub)]
 struct ScriptedProbeWorker {
@@ -827,16 +930,10 @@ impl TaskWorker for ScriptedProbeWorker {
             behavior
             @ (Behavior::Finish | Behavior::FinishThenFail | Behavior::FinishThenPanic) => {
                 execution
-                    .finish(
-                        TaskExecutionHarness::no_op(),
-                        OnCancellation::Finish,
-                        |_| async {
-                            self.script.commit(&staged);
-                            Ok(())
-                        },
-                    )
+                    .finish(TaskExecutionHarness::no_op(), OnCancellation::Finish)
                     .await
                     .unwrap();
+                self.script.commit(&staged);
                 match behavior {
                     Behavior::FinishThenFail => Err(InternalError::new("scripted failure").into()),
                     Behavior::FinishThenPanic => panic!("scripted panic"),
