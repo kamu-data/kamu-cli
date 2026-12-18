@@ -241,7 +241,7 @@ changes at most one entry, in the caller's transaction.
 | --- | --- |
 | `enqueue` | Adds an entry with the next `sequence`; a task is queued at most once (`AlreadyQueued`, which leaves the transaction usable) |
 | `claim(kind, worker, now, skipped_sequences)` | Sets a fresh claim on the first candidate of the kind, below, other than the skipped entries; `None` when there is none. A skipped entry still holds back the later entries of its key |
-| `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim |
+| `verify_claim(token)` | Whether the claim is held; holds the entry's row lock until the transaction ends, so a fenced write cannot outlive its claim. `ConcurrentWrite` on SQLite, below |
 | `requeue(token, count_attempt)` | Clears the claim; the entry is claimable again at once, keeping its `sequence`. `count_attempt` adds to `reschedule_attempts` |
 | `list_claimed(kind)` | Claimed entries of a kind, oldest first |
 | `complete(token)` | Deletes a claimed entry |
@@ -274,7 +274,10 @@ since the transaction began reading (`SQLITE_BUSY_SNAPSHOT`), or is still making
 tries again in a fresh one.
 
 `verify_claim` is an `UPDATE` assigning the token its own value: Postgres re-checks the `WHERE` of a
-waiting writer, so a requeue racing a verification either waits for it or makes it fail.
+waiting writer, so a requeue racing a verification either waits for it or makes it fail. On SQLite it fails
+with `VerifyClaimError::ConcurrentWrite` for the same two errors as a claim, when the transaction had read
+something first, as the planning of an operation job does. The step is then redone as
+[interrupted](#6-running-a-task).
 
 ### Wakeups
 
@@ -470,8 +473,8 @@ task joins:
 | Moves `HEAD` | Finishes as `Success` with a `TransformResult` in the same transaction: both happen or neither |
 
 When another writer changed the task in that moment, such as its labels, the worker runs the job again from
-the saved plan, the engine included. Each run has an operation ID of its own, so it never uses the files of
-an earlier one.
+the saved plan, the engine included, up to 10 times. Each run has an operation ID of its own, so it never
+uses the files of an earlier one.
 
 A transform without new input, or with an input that was never pulled, ends as `NoOp`. Failures:
 
@@ -483,7 +486,7 @@ A transform without new input, or with an input that was never pulled, ends as `
 | The engine failed or could not start, the output does not fit the schema, the transform is missing or its inputs changed | — | as the job's error says |
 
 A message is a fixed sentence, since whoever reads the target may not be allowed to see the names of its
-inputs. Only an invalid query also shows the engine's message. The details go to the log.
+inputs. The details, such as an engine's message about an invalid query, go to the log.
 
 ### Rejected approaches
 

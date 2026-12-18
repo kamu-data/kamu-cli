@@ -86,7 +86,7 @@ impl TaskQueueRepository for ScriptedTaskQueueRepository {
         Ok(Some(entry))
     }
 
-    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, InternalError> {
+    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError> {
         self.inner.verify_claim(claim_token).await
     }
 

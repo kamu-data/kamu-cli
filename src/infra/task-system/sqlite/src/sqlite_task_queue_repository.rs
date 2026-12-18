@@ -12,6 +12,7 @@ use database_common::TransactionRefT;
 use dill::*;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_task_system::*;
+use sqlx::error::DatabaseError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -30,13 +31,20 @@ impl SqliteTaskQueueRepository {
     /// transaction began reading, so it can no longer write
     const BUSY_SNAPSHOT: &str = "517";
 
-    /// Another worker took the key, or another process is changing or has
-    /// changed the database since the candidate was read
+    /// Another worker took the key, or another process wrote first
     fn is_lost_claim_race(error: &sqlx::Error) -> bool {
-        error.as_database_error().is_some_and(|e| {
-            e.is_unique_violation()
-                || matches!(e.code().as_deref(), Some(Self::BUSY | Self::BUSY_SNAPSHOT))
-        })
+        Self::is_concurrent_write(error)
+            || error
+                .as_database_error()
+                .is_some_and(DatabaseError::is_unique_violation)
+    }
+
+    /// Another process is changing or has changed the database since the
+    /// transaction began reading
+    fn is_concurrent_write(error: &sqlx::Error) -> bool {
+        error
+            .as_database_error()
+            .is_some_and(|e| matches!(e.code().as_deref(), Some(Self::BUSY | Self::BUSY_SNAPSHOT)))
     }
 }
 
@@ -171,7 +179,7 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
         Ok(Some(row.try_into()?))
     }
 
-    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, InternalError> {
+    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError> {
         let mut tr = self.transaction.lock().await;
         let connection_mut = tr.connection_mut().await?;
 
@@ -186,7 +194,13 @@ impl TaskQueueRepository for SqliteTaskQueueRepository {
         )
         .execute(connection_mut)
         .await
-        .int_err()?;
+        .map_err(|e| {
+            if Self::is_concurrent_write(&e) {
+                VerifyClaimError::ConcurrentWrite
+            } else {
+                VerifyClaimError::Internal(e.int_err())
+            }
+        })?;
 
         Ok(result.rows_affected() > 0)
     }
