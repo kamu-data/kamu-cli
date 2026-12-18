@@ -358,6 +358,7 @@ impl PollingIngestServiceImpl {
             args.target.get_handle(),
             &args.operation_id,
             fetch_step,
+            args.options.target_records_per_slice,
             prev_source_state.as_ref(),
             &target_path,
             &args.system_time,

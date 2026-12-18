@@ -177,6 +177,10 @@ a push ingest into the same dataset, [push-ingest.md](push-ingest.md)) makes the
 stateless as well. The `cache` (`SourceCaching`) field of `Url` and `FilesGlob` fetch steps is not
 consulted.
 
+Container, MQTT and EVM sources stop after a number of records: `source.targetRecordsPerSlice` of the
+configuration, or `PollingIngestOptions::target_records_per_slice` when the caller sets it. A container source
+that defines `ODF_BATCH_SIZE` itself overrides both.
+
 ---
 
 ## 6. Savepoints

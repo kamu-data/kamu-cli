@@ -24,6 +24,7 @@ impl FetchService {
         &self,
         dataset_handle: &odf::DatasetHandle,
         fetch: &odf::metadata::FetchStepMqtt,
+        target_records_per_slice: u64,
         target_path: &Path,
         dataset_env_vars: &HashMap<String, DatasetEnvVar>,
         listener: &Arc<dyn FetchProgressListener>,
@@ -69,14 +70,13 @@ impl FetchService {
         let mut fetched_records = 0;
         let mut file = std::fs::File::create(target_path).int_err()?;
 
-        let max_records = self.source_config.target_records_per_slice;
         let poll_timeout =
             std::time::Duration::from_millis(self.mqtt_source_config.broker_idle_timeout_ms);
 
         loop {
             // Limit number of records read if they keep flowing faster that we timeout
             // TODO: Manual ACKs to prevent lost records
-            if fetched_records >= max_records {
+            if fetched_records >= target_records_per_slice {
                 break;
             }
 
