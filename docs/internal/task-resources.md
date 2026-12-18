@@ -1,6 +1,6 @@
 # Task Resources — Architecture
 
-> **Status:** in progress; so far `Transform`, `PollingIngest` and the test kind `Probe` have workers. The flow system runs its
+> **Status:** in progress; so far `Transform`, `PollingIngest`, `WebhookDelivery` and the test kind `Probe` have workers. The flow system runs its
 > work as the tasks of [task-system.md](task-system.md). In the `New` mode of
 > [`flowSystem.taskSystem`](flow-system.md#activation), some flows
 > [run theirs as `Task` resources](flow-system.md#10-flow-types).
@@ -114,6 +114,7 @@ plan and apply, and an identical one is a no-op.
 | `TaskPlan` | ODF | Workers | no | 64 KiB |
 | `TaskTiming` | Kamu | Whoever writes a `TaskStatus` transition, in the same patch | yes | 1 KiB |
 | `TaskExecutionIdentity` | Kamu | The controller at admission | yes | 4 KiB |
+| `WebhookDeliveryProgress` | Kamu | The [`WebhookDelivery`](#webhookdelivery) worker | no | 1 KiB |
 
 `TaskStatusRules` checks every condition patch:
 
@@ -415,7 +416,8 @@ the work through it, and the agent ends the claim when the worker did not
 | --- | --- |
 | `save_conditions` | Records a plan or progress. Its result says whether cancellation was requested |
 | `finish` | The outcome, the end of the claim and the deletion request. `OnCancellation` says what a cancellation requested by then does: `Cancel` ends the task as cancelled, `Finish` is for work that can no longer be taken back. The periodic check alone would leave a gap before the finish |
-| `save_conditions_in`, `finish_in` | The same in a transaction that also holds changes of the operation, such as a dataset's new `HEAD`: both are kept or lost together. `finish_in` writes nothing when cancellation was requested; the caller rolls back and calls `cancel` |
+| `save_conditions_in`, `finish_in` | The same in a transaction that also holds changes of the operation, such as a dataset's new `HEAD`: both are kept or lost together. With `OnCancellation::Cancel`, `finish_in` writes nothing when cancellation was requested; the caller rolls back and calls `cancel` |
+| `redo_interrupted` | Runs a transaction that calls the `_in` methods again when another writer interrupted it, as the guards below describe |
 | `cancel` | `finish` with `Cancelled` |
 | `cancellation_requested` | A future to race against long work; it reads the task every 5 seconds |
 | `attempt_id` | The identity an attempt stages its output under, so that a retry never uses what an abandoned attempt left |
@@ -438,7 +440,8 @@ task and then panic: what it recorded stands.
   worker stops at once. The check locks the entry until the transaction ends.
 - The **status generation** detects a writer racing this transaction, such as a deletion request. The
   transaction is rolled back and redone, up to 10 times. The `_in` methods report
-  `TaskQueueError::Interrupted` instead, and redoing the transaction is up to the caller.
+  `TaskQueueError::Interrupted` instead, and redoing the transaction is up to the caller, with
+  `redo_interrupted` if the transaction can be repeated alone.
 
 **Lock order.** A transaction changes a queue entry that others can see before its task. A claim can
 only lock them in that order, and the opposite one deadlocks with it on Postgres.
@@ -460,7 +463,7 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform`, `PollingIngest` and `Probe` are the kinds with a worker.
+`Transform`, `PollingIngest`, `WebhookDelivery` and `Probe` are the kinds with a worker.
 
 ### Dataset operations
 
@@ -523,6 +526,54 @@ Limits:
 - The saved plan leaves out a source state over 8 KiB, which a container can write, to stay within the
   [limit](#2-task-resource) of `TaskPlan`. The fetch still uses it.
 
+### WebhookDelivery
+
+`WebhookDeliveryTaskWorker` sends one event to the receiver of a webhook subscription. It is not a dataset
+operation: a request that has left the node cannot be rolled back, so no transaction covers it. The steps of a
+delivery, its headers and what a receiver can rely on are in [webhooks.md](webhooks.md#6-delivery).
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant DB as Database
+    participant R as Receiver
+
+    rect rgba(100, 150, 255, 0.15)
+    W->>DB: count the attempt, store the signed request
+    end
+    W->>R: send
+    R-->>W: status
+    rect rgba(100, 150, 255, 0.15)
+    W->>DB: finish the task, store the response and the watermark
+    end
+```
+
+- **Target.** The dataset of the subscription. It decides the [account and who sees the task](#2-task-resource).
+- **Order.** The [concurrency key](#4-task-queue) is the subscription, so its deliveries go out one at a time.
+- **Attempts.** `WebhookDeliveryProgress` counts them. The delivery ID is the task's ID, so an attempt after a
+  crash or a shutdown repeats the ID with the next number.
+- **Nothing to send.** If the subscription is removed, not enabled, or no longer takes the event type, the task
+  ends as `NoOp`.
+- **Cancellation** does not interrupt a send, which takes at most `webhooks.deliveryTimeout`: the task records
+  how it really ended. A shutdown does interrupt it, and the event is sent again.
+
+The result is a `WebhookDeliveryResult`. A failure is recoverable, and its `error` is a `WebhookDeliveryFailed`
+with the reason: `FailedToConnect`, `ConnectionTimeout`, or `UnsuccessfulResponse` with the status. The
+receiver's URL appears nowhere in the task, as it can contain a token.
+
+**Retries.** `retryPolicy` of the spec, the same field as ODF's `WebhookCall` has, makes the worker send
+again within the task:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `maxAttempts` | How many failed sends end the task, the first included. One cut off by a crash or a shutdown does not count | 1 |
+| `minDelay` | The delay before the first retry | none |
+| `backoff` | How the delay grows: `Linear` or `Exponential` | constant |
+
+While it waits the task stays `Running`, holding a worker slot and the later deliveries of its subscription, so
+the policy is meant for seconds. Deliver flows leave it unset and retry with
+[their own policy](flow-system.md#webhook-delivery), which may wait for hours.
+
 ### Rejected approaches
 
 | Approach | Why |
@@ -549,6 +600,7 @@ Limits:
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
 | Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |
