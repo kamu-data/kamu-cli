@@ -478,14 +478,18 @@ completes even if its task was purged meanwhile. It ignores a task that is not t
 (`FlowState::last_task_resource_id`). `FlowController::map_task_outcome` turns the outcome into the one
 the flow records, so that flows store the same for both task systems:
 
-| Outcome of the resource | Outcome on the flow, by default | For a `Transform` |
+| Outcome of the resource | Outcome on the flow, by default | For a `Transform` or `PollingIngest` |
 | --- | --- | --- |
 | `Success` | `Success` with an empty result | `TaskResultDatasetUpdate::Updated` |
 | `NoOp` | `Success` with an empty result | `TaskResultDatasetUpdate::UpToDate` |
-| `Failed` with `InputDatasetCompacted` | as any failure | `TaskErrorDatasetUpdate::InputDatasetCompacted` |
+| `Failed` with `InputDatasetCompacted`, of a `Transform` | as any failure | `TaskErrorDatasetUpdate::InputDatasetCompacted` |
 | `Failed` with `HeadMoved` | as any failure | `TaskErrorDatasetCommit::RefMoved` |
 | Any other `Failed` | `Failed` with `TaskError::general`, which keeps the message | the default |
 | `Cancelled` | `Cancelled` | the default |
+
+A `NoOp` does not say whether the ingest skipped its source as [uncacheable](polling-ingest.md#4-call-sequence),
+which the flow shows. `FlowControllerIngest` asks the metadata of the dataset (`IngestFlowEvaluator`). If that
+fails, it logs the error and records the source as cacheable: an error here would keep the flow from finishing.
 
 #### Repeated and skipped states
 
@@ -736,14 +740,17 @@ not change.
 | `dev.kamu.flow.webhook.deliver` | `FlowControllerWebhookDeliver` | webhook subscription | — | `LogicalPlanWebhookDeliver` | `DatasetUpdatedWebhookSensor` |
 | `dev.kamu.flow.system.gc` | `FlowControllerSystemGC` | system | — | `LogicalPlanProbe` (a 20 s placeholder) | — |
 
-Two controllers also build a `Task` resource; the others build none:
+These controllers also build a `Task` resource; the others build none:
 
 - **`FlowControllerSystemGC`**: a `Probe` with the same 20 seconds, owned by the
   [node](identity.md#the-principal).
-- **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner. A dataset with
-  a pull alias is synced instead, which only the legacy task system does, so its flow stays there
-  (`DatasetUpdateKindResolver`). So does the flow of a dataset that is deleted or has several pull
-  aliases, whose legacy task reports the failure.
+- **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner.
+- **`FlowControllerIngest`**: a `PollingIngest` of the dataset, in the account of its owner, with
+  `fetch_uncacheable` of the configuration.
+
+A dataset with a pull alias is synced instead, which only the legacy task system does, so its transform or
+ingest flow stays there (`DatasetUpdateKindResolver`). So does the flow of a dataset that is deleted or has
+several pull aliases, whose legacy task reports the failure.
 
 No API sets a trigger for the GC flow.
 

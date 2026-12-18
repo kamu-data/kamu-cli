@@ -1,6 +1,6 @@
 # Task Resources — Architecture
 
-> **Status:** in progress; so far `Transform` and the test kind `Probe` have workers. The flow system runs its
+> **Status:** in progress; so far `Transform`, `PollingIngest` and the test kind `Probe` have workers. The flow system runs its
 > work as the tasks of [task-system.md](task-system.md). In the `New` mode of
 > [`flowSystem.taskSystem`](flow-system.md#activation), some flows
 > [run theirs as `Task` resources](flow-system.md#10-flow-types).
@@ -453,40 +453,74 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
    `ProbeTaskWorker` is the smallest example.
 2. Return `Finished` after ending the claim and `ShutDown` on a shutdown. Pass on the errors of
    `TaskExecution`, `ClaimLost` included.
-3. For an operation of a dataset, run its [job](dataset-operations.md#1-components) and pass `TaskJobHooks`,
-   which saves the plan and finishes the task in the job's own transactions. `TransformTaskWorker` is the
-   example ([below](#transform)).
+3. For an operation of a dataset, implement `JobTaskWorker` as well ([below](#dataset-operations)): it needs only a
+   run of the job with `TaskJobHooks`, which saves the plan and finishes the task in the job's own
+   transactions, and the outcomes of a job that committed nothing. `TransformTaskWorker` is the example.
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform` and `Probe` are the kinds with a worker.
+`Transform`, `PollingIngest` and `Probe` are the kinds with a worker.
 
-### Transform
+### Dataset operations
 
-`TransformTaskWorker` runs one transform of a derivative through `TransformJob`, whose transactions the
-task joins:
+The worker of a dataset operation runs the operation's [job](dataset-operations.md#1-components), whose
+transactions the task joins (`JobTaskWorker`):
 
 | The job | The task |
 | --- | --- |
-| Plans | Saves `TaskPlan` with a `TransformPlan` in the same transaction. A later attempt [rebuilds it](derived-dataset-transform.md#45-rebuilding-a-stored-plan), so it processes the same input |
-| Runs the engine | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the engine. The agent aborts a run before its claim is given to another |
-| Moves `HEAD` | Finishes as `Success` with a `TransformResult` in the same transaction: both happen or neither |
+| Plans | Saves the plan as `TaskPlan` in the same transaction |
+| Executes: runs an engine, downloads | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the work. The agent aborts a run before its claim is given to another |
+| Moves `HEAD` | Finishes as `Success` with its result in the same transaction: both happen or neither |
 
-When another writer changed the task in that moment, such as its labels, the worker runs the job again from
-the saved plan, the engine included, up to 10 times. Each run has an operation ID of its own, so it never
-uses the files of an earlier one.
+When another writer changed the task in one of these transactions, such as its labels, the worker runs the
+job again, the execution included, up to 10 times. Each run has an operation ID of its own, so it never uses
+the files of an earlier one.
 
-A transform without new input, or with an input that was never pulled, ends as `NoOp`. Failures:
+An operation with nothing to do ends as `NoOp`. Failures that all of them share:
+
+| Failure | `error` | Recoverable |
+| --- | --- | --- |
+| Another writer moved `HEAD` | `HeadMoved`, with the expected and the found head | yes |
+| The dataset, or an input, does not exist, or the task may not use it: one message for both | — | no |
+
+A message is a fixed sentence: the job's error may show what a reader of the task must not see, such as the
+names of inputs or a secret inside a URL. The details, such as an engine's message about an invalid query, go
+to the log.
+
+### Transform
+
+`TransformTaskWorker` runs one transform of a derivative through `TransformJob`. A later attempt
+[rebuilds the saved plan](derived-dataset-transform.md#45-rebuilding-a-stored-plan), a `TransformPlan`, so it
+processes the same input. The result is a `TransformResult`. An input that was never pulled is a `NoOp` too.
 
 | Failure | `error` | Recoverable |
 | --- | --- | --- |
 | An input was compacted or reset | `InputDatasetCompacted`, with the DID of the input | no |
-| Another writer moved `HEAD` | `HeadMoved`, with the expected and the found head | yes |
-| The dataset or an input does not exist, or the task may not use it: one message for both | — | no |
 | The engine failed or could not start, the output does not fit the schema, the transform is missing or its inputs changed | — | as the job's error says |
 
-A message is a fixed sentence, since whoever reads the target may not be allowed to see the names of its
-inputs. The details, such as an engine's message about an invalid query, go to the log.
+### PollingIngest
+
+`PollingIngestTaskWorker` runs one iteration of a [polling ingest](polling-ingest.md) through
+`PollingIngestJob`. The result, a `PollingIngestResult`, says with `hasMore` whether the source has more data;
+another task has to fetch it. `fetchUncacheable` and `targetRecordsPerSlice` of the spec are the
+[options](polling-ingest.md#8-entry-points) of the ingest.
+
+The saved plan, a `PollingIngestPlan`, shows what the iteration started from. A later attempt plans again at the
+current head, and skips the download if a [savepoint](polling-ingest.md#6-savepoints) on the same node still
+fits.
+
+| Failure | Recoverable |
+| --- | --- |
+| The dataset does not define a polling source | no |
+| An environment variable or a template value is missing or invalid; the message names it, never its value | no |
+| Any other failure to fetch, prepare, read or write the data | as the job's error says |
+
+Limits:
+
+- A task that stops after reading MQTT messages and before its commit loses them
+  ([polling-ingest.md](polling-ingest.md#behaviour-by-design)).
+- A source state larger than the [limit](#2-task-resource) of `TaskPlan` fails the task. A container can write one of
+  any size; those of other sources are short.
 
 ### Rejected approaches
 
@@ -513,7 +547,7 @@ inputs. The details, such as an engine's message about an invalid query, go to t
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `TransformTaskWorker`, `TransformResultPayload` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |

@@ -17,6 +17,8 @@ use super::ResourceCtx;
 impl ResourceCtx {
     pub const TASK_SCHEMA: &'static str = "https://opendatafabric.org/schemas/tasks/v1alpha1/Task";
     pub const PROBE_KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/Probe";
+    const POLLING_INGEST_KIND: &'static str =
+        "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest";
     const TASK_OUTCOME_CONDITION: &'static str =
         "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome";
 
@@ -40,13 +42,22 @@ impl ResourceCtx {
     }
 
     pub async fn apply_transform(&self, name: &str, dataset: &str) {
+        self.apply_dataset_task(name, "Transform", dataset).await;
+    }
+
+    pub async fn apply_polling_ingest(&self, name: &str, dataset: &str) {
+        self.apply_dataset_task(name, Self::POLLING_INGEST_KIND, dataset)
+            .await;
+    }
+
+    async fn apply_dataset_task(&self, name: &str, kind: &str, dataset: &str) {
         let manifest = indoc::formatdoc!(
             r#"
             $schema: {task_schema}
             headers:
               name: {name}
             spec:
-              kind: Transform
+              kind: {kind}
               target: Dataset:{dataset}
             "#,
             task_schema = Self::TASK_SCHEMA,
@@ -94,6 +105,24 @@ impl ResourceCtx {
             assert!(Instant::now() < deadline, "no task is running: {rows:#}");
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    /// Every task of the dataset is of `kind`, and they ended with `outcomes`, in
+    /// any order
+    pub async fn assert_dataset_tasks(&self, dataset: &str, kind: &str, outcomes: &[&str]) {
+        let tasks = self
+            .list_json(&["tasks", "--target", dataset, "--include-deleted"])
+            .await;
+        let rows = tasks.as_array().unwrap();
+        let mut found: Vec<_> = rows
+            .iter()
+            .map(|row| row["Outcome"].as_str().unwrap_or_default())
+            .collect();
+        found.sort_unstable();
+        let mut expected = outcomes.to_vec();
+        expected.sort_unstable();
+        pretty_assertions::assert_eq!(found, expected, "{tasks:#}");
+        assert!(rows.iter().all(|row| row["Kind"] == kind), "{tasks:#}");
     }
 
     /// The kind of the task's outcome, once its deletion completed
