@@ -670,11 +670,12 @@ impl_try_from_str!(config::Variable);
 // ValueRef
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The string form has no syntax yet, so it is refused rather than guessed
 impl std::str::FromStr for config::ValueRef {
     type Err = ::multiformats::ParseError<Self>;
 
-    fn from_str(_s: &str) -> Result<Self, Self::Err> {
-        todo!()
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Err(::multiformats::ParseError::new(s))
     }
 }
 
@@ -704,6 +705,19 @@ impl From<config::ValueRef> for resources::ResourceRef {
 // ValueHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// A reference to the same value, by the ID of its set
+impl From<config::ValueHandle> for config::ValueRef {
+    fn from(value: config::ValueHandle) -> Self {
+        Self {
+            account: None,
+            id: Some(value.id),
+            r#type: Some(value.r#type.into()),
+            name: None,
+            path: value.path,
+        }
+    }
+}
+
 impl From<config::ValueHandle> for resources::ResourceRef {
     fn from(value: config::ValueHandle) -> Self {
         let config::ValueHandle {
@@ -719,6 +733,37 @@ impl From<config::ValueHandle> for resources::ResourceRef {
             id: Some(id),
             did: None,
             name: Some(name),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// SyncAuth
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The same credentials, each value referenced by the ID of its set
+impl From<tasks::SyncAuth> for tasks::SyncAuthInput {
+    fn from(value: tasks::SyncAuth) -> Self {
+        match value {
+            tasks::SyncAuth::Bearer(auth) => Self::Bearer(tasks::SyncAuthInputBearer {
+                token: auth.token.into(),
+            }),
+            tasks::SyncAuth::Aws(auth) => Self::Aws(tasks::SyncAuthInputAws {
+                endpoint: auth.endpoint,
+                region: auth.region,
+                access_key: auth.access_key.map(Into::into),
+                secret_key: auth.secret_key.map(Into::into),
+            }),
+            tasks::SyncAuth::Headers(auth) => Self::Headers(tasks::SyncAuthInputHeaders {
+                headers: auth
+                    .headers
+                    .into_iter()
+                    .map(|header| tasks::SyncAuthHeaderInput {
+                        name: header.name,
+                        value: header.value.into(),
+                    })
+                    .collect(),
+            }),
         }
     }
 }

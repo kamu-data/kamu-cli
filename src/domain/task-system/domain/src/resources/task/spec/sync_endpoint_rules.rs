@@ -1,0 +1,254 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use thiserror::Error;
+use url::Url;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Which remote datasets and credentials a sync task may use. Every reader of
+/// a task sees its spec, so the URL holds no secret. An administrator may use
+/// any address the node supports; anyone else only those of other servers,
+/// as the others reach what only the node may use, such as its disk
+pub struct SyncEndpointRules;
+
+impl SyncEndpointRules {
+    const HTTP_SCHEMES: [&str; 4] = ["odf+http", "odf+https", "http", "https"];
+    const S3_SCHEMES: [&str; 3] = ["s3", "s3+http", "s3+https"];
+
+    /// The URL of an endpoint that its principal may use
+    pub fn check(
+        url: &str,
+        maybe_auth: Option<&odf::metadata::tasks::SyncAuth>,
+        is_administrator: bool,
+    ) -> Result<Url, SyncEndpointRejection> {
+        let url = Url::parse(url).map_err(|_| {
+            SyncEndpointRejection::new(format!("'{url}' is not a valid URL of a remote dataset"))
+        })?;
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(SyncEndpointRejection::new(
+                "the URL of a remote dataset must not hold a user name, a password, a query or a \
+                 fragment, as every reader of the task sees it; name a secret in 'auth' instead",
+            ));
+        }
+
+        let scheme = url.scheme();
+        let is_http = Self::HTTP_SCHEMES.contains(&scheme);
+        let is_s3 = Self::S3_SCHEMES.contains(&scheme);
+        if !is_administrator && !is_http && !is_s3 {
+            return Err(SyncEndpointRejection::new(format!(
+                "only an administrator may sync with a '{scheme}' URL; others may use {}",
+                Self::HTTP_SCHEMES
+                    .iter()
+                    .chain(&Self::S3_SCHEMES)
+                    .map(|scheme| format!("'{scheme}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+
+        if let Some(auth) = maybe_auth {
+            Self::check_auth(auth, scheme, is_http, is_s3)?;
+        }
+        Ok(url)
+    }
+
+    fn check_auth(
+        auth: &odf::metadata::tasks::SyncAuth,
+        scheme: &str,
+        is_http: bool,
+        is_s3: bool,
+    ) -> Result<(), SyncEndpointRejection> {
+        use odf::metadata::tasks::SyncAuth;
+
+        let fits = match auth {
+            SyncAuth::Bearer(_) | SyncAuth::Headers(_) => is_http,
+            SyncAuth::Aws(_) => is_s3,
+        };
+        if !fits {
+            let kind: &str = auth.into();
+            return Err(SyncEndpointRejection::new(format!(
+                "credentials of kind '{kind}' cannot be used with a '{scheme}' URL"
+            )));
+        }
+
+        match auth {
+            SyncAuth::Aws(aws) => {
+                if aws.access_key.is_some() != aws.secret_key.is_some() {
+                    return Err(SyncEndpointRejection::new(
+                        "'accessKey' and 'secretKey' must be given together",
+                    ));
+                }
+                if aws.endpoint.is_some() && scheme != "s3" {
+                    return Err(SyncEndpointRejection::new(format!(
+                        "a '{scheme}' URL names the endpoint already"
+                    )));
+                }
+            }
+            SyncAuth::Headers(headers) => {
+                if let Some(header) = headers
+                    .headers
+                    .iter()
+                    .find(|header| http::HeaderName::try_from(header.name.as_str()).is_err())
+                {
+                    return Err(SyncEndpointRejection::new(format!(
+                        "'{}' is not a valid name of an HTTP header",
+                        header.name
+                    )));
+                }
+            }
+            SyncAuth::Bearer(_) => {}
+        }
+        Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Error)]
+#[error("{reason}")]
+pub struct SyncEndpointRejection {
+    pub reason: String,
+}
+
+impl SyncEndpointRejection {
+    fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use odf::metadata::tasks::{
+        SyncAuth,
+        SyncAuthAws,
+        SyncAuthBearer,
+        SyncAuthHeader,
+        SyncAuthHeaders,
+    };
+    use pretty_assertions::{assert_eq, assert_matches};
+
+    use super::*;
+
+    fn value() -> odf::metadata::config::ValueHandle {
+        odf::metadata::config::ValueHandle {
+            account: odf::ResourceOwnerHandle::new_test("alice"),
+            r#type: odf::metadata::resources::TypeUri::new_unchecked(
+                "https://opendatafabric.org/schemas/config/v1alpha1/SecretSet",
+            ),
+            id: odf::metadata::resources::ResourceID::new(uuid::Uuid::from_u128(1)),
+            name: odf::metadata::resources::ResourceName::new_unchecked("remotes"),
+            path: Some("TOKEN".to_string()),
+        }
+    }
+
+    fn bearer() -> SyncAuth {
+        SyncAuth::Bearer(SyncAuthBearer { token: value() })
+    }
+
+    fn aws(keys: (bool, bool), endpoint: bool) -> SyncAuth {
+        SyncAuth::Aws(SyncAuthAws {
+            endpoint: endpoint.then(|| "https://minio.example.com".to_string()),
+            region: None,
+            access_key: keys.0.then(value),
+            secret_key: keys.1.then(value),
+        })
+    }
+
+    fn headers(name: &str) -> SyncAuth {
+        SyncAuth::Headers(SyncAuthHeaders {
+            headers: vec![SyncAuthHeader {
+                name: name.to_string(),
+                value: value(),
+            }],
+        })
+    }
+
+    fn reason(url: &str, auth: Option<&SyncAuth>, is_administrator: bool) -> Option<String> {
+        SyncEndpointRules::check(url, auth, is_administrator)
+            .err()
+            .map(|e| e.reason)
+    }
+
+    #[test]
+    fn test_endpoints_anyone_may_use() {
+        for (url, auth) in [
+            ("odf+https://node.example.com/acme/foo", Some(bearer())),
+            ("odf+http://node.example.com/acme/foo", None),
+            ("https://files.example.com/foo/", Some(headers("X-Api-Key"))),
+            ("s3://bucket/foo/", Some(aws((true, true), true))),
+            (
+                "s3+https://minio.example.com/bucket/foo/",
+                Some(aws((false, false), false)),
+            ),
+        ] {
+            assert_eq!(reason(url, auth.as_ref(), false), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn test_addresses_of_this_node_are_for_administrators_only() {
+        for url in ["file:///var/lib/kamu/foo/", "ipfs://bafy/", "ipns://k51/"] {
+            assert_matches!(reason(url, None, false), Some(r) if r.starts_with("only an administrator"));
+            assert_eq!(reason(url, None, true), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn test_endpoints_refused_whoever_applies_them() {
+        for (url, auth, expected) in [
+            ("not a url", None, "is not a valid URL"),
+            ("https://user:pass@example.com/foo/", None, "must not hold"),
+            ("https://example.com/foo/?token=x", None, "must not hold"),
+            ("https://example.com/foo/#x", None, "must not hold"),
+            (
+                "s3://bucket/foo/",
+                Some(bearer()),
+                "kind 'Bearer' cannot be used",
+            ),
+            (
+                "https://example.com/foo/",
+                Some(aws((true, true), false)),
+                "kind 'Aws' cannot be used",
+            ),
+            ("file:///foo/", Some(bearer()), "cannot be used"),
+            (
+                "s3://bucket/foo/",
+                Some(aws((true, false), false)),
+                "must be given together",
+            ),
+            (
+                "s3+http://minio:9000/bucket/",
+                Some(aws((false, false), true)),
+                "a 's3+http' URL names the endpoint already",
+            ),
+            (
+                "https://example.com/foo/",
+                Some(headers("bad header")),
+                "not a valid name",
+            ),
+        ] {
+            assert_matches!(
+                reason(url, auth.as_ref(), true),
+                Some(r) if r.contains(expected),
+                "{url}"
+            );
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

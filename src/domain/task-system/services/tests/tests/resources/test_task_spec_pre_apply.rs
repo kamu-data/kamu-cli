@@ -16,6 +16,7 @@ use kamu_resources::{
 };
 use kamu_task_system::TaskResourceSpec;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use odf::metadata::tasks::{SyncAuth, TaskSpec};
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 
@@ -84,10 +85,6 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
         (
             json!({"kind": "Transform", "target": "Dataset:alice/foo", "serviceAccount": "User:bot"}),
             "serviceAccount is not supported yet",
-        ),
-        (
-            json!({"kind": "SyncFrom", "target": "Dataset:alice/foo", "source": {"url": "odf+https://a/b"}}),
-            "task kind 'SyncFrom' is not supported yet",
         ),
     ];
 
@@ -223,6 +220,154 @@ async fn test_defaults_are_stored() {
         TaskResourceSpec::Probe(probe)
             if probe.params.outcome.is_some() && probe.common.on_failure.is_some()
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_sync_credentials_are_stored_as_handles_and_reapplied_unchanged() {
+    let harness = BaseTaskServiceHarness::new().await;
+    let dataset = harness.add_dataset("alice", "foo").await;
+    let secrets_id = harness
+        .add_secret_set("alice", "remotes", [("TOKEN", "s3cr3t")])
+        .await;
+
+    let state = harness
+        .apply_task(
+            "alice",
+            None,
+            Some("pull"),
+            sync_from_spec("odf+https://node.example.com/acme/foo", bearer("remotes")),
+        )
+        .await
+        .unwrap()
+        .expect_applied()
+        .state;
+
+    let TaskResourceSpec::Odf(TaskSpec::SyncFrom(stored)) = state.spec() else {
+        panic!("Not a SyncFrom task: {:?}", state.spec());
+    };
+    assert_eq!(stored.target.as_ref(), Some(&dataset));
+    assert_matches!(
+        &stored.source.auth,
+        Some(SyncAuth::Bearer(bearer))
+            if bearer.token.id == secrets_id
+                && bearer.token.account == dataset.account
+                && bearer.token.path.as_deref() == Some("TOKEN")
+    );
+
+    let stored_json = serde_json::to_value(state.spec()).unwrap();
+    let reapplied = harness
+        .apply_task("alice", None, Some("pull"), stored_json)
+        .await
+        .unwrap()
+        .expect_applied();
+    assert_eq!(reapplied.outcome, ApplyResourceOutcome::Untouched);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
+    use ApplyResourceRejectionCategory as C;
+
+    let harness = BaseTaskServiceHarness::new().await;
+    harness.add_dataset("alice", "foo").await;
+    harness.add_dataset("bob", "foo").await;
+    harness
+        .add_secret_set("alice", "remotes", [("TOKEN", "of-alice")])
+        .await;
+    harness
+        .add_secret_set("bob", "remotes", [("TOKEN", "of-bob")])
+        .await;
+    let bob_task = harness
+        .apply_task(
+            "bob",
+            None,
+            None,
+            sync_from_spec("https://example.com/foo/", bearer("remotes")),
+        )
+        .await
+        .unwrap()
+        .expect_applied()
+        .state;
+    let mut with_handle_of_bob = serde_json::to_value(bob_task.spec()).unwrap();
+    with_handle_of_bob["target"] = json!("Dataset:alice/foo");
+
+    for (spec, category, expected_message) in [
+        (
+            sync_from_spec("file:///var/lib/kamu/foo/", json!(null)),
+            C::BusinessValidationFailed,
+            "only an administrator may sync with a 'file' URL",
+        ),
+        (
+            sync_from_spec("https://user:pass@example.com/foo/", json!(null)),
+            C::BusinessValidationFailed,
+            "the URL of a remote dataset must not hold",
+        ),
+        (
+            sync_from_spec("s3://bucket/foo/", bearer("remotes")),
+            C::BusinessValidationFailed,
+            "credentials of kind 'Bearer' cannot be used with a 's3' URL",
+        ),
+        (
+            sync_from_spec(
+                "https://example.com/foo/",
+                json!({"kind": "Bearer", "token": {"type": "SecretSet", "name": "remotes", "path": "TOKEN", "account": {"name": "bob"}}}),
+            ),
+            C::ReferencedObjectMissing,
+            "SecretSet 'remotes' not found",
+        ),
+        (
+            with_handle_of_bob,
+            C::ReferencedObjectMissing,
+            "SecretSet '",
+        ),
+    ] {
+        let decision = harness.apply_task("alice", None, None, spec).await.unwrap();
+
+        let rejection = BaseTaskServiceHarness::expect_rejected(decision);
+        assert_eq!(rejection.category, category, "{expected_message}");
+        assert!(
+            rejection.message.starts_with(expected_message),
+            "{}",
+            rejection.message
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
+    let harness = BaseTaskServiceHarness::new().await;
+    harness.add_dataset("alice", "foo").await;
+
+    let mut spec = sync_from_spec("file:///var/lib/kamu/foo/", json!(null));
+    spec["target"] = json!("Dataset:alice/foo");
+    let state = harness.apply_task_as_admin(spec).await;
+
+    assert_matches!(state.spec(), TaskResourceSpec::Odf(TaskSpec::SyncFrom(_)));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Helpers
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A `SyncFrom` into the actor's dataset `foo`, without credentials for
+/// `auth: null`
+fn sync_from_spec(url: &str, auth: serde_json::Value) -> serde_json::Value {
+    let mut source = json!({"url": url});
+    if !auth.is_null() {
+        source["auth"] = auth;
+    }
+    json!({"kind": "SyncFrom", "target": {"name": "foo"}, "source": source})
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn bearer(secret_set: &str) -> serde_json::Value {
+    json!({"kind": "Bearer", "token": {"type": "SecretSet", "name": secret_set, "path": "TOKEN"}})
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -28,6 +28,8 @@ testing = [
     "dep:kamu-accounts-services",
     "dep:kamu-auth-rebac-inmem",
     "dep:kamu-auth-rebac-services",
+    "dep:kamu-configuration-inmem",
+    "dep:kamu-configuration-services",
     "dep:kamu-datasets-services",
     "dep:kamu-task-system-inmem",
     "dep:kamu-wakeup-listener-inmem",
@@ -56,6 +58,9 @@ kamu-accounts-services = { workspace = true, optional = true }
 kamu-auth-rebac = { workspace = true }
 kamu-auth-rebac-inmem = { workspace = true, optional = true }
 kamu-auth-rebac-services = { workspace = true, optional = true }
+kamu-configuration = { workspace = true }
+kamu-configuration-inmem = { workspace = true, optional = true }
+kamu-configuration-services = { workspace = true, optional = true }
 kamu-datasets = { workspace = true }
 kamu-datasets-services = { workspace = true, optional = true }
 kamu-resources = { workspace = true }

@@ -316,6 +316,15 @@ mod tests {
                 }),
             ),
             (
+                json!({"kind": "SyncFrom", "target": "Dataset:foo", "source": {"url": "odf+https://a/b"}, "force": true}),
+                json!({
+                    "kind": "SyncFrom",
+                    "target": stored_target(),
+                    "source": {"url": "odf+https://a/b"},
+                    "force": true,
+                }),
+            ),
+            (
                 json!({"kind": format!("{kamu}Probe"), "duration": "20s"}),
                 json!({
                     "kind": format!("{kamu}Probe"),
@@ -605,6 +614,12 @@ mod tests {
             json!({"kind": "https://kamu.dev/schemas/tasks/v1alpha1/Probe", "target": "Dataset:foo"}),
             json!({"target": "Dataset:foo"}),
             json!({"kind": "Transform", "target": "Storage:alice/foo"}),
+            // A value reference has no string form yet
+            json!({
+                "kind": "SyncFrom",
+                "target": "Dataset:foo",
+                "source": {"url": "odf+https://a/b", "auth": {"kind": "Bearer", "token": "remotes/TOKEN"}},
+            }),
         ];
 
         for manifest in cases {
@@ -616,7 +631,6 @@ mod tests {
     fn test_kinds_the_node_cannot_resolve_yet_are_refused() {
         let cases = [
             json!({"kind": "Ingest", "target": "Dataset:foo", "source": "Source:foo"}),
-            json!({"kind": "SyncFrom", "target": "Dataset:foo", "source": {"url": "odf+https://a/b"}}),
             json!({"kind": "SyncTo", "target": "Dataset:foo", "destination": {"url": "s3://a/b"}}),
             json!({"kind": "WebhookCall", "endpoint": "WebhookEndpoint:foo"}),
         ];

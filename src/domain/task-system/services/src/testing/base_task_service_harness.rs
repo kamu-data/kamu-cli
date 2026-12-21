@@ -25,6 +25,7 @@ use kamu_auth_rebac_services::{
     DefaultDatasetProperties,
     RebacServiceImpl,
 };
+use kamu_configuration::{SecretSetResource, SecretSetSpecInput};
 use kamu_datasets::{
     ClassifyByAllowanceDatasetPermissionError,
     DatasetEntry,
@@ -33,6 +34,7 @@ use kamu_datasets::{
     DatasetPermissionChecker,
     DatasetPermissionError,
     MockDatasetPermissionChecker,
+    SecretsEncryptionConfig,
 };
 use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_resources::{
@@ -187,6 +189,9 @@ impl BaseTaskServiceHarness {
                     register_workers(b);
                 }
 
+                kamu_configuration_inmem::register_dependencies(b);
+                kamu_configuration_services::register_dependencies(b);
+                b.add_value(SecretsEncryptionConfig::sample());
                 register_task_resource_dependencies(b);
 
                 if let Some(register_additional) = opts.register_additional_dependencies {
@@ -293,6 +298,36 @@ impl BaseTaskServiceHarness {
             .set_account_property(&Self::account_handle(account_name).did, name, &value)
             .await
             .unwrap();
+    }
+
+    /// A `SecretSet` of `owner` with the given plaintext values
+    pub async fn add_secret_set(
+        &self,
+        owner: &str,
+        name: &str,
+        secrets: impl IntoIterator<Item = (&str, &str)>,
+    ) -> ResourceID {
+        let account = self.ensure_test_account(owner).await;
+        let spec = SecretSetSpecInput::new(odf::metadata::config::SecretSetSpecInput {
+            secrets: odf::metadata::config::Secrets {
+                entries: secrets
+                    .into_iter()
+                    .map(|(key, value)| (key.to_string(), value.parse().unwrap()))
+                    .collect(),
+            },
+        });
+        let use_case: Arc<dyn ApplyResourceUseCase<SecretSetResource>> =
+            self.catalog.get_one().unwrap();
+        use_case
+            .apply(BaseResourceServiceHarness::make_apply_params(
+                account,
+                Some(name),
+                spec,
+            ))
+            .await
+            .unwrap()
+            .expect_applied()
+            .id
     }
 
     /// A root dataset of `owner`, who holds every permission on it

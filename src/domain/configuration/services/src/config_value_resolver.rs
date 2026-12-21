@@ -257,11 +257,17 @@ fn invalid_ref(reason: &'static str) -> ResolveValueHandleError {
 
 /// Names the set the way the reference does, whether it exists or not
 fn set_not_found(value_ref: &odf::metadata::config::ValueRef) -> ConfigValueNotFoundError {
-    let type_name = value_ref.r#type.as_ref().map_or("Set", TypeRef::as_str);
+    let type_name = match &value_ref.r#type {
+        Some(TypeRef::Uri(uri)) => {
+            resource_type_name(uri).map_or_else(|_| uri.to_string(), |name| name.to_string())
+        }
+        Some(TypeRef::Name(name)) => name.to_string(),
+        None => "Set".to_string(),
+    };
     let description = match (&value_ref.id, &value_ref.name) {
-        (Some(id), _) => describe_set(type_name, id),
-        (None, Some(name)) => describe_set(type_name, name),
-        (None, None) => type_name.to_string(),
+        (Some(id), _) => describe_set(&type_name, id),
+        (None, Some(name)) => describe_set(&type_name, name),
+        (None, None) => type_name,
     };
     ConfigValueNotFoundError { description }
 }

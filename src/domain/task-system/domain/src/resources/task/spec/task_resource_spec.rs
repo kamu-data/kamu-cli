@@ -154,6 +154,7 @@ impl TaskResourceSpec {
             Self::Odf(Odf::Compaction(s)) => Self::Odf(odf_canonical!(Compaction, s)),
             Self::Odf(Odf::GarbageCollection(s)) => Self::Odf(odf_canonical!(GarbageCollection, s)),
             Self::Odf(Odf::Verify(s)) => Self::Odf(odf_canonical!(Verify, s)),
+            Self::Odf(Odf::SyncFrom(s)) => Self::Odf(odf_canonical!(SyncFrom, s)),
             Self::Odf(Odf::Reset(mut s)) => {
                 let reference = s.r#ref.get_or_insert_with(|| {
                     odf::metadata::tasks::TaskSpecReset::default_ref().into()
@@ -165,9 +166,7 @@ impl TaskResourceSpec {
                 }
                 Self::Odf(odf_canonical!(Reset, s))
             }
-            Self::Odf(
-                spec @ (Odf::Ingest(_) | Odf::SyncFrom(_) | Odf::SyncTo(_) | Odf::WebhookCall(_)),
-            ) => {
+            Self::Odf(spec @ (Odf::Ingest(_) | Odf::SyncTo(_) | Odf::WebhookCall(_))) => {
                 return Err(E::KindNotSupported {
                     kind: (&spec).into(),
                 });

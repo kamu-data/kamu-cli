@@ -135,11 +135,25 @@ impl TaskManifestSpec {
                     replay_transform: s.replay_transform,
                 }))
             }
+            Self::Odf(OdfInput::SyncFrom(s)) => {
+                TaskResourceSpec::Odf(Odf::SyncFrom(odf::metadata::tasks::TaskSpecSyncFrom {
+                    name: s.name,
+                    target: None,
+                    service_account: TaskSpecCommon::check_no_service_account(
+                        s.service_account.is_some(),
+                    )?,
+                    on_no_op: s.on_no_op,
+                    on_failure: s.on_failure,
+                    // The pre-apply step resolves the credentials
+                    source: odf::metadata::tasks::SyncEndpoint {
+                        url: s.source.url,
+                        auth: None,
+                    },
+                    force: s.force,
+                }))
+            }
             Self::Odf(
-                spec @ (OdfInput::Ingest(_)
-                | OdfInput::SyncFrom(_)
-                | OdfInput::SyncTo(_)
-                | OdfInput::WebhookCall(_)),
+                spec @ (OdfInput::Ingest(_) | OdfInput::SyncTo(_) | OdfInput::WebhookCall(_)),
             ) => {
                 return Err(E::KindNotSupported {
                     kind: (&spec).into(),

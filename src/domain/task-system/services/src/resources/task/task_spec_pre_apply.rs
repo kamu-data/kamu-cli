@@ -7,10 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::error::Error;
 use std::sync::Arc;
 
 use internal_error::InternalError;
 use kamu_auth_rebac::RebacService;
+use kamu_configuration::{ConfigValueResolver, ResolveValueHandleError};
 use kamu_datasets::{DatasetEntryService, DatasetPermissionChecker, ResolveDatasetHandleError};
 use kamu_resources::{
     ApplyResourceRejection,
@@ -19,7 +21,13 @@ use kamu_resources::{
     ResourceSpecPreApplyContext,
     ResourceSpecPreApplyOutcome,
 };
-use kamu_task_system::{TaskResource, TaskResourceSpec, TaskResourceSpecInput};
+use kamu_task_system::{
+    SyncEndpointRules,
+    TaskManifestSpec,
+    TaskResource,
+    TaskResourceSpec,
+    TaskResourceSpecInput,
+};
 
 use crate::TaskTargetAccessHelper;
 
@@ -27,6 +35,7 @@ use crate::TaskTargetAccessHelper;
 
 pub struct TaskSpecPreApply {
     dataset_entry_service: Arc<dyn DatasetEntryService>,
+    config_value_resolver: Arc<dyn ConfigValueResolver>,
     target_access_helper: TaskTargetAccessHelper,
 }
 
@@ -35,11 +44,13 @@ pub struct TaskSpecPreApply {
 impl TaskSpecPreApply {
     pub fn new(
         dataset_entry_service: Arc<dyn DatasetEntryService>,
+        config_value_resolver: Arc<dyn ConfigValueResolver>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
             dataset_entry_service,
+            config_value_resolver,
             target_access_helper: TaskTargetAccessHelper::new(
                 dataset_permission_checker,
                 rebac_service,
@@ -132,6 +143,111 @@ impl TaskSpecPreApply {
         }
     }
 
+    /// The source of a `SyncFrom` spec, with its credentials as references.
+    /// A stored spec refers to them by their sets' IDs, which are resolved again
+    /// for the one who applies it
+    fn sync_source(
+        new_spec: &TaskResourceSpecInput,
+    ) -> Option<odf::metadata::tasks::SyncEndpointInput> {
+        use odf::metadata::tasks::{TaskSpec as Odf, TaskSpecInput as OdfInput};
+
+        match new_spec {
+            TaskResourceSpecInput::Manifest(TaskManifestSpec::Odf(OdfInput::SyncFrom(spec))) => {
+                Some(spec.source.clone())
+            }
+            TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(Odf::SyncFrom(spec))) => {
+                Some(odf::metadata::tasks::SyncEndpointInput {
+                    url: spec.source.url.clone(),
+                    auth: spec.source.auth.clone().map(Into::into),
+                })
+            }
+            TaskResourceSpecInput::Manifest(_) | TaskResourceSpecInput::Canonical(_) => None,
+        }
+    }
+
+    /// The credentials of a sync source, each value resolved to a handle as the
+    /// applying principal sees it, and checked with the source's URL
+    async fn resolve_sync_auth(
+        &self,
+        source: odf::metadata::tasks::SyncEndpointInput,
+        context: &ResourceSpecPreApplyContext<'_, TaskResource>,
+    ) -> Result<Option<odf::metadata::tasks::SyncAuth>, SyncAuthResolutionError> {
+        use odf::metadata::tasks::{SyncAuth, SyncAuthInput};
+
+        let resolve = |value_ref| self.resolve_value(value_ref, context);
+        let resolve_key = async |maybe_key| match maybe_key {
+            Some(key) => resolve(key).await.map(Some),
+            None => Ok(None),
+        };
+        let maybe_auth = match source.auth {
+            None => None,
+            Some(SyncAuthInput::Bearer(auth)) => {
+                Some(SyncAuth::Bearer(odf::metadata::tasks::SyncAuthBearer {
+                    token: resolve(auth.token).await?,
+                }))
+            }
+            Some(SyncAuthInput::Aws(auth)) => {
+                Some(SyncAuth::Aws(odf::metadata::tasks::SyncAuthAws {
+                    endpoint: auth.endpoint,
+                    region: auth.region,
+                    access_key: resolve_key(auth.access_key).await?,
+                    secret_key: resolve_key(auth.secret_key).await?,
+                }))
+            }
+            Some(SyncAuthInput::Headers(auth)) => {
+                let mut headers = Vec::with_capacity(auth.headers.len());
+                for header in auth.headers {
+                    headers.push(odf::metadata::tasks::SyncAuthHeader {
+                        name: header.name,
+                        value: resolve(header.value).await?,
+                    });
+                }
+                Some(SyncAuth::Headers(odf::metadata::tasks::SyncAuthHeaders {
+                    headers,
+                }))
+            }
+        };
+
+        let is_administrator = self
+            .target_access_helper
+            .is_administrator(context.principal)
+            .await?;
+        SyncEndpointRules::check(&source.url, maybe_auth.as_ref(), is_administrator).map_err(
+            |e| {
+                SyncAuthResolutionError::Rejected(ApplyResourceRejection {
+                    category: ApplyResourceRejectionCategory::BusinessValidationFailed,
+                    message: e.to_string(),
+                })
+            },
+        )?;
+        Ok(maybe_auth)
+    }
+
+    /// A value the applying principal may not use is reported missing, the same
+    /// as one that does not exist. A name is looked up in the task's account
+    async fn resolve_value(
+        &self,
+        value_ref: odf::metadata::config::ValueRef,
+        context: &ResourceSpecPreApplyContext<'_, TaskResource>,
+    ) -> Result<odf::metadata::config::ValueHandle, SyncAuthResolutionError> {
+        use ApplyResourceRejectionCategory as C;
+
+        let rejected = |category, error: &dyn Error| {
+            SyncAuthResolutionError::Rejected(ApplyResourceRejection {
+                category,
+                message: error.to_string(),
+            })
+        };
+        self.config_value_resolver
+            .resolve_value_handle(context.principal, &value_ref, context.account_id)
+            .await
+            .map_err(|e| match e {
+                ResolveValueHandleError::InvalidRef(e) => rejected(C::BusinessValidationFailed, &e),
+                ResolveValueHandleError::NotFound(e) => rejected(C::ReferencedObjectMissing, &e),
+                ResolveValueHandleError::Internal(e) => SyncAuthResolutionError::Internal(e),
+            })
+    }
+
     /// How a message names the reference: by what resolution matched first
     fn describe(
         target_ref: &odf::metadata::datasets::DatasetRef,
@@ -166,6 +282,7 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
         use ApplyResourceRejectionCategory as C;
 
         let target_ref = new_spec.target_ref();
+        let maybe_sync_source = Self::sync_source(&new_spec);
         let spec = match new_spec.into_unresolved() {
             Ok(spec) => spec,
             Err(err) => return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
@@ -186,12 +303,44 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
             None
         };
 
+        let maybe_sync_auth = match maybe_sync_source {
+            Some(source) => match self.resolve_sync_auth(source, &context).await {
+                Ok(maybe_auth) => maybe_auth,
+                Err(SyncAuthResolutionError::Rejected(rejection)) => {
+                    return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection));
+                }
+                Err(SyncAuthResolutionError::Internal(e)) => return Err(e),
+            },
+            None => None,
+        };
+
         match spec.canonicalized(target) {
-            Ok(spec) => Ok(ResourceSpecPreApplyOutcome::Prepared(
-                TaskResourceSpecInput::Canonical(spec),
-            )),
+            Ok(mut spec) => {
+                if let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::SyncFrom(sync)) =
+                    &mut spec
+                {
+                    sync.source.auth = maybe_sync_auth;
+                }
+                Ok(ResourceSpecPreApplyOutcome::Prepared(
+                    TaskResourceSpecInput::Canonical(spec),
+                ))
+            }
             Err(err) => Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
         }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Why the credentials of a sync source could not be resolved
+enum SyncAuthResolutionError {
+    Rejected(ApplyResourceRejection),
+    Internal(InternalError),
+}
+
+impl From<InternalError> for SyncAuthResolutionError {
+    fn from(e: InternalError) -> Self {
+        Self::Internal(e)
     }
 }
 

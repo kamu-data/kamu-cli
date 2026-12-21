@@ -97,7 +97,20 @@ added later does not make stored tasks unreadable.
 - It requires `target` for every kind that has one, since no flow run supplies it.
 - It refuses `serviceAccount` until service accounts exist.
 - It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`),
-  `SyncFrom` and `SyncTo` (secret references), and `WebhookCall` (`WebhookEndpoint`).
+  `SyncTo`, and `WebhookCall` (`WebhookEndpoint`).
+- For a `SyncFrom`, it resolves each value of `source.auth` to a `ValueHandle` as the applying
+  principal sees it (`ConfigValueResolver`,
+  [resources-framework.md](resources-framework.md#values-referenced-by-other-resources)): a name is
+  looked up in the task's account, and a set the principal may not use is `ReferencedObjectMissing`.
+  A stored spec sent back names its sets by ID, and is resolved the same way, so no one can paste a
+  handle of another account's set.
+- It checks a sync's URL and credentials (`SyncEndpointRules`, which the worker applies again):
+
+  | Rule | Applies to |
+  | --- | --- |
+  | No user name, password, query or fragment in the URL: every reader of the task sees it | everyone |
+  | `odf+http(s)`, `http(s)`, `s3` and `s3+http(s)` URLs only, as the others reach what only the node may use, such as its disk | everyone but administrators |
+  | `Bearer` and `Headers` fit only HTTP URLs, `Aws` only S3 ones; `Aws` takes both keys or neither, and an `endpoint` only for an `s3://` URL; header names are valid | everyone |
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
   of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
   256 characters, since the queue indexes the key and an index entry has a size limit.
