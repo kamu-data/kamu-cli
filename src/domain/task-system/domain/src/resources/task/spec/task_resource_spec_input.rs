@@ -235,6 +235,15 @@ mod tests {
                 json!({"kind": "Compaction", "target": {"name": "foo"}, "maxSliceRecords": 10}),
                 json!({"kind": "Compaction", "target": stored_target(), "maxSliceRecords": 10}),
             ),
+            // Shown in a larger unit only if that does not round it
+            (
+                json!({"kind": "Compaction", "target": "Dataset:foo", "maxSliceSize": "100MiB"}),
+                json!({"kind": "Compaction", "target": stored_target(), "maxSliceSize": "100.0 MiB"}),
+            ),
+            (
+                json!({"kind": "Compaction", "target": "Dataset:foo", "maxSliceSize": "300MB"}),
+                json!({"kind": "Compaction", "target": stored_target(), "maxSliceSize": "300000000 B"}),
+            ),
             (
                 json!({"kind": "Reset", "target": "Dataset:foo"}),
                 json!({"kind": "Reset", "target": stored_target(), "ref": "head"}),

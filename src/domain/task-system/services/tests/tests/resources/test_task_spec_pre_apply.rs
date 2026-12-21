@@ -109,21 +109,32 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
 async fn test_identical_reapply_changes_nothing() {
     let harness = BaseTaskServiceHarness::new().await;
     harness.add_dataset("alice", "foo").await;
-    let spec = json!({"kind": "Transform", "target": "Dataset:alice/foo"});
 
-    let first = harness
-        .apply_task(ADMIN, None, Some("t1"), spec.clone())
-        .await
-        .unwrap()
-        .expect_applied();
-    let second = harness
-        .apply_task(ADMIN, None, Some("t1"), spec)
-        .await
-        .unwrap()
-        .expect_applied();
+    for (name, spec) in [
+        (
+            "t1",
+            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+        ),
+        // Not a whole number of tenths of a larger unit
+        (
+            "t2",
+            json!({"kind": "Compaction", "target": "Dataset:alice/foo", "maxSliceSize": "300MB"}),
+        ),
+    ] {
+        let first = harness
+            .apply_task(ADMIN, None, Some(name), spec.clone())
+            .await
+            .unwrap()
+            .expect_applied();
+        let second = harness
+            .apply_task(ADMIN, None, Some(name), spec)
+            .await
+            .unwrap()
+            .expect_applied();
 
-    assert_eq!(second.outcome, ApplyResourceOutcome::Untouched);
-    assert_eq!(second.id, first.id);
+        assert_eq!(second.outcome, ApplyResourceOutcome::Untouched, "{name}");
+        assert_eq!(second.id, first.id, "{name}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

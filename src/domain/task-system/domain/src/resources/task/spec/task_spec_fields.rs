@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use setty::types::ByteSize;
+
 use crate::KamuTaskKind;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -38,6 +40,20 @@ impl TaskSpecFields {
             .map_err(|_| serde_json::Error::custom(format!("unknown task kind '{kind}'")))?;
         fields.remove("kind");
         Ok(Self::Kamu(kind, fields))
+    }
+
+    /// Writes the slice size of an ODF `Compaction` in bytes if its usual form,
+    /// such as `286.1 MiB`, rounds it: the task would run with another limit,
+    /// and applying its manifest again would look like a change
+    pub(crate) fn keep_exact_slice_size(
+        odf_spec: &mut serde_json::Value,
+        max_slice_size: Option<ByteSize>,
+    ) {
+        if let Some(size) = max_slice_size
+            && size.to_string().parse() != Ok(size)
+        {
+            odf_spec["maxSliceSize"] = format!("{} B", size.as_u64()).into();
+        }
     }
 }
 

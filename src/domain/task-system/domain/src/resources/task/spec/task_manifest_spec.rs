@@ -173,9 +173,13 @@ impl TaskManifestSpec {
     pub(crate) fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
         let fields = match self {
             Self::Odf(spec) => {
-                return serde_json::to_value(
+                let mut json = serde_json::to_value(
                     odf::metadata::serde::yaml::tasks::TaskSpecInput::from(spec.clone()),
-                );
+                )?;
+                if let odf::metadata::tasks::TaskSpecInput::Compaction(s) = spec {
+                    TaskSpecFields::keep_exact_slice_size(&mut json, s.max_slice_size);
+                }
+                return Ok(json);
             }
             Self::PollingIngest(s) => s.to_fields(self.kind())?,
             Self::ResetToMetadata(s) => s.to_fields(self.kind())?,
