@@ -136,7 +136,7 @@ that transaction ([§4.4](#44-transactions)):
 | Method | Returns | Used by |
 | --- | --- | --- |
 | `describe_transform(target)` | `TransformDescription`: the transform in effect and the input handles in `SetTransform` order | pull planning, to fail a broken transform early and to check `Read` on the inputs |
-| `elaborate_transform(target)` | `Elaborated(TransformExecutionPlan)` (the request and the resolved inputs) or `UpToDate`, at the current heads and time | `kamu pull`, the update task |
+| `elaborate_transform(target)` | `Elaborated(TransformExecutionPlan)` (the request and the resolved inputs) or `UpToDate` with those inputs, which the job checks for access too, at the current heads and time | `kamu pull`, the update task |
 | `rebuild_transform(target, stored)` | the `TransformExecutionPlan` of a stored plan ([§4.5](#45-rebuilding-a-stored-plan)) | `TransformJob`, when its caller gives a plan an earlier attempt stored |
 | `evaluate_transform_status(target)` | `TransformStatus` ([§6](#6-entry-points)) | the transform flow sensor |
 | `build_transform_verification_plan(target, range)`, `get_verification_inputs(target, range)` | one replay step per `ExecuteTransform`; the inputs those steps read ([§6](#6-entry-points)) | `kamu verify` |
@@ -476,6 +476,7 @@ reuses an ID fails instead of mixing its output with an earlier one.
 | --- | --- | --- |
 | Engines | Every transform runs out of process in a pinned engine image, one new container per run | [§3](#3-layers-and-crates), [§5.2](#52-one-transform-one-container) |
 | Schema-establishing runs | A derivative without a schema runs the engine even when no input has new data | [§4.2](#42-elaborate) |
+| Inputs that no longer exist | Planning fails with `InputNotFound`. For a task that is the same outcome as an input it may not read | [task-resources.md](task-resources.md#dataset-operations) |
 | Inputs never ingested | `kamu pull` fails with `InputNotPulled`; the update task and the flow sensor treat the derivative as up to date | [§4.2](#42-elaborate) |
 | Diverged inputs | Never recovered by the task; recovery is the CLI flag or the flow's `Recover` rule | [§7](#7-diverged-inputs) |
 | Query evolution | The query and engine of a `SetTransform` may change; its inputs may not. A changed input list fails planning with `InputsChanged`, because ODF validates `ExecuteTransform` inputs by position | here |

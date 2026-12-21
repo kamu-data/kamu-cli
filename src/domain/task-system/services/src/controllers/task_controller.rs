@@ -15,7 +15,6 @@ use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_accounts::{AccountHandle, Principal};
 use kamu_resources::{
-    CreationOrigin,
     CreationProvenance,
     DeclarativeResourceState,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
@@ -282,11 +281,12 @@ impl TaskController {
             .ok_or_else(|| {
                 InternalError::new(format!("Task {} has no creation provenance", task.id()))
             })?;
-        let principal = match provenance.origin {
-            CreationOrigin::Internal { .. } => Self::owner_principal(&task.headers().account)
+        let principal = if provenance.is_internal() {
+            Self::owner_principal(&task.headers().account)
                 .handle()
-                .int_err()?,
-            CreationOrigin::Api { .. } | CreationOrigin::Cli => provenance.principal,
+                .int_err()?
+        } else {
+            provenance.principal
         };
         Ok(AdmissionDecision::Admit(TaskExecutionIdentity {
             principal,

@@ -8,7 +8,5 @@
 // by the Apache License, Version 2.0.
 
 mod webhook_delivery_task_worker;
-mod webhook_retry_schedule;
 
 pub use webhook_delivery_task_worker::*;
-pub(crate) use webhook_retry_schedule::*;

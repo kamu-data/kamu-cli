@@ -170,6 +170,21 @@ async fn test_log_only_transform_task_succeeds_and_reports_what_it_would_be_deni
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_transform_task_applied_directly_runs_as_its_creator_in_log_only() {
+    let harness =
+        TransformTaskWorkerHarness::with_input_data_in(TaskExecutionIdentityMode::LogOnly).await;
+    let id = harness.queue_task_by_owner().await;
+    harness.revoke_owner_of("foo");
+
+    harness.run_task(&id).await;
+
+    harness.assert_denied(&id, "foo").await;
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_transform_task_plans_afresh_when_its_dataset_changed() {
     let harness = TransformTaskWorkerHarness::with_input_data().await;
     let id = harness.queue_task().await;
@@ -308,7 +323,7 @@ async fn test_transform_task_failures() {
         &str,
         bool,
         Option<serde_json::Value>,
-    ); 7] = [
+    ); 8] = [
         (
             "not found",
             odf::DatasetNotFoundError::new(input.as_local_ref()).into(),
@@ -322,6 +337,14 @@ async fn test_transform_task_failures() {
             access_message,
             false,
             Some(denied(&JobTaskWorkerHarness::dataset_id("bar"))),
+        ),
+        (
+            "input deleted",
+            TransformElaborateError::from(odf::DatasetNotFoundError::new(input.as_local_ref()))
+                .into(),
+            access_message,
+            false,
+            Some(denied(&input.id)),
         ),
         (
             "input compacted",
@@ -570,6 +593,10 @@ impl TransformTaskWorkerHarness {
 
     async fn queue_task_of_flow(&self) -> ResourceID {
         self.queue_as_flow(Self::task_spec()).await
+    }
+
+    async fn queue_task_by_owner(&self) -> ResourceID {
+        self.queue_by_owner(Self::task_spec()).await
     }
 
     fn revoke_owner_of(&self, name: &str) {

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::SchemaRef;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_core::{
     TransformElaborateError,
     TransformInputsChangedError,
@@ -174,11 +174,22 @@ pub(crate) enum BuildPreliminaryTransformRequestError {
         TransformInputsChangedError,
     ),
     #[error(transparent)]
+    InputNotFound(#[from] odf::DatasetNotFoundError),
+    #[error(transparent)]
     Internal(
         #[from]
         #[backtrace]
         InternalError,
     ),
+}
+
+impl From<odf::DatasetRefUnresolvedError> for BuildPreliminaryTransformRequestError {
+    fn from(value: odf::DatasetRefUnresolvedError) -> Self {
+        match value {
+            odf::DatasetRefUnresolvedError::NotFound(e) => Self::InputNotFound(e),
+            odf::DatasetRefUnresolvedError::Internal(e) => Self::Internal(e),
+        }
+    }
 }
 
 impl From<BuildPreliminaryTransformRequestError> for TransformElaborateError {
@@ -188,6 +199,7 @@ impl From<BuildPreliminaryTransformRequestError> for TransformElaborateError {
                 Self::TransformNotDefined(e)
             }
             BuildPreliminaryTransformRequestError::InputsChanged(e) => Self::InputsChanged(e),
+            BuildPreliminaryTransformRequestError::InputNotFound(e) => Self::InputNotFound(e),
             BuildPreliminaryTransformRequestError::Internal(e) => Self::Internal(e),
         }
     }
@@ -200,6 +212,7 @@ impl From<BuildPreliminaryTransformRequestError> for TransformStatusError {
                 Self::TransformNotDefined(e)
             }
             BuildPreliminaryTransformRequestError::InputsChanged(e) => Self::InputsChanged(e),
+            BuildPreliminaryTransformRequestError::InputNotFound(e) => Self::Internal(e.int_err()),
             BuildPreliminaryTransformRequestError::Internal(e) => Self::Internal(e),
         }
     }

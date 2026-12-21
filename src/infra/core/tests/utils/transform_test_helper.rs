@@ -95,7 +95,7 @@ impl TransformTestHelper {
             .unwrap()
         {
             TransformElaboration::Elaborated(plan) => plan,
-            TransformElaboration::UpToDate => return TransformResult::UpToDate,
+            TransformElaboration::UpToDate { .. } => return TransformResult::UpToDate,
         };
 
         let transform_result = self

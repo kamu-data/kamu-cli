@@ -12,7 +12,7 @@ use std::sync::Arc;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
 use kamu_datasets::DatasetOperationAuditor;
-use kamu_resources::DeclarativeResourceState;
+use kamu_resources::{CreationProvenance, DeclarativeResourceState};
 use kamu_task_system::{TaskExecutionIdentity, TaskExecutionIdentityMode, TaskResourceState};
 
 use crate::{TaskDatasetOperationAuditor, TaskWorkerMetrics};
@@ -37,11 +37,12 @@ impl TaskExecutionParentCatalog {
         b
     }
 
-    /// The catalog an execution of the admitted `task` resolves its work from
+    /// The catalog an execution of the admitted `task` resolves its work from.
+    /// `mode_of_node_tasks` is for the tasks that the node created
     pub(crate) fn execution_catalog(
         &self,
         task: &TaskResourceState,
-        mode: TaskExecutionIdentityMode,
+        mode_of_node_tasks: TaskExecutionIdentityMode,
         metrics: Arc<TaskWorkerMetrics>,
     ) -> Result<dill::Catalog, InternalError> {
         let identity = task
@@ -54,6 +55,11 @@ impl TaskExecutionParentCatalog {
                 InternalError::new(format!("Task {} has no execution identity", task.id()))
             })?;
         let identity = Principal::try_from(&identity.principal).int_err()?;
+        // Whoever creates a task may not lend it the permissions of the node
+        let mode = match CreationProvenance::from_conditions(&task.status().conditions)? {
+            Some(provenance) if provenance.is_internal() => mode_of_node_tasks,
+            Some(_) | None => TaskExecutionIdentityMode::Enforce,
+        };
         let principal = match mode {
             TaskExecutionIdentityMode::Enforce => identity.clone(),
             TaskExecutionIdentityMode::LogOnly => Principal::Node,

@@ -453,7 +453,9 @@ impl TransformTestHarness {
     async fn elaborated_request(&self, target: ResolvedDataset) -> TransformRequestExt {
         match self.elaborate_transform(target).await.unwrap() {
             TransformElaboration::Elaborated(plan) => plan.request,
-            TransformElaboration::UpToDate => panic!("Expected the transform to be elaborated"),
+            TransformElaboration::UpToDate { .. } => {
+                panic!("Expected the transform to be elaborated")
+            }
         }
     }
 
@@ -475,7 +477,7 @@ impl TransformTestHarness {
             .map_err(TransformError::Elaborate)?;
 
         match elaboration {
-            TransformElaboration::UpToDate => Ok(TransformResult::UpToDate),
+            TransformElaboration::UpToDate { .. } => Ok(TransformResult::UpToDate),
             TransformElaboration::Elaborated(plan) => {
                 let transform_result = self
                     .transform_executor
@@ -580,7 +582,7 @@ async fn test_get_next_operation() {
         .elaborate_transform(bar_target.clone())
         .await
         .unwrap();
-    assert_matches!(elaboration, TransformElaboration::UpToDate);
+    assert_matches!(elaboration, TransformElaboration::UpToDate { .. });
 
     let (foo_head, foo_block) = harness.append_data_block(foo_target.clone(), 10).await;
     let foo_slice = foo_block.event.new_data.as_ref().unwrap();
@@ -687,7 +689,7 @@ async fn test_get_verification_plan_one_to_one() {
             system_time: t2,
             ..plan.request
         },
-        TransformElaboration::UpToDate => panic!("Unexpected transform elab status"),
+        TransformElaboration::UpToDate { .. } => panic!("Unexpected transform elab status"),
     };
 
     let deriv_head_t2 = harness
@@ -765,7 +767,7 @@ async fn test_get_verification_plan_one_to_one() {
             system_time: t4,
             ..plan.request
         },
-        TransformElaboration::UpToDate => panic!("Unexpected transform elab status"),
+        TransformElaboration::UpToDate { .. } => panic!("Unexpected transform elab status"),
     };
     let deriv_head_t4 = harness
         .append_block(
@@ -829,7 +831,7 @@ async fn test_get_verification_plan_one_to_one() {
             system_time: t6,
             ..plan.request
         },
-        TransformElaboration::UpToDate => panic!("Unexpected transform elab status"),
+        TransformElaboration::UpToDate { .. } => panic!("Unexpected transform elab status"),
     };
     let deriv_head_t6 = harness
         .append_block(
@@ -1180,7 +1182,7 @@ async fn test_transform_status() {
         .unwrap()
     {
         TransformElaboration::Elaborated(_) => {}
-        TransformElaboration::UpToDate => panic!("Unexpected transform elab status"),
+        TransformElaboration::UpToDate { .. } => panic!("Unexpected transform elab status"),
     }
     let deriv_head_t2 = harness
         .append_block(
@@ -1276,7 +1278,7 @@ async fn test_transform_status() {
         .unwrap()
     {
         TransformElaboration::Elaborated(_) => {}
-        TransformElaboration::UpToDate => panic!("Unexpected transform elab status"),
+        TransformElaboration::UpToDate { .. } => panic!("Unexpected transform elab status"),
     }
     let _deriv_head_t4 = harness
         .append_block(

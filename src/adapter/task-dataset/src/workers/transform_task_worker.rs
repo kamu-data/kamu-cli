@@ -115,6 +115,9 @@ impl JobTaskWorker for TransformTaskWorker {
                     "The inputs of the transform were changed after it processed data",
                     e.is_recoverable(),
                 ),
+                TransformElaborateError::InputNotFound(e) => {
+                    JobTaskOutcome::failed_by_missing_dataset(e, target)?
+                }
                 // The derivative waits for its input, the same as when it is up to date
                 TransformElaborateError::InputNotPulled(e) => {
                     tracing::info!(

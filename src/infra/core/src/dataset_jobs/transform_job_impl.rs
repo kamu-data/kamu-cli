@@ -88,7 +88,7 @@ impl TransformJobImpl {
                         .iter()
                         .map(|input| input.dataset_handle.clone())
                         .collect(),
-                    Ok(TransformElaboration::UpToDate) => Vec::new(),
+                    Ok(TransformElaboration::UpToDate { inputs }) => inputs.clone(),
                     Err(e) => e.named_input().cloned().into_iter().collect(),
                 };
                 dataset_operation_guard
@@ -113,7 +113,7 @@ impl TransformJobImpl {
                             .await?;
                         Some((target, plan))
                     }
-                    TransformElaboration::UpToDate => None,
+                    TransformElaboration::UpToDate { .. } => None,
                 }
             });
 
@@ -203,6 +203,7 @@ impl TransformJobImpl {
                 TransformJobError::Elaborate(
                     TransformElaborateError::TransformNotDefined(_)
                     | TransformElaborateError::InputsChanged(_)
+                    | TransformElaborateError::InputNotFound(_)
                     | TransformElaborateError::InvalidInputInterval(_)
                     | TransformElaborateError::Internal(_),
                 )

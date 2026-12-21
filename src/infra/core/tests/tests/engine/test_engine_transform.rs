@@ -344,7 +344,9 @@ impl TestHarness {
             .unwrap()
         {
             TransformElaboration::Elaborated(plan) => plan,
-            TransformElaboration::UpToDate => panic!("Expected the transform to be elaborated"),
+            TransformElaboration::UpToDate { .. } => {
+                panic!("Expected the transform to be elaborated")
+            }
         }
     }
 

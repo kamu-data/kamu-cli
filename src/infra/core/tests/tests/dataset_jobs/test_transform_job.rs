@@ -178,6 +178,41 @@ async fn test_transform_access_refused() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_transform_access_refused_when_up_to_date() {
+    let (_, foo_id) = odf::DatasetID::new_generated_ed25519();
+    let (_, bar_id) = odf::DatasetID::new_generated_ed25519();
+    let harness =
+        TransformJobHarness::new_denying(&foo_id, &bar_id, HashSet::from([foo_id.clone()])).await;
+    harness.transform_concurrently().await;
+
+    assert_matches!(
+        harness.run(None, &RecordingHooks::default()).await,
+        Err(TransformJobError::NotFound(e)) if e.dataset_ref.id() == Some(&foo_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_deleted_input() {
+    let harness = TransformJobHarness::new().await;
+    let stored_plan = harness.elaborate().await;
+    harness.delete_dataset(&harness.foo).await;
+
+    for maybe_stored_plan in [None, Some(stored_plan)] {
+        let hooks = RecordingHooks::default();
+        assert_matches!(
+            harness.run(maybe_stored_plan, &hooks).await,
+            Err(TransformJobError::Elaborate(TransformElaborateError::InputNotFound(e)))
+                if e.dataset_ref.id() == Some(&harness.foo.dataset_handle.id)
+        );
+        harness.assert_nothing_done(&hooks);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_transform_stopped_when_planned() {
     let harness = TransformJobHarness::new().await;
     let (old_head, _) = harness.prepare_new_head().await;
@@ -382,7 +417,9 @@ impl TransformJobHarness {
             TransformElaboration::Elaborated(plan) => {
                 TransformPlanPayload::from_request(&plan.request)
             }
-            TransformElaboration::UpToDate => panic!("Expected the transform to be elaborated"),
+            TransformElaboration::UpToDate { .. } => {
+                panic!("Expected the transform to be elaborated")
+            }
         }
     }
 

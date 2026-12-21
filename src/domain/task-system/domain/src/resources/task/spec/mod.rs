@@ -19,6 +19,7 @@ mod task_spec_canonicalization_error;
 mod task_spec_common;
 mod task_spec_fields;
 mod webhook_delivery;
+mod webhook_retry_schedule;
 
 pub use kamu_task_kind::*;
 pub use kamu_task_spec::*;
@@ -32,3 +33,4 @@ pub use task_spec_canonicalization_error::*;
 pub use task_spec_common::*;
 pub(crate) use task_spec_fields::*;
 pub use webhook_delivery::*;
+pub use webhook_retry_schedule::*;

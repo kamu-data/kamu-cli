@@ -19,13 +19,8 @@ use kamu_resources::{
     ResourceOperationError,
     ResourceOperationRequest,
 };
-use kamu_task_system::{
-    TaskExecutionIdentityMode,
-    TaskResource,
-    TaskResourceSpecInput,
-    TaskWorkersConfig,
-};
-use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
+use kamu_task_system::{TaskResource, TaskResourceSpecInput};
+use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 use uuid::Uuid;
@@ -71,37 +66,31 @@ async fn test_maintainers_of_the_target_create_tasks() {
         BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
     ];
 
-    for (mode, maintainer) in [
-        (TaskExecutionIdentityMode::Enforce, Outcome::Allowed),
-        // The task would run with the permissions of the node
-        (TaskExecutionIdentityMode::LogOnly, Outcome::Denied),
+    let harness = TaskAccessHarness::new().await;
+
+    for (actor, expected) in [
+        ("alice", Outcome::Allowed),
+        ("maintainer", Outcome::Allowed),
+        ("editor", Outcome::Denied),
+        ("reader", Outcome::Denied),
+        (ADMIN, Outcome::Allowed),
     ] {
-        let harness = TaskAccessHarness::new(mode).await;
+        for spec in &specs {
+            let case = format!("{actor}, {}", spec["kind"]);
 
-        for (actor, expected) in [
-            ("alice", &maintainer),
-            ("maintainer", &maintainer),
-            ("editor", &Outcome::Denied),
-            ("reader", &Outcome::Denied),
-            (ADMIN, &Outcome::Allowed),
-        ] {
-            for spec in &specs {
-                let case = format!("{actor}, {mode:?}, {}", spec["kind"]);
+            let planned = harness.plan_task(actor, None, None, spec.clone()).await;
+            assert_eq!(Outcome::of_apply(planned.map(|_| ())), expected, "{case}");
 
-                let planned = harness.plan_task(actor, None, None, spec.clone()).await;
-                assert_eq!(&Outcome::of_apply(planned.map(|_| ())), expected, "{case}");
-
-                let applied = harness.apply_task(actor, None, None, spec.clone()).await;
-                if let Ok(decision) = &applied {
-                    assert_matches!(
-                        decision,
-                        ApplyResourceApplicationDecision::Applied(result)
-                            if result.state.headers().account == harness.dataset.account,
-                        "{case}"
-                    );
-                }
-                assert_eq!(&Outcome::of_apply(applied.map(|_| ())), expected, "{case}");
+            let applied = harness.apply_task(actor, None, None, spec.clone()).await;
+            if let Ok(decision) = &applied {
+                assert_matches!(
+                    decision,
+                    ApplyResourceApplicationDecision::Applied(result)
+                        if result.state.headers().account == harness.dataset.account,
+                    "{case}"
+                );
             }
+            assert_eq!(Outcome::of_apply(applied.map(|_| ())), expected, "{case}");
         }
     }
 }
@@ -178,61 +167,48 @@ async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
 async fn test_access_to_a_task_follows_access_to_its_target() {
     use Outcome::{Allowed, Denied, Hidden};
 
-    // Read, delete, update; then update in `LogOnly`, where the task runs with
-    // the permissions of the node
+    // Read, delete, update
     let cases = [
-        ("alice", [Allowed, Allowed, Allowed], Denied),
-        ("maintainer", [Allowed, Allowed, Allowed], Denied),
-        ("editor", [Allowed, Denied, Denied], Denied),
-        ("reader", [Allowed, Denied, Denied], Denied),
-        ("stranger", [Hidden, Hidden, Hidden], Denied),
-        (ADMIN, [Allowed, Allowed, Allowed], Allowed),
+        ("alice", [Allowed, Allowed, Allowed]),
+        ("maintainer", [Allowed, Allowed, Allowed]),
+        ("editor", [Allowed, Denied, Denied]),
+        ("reader", [Allowed, Denied, Denied]),
+        ("stranger", [Hidden, Hidden, Hidden]),
+        (ADMIN, [Allowed, Allowed, Allowed]),
     ];
 
-    for mode in [
-        TaskExecutionIdentityMode::Enforce,
-        TaskExecutionIdentityMode::LogOnly,
-    ] {
-        let harness = TaskAccessHarness::new(mode).await;
-        let transform = harness
-            .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
-            .await;
-        let webhook_delivery = harness
-            .apply_task_as_node(
-                "alice",
-                BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
-            )
-            .await;
+    let harness = TaskAccessHarness::new().await;
+    let transform = harness
+        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+        .await;
+    let webhook_delivery = harness
+        .apply_task_as_node(
+            "alice",
+            BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
+        )
+        .await;
 
-        for task in [&transform, &webhook_delivery] {
-            let account = &task.headers().account;
-            let kind = task.spec().kind();
-            let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
+    for task in [&transform, &webhook_delivery] {
+        let account = &task.headers().account;
+        let kind = task.spec().kind();
+        let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
 
-            for (actor, [read, delete, update], update_in_log_only) in &cases {
-                let update = match mode {
-                    TaskExecutionIdentityMode::Enforce => update,
-                    TaskExecutionIdentityMode::LogOnly => update_in_log_only,
-                };
-                for (operation, expected) in [
-                    (ResourceOperation::Read { resource: task }, read),
-                    (ResourceOperation::Delete { resource: task }, delete),
-                    (
-                        ResourceOperation::Update {
-                            current: task,
-                            new_spec: &new_spec,
-                        },
-                        update,
-                    ),
-                ] {
-                    let request = ResourceOperationRequest { account, operation };
-                    assert_eq!(
-                        &Outcome::of(harness.check_operation(actor, &request).await),
-                        expected,
-                        "{actor}, {kind}, {mode:?}"
-                    );
-                }
+        let operations = [
+            ResourceOperation::Read { resource: task },
+            ResourceOperation::Delete { resource: task },
+            ResourceOperation::Update {
+                current: task,
+                new_spec: &new_spec,
+            },
+        ]
+        .map(|operation| ResourceOperationRequest { account, operation });
+
+        for (actor, expected) in &cases {
+            let mut outcomes = Vec::new();
+            for request in &operations {
+                outcomes.push(Outcome::of(harness.check_operation(actor, request).await));
             }
+            assert_eq!(outcomes, expected, "{actor}, {kind}");
         }
     }
 }
@@ -327,15 +303,8 @@ struct TaskAccessHarness {
 }
 
 impl TaskAccessHarness {
-    async fn new(execution_identity: TaskExecutionIdentityMode) -> Self {
-        let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
-            workers_config: TaskWorkersConfig {
-                execution_identity,
-                ..TaskWorkersConfig::default()
-            },
-            ..BaseTaskServiceHarnessOpts::default()
-        })
-        .await;
+    async fn new() -> Self {
+        let base = BaseTaskServiceHarness::new().await;
         let dataset = base.add_dataset("alice", "foo").await;
         for (account, permission) in [
             ("maintainer", DatasetPermission::Maintain),

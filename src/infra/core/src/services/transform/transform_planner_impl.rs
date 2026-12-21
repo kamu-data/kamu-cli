@@ -22,7 +22,6 @@ use super::{
     BuildPreliminaryTransformRequestError,
     CollectUnprocessedInputBlocksError,
     TransformPreliminaryPlan,
-    TransformPreliminaryRequestExt,
     build_preliminary_request_ext,
     collect_unprocessed_input_blocks,
     get_transform_input_from_query_input,
@@ -52,12 +51,11 @@ impl TransformPlannerImpl {
     async fn resolve_input(
         &self,
         input: &odf::metadata::TransformInput,
-    ) -> Result<ResolvedDataset, InternalError> {
+    ) -> Result<ResolvedDataset, odf::DatasetRefUnresolvedError> {
         let handle = self
             .dataset_registry
             .resolve_dataset_handle_by_ref(&input.dataset_ref)
-            .await
-            .int_err()?;
+            .await?;
         Ok(self.dataset_registry.get_dataset_by_handle(&handle).await)
     }
 
@@ -93,28 +91,10 @@ impl TransformPlannerImpl {
             datasets_map,
         } = plan;
 
-        match self
-            .elaborate_preliminary_request(preliminary_request, maybe_pins, &datasets_map)
-            .await?
-        {
-            Some(request) => Ok(TransformElaboration::Elaborated(TransformExecutionPlan {
-                request,
-                datasets_map,
-            })),
-            None => Ok(TransformElaboration::UpToDate),
-        }
-    }
-
-    async fn elaborate_preliminary_request(
-        &self,
-        preliminary_request: TransformPreliminaryRequestExt,
-        maybe_pins: Option<&ElaborationPins>,
-        datasets_map: &ResolvedDatasetsMap,
-    ) -> Result<Option<TransformRequestExt>, TransformElaborateError> {
         use futures::{StreamExt, TryStreamExt};
         let inputs: Vec<_> = futures::stream::iter(preliminary_request.input_states)
             .then(|(input_decl, input_state)| {
-                Self::get_transform_input(input_decl, input_state, maybe_pins, datasets_map)
+                Self::get_transform_input(input_decl, input_state, maybe_pins, &datasets_map)
             })
             .try_collect()
             .await?;
@@ -129,10 +109,12 @@ impl TransformPlannerImpl {
         if inputs.iter().all(|i| !i.has_new_data_or_watermarks())
             && preliminary_request.schema.is_some()
         {
-            return Ok(None);
+            return Ok(TransformElaboration::UpToDate {
+                inputs: inputs.into_iter().map(|i| i.dataset_handle).collect(),
+            });
         }
 
-        Ok(Some(TransformRequestExt {
+        let request = TransformRequestExt {
             dataset_handle: preliminary_request.dataset_handle,
             block_ref: preliminary_request.block_ref,
             head: preliminary_request.head,
@@ -146,6 +128,10 @@ impl TransformPlannerImpl {
             vocab: preliminary_request.vocab,
             inputs,
             prev_checkpoint: preliminary_request.prev_checkpoint,
+        };
+        Ok(TransformElaboration::Elaborated(TransformExecutionPlan {
+            request,
+            datasets_map,
         }))
     }
 
@@ -242,7 +228,7 @@ impl TransformPlanner for TransformPlannerImpl {
 
         let mut inputs = Vec::with_capacity(set_transform.inputs.len());
         for input in &set_transform.inputs {
-            inputs.push(self.resolve_input(input).await?.take_handle());
+            inputs.push(self.resolve_input(input).await.int_err()?.take_handle());
         }
 
         Ok(TransformDescription {
@@ -301,6 +287,9 @@ impl TransformPlanner for TransformPlannerImpl {
             Err(BuildPreliminaryTransformRequestError::InputsChanged(e)) => {
                 return Err(mismatch(e.to_string()).into());
             }
+            Err(BuildPreliminaryTransformRequestError::InputNotFound(e)) => {
+                return Err(mismatch(e.to_string()).into());
+            }
             Err(BuildPreliminaryTransformRequestError::Internal(e)) => return Err(e.into()),
         };
 
@@ -311,12 +300,13 @@ impl TransformPlanner for TransformPlannerImpl {
 
         let plan = match self.elaborate_preliminary(plan, Some(&pins)).await {
             Ok(TransformElaboration::Elaborated(plan)) => plan,
-            Ok(TransformElaboration::UpToDate) => {
+            Ok(TransformElaboration::UpToDate { .. }) => {
                 return Err(mismatch("the rebuilt transform is up to date".to_string()).into());
             }
             Err(
                 e @ (TransformElaborateError::TransformNotDefined(_)
                 | TransformElaborateError::InputsChanged(_)
+                | TransformElaborateError::InputNotFound(_)
                 | TransformElaborateError::InputNotPulled(_)
                 | TransformElaborateError::InvalidInputInterval(_)),
             ) => return Err(mismatch(e.to_string()).into()),
@@ -365,7 +355,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let output_has_schema = plan.preliminary_request.schema.is_some();
         let request = match self.elaborate_preliminary(plan, None).await {
             Ok(TransformElaboration::Elaborated(plan)) => plan.request,
-            Ok(TransformElaboration::UpToDate) => return Ok(TransformStatus::UpToDate),
+            Ok(TransformElaboration::UpToDate { .. }) => return Ok(TransformStatus::UpToDate),
             // The derivative waits for its input
             Err(TransformElaborateError::InputNotPulled(e)) => {
                 tracing::info!(error = %e, "Waiting for an input to be pulled");
@@ -373,7 +363,10 @@ impl TransformPlanner for TransformPlannerImpl {
             }
             Err(TransformElaborateError::TransformNotDefined(e)) => return Err(e.into()),
             Err(TransformElaborateError::InputsChanged(e)) => return Err(e.into()),
-            Err(e @ TransformElaborateError::InvalidInputInterval(_)) => {
+            Err(
+                e @ (TransformElaborateError::InputNotFound(_)
+                | TransformElaborateError::InvalidInputInterval(_)),
+            ) => {
                 return Err(e.int_err().into());
             }
             Err(TransformElaborateError::Internal(e)) => return Err(e.into()),
@@ -433,7 +426,7 @@ impl TransformPlanner for TransformPlannerImpl {
 
             for input in &source.inputs {
                 if resolved_inputs.insert(input.dataset_ref.id().unwrap().clone()) {
-                    datasets_map.register(self.resolve_input(input).await?);
+                    datasets_map.register(self.resolve_input(input).await.int_err()?);
                 }
             }
 

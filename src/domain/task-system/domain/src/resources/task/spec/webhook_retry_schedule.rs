@@ -16,7 +16,7 @@ use chrono::TimeDelta;
 /// When a delivery is sent again within its task, by the `retryPolicy` of the
 /// task
 #[derive(Debug, Clone)]
-pub(crate) struct WebhookRetrySchedule {
+pub struct WebhookRetrySchedule {
     max_attempts: u32,
     min_delay: Duration,
     maybe_backoff: Option<odf::metadata::flows::RetryBackoff>,
@@ -26,7 +26,12 @@ impl WebhookRetrySchedule {
     /// The first failure ends the task unless the policy allows more
     const DEFAULT_MAX_ATTEMPTS: u32 = 1;
 
-    pub(crate) fn new(maybe_policy: Option<&odf::metadata::flows::RetryPolicy>) -> Self {
+    /// A waiting delivery holds a worker slot, which deliveries of every
+    /// account share
+    pub const MAX_ATTEMPTS: u32 = 10;
+    pub const MAX_TOTAL_DELAY: Duration = Duration::from_mins(1);
+
+    pub fn new(maybe_policy: Option<&odf::metadata::flows::RetryPolicy>) -> Self {
         Self {
             max_attempts: maybe_policy
                 .and_then(|policy| policy.max_attempts)
@@ -41,12 +46,26 @@ impl WebhookRetrySchedule {
 
     /// How long to wait after the given number of failed attempts; `None` when
     /// that was the last one
-    pub(crate) fn delay_after(&self, failed_attempts: u32) -> Option<TimeDelta> {
-        use odf::metadata::flows::RetryBackoff;
-
+    pub fn delay_after(&self, failed_attempts: u32) -> Option<TimeDelta> {
         if failed_attempts >= self.max_attempts {
             return None;
         }
+        Some(TimeDelta::from_std(self.delay(failed_attempts)).unwrap_or(TimeDelta::MAX))
+    }
+
+    /// Whether the policy keeps to [`Self::MAX_ATTEMPTS`], and to
+    /// [`Self::MAX_TOTAL_DELAY`] over all its retries
+    pub fn is_within_limits(&self) -> bool {
+        self.max_attempts <= Self::MAX_ATTEMPTS
+            && (1..self.max_attempts)
+                .map(|failed_attempts| self.delay(failed_attempts))
+                .fold(Duration::ZERO, Duration::saturating_add)
+                <= Self::MAX_TOTAL_DELAY
+    }
+
+    fn delay(&self, failed_attempts: u32) -> Duration {
+        use odf::metadata::flows::RetryBackoff;
+
         let factor = match self.maybe_backoff {
             None => 1,
             Some(RetryBackoff::Linear) => failed_attempts,
@@ -54,8 +73,7 @@ impl WebhookRetrySchedule {
                 2_u32.saturating_pow(failed_attempts.saturating_sub(1))
             }
         };
-        let delay = self.min_delay.saturating_mul(factor);
-        Some(TimeDelta::from_std(delay).unwrap_or(TimeDelta::MAX))
+        self.min_delay.saturating_mul(factor)
     }
 }
 
@@ -96,6 +114,42 @@ mod tests {
             delays(&policy(Some(RetryBackoff::Exponential))),
             [Some(10), Some(20), Some(40), None]
         );
+    }
+
+    #[test]
+    fn test_limits_cover_the_attempts_and_the_sum_of_the_delays() {
+        let is_within_limits = |max_attempts, min_delay, backoff| {
+            WebhookRetrySchedule::new(Some(&RetryPolicy {
+                max_attempts: Some(max_attempts),
+                min_delay: Some(Duration::from_secs(min_delay).into()),
+                backoff,
+            }))
+            .is_within_limits()
+        };
+
+        for (max_attempts, min_delay, backoff, expected) in [
+            (10, 0, None, true),
+            (11, 0, None, false),
+            (u32::MAX, 0, None, false),
+            (4, 20, None, true),
+            (4, 21, None, false),
+            // 10 + 20 + 30, then 40 more
+            (4, 10, Some(RetryBackoff::Linear), true),
+            (5, 10, Some(RetryBackoff::Linear), false),
+            // 8 + 16 + 32, then 64 more
+            (4, 8, Some(RetryBackoff::Exponential), true),
+            (5, 8, Some(RetryBackoff::Exponential), false),
+            (10, u64::MAX, Some(RetryBackoff::Exponential), false),
+            // Never waited for
+            (1, 3600, None, true),
+        ] {
+            assert_eq!(
+                is_within_limits(max_attempts, min_delay, backoff),
+                expected,
+                "{max_attempts}, {min_delay}, {backoff:?}"
+            );
+        }
+        assert!(WebhookRetrySchedule::new(None).is_within_limits());
     }
 
     #[test]

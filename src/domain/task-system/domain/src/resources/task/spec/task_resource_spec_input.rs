@@ -16,7 +16,12 @@ use kamu_resources::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{TaskManifestSpec, TaskResourceSpec, TaskSpecCanonicalizationError};
+use crate::{
+    TaskManifestSpec,
+    TaskResourceSpec,
+    TaskSpecCanonicalizationError,
+    WebhookRetrySchedule,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -126,6 +131,13 @@ pub enum TaskSpecValidationError {
 
     #[error("targetRecordsPerSlice must be at least 1")]
     ZeroRecordsPerSlice,
+
+    #[error(
+        "retryPolicy may allow at most {} attempts, and at most {} seconds between them in total",
+        WebhookRetrySchedule::MAX_ATTEMPTS,
+        WebhookRetrySchedule::MAX_TOTAL_DELAY.as_secs()
+    )]
+    RetryPolicyOverLimits,
 }
 
 impl ResourceValidateSpec for TaskResourceSpecInput {
@@ -144,6 +156,12 @@ impl ResourceValidateSpec for TaskResourceSpecInput {
                 if spec.params.target_records_per_slice == Some(0) =>
             {
                 Err(TaskSpecValidationError::ZeroRecordsPerSlice)
+            }
+            TaskResourceSpec::WebhookDelivery(spec)
+                if !WebhookRetrySchedule::new(spec.params.retry_policy.as_ref())
+                    .is_within_limits() =>
+            {
+                Err(TaskSpecValidationError::RetryPolicyOverLimits)
             }
             TaskResourceSpec::PollingIngest(_)
             | TaskResourceSpec::Odf(_)
@@ -451,6 +469,29 @@ mod tests {
                 "{stored}"
             );
         }
+    }
+
+    #[test]
+    fn test_a_delivery_may_not_wait_long_between_attempts() {
+        let delivery = |min_delay| {
+            parse(json!({
+                "kind": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery",
+                "target": stored_target(),
+                "subscription": Uuid::from_u128(3),
+                "eventType": "DATASET.REF.UPDATED",
+                "payload": {},
+                "retryPolicy": {"maxAttempts": 2, "minDelay": min_delay},
+                "onNoOp": "Continue",
+                "onFailure": "Fail",
+            }))
+            .unwrap()
+        };
+
+        assert_matches!(delivery("1m").validate(), Ok(()));
+        assert_matches!(
+            delivery("61s").validate(),
+            Err(TaskSpecValidationError::RetryPolicyOverLimits)
+        );
     }
 
     #[test]

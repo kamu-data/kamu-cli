@@ -139,7 +139,7 @@ every check.
 
 | Operation | Allowed to |
 | --- | --- |
-| Create, update | Anyone who maintains the target, as the task runs with [their own permissions](#whom-a-task-runs-as). Administrators only: a `Probe`, which has no target, and every task in `LogOnly`, where tasks run as the node |
+| Create, update | Anyone who maintains the target, as the task runs with [their own permissions](#whom-a-task-runs-as). A `Probe` has no target: administrators only |
 | Read | The account itself, and anyone who reads the target |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
 | List another account | Administrators; with `--target`, anyone who reads all the given datasets |
@@ -396,8 +396,9 @@ included, at the cost of a reschedule attempt each.
 
 A worker resolves its work from the catalog of the execution (`TaskExecution::catalog`), which holds the principal the
 task runs as. The changes of the task itself are the node's: they use the catalog of the agent
-([identity.md](identity.md#background-work-runs-as-the-node)). `backgroundAgents.taskWorkers.executionIdentity` selects
-the principal:
+([identity.md](identity.md#background-work-runs-as-the-node)). A task that someone applies always runs as in `Enforce`:
+its creator may not lend it the node's permissions. For the tasks that the node creates, such as those of flows,
+`backgroundAgents.taskWorkers.executionIdentity` selects the principal:
 
 | Mode | The work runs as | What the task's identity is denied |
 | --- | --- | --- |
@@ -622,6 +623,8 @@ sequenceDiagram
 - **Nothing to send.** If the subscription is removed, not enabled, or no longer takes the event type, the task
   ends as `NoOp`. So does one whose target is not the subscription's dataset: otherwise the maintainer of any
   dataset could have an event signed for the subscriptions of another.
+- **Watermark.** Recorded only for a delivery that the node created: the deliver flow goes on from it, so a delivery that
+  someone applies does not move it.
 - **Cancellation** does not interrupt a send, which takes at most `webhooks.deliveryTimeout`: the task records
   how it really ended. A shutdown does interrupt it, and the event is sent again.
 
@@ -639,7 +642,8 @@ again within the task:
 | `backoff` | How the delay grows: `Linear` or `Exponential` | constant |
 
 While it waits the task stays `Running`, holding a worker slot and the later deliveries of its subscription, so
-the policy is meant for seconds. Deliver flows leave it unset and retry with
+the policy is meant for seconds: apply refuses more than 10 attempts, or more than 60 seconds between them in total
+(`WebhookRetrySchedule`). Deliver flows leave it unset and retry with
 [their own policy](flow-system.md#webhook-delivery), which may wait for hours.
 
 A delay is kept in memory only. After a restart the next attempt is sent at once, possibly sooner than

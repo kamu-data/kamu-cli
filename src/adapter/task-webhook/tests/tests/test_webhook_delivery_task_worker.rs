@@ -186,6 +186,29 @@ async fn test_nothing_is_sent_when_the_subscription_does_not_take_the_event() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Automatic deliveries go on from the watermark
+#[test_log::test(tokio::test)]
+async fn test_a_delivery_applied_directly_leaves_the_watermark() {
+    let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
+    let task = harness
+        .apply_task(
+            WebhookDeliveryHarness::OWNER,
+            None,
+            None,
+            harness.spec("alice/foo", json!({})),
+        )
+        .await;
+    let id = *task.unwrap().expect_applied().state.id();
+    harness.settle().await;
+
+    harness.run(&id).await;
+
+    harness.assert_accepted(&id, 1, 202).await;
+    assert_eq!(harness.watermark().await, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Whoever maintains one dataset sends nothing to the subscriptions of another
 #[test_log::test(tokio::test)]
 async fn test_nothing_is_sent_to_a_subscription_of_another_dataset() {
@@ -285,7 +308,7 @@ async fn test_a_shutdown_stops_the_sending_and_the_wait_for_a_retry() {
 
     let harness = WebhookDeliveryHarness::new([Answer::Status(500)]).await;
     let id = harness
-        .queue(json!({"maxAttempts": 2, "minDelay": "1h"}))
+        .queue(json!({"maxAttempts": 2, "minDelay": "1m"}))
         .await;
     harness
         .shut_down_after(
@@ -336,7 +359,7 @@ async fn test_a_delivery_cancelled_while_sending_tells_how_it_ended() {
 async fn test_a_delivery_cancelled_while_waiting_for_a_retry() {
     let harness = WebhookDeliveryHarness::new([Answer::Status(500)]).await;
     let id = harness
-        .queue(json!({"maxAttempts": 2, "minDelay": "1h"}))
+        .queue(json!({"maxAttempts": 2, "minDelay": "1m"}))
         .await;
     let mut execution = harness.claim_task(&id).await;
 
@@ -512,12 +535,17 @@ impl WebhookDeliveryHarness {
 
     /// [`Self::queue`] with a target that need not be the subscription's dataset
     async fn queue_for(&self, dataset: &str, retry_policy: serde_json::Value) -> ResourceID {
-        let mut spec =
-            BaseTaskServiceHarness::webhook_delivery_spec(dataset, *self.subscription_id.as_ref());
-        spec["retryPolicy"] = retry_policy;
+        let spec = self.spec(dataset, retry_policy);
         let task = self.apply_task_as_node(Self::OWNER, spec).await;
         self.settle().await;
         *task.id()
+    }
+
+    fn spec(&self, dataset: &str, retry_policy: serde_json::Value) -> serde_json::Value {
+        let mut spec =
+            BaseTaskServiceHarness::webhook_delivery_spec(dataset, *self.subscription_id.as_ref());
+        spec["retryPolicy"] = retry_policy;
+        spec
     }
 
     async fn run(&self, id: &ResourceID) {

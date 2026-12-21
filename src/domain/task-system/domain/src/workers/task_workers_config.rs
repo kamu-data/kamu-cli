@@ -25,6 +25,8 @@ pub struct TaskWorkersConfig {
     /// crash after the last one fails the task, and 0 fails it on its first
     pub max_reschedule_attempts: u32,
 
+    /// For the tasks that the node creates, such as those of flows. Any other
+    /// task runs as in `Enforce`
     pub execution_identity: TaskExecutionIdentityMode,
 }
 

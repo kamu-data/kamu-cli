@@ -218,6 +218,13 @@ impl JobTaskWorkerHarness {
         *task.id()
     }
 
+    /// [`Self::queue`] for a task that [`Self::OWNER`] applies
+    pub async fn queue_by_owner(&self, spec: serde_json::Value) -> ResourceID {
+        let task = self.apply_task(Self::OWNER, None, None, spec).await;
+        self.settle().await;
+        *task.unwrap().expect_applied().state.id()
+    }
+
     /// Requests the deletion of a running task once `started` completes, and
     /// checks that its worker cancels it
     pub async fn cancel_after(

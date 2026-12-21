@@ -58,6 +58,9 @@ pub enum TransformElaborateError {
         #[backtrace]
         TransformInputsChangedError,
     ),
+    /// The transform names an input that does not exist
+    #[error(transparent)]
+    InputNotFound(#[from] odf::DatasetNotFoundError),
     #[error(transparent)]
     InputNotPulled(
         #[from]
@@ -79,13 +82,14 @@ pub enum TransformElaborateError {
 }
 
 impl TransformElaborateError {
-    /// Whether elaborating again could succeed. A missing transform, changed
-    /// inputs and a rewritten input history need a change of metadata first;
+    /// Whether elaborating again could succeed. A missing transform or input,
+    /// changed inputs and a rewritten input history need a change first;
     /// an input without data can still receive it.
     pub fn is_recoverable(&self) -> bool {
         match self {
             Self::TransformNotDefined(_)
             | Self::InputsChanged(_)
+            | Self::InputNotFound(_)
             | Self::InvalidInputInterval(_) => false,
             Self::InputNotPulled(_) | Self::Internal(_) => true,
         }
@@ -97,7 +101,10 @@ impl TransformElaborateError {
         match self {
             Self::InputNotPulled(e) => Some(&e.dataset_handle),
             Self::InvalidInputInterval(e) => Some(&e.input_dataset),
-            Self::TransformNotDefined(_) | Self::InputsChanged(_) | Self::Internal(_) => None,
+            Self::TransformNotDefined(_)
+            | Self::InputsChanged(_)
+            | Self::InputNotFound(_)
+            | Self::Internal(_) => None,
         }
     }
 }

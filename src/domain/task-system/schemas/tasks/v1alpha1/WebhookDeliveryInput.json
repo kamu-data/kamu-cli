@@ -40,10 +40,11 @@
       "type": "object"
     },
     "watermark": {
-      "description": "The subscription cursor this delivery reaches, opaque per event type, e.g. {\"head\": \"<block hash>\"} for DATASET.REF.UPDATED"
+      "description": "The subscription cursor this delivery reaches, opaque per event type, e.g. {\"head\": \"<block hash>\"} for DATASET.REF.UPDATED. Recorded only for a delivery that the node created"
     },
     "retryPolicy": {
       "$ref": "https://opendatafabric.org/schemas/flows/v1alpha1/RetryPolicy",
+      "description": "At most 10 attempts, and at most 60 seconds between them in total",
       "unevaluatedProperties": false
     }
   },

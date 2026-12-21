@@ -620,7 +620,12 @@ the kind. 0 is treated as 1
 <td><code>executionIdentity</code></td>
 <td><a href="#taskexecutionidentityconfig"><code>TaskExecutionIdentityConfig</code></a></td>
 <td><code class="language-json">&quot;Enforce&quot;</code></td>
-<td>Whose permissions a task runs with</td>
+<td>
+
+Whose permissions a task that the node creates runs with, such as one of
+a flow
+
+</td>
 </tr>
 <tr>
 <td><code>maxRescheduleAttempts</code></td>
@@ -2062,11 +2067,10 @@ iteration. This ensures that one data slice doesn't become too big.
 
 ## `TaskExecutionIdentityConfig`
 
-`Enforce` runs a task as the account that created it, or that owns the flow
-it belongs to, with the permissions of that account. `LogOnly` runs it as
-the node, which may do everything, and logs and counts what the account
-would be denied. With `Enforce`, whoever maintains a dataset may create
-tasks for it; with `LogOnly`, only administrators create tasks
+`Enforce` runs a task of a flow as the account that owns the flow, with the
+permissions of that account. `LogOnly` runs it as the node, which may do
+everything, and logs and counts what the account would be denied. A task
+that someone creates directly always runs as its creator
 
 <table>
 <thead><tr><th>Variants</th></tr></thead>

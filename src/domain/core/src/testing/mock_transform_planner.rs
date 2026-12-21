@@ -61,7 +61,7 @@ impl MockTransformPlanner {
         self.expect_elaborate_transform()
             .withf(move |target| target.get_alias() == target_alias)
             .times(1)
-            .returning(|_| Ok(TransformElaboration::UpToDate));
+            .returning(|_| Ok(TransformElaboration::UpToDate { inputs: Vec::new() }));
         self
     }
 

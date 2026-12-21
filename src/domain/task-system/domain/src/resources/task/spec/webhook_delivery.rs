@@ -38,7 +38,8 @@ pub struct WebhookDeliveryParams {
     pub subscription: Uuid,
     pub event_type: String,
     pub payload: serde_json::Map<String, serde_json::Value>,
-    /// The subscription cursor this delivery reaches, opaque per event type
+    /// The subscription cursor this delivery reaches, opaque per event type.
+    /// Recorded only for a delivery that the node created
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark: Option<serde_json::Value>,
     #[serde_as(as = "Option<odf::metadata::serde::yaml::flows::RetryPolicy>")]

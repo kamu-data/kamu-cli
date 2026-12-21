@@ -251,7 +251,7 @@ pub async fn test_resources_transform_flow_stops_reading_a_lost_input(
 
 /// With `executionIdentity: LogOnly` the flow of
 /// [`test_resources_transform_flow_stops_reading_a_lost_input`] reads on, and
-/// the denial is counted. As its tasks run as the node, maintainers create none
+/// the denial is counted
 pub async fn test_resources_transform_flow_reads_a_lost_input_in_log_only(
     anonymous: KamuApiServerClient,
 ) {
@@ -267,13 +267,6 @@ pub async fn test_resources_transform_flow_reads_a_lost_input_in_log_only(
             r#"task_worker_denials_total{kind="Transform",mode="log_only"}"#,
         )
         .await;
-
-    bob.assert_failure_with_stdin(
-        ["apply", "--stdin"],
-        &ResourceCtx::garbage_collection_manifest("bob/leaderboard"),
-        Some(&["Unauthorized"]),
-    )
-    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -46,6 +46,15 @@ impl CreationProvenance {
                 .with_context("Stored creation provenance does not decode")
         })
     }
+
+    /// Whether the node created the resource by itself, such as for a flow,
+    /// and not at someone's request
+    pub fn is_internal(&self) -> bool {
+        match self.origin {
+            CreationOrigin::Internal { .. } => true,
+            CreationOrigin::Api { .. } | CreationOrigin::Cli => false,
+        }
+    }
 }
 
 impl ResourceExtensionType for CreationProvenance {

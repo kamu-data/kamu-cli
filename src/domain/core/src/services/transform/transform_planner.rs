@@ -85,7 +85,10 @@ pub struct TransformDescription {
 #[derive(Debug)]
 pub enum TransformElaboration {
     Elaborated(TransformExecutionPlan),
-    UpToDate,
+    /// None of `inputs` has anything new to transform
+    UpToDate {
+        inputs: Vec<odf::DatasetHandle>,
+    },
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

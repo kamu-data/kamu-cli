@@ -157,6 +157,7 @@ impl UpdateDatasetTaskRunner {
             Err(TransformJobError::Elaborate(
                 e @ (TransformElaborateError::TransformNotDefined(_)
                 | TransformElaborateError::InputsChanged(_)
+                | TransformElaborateError::InputNotFound(_)
                 | TransformElaborateError::Internal(_)),
             )) => Ok(failed_outcome(
                 &e,

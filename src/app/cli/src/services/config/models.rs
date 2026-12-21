@@ -984,7 +984,8 @@ pub struct BackgroundAgentsTaskWorkersConfig {
     #[config(default = TaskWorkersConfig::DEFAULT_MAX_RESCHEDULE_ATTEMPTS)]
     pub max_reschedule_attempts: u32,
 
-    /// Whose permissions a task runs with
+    /// Whose permissions a task that the node creates runs with, such as one of
+    /// a flow
     #[config(default = TaskExecutionIdentityConfig::Enforce)]
     pub execution_identity: TaskExecutionIdentityConfig,
 }
@@ -1017,11 +1018,10 @@ impl BackgroundAgentsTaskWorkersConfig {
     }
 }
 
-/// `Enforce` runs a task as the account that created it, or that owns the flow
-/// it belongs to, with the permissions of that account. `LogOnly` runs it as
-/// the node, which may do everything, and logs and counts what the account
-/// would be denied. With `Enforce`, whoever maintains a dataset may create
-/// tasks for it; with `LogOnly`, only administrators create tasks
+/// `Enforce` runs a task of a flow as the account that owns the flow, with the
+/// permissions of that account. `LogOnly` runs it as the node, which may do
+/// everything, and logs and counts what the account would be denied. A task
+/// that someone creates directly always runs as its creator
 #[derive(setty::Config, Copy)]
 pub enum TaskExecutionIdentityConfig {
     Enforce,

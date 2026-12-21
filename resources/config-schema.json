@@ -284,7 +284,7 @@
         "executionIdentity": {
           "$ref": "#/$defs/TaskExecutionIdentityConfig",
           "default": "Enforce",
-          "description": "Whose permissions a task runs with"
+          "description": "Whose permissions a task that the node creates runs with, such as one of\na flow"
         },
         "maxRescheduleAttempts": {
           "default": 3,
@@ -1351,7 +1351,7 @@
       "type": "object"
     },
     "TaskExecutionIdentityConfig": {
-      "description": "`Enforce` runs a task as the account that created it, or that owns the flow\nit belongs to, with the permissions of that account. `LogOnly` runs it as\nthe node, which may do everything, and logs and counts what the account\nwould be denied. With `Enforce`, whoever maintains a dataset may create\ntasks for it; with `LogOnly`, only administrators create tasks",
+      "description": "`Enforce` runs a task of a flow as the account that owns the flow, with the\npermissions of that account. `LogOnly` runs it as the node, which may do\neverything, and logs and counts what the account would be denied. A task\nthat someone creates directly always runs as its creator",
       "enum": [
         "Enforce",
         "LogOnly"

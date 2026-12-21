@@ -13,8 +13,14 @@ use background_agent_host::CancellationToken;
 use chrono::TimeDelta;
 use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_resources::{DeclarativeResourceState, ResourceConditionsPatch};
-use kamu_task_system::{TaskErrorPayload, TaskPayload, TaskResourceSpec, WebhookDeliveryProgress};
+use kamu_resources::{CreationProvenance, DeclarativeResourceState, ResourceConditionsPatch};
+use kamu_task_system::{
+    TaskErrorPayload,
+    TaskPayload,
+    TaskResourceSpec,
+    WebhookDeliveryProgress,
+    WebhookRetrySchedule,
+};
 use kamu_task_system_services::{
     OnCancellation,
     TaskContinuation,
@@ -45,12 +51,7 @@ use odf::metadata::tasks::TaskOutcome;
 use time_source::SystemTimeSource;
 use uuid::Uuid;
 
-use crate::{
-    WebhookDeliveryFailed,
-    WebhookDeliveryFailureReason,
-    WebhookDeliveryResultPayload,
-    WebhookRetrySchedule,
-};
+use crate::{WebhookDeliveryFailed, WebhookDeliveryFailureReason, WebhookDeliveryResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -347,6 +348,10 @@ impl ClaimedDelivery {
         let TaskResourceSpec::WebhookDelivery(spec) = execution.state().spec() else {
             return Err(InternalError::new("The task is not a webhook delivery"));
         };
+        // Automatic deliveries go on from the cursor, so nobody else moves it
+        let is_by_node =
+            CreationProvenance::from_conditions(&execution.state().status().conditions)?
+                .is_some_and(|provenance| provenance.is_internal());
         let params = &spec.params;
         Ok(Self {
             id: WebhookDeliveryID::new(*execution.id().as_ref()),
@@ -354,7 +359,11 @@ impl ClaimedDelivery {
             subscription_id: WebhookSubscriptionID::new(params.subscription),
             event_type: WebhookEventType::try_new(&params.event_type).int_err()?,
             payload: serde_json::Value::Object(params.payload.clone()),
-            maybe_watermark: params.watermark.clone().map(Into::into),
+            maybe_watermark: if is_by_node {
+                params.watermark.clone().map(Into::into)
+            } else {
+                None
+            },
             retries: WebhookRetrySchedule::new(params.retry_policy.as_ref()),
         })
     }
