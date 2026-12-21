@@ -28,6 +28,8 @@ use kamu_core::{
     SyncOptions,
     SyncResult,
     SyncToJob,
+    SyncToJobAttempt,
+    SyncToJobError,
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetOperationRequest};
 
@@ -88,8 +90,13 @@ impl PushDatasetUseCaseImpl {
                 (&push_item.remote_target.url).into(),
                 sync_options,
                 listener.clone(),
+                SyncToJobAttempt::untracked(),
             )
-            .await;
+            .await
+            .map_err(|e| match e {
+                SyncToJobError::Sync(e) => e,
+                SyncToJobError::Hook(e) => SyncError::Internal(e.int_err()),
+            });
         if let Some(listener) = &listener {
             match &result {
                 Ok(sync_result) => listener.success(sync_result),

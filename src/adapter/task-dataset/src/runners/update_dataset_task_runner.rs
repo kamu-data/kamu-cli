@@ -190,6 +190,7 @@ impl UpdateDatasetTaskRunner {
                 remote_ref,
                 sync_options,
                 None,
+                SyncFromJobAttempt::untracked(),
             )
             .await
         {
@@ -229,6 +230,7 @@ impl UpdateDatasetTaskRunner {
                 | SyncError::Access(_)
                 | SyncError::Internal(_)),
             )) => Ok(failed_outcome(&e, e.is_recoverable(), "Sync failed")),
+            Err(SyncFromJobError::Hook(e)) => Err(e.int_err()),
         }
     }
 

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use database_common::transaction;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_core::*;
 use kamu_datasets::DatasetRegistry;
 
@@ -64,6 +64,7 @@ impl PullSyncJob {
                 Self::notify(listener.as_deref(), Err(&e));
                 Err(Self::into_pull_error(e))
             }
+            Err(SyncFromJobError::Hook(e)) => return Err(e.int_err()),
         };
 
         Ok(PullResponse {
@@ -120,6 +121,7 @@ impl PullSyncJob {
                 &psi.remote_ref,
                 options.sync_options,
                 listener,
+                SyncFromJobAttempt::untracked(),
             )
             .await?;
 

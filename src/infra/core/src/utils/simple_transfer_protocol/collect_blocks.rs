@@ -22,13 +22,12 @@ impl SimpleTransferProtocol {
     /// `None` when it is up to date. `dst` is the destination chain with its
     /// head, or `None` when it has no blocks
     pub(super) async fn collect_new_blocks(
-        src_ref: &odf::DatasetRefAny,
+        src_head: odf::Multihash,
         src_chain: &dyn odf::MetadataChain,
         dst: Option<ChainWithHead<'_>>,
         force: bool,
         listener_adapter: &CompareChainsListenerAdapter,
     ) -> Result<Option<NewBlocks>, SyncError> {
-        let src_head = Self::get_src_head(src_ref, src_chain).await?;
         let dst_head = dst.map(|dst| dst.head);
 
         tracing::info!(?src_head, ?dst_head, "Resolved heads");
@@ -131,7 +130,7 @@ impl SimpleTransferProtocol {
             .map_err(Self::map_block_iteration_error)
     }
 
-    async fn get_src_head(
+    pub(super) async fn get_src_head(
         src_ref: &odf::DatasetRefAny,
         src_chain: &dyn odf::MetadataChain,
     ) -> Result<odf::Multihash, SyncError> {

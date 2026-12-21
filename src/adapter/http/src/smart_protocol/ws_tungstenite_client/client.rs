@@ -58,11 +58,12 @@ impl SmartTransferProtocolClient for WsSmartTransferProtocolClient {
     async fn push_protocol_client_flow(
         &self,
         src: Arc<dyn odf::Dataset>,
+        src_head: &odf::Multihash,
         http_dst_url: &Url,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError> {
-        self.push_flow(src, http_dst_url, dst_head, transfer_options)
+        self.push_flow(src, src_head, http_dst_url, dst_head, transfer_options)
             .await
     }
 }

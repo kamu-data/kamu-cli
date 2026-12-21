@@ -12,7 +12,6 @@ use std::sync::Arc;
 use database_common::transaction;
 use dill::{component, interface};
 use internal_error::ResultIntoInternal;
-use job_hooks::JobHookError;
 use kamu_accounts::Principal;
 use kamu_core::{
     ResetError,
@@ -87,15 +86,12 @@ impl ResetJobImpl {
                 ResetError::Access(_)
                 | ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::Access(_))),
             ) => SpanOutcome::NotAllowed,
-            Err(ResetError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
-                SpanOutcome::Stopped
-            }
+            Err(ResetError::Hook(e)) => SpanOutcome::from(e),
             Err(
                 ResetError::Planning(_)
                 | ResetError::Execution(ResetExecutionError::SetReferenceFailed(
                     E::BlockNotFound(_) | E::Internal(_),
                 ))
-                | ResetError::Hook(JobHookError::Internal(_))
                 | ResetError::Internal(_),
             ) => SpanOutcome::Failed,
         }

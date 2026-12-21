@@ -17,15 +17,26 @@ use kamu_core::{
     SyncError,
     SyncListener,
     SyncOptions,
+    SyncRefRemote,
     SyncResult,
     SyncService,
     SyncToJob,
+    SyncToJobAttempt,
+    SyncToJobError,
+    SyncToPlanPayload,
     SyncToRequest,
 };
-use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetOperationRequest};
+use kamu_datasets::{
+    DatasetOperation,
+    DatasetOperationGuard,
+    DatasetOperationRequest,
+    DatasetRegistry,
+};
 
+use super::job_target::resolve_job_target;
 use crate::SyncRequestBuilder;
 use crate::utils::span_outcome::SpanOutcome;
+use crate::utils::sync_increment::sync_increment;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -40,17 +51,28 @@ pub struct SyncToJobImpl {
 }
 
 impl SyncToJobImpl {
-    async fn resolve_and_transfer(
+    async fn plan_and_transfer(
         &self,
         src: &odf::DatasetHandle,
         dst: odf::DatasetRefRemote,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
-    ) -> Result<SyncResult, SyncError> {
-        // 1: Authorize and resolve the source
-        let src_dataset =
+        attempt: &SyncToJobAttempt<'_>,
+    ) -> Result<SyncResult, SyncToJobError> {
+        // 1: Nothing is left to do, nor to authorize, when an earlier attempt pushed the
+        // planned head
+        if let Some(plan) = &attempt.maybe_stored_plan {
+            let (_, dst_head) = self.resolve_destination(dst.clone(), options).await?;
+            if dst_head.as_ref() == Some(&plan.source_head) {
+                return self.completed_push(src, plan).await;
+            }
+        }
+
+        // 2: Authorize and resolve the source
+        let (src_dataset, current_head) =
             transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
-                          sync_request_builder: Arc<SyncRequestBuilder>| {
+                          sync_request_builder: Arc<SyncRequestBuilder>|
+             -> Result<_, SyncToJobError> {
                 dataset_operation_guard
                     .check_operation(
                         &self.principal,
@@ -58,29 +80,104 @@ impl SyncToJobImpl {
                     )
                     .await?;
 
-                let src_dataset = sync_request_builder
+                let (src_dataset, head) = sync_request_builder
                     .resolve_sync_source(src.as_local_ref())
                     .await?;
                 src_dataset.detach_from_transaction();
-                src_dataset
-            });
+                Ok((src_dataset, head))
+            })?;
 
-        // 2: Resolve the destination, which may call the remote
+        // 3: Resolve the destination, which may call the remote
+        let (dst, dst_head) = self.resolve_destination(dst, options).await?;
+        let plan = match &attempt.maybe_stored_plan {
+            Some(stored_plan) => {
+                Self::ensure_destination_not_moved(stored_plan, dst_head)?;
+                stored_plan.clone()
+            }
+            None => SyncToPlanPayload {
+                source_head: current_head,
+                expected_remote_head: dst_head,
+            },
+        };
+        if plan.expected_remote_head.as_ref() != Some(&plan.source_head) {
+            transaction!(|transaction_catalog| -> Result<_, SyncToJobError> {
+                attempt
+                    .hooks
+                    .on_planned(&transaction_catalog, &plan)
+                    .await?;
+                Ok(())
+            })?;
+        }
+
+        // 4: Transfer, with no transaction open; the destination commits
         let request = SyncToRequest {
             src: src_dataset,
-            dst: SyncRequestBuilder::resolve_sync_destination(
-                self.remote_dataset_url_resolver.as_ref(),
-                self.dataset_factory.as_ref(),
-                dst,
-                options.create_if_not_exists,
-            )
-            .await?,
+            src_head: plan.source_head,
+            dst,
+            dst_head: plan.expected_remote_head,
         };
-
-        // 3: Transfer, with no transaction open; the destination commits
-        self.sync_service
+        let result = self
+            .sync_service
             .sync_to(request, options, maybe_listener)
-            .await
+            .await?;
+        Ok(result)
+    }
+
+    async fn resolve_destination(
+        &self,
+        dst: odf::DatasetRefRemote,
+        options: SyncOptions,
+    ) -> Result<(SyncRefRemote, Option<odf::Multihash>), SyncError> {
+        SyncRequestBuilder::resolve_sync_destination(
+            self.remote_dataset_url_resolver.as_ref(),
+            self.dataset_factory.as_ref(),
+            dst,
+            options.create_if_not_exists,
+        )
+        .await
+    }
+
+    /// What the attempt that completed the push would have returned
+    async fn completed_push(
+        &self,
+        src: &odf::DatasetHandle,
+        plan: &SyncToPlanPayload,
+    ) -> Result<SyncResult, SyncToJobError> {
+        let src_dataset = transaction!(
+            |dataset_registry: Arc<dyn DatasetRegistry>| -> Result<_, SyncError> {
+                let src_dataset =
+                    resolve_job_target::<SyncError>(dataset_registry.as_ref(), src).await?;
+                src_dataset.detach_from_transaction();
+                Ok(src_dataset)
+            }
+        )?;
+        let increment = sync_increment(
+            src_dataset.as_metadata_chain(),
+            plan.expected_remote_head.as_ref(),
+            &plan.source_head,
+        )
+        .await?;
+        Ok(SyncResult::Updated {
+            old_head: plan.expected_remote_head.clone(),
+            new_head: plan.source_head.clone(),
+            num_blocks: increment.num_blocks,
+            increment,
+        })
+    }
+
+    fn ensure_destination_not_moved(
+        stored_plan: &SyncToPlanPayload,
+        dst_head: Option<odf::Multihash>,
+    ) -> Result<(), SyncError> {
+        if stored_plan.expected_remote_head == dst_head {
+            return Ok(());
+        }
+        Err(odf::dataset::RefCASError {
+            reference: odf::BlockRef::Head,
+            expected: stored_plan.expected_remote_head.clone(),
+            actual: dst_head,
+        }
+        .into())
     }
 }
 
@@ -94,14 +191,16 @@ impl SyncToJob for SyncToJobImpl {
         dst: odf::DatasetRefRemote,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
-    ) -> Result<SyncResult, SyncError> {
+        attempt: SyncToJobAttempt<'_>,
+    ) -> Result<SyncResult, SyncToJobError> {
         let result = self
-            .resolve_and_transfer(src, dst, options, maybe_listener)
+            .plan_and_transfer(src, dst, options, maybe_listener, &attempt)
             .await;
         match &result {
             Ok(SyncResult::Updated { .. }) => SpanOutcome::Updated,
             Ok(SyncResult::UpToDate) => SpanOutcome::UpToDate,
-            Err(e) => SpanOutcome::from(e),
+            Err(SyncToJobError::Sync(e)) => SpanOutcome::from(e),
+            Err(SyncToJobError::Hook(e)) => SpanOutcome::from(e),
         }
         .record();
         result

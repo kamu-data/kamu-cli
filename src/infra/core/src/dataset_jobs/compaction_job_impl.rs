@@ -142,16 +142,13 @@ impl CompactionJobImpl {
                 CompactionError::Access(_)
                 | CompactionError::Planning(CompactionPlanningError::Access(_)),
             ) => SpanOutcome::NotAllowed,
-            Err(CompactionError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
-                SpanOutcome::Stopped
-            }
+            Err(CompactionError::Hook(e)) => SpanOutcome::from(e),
             Err(
                 CompactionError::Planning(
                     CompactionPlanningError::InvalidDatasetKind(_)
                     | CompactionPlanningError::Internal(_),
                 )
                 | CompactionError::Execution(_)
-                | CompactionError::Hook(JobHookError::Internal(_))
                 | CompactionError::Internal(_),
             ) => SpanOutcome::Failed,
         }

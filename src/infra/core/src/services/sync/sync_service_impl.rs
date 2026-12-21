@@ -83,11 +83,10 @@ impl SyncServiceImpl {
         }
     }
 
-    #[tracing::instrument(level = "debug", name = SyncServiceImpl_push_generic, skip_all, fields(?src, ?dst, ?opts))]
+    #[tracing::instrument(level = "debug", name = SyncServiceImpl_push_generic, skip_all, fields(?request, ?opts))]
     async fn push_generic(
         &self,
-        src: ResolvedDataset,
-        dst: SyncRefRemote,
+        request: SyncToRequest,
         opts: SyncOptions,
         listener: Arc<dyn SyncListener>,
     ) -> Result<SyncResult, SyncError> {
@@ -98,9 +97,10 @@ impl SyncServiceImpl {
 
         self.simple_transfer_protocol
             .push(
-                &src.get_handle().as_any_ref(),
-                (*src).clone(),
-                dst.dataset,
+                (*request.src).clone(),
+                request.src_head,
+                request.dst.dataset,
+                request.dst_head,
                 trust.validation,
                 trust.trust_hashes,
                 opts.force,
@@ -153,28 +153,21 @@ impl SyncServiceImpl {
             .await
     }
 
-    #[tracing::instrument(level = "debug", name = SyncServiceImpl_sync_smart_push_transfer_protocol, skip_all, fields(?src, %dst_url, ?opts))]
+    #[tracing::instrument(level = "debug", name = SyncServiceImpl_sync_smart_push_transfer_protocol, skip_all, fields(?request, ?opts))]
     async fn sync_smart_push_transfer_protocol(
         &self,
-        src: ResolvedDataset,
-        dst_url: &Url,
+        request: SyncToRequest,
         opts: SyncOptions,
     ) -> Result<SyncResult, SyncError> {
-        let http_dst_url = odf_to_transport_protocol(dst_url)?;
-
-        // TODO: move head check into the protocol
-        let http_dst_dataset_view = self
-            .dataset_factory
-            .get_dataset(&http_dst_url, false)
-            .await?;
-        let maybe_dst_head = try_resolve_head(http_dst_dataset_view.as_metadata_chain()).await?;
+        let http_dst_url = odf_to_transport_protocol(&request.dst.url)?;
 
         tracing::info!("Starting sync using Smart Transfer Protocol (Push flow)");
         self.smart_transfer_protocol
             .push_protocol_client_flow(
-                (*src).clone(),
+                (*request.src).clone(),
+                &request.src_head,
                 &http_dst_url,
-                maybe_dst_head.as_ref(),
+                request.dst_head.as_ref(),
                 Self::smart_transfer_options(opts),
             )
             .await
@@ -366,14 +359,14 @@ impl SyncServiceImpl {
 
     async fn sync_to_impl(
         &self,
-        src: ResolvedDataset,
-        dst: SyncRefRemote,
+        request: SyncToRequest,
         opts: SyncOptions,
         listener: Arc<dyn SyncListener>,
     ) -> Result<SyncResult, SyncError> {
-        match dst.url.scheme() {
+        let dst_url = request.dst.url.clone();
+        match dst_url.scheme() {
             "ipfs" => Err(odf::dataset::UnsupportedProtocolError {
-                url: dst.url.as_ref().clone(),
+                url: dst_url.as_ref().clone(),
                 message: Some(
                     concat!(
                         "Cannot sync to ipfs://{CID} URLs since IPFS ",
@@ -385,10 +378,10 @@ impl SyncServiceImpl {
                 ),
             }
             .into()),
-            "ipns" => match dst.url.path() {
-                "" | "/" => self.sync_to_ipfs(src, dst.url.as_ref(), opts).await,
+            "ipns" => match dst_url.path() {
+                "" | "/" => self.sync_to_ipfs(request.src, &dst_url, opts).await,
                 _ => Err(odf::dataset::UnsupportedProtocolError {
-                    url: dst.url.as_ref().clone(),
+                    url: dst_url.as_ref().clone(),
                     message: Some(
                         concat!(
                             "Cannot use a sub-path when syncing to ipns:// URL. ",
@@ -399,12 +392,10 @@ impl SyncServiceImpl {
                 }
                 .into()),
             },
-            _ if is_odf_protocol(&dst.url) => {
-                let dst_url = dst.url.clone();
-                self.sync_smart_push_transfer_protocol(src, dst_url.as_ref(), opts)
-                    .await
+            _ if is_odf_protocol(&dst_url) => {
+                self.sync_smart_push_transfer_protocol(request, opts).await
             }
-            _ => self.push_generic(src, dst, opts, listener).await,
+            _ => self.push_generic(request, opts, listener).await,
         }
     }
 
@@ -461,8 +452,7 @@ impl SyncService for SyncServiceImpl {
     ) -> Result<SyncResult, SyncError> {
         let listener = listener.unwrap_or(Arc::new(NullSyncListener));
         listener.begin();
-        self.sync_to_impl(request.src, request.dst, options, listener)
-            .await
+        self.sync_to_impl(request, options, listener).await
     }
 
     #[tracing::instrument(level = "info", name = SyncServiceImpl_sync_from, skip_all, fields(?request, ?options))]

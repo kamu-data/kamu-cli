@@ -63,6 +63,7 @@ impl LocalSyncHelper {
             Err(SyncFromJobError::TargetDeleted(e)) => {
                 panic!("The sync target must not be deleted: {e}")
             }
+            Err(SyncFromJobError::Hook(e)) => panic!("The job has no hooks: {e}"),
         }
     }
 
@@ -79,7 +80,13 @@ impl LocalSyncHelper {
         self.catalog
             .get_one::<dyn SyncFromJob>()
             .unwrap()
-            .run(&target, &src_ref, options, maybe_listener)
+            .run(
+                &target,
+                &src_ref,
+                options,
+                maybe_listener,
+                SyncFromJobAttempt::untracked(),
+            )
             .await
     }
 

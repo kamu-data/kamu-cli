@@ -34,6 +34,7 @@ impl SmartTransferProtocolClient for DummySmartTransferProtocolClient {
     async fn push_protocol_client_flow(
         &self,
         _src: Arc<dyn odf::Dataset>,
+        _src_head: &odf::Multihash,
         _http_dst_url: &Url,
         _dst_head: Option<&odf::Multihash>,
         _transfer_options: TransferOptions,

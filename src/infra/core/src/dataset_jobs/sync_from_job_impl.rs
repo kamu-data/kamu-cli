@@ -11,12 +11,15 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     PullLocalTarget,
     SyncError,
     SyncFromJob,
+    SyncFromJobAttempt,
     SyncFromJobError,
+    SyncFromPlanPayload,
     SyncFromRequest,
     SyncFromTarget,
     SyncFromTransfer,
@@ -39,7 +42,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 
-use super::job_target::{commit_job_head, resolve_job_target};
+use super::job_target::{commit_job_head, resolve_job_target, too_many_interrupted_commits};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -59,10 +62,12 @@ impl SyncFromJobImpl {
         src: &odf::DatasetRefRemote,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
+        attempt: &SyncFromJobAttempt<'_>,
     ) -> Result<SyncResult, SyncFromJobError> {
         // 1: Read the head the commit will expect, and authorize moving it
         let dst =
-            transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+            transaction!(|transaction_catalog,
+                          dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>| {
                 let dst = target
                     .resolve_sync_target(dataset_registry.as_ref())
@@ -72,7 +77,11 @@ impl SyncFromJobImpl {
                 // Checked on the dataset found, which may have been created
                 // since a pull planned to create it. A new dataset is
                 // authorized when it is created
-                if let SyncFromTarget::Existing { dataset, .. } = &dst {
+                let expected_head = if let SyncFromTarget::Existing {
+                    dataset,
+                    expected_head,
+                } = &dst
+                {
                     dataset_operation_guard
                         .check_operation(
                             &self.principal,
@@ -82,7 +91,14 @@ impl SyncFromJobImpl {
                             ),
                         )
                         .await?;
-                }
+                    expected_head.clone()
+                } else {
+                    None
+                };
+                attempt
+                    .hooks
+                    .on_planned(&transaction_catalog, &SyncFromPlanPayload { expected_head })
+                    .await?;
 
                 dst.detach_from_transaction();
                 dst
@@ -106,14 +122,16 @@ impl SyncFromJobImpl {
         };
 
         // 3: Commit
-        self.commit(transferred).await
+        self.commit(transferred, attempt).await
     }
 
     /// Moves `HEAD` of an existing dataset, or creates a new one, each in a
-    /// transaction of its own
+    /// transaction of its own. An interrupted commit is redone alone, without
+    /// another transfer
     async fn commit(
         &self,
         transferred: SyncFromTransferred,
+        attempt: &SyncFromJobAttempt<'_>,
     ) -> Result<SyncResult, SyncFromJobError> {
         let SyncFromTransferred {
             target,
@@ -122,37 +140,54 @@ impl SyncFromJobImpl {
             increment,
         } = transferred;
 
-        let old_head = match target {
-            SyncFromTransferredTarget::Existing {
-                dataset,
-                expected_head,
-            } => {
-                self.commit_into_existing(dataset.get_handle(), expected_head.as_ref(), &new_head)
-                    .await?;
-                expected_head
-            }
-            SyncFromTransferredTarget::New {
-                alias,
-                seed_block,
-                seed_block_bytes,
-                visibility,
-            } => {
-                let options = CreateDatasetUseCaseOptions {
-                    dataset_visibility: visibility,
-                    seed_block_bytes: Some(seed_block_bytes),
-                    initial_head: Some(new_head.clone()),
-                };
-                self.commit_into_new(&alias, seed_block, options).await?;
-                None
-            }
+        let old_head = match &target {
+            SyncFromTransferredTarget::Existing { expected_head, .. } => expected_head.clone(),
+            SyncFromTransferredTarget::New { .. } => None,
         };
-
-        Ok(SyncResult::Updated {
+        let result = SyncResult::Updated {
             old_head,
-            new_head,
+            new_head: new_head.clone(),
             num_blocks,
             increment,
-        })
+        };
+
+        for _ in 0..MAX_INTERRUPTED_TRIES {
+            let committed = match &target {
+                SyncFromTransferredTarget::Existing {
+                    dataset,
+                    expected_head,
+                } => {
+                    self.commit_into_existing(
+                        dataset.get_handle(),
+                        expected_head.as_ref(),
+                        &new_head,
+                        &result,
+                        attempt,
+                    )
+                    .await
+                }
+                SyncFromTransferredTarget::New {
+                    alias,
+                    seed_block,
+                    seed_block_bytes,
+                    visibility,
+                } => {
+                    let options = CreateDatasetUseCaseOptions {
+                        dataset_visibility: *visibility,
+                        seed_block_bytes: Some(seed_block_bytes.clone()),
+                        initial_head: Some(new_head.clone()),
+                    };
+                    self.commit_into_new(alias, seed_block.clone(), options, &result, attempt)
+                        .await
+                }
+            };
+            if let Err(SyncFromJobError::Hook(JobHookError::Interrupted)) = committed {
+                continue;
+            }
+            return committed.map(|()| result);
+        }
+
+        Err(too_many_interrupted_commits().into())
     }
 
     /// Moves `HEAD` from the head the transfer started from. The transfer
@@ -162,10 +197,17 @@ impl SyncFromJobImpl {
         target: &odf::DatasetHandle,
         expected_head: Option<&odf::Multihash>,
         new_head: &odf::Multihash,
+        result: &SyncResult,
+        attempt: &SyncFromJobAttempt<'_>,
     ) -> Result<(), SyncFromJobError> {
         transaction!(
-            |dataset_registry: Arc<dyn DatasetRegistry>,
+            |transaction_catalog,
+             dataset_registry: Arc<dyn DatasetRegistry>,
              transform_inputs_access_checker: Arc<dyn TransformInputsAccessChecker>| {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, result)
+                    .await?;
                 let dataset =
                     resolve_job_target::<SyncFromJobError>(dataset_registry.as_ref(), target)
                         .await?;
@@ -191,10 +233,17 @@ impl SyncFromJobImpl {
         alias: &odf::DatasetAlias,
         seed_block: odf::MetadataBlockTyped<odf::metadata::Seed>,
         options: CreateDatasetUseCaseOptions,
+        result: &SyncResult,
+        attempt: &SyncFromJobAttempt<'_>,
     ) -> Result<(), SyncFromJobError> {
         transaction!(
-            |create_dataset_use_case: Arc<dyn CreateDatasetUseCase>,
+            |transaction_catalog,
+             create_dataset_use_case: Arc<dyn CreateDatasetUseCase>,
              transform_inputs_access_checker: Arc<dyn TransformInputsAccessChecker>| {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, result)
+                    .await?;
                 let created = create_dataset_use_case
                     .execute(alias, seed_block, options)
                     .await
@@ -219,6 +268,7 @@ impl SyncFromJobImpl {
             Ok(SyncResult::UpToDate) => SpanOutcome::UpToDate,
             Err(SyncFromJobError::TargetDeleted(_)) => SpanOutcome::DatasetDeleted,
             Err(SyncFromJobError::Sync(e)) => SpanOutcome::from(e),
+            Err(SyncFromJobError::Hook(e)) => SpanOutcome::from(e),
         }
     }
 }
@@ -233,9 +283,10 @@ impl SyncFromJob for SyncFromJobImpl {
         src: &odf::DatasetRefRemote,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
+        attempt: SyncFromJobAttempt<'_>,
     ) -> Result<SyncResult, SyncFromJobError> {
         let result = self
-            .transfer_and_commit(target, src, options, maybe_listener)
+            .transfer_and_commit(target, src, options, maybe_listener, &attempt)
             .await;
         Self::span_outcome(&result).record();
         result

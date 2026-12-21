@@ -10,10 +10,18 @@
 use std::sync::Arc;
 
 use internal_error::{ErrorIntoInternal, InternalError};
+use job_hooks::{JobAttempt, JobError, JobHookError};
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
-use crate::{PullLocalTarget, SyncError, SyncListener, SyncOptions, SyncResult};
+use crate::{
+    PullLocalTarget,
+    SyncError,
+    SyncFromPlanPayload,
+    SyncListener,
+    SyncOptions,
+    SyncResult,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -21,7 +29,10 @@ use crate::{PullLocalTarget, SyncError, SyncListener, SyncOptions, SyncResult};
 /// authorizes writing an existing target for the acting principal and reads
 /// the head the commit will expect; it transfers blocks and data with no
 /// transaction open, and commits in another one: a compare-and-swap of
-/// `HEAD`, or the creation of a new dataset
+/// `HEAD`, or the creation of a new dataset.
+///
+/// It calls the hooks of `attempt` in both transactions, but does not follow a
+/// stored plan
 #[async_trait::async_trait]
 pub trait SyncFromJob: Send + Sync {
     async fn run(
@@ -30,8 +41,11 @@ pub trait SyncFromJob: Send + Sync {
         src: &odf::DatasetRefRemote,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
+        attempt: SyncFromJobAttempt<'_>,
     ) -> Result<SyncResult, SyncFromJobError>;
 }
+
+pub type SyncFromJobAttempt<'a> = JobAttempt<'a, SyncFromPlanPayload, SyncResult>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -47,6 +61,22 @@ pub enum SyncFromJobError {
         #[backtrace]
         SyncError,
     ),
+
+    /// A hook of the attempt ended the job; nothing was committed
+    #[error(transparent)]
+    Hook(#[from] JobHookError),
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl JobError for SyncFromJobError {
+    fn hook_error(&self) -> Option<&JobHookError> {
+        if let Self::Hook(e) = self {
+            Some(e)
+        } else {
+            None
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

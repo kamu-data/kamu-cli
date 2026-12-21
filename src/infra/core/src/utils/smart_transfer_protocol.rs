@@ -53,9 +53,12 @@ pub trait SmartTransferProtocolClient: Sync + Send {
         transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError>;
 
+    /// Pushes the chain of `src` up to `src_head`. The server commits only
+    /// if its dataset is still at `dst_head`
     async fn push_protocol_client_flow(
         &self,
         src: Arc<dyn odf::Dataset>,
+        src_head: &odf::Multihash,
         http_dst_url: &Url,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,

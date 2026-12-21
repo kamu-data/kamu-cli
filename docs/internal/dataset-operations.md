@@ -77,14 +77,16 @@ flowchart LR
   each time (the shared steps are in
   [`job_target.rs`](../../src/infra/core/src/dataset_jobs/job_target.rs)). Jobs own these transactions; nothing above them opens one around an operation
   ([database-transactions.md](database-transactions.md#31-who-owns-a-transaction)).
-- **Job hooks** (`JobHooks`, taken by `TransformJob`, `PollingIngestJob`, `CompactionJob` and `ResetJob`) let a caller that records progress write
+- **Job hooks** (`JobHooks`, taken by every job except `VerifyJob`) let a caller that records progress write
   it in the job's own transactions: the plan in the first, the result in the one that moves `HEAD`.
   A hook that fails rolls its transaction back and ends the job. Only a commit that another writer interrupted is
   redone, alone and with at most 3 tries in all: it takes no second engine run, nor a second fetch, which could lose
-  the data of a source that delivers it once, such as MQTT. A moved `HEAD` is no interruption: the work is based on
-  the old one, so the job fails. `ResetJob` has a single transaction and no plan to report: interrupted, it ends, and
+  the data of a source that delivers it once, such as MQTT, nor a second transfer of a pull. A moved `HEAD` is no
+  interruption: the work is based on the old one, so the job fails. `ResetJob` has a single transaction and no plan to report: interrupted, it ends, and
   its caller may run it again. The workers of `Task` resources use them
   (`TaskJobHooks`); `kamu pull` and the task runners pass `JobAttempt::untracked()`, whose hooks do nothing.
+  `SyncToJob` reports only its plan, before the transfer, as the remote commits
+  ([dataset-sync.md](dataset-sync.md#4-sync-requests)).
   `VerifyJob` takes none: it commits nothing, and an interrupted verification starts over at the head of that moment.
 - **Use cases** that cover several operations (`PullDatasetUseCase`, `PushDatasetUseCase`) plan
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,
@@ -147,7 +149,8 @@ How each operation fills in the steps:
 | Push ingest | — | `PushIngestPlanner` | the push ingest executor | in the same transaction as the plan: the request's or the command's |
 
 Reset and push ingest run in one transaction from plan to commit. `SyncToJob` and `VerifyJob`
-change no local `HEAD`: they authorize and resolve in one transaction and then run with none open.
+change no local `HEAD`: they authorize and resolve in one transaction and then run with none
+open, except a short one in which `SyncToJob` reports its plan.
 The task-side view of the same table, with the outcome of each commit, is in
 [task-system.md](task-system.md#who-moves-head).
 

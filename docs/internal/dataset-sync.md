@@ -104,7 +104,7 @@ over the URL's storage (file, S3, HTTP, IPFS gateway).
 
 | Request | Source | Destination | Run by |
 | --- | --- | --- | --- |
-| `SyncToRequest` (push) | `ResolvedDataset`: a dataset of this node | `SyncRefRemote`: a dataset behind a URL | `SyncToJob`: `SyncService::sync_to`, which also moves the destination's `HEAD` |
+| `SyncToRequest` (push) | `ResolvedDataset`: a dataset of this node, and the head to push | `SyncRefRemote`: a dataset behind a URL, and the head it is expected at | `SyncToJob`: `SyncService::sync_to`, which also moves the destination's `HEAD` |
 | `SyncFromRequest` (pull) | `DatasetRefRemote`: the transfer resolves and opens it | `SyncFromTarget`: `Existing { dataset, expected_head }`, or `New(DatasetAlias)` for a dataset the commit creates | `SyncFromJob`: `SyncService::sync_from`, then its commit |
 
 A pull's destination is read from the database and its source from the network, so the two are
@@ -123,7 +123,7 @@ the reference carries an alias.
   `DatasetRefRemote`, which `RemoteDatasetUrlResolver` resolves to a URL
   ([§9](#9-remote-repositories-and-aliases)). The source must have a `HEAD`. `SyncToJob` calls
   its two halves apart: `resolve_sync_source` in its transaction, and `resolve_sync_destination`,
-  which may call the remote, after it.
+  which may call the remote, after it. Each also reads the head of its side.
 
 **Pull into a local dataset** (`SyncFromJob`) reads the target, transfers, then commits:
 
@@ -141,6 +141,20 @@ The `Seed` of a new dataset is stored through `DatasetStorageUnitWriter` in a sh
 writes nothing to the database: database-backed storage only needs one to build the dataset, which
 is detached before the transaction ends. Storage takes over a unit left without `HEAD` by an
 earlier failed pull, so the next pull continues into it.
+
+**Push to a remote** (`SyncToJob`) reads both heads before the transfer and passes them on, so the
+transfer sends exactly that snapshot, however the source moves meanwhile. The destination commits, in
+no transaction of this node. A caller that stored the plan of an earlier attempt (`SyncToPlanPayload`)
+gets the push of that plan, decided by where the remote is now:
+
+| Remote head | The job |
+| --- | --- |
+| The planned source head | reports the push as done: an earlier attempt completed it. Nothing is authorized again |
+| The expected head, or still none | authorizes and transfers the planned snapshot |
+| Any other | fails with `RefMoved`, also with `force` |
+
+A push to IPNS publishes the dataset directory as it is stored and compares the heads itself
+([§6.3](#63-ipfs)), so the heads of its request are not used.
 
 `kamu pull` ([dataset-pull.md](dataset-pull.md#62-per-job-runners)) and the update task
 ([task-system.md](task-system.md#71-update-dataset)) both run `SyncFromJob`. Listeners follow the
@@ -207,8 +221,10 @@ sequenceDiagram
     participant C as SimpleTransferProtocol
     participant S as Source dataset
     participant D as Destination dataset
-    C->>S: resolve refs/head
-    Note over C,D: destination head: expected_head of a local target,<br/>refs/head of a remote one
+    opt pull
+        C->>S: resolve refs/head
+    end
+    Note over C,D: destination head: expected_head of a local target<br/>a push gets both heads with its request
     C->>S: walk blocks/{hash} via prevBlockHash
     C->>D: walk blocks for comparison
     Note over C: compare_chains: Equal → UpToDate<br/>Behind / Diverged → error unless force
@@ -221,7 +237,7 @@ sequenceDiagram
     end
     C->>D: append blocks oldest first
     opt remote destination
-        C->>D: set HEAD with CAS on the head read above
+        C->>D: set HEAD with CAS on the destination head
     end
 ```
 
@@ -340,7 +356,7 @@ sequenceDiagram
     participant C as Client (pushing)
     participant S as Server
     participant O as Object storage
-    Note over C: read remote head through the Simple protocol
+    Note over C: remote head, read through the Simple protocol by SyncToJob
     C->>S: GET /push (WebSocket upgrade, logged in, Write checked if the dataset exists)
     C->>S: DatasetPushRequest { current_head, transfer_plan, force_update_if_diverged, visibility_for_created_dataset }
     S-->>C: Accepted, or InvalidHead if current_head is not the server's head
@@ -612,6 +628,8 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   remote head moved during a push: `test_sync_service_remote_ref_moved.rs`; IPNS:
   `test_sync_service_ipns_push.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
   through `SyncFromJob`; the races run from a `SyncListener` while the transfer is in progress.
+- Hooks and stored plans of the jobs: `test_sync_from_job.rs` and `test_sync_to_job.rs` in
+  `src/infra/core/tests/tests/dataset_jobs/`.
 - Smart protocol tests, client against an in-process server, single- and multi-tenant, local and
   S3 storage: `src/adapter/http/tests/tests/test_protocol_dataset_helpers.rs` and the
   `tests_pull` / `tests_push` scenario directories under `src/adapter/http/tests/tests/`. The

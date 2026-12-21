@@ -145,9 +145,7 @@ impl PollingIngestJobImpl {
             Err(PollingIngestJobError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(PollingIngestJobError::RefCASFailed(_)) => SpanOutcome::RefMoved,
             Err(PollingIngestJobError::Access(_)) => SpanOutcome::NotAllowed,
-            Err(PollingIngestJobError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
-                SpanOutcome::Stopped
-            }
+            Err(PollingIngestJobError::Hook(e)) => SpanOutcome::from(e),
             // A dataset without a polling source has nothing to ingest, which its callers report
             // as up to date
             Err(PollingIngestJobError::Planning(PollingIngestPlanError::SourceNotDefined(_))) => {
@@ -158,7 +156,6 @@ impl PollingIngestJobImpl {
                     PollingIngestPlanError::ScanMetadata(_) | PollingIngestPlanError::Internal(_),
                 )
                 | PollingIngestJobError::Ingest(_)
-                | PollingIngestJobError::Hook(JobHookError::Internal(_))
                 | PollingIngestJobError::Internal(_),
             ) => SpanOutcome::Failed,
         }

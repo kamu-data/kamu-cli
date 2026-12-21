@@ -9,7 +9,12 @@
 
 use std::sync::Arc;
 
-use crate::{SyncError, SyncListener, SyncOptions, SyncResult};
+use internal_error::InternalError;
+use job_hooks::{JobAttempt, JobError, JobHookError};
+use kamu_datasets::DatasetPermissionError;
+use thiserror::Error;
+
+use crate::{SyncError, SyncListener, SyncOptions, SyncResult, SyncToPlanPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -17,7 +22,14 @@ use crate::{SyncError, SyncListener, SyncOptions, SyncResult};
 /// it authorizes reading the dataset for the acting principal and resolves
 /// the source and the destination; it transfers with no transaction open, and
 /// the destination commits by a compare-and-swap of its head where it
-/// supports one
+/// supports one.
+///
+/// It follows the stored plan of `attempt`: it pushes the head of that plan,
+/// reports a push that an earlier attempt completed as its own, and fails when
+/// the destination is at any other head than planned. The `on_planned` hook runs
+/// before the transfer, in a transaction of its own, unless the destination
+/// already has the head. `on_commit` is never called, as no transaction of this
+/// node covers the commit
 #[async_trait::async_trait]
 pub trait SyncToJob: Send + Sync {
     async fn run(
@@ -26,7 +38,54 @@ pub trait SyncToJob: Send + Sync {
         dst: odf::DatasetRefRemote,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
-    ) -> Result<SyncResult, SyncError>;
+        attempt: SyncToJobAttempt<'_>,
+    ) -> Result<SyncResult, SyncToJobError>;
+}
+
+pub type SyncToJobAttempt<'a> = JobAttempt<'a, SyncToPlanPayload, SyncResult>;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Error)]
+pub enum SyncToJobError {
+    #[error(transparent)]
+    Sync(
+        #[from]
+        #[backtrace]
+        SyncError,
+    ),
+
+    /// A hook of the attempt ended the job; nothing was transferred
+    #[error(transparent)]
+    Hook(#[from] JobHookError),
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl JobError for SyncToJobError {
+    fn hook_error(&self) -> Option<&JobHookError> {
+        if let Self::Hook(e) = self {
+            Some(e)
+        } else {
+            None
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl From<DatasetPermissionError> for SyncToJobError {
+    fn from(v: DatasetPermissionError) -> Self {
+        Self::Sync(v.into())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl From<InternalError> for SyncToJobError {
+    fn from(v: InternalError) -> Self {
+        Self::Sync(SyncError::Internal(v))
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

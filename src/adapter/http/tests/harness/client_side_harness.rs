@@ -429,6 +429,7 @@ impl ClientSideHarness {
                 &src_ref,
                 SyncOptions::default(),
                 None,
+                SyncFromJobAttempt::untracked(),
             )
             .await
             .unwrap()

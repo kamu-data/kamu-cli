@@ -50,11 +50,17 @@ pub trait SyncService: Send + Sync {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A push of a dataset of this node into a destination outside it
+/// A push of a dataset of this node into a destination outside it. The heads
+/// fix what is pushed and what it replaces, however either side moves
+/// meanwhile. A push to IPNS publishes the dataset as it is stored, so it reads
+/// both heads itself
 #[derive(Debug, Clone)]
 pub struct SyncToRequest {
     pub src: ResolvedDataset,
+    pub src_head: odf::Multihash,
     pub dst: SyncRefRemote,
+    /// `None` for a destination without the dataset
+    pub dst_head: Option<odf::Multihash>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -595,6 +601,14 @@ impl From<DatasetPermissionError> for SyncError {
             E::Access(e) => Self::Access(e),
             E::Internal(e) => Self::Internal(e),
         }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl From<odf::DatasetNotFoundError> for SyncError {
+    fn from(v: odf::DatasetNotFoundError) -> Self {
+        Self::DatasetNotFound(v.into())
     }
 }
 

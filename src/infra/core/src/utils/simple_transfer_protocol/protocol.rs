@@ -74,26 +74,25 @@ pub struct SimpleTransferProtocol {
 
 impl SimpleTransferProtocol {
     /// Pushes into a remote dataset, moving its `HEAD` by the storage's own
-    /// compare-and-swap from the head read at the start
+    /// compare-and-swap from `dst_head`
     pub(crate) async fn push(
         &self,
-        src_ref: &odf::DatasetRefAny,
         src: Arc<dyn odf::Dataset>,
+        src_head: odf::Multihash,
         dst: Arc<dyn odf::Dataset>,
+        dst_head: Option<odf::Multihash>,
         validation: odf::dataset::AppendValidation,
         trust_source_hashes: bool,
         force: bool,
         transfer_options: SimpleProtocolTransferOptions,
         listener: Arc<dyn SyncListener + 'static>,
     ) -> Result<SyncResult, SyncError> {
-        let dst_head = try_resolve_head(dst.as_metadata_chain()).await?;
-
         let listener_adapter = CompareChainsListenerAdapter::new(listener.clone());
         let Some(NewBlocks {
             src_head,
             blocks_desc_ordered,
         }) = Self::collect_new_blocks(
-            src_ref,
+            src_head,
             src.as_metadata_chain(),
             dst_head.as_ref().map(|head| ChainWithHead {
                 chain: dst.as_metadata_chain(),
@@ -172,12 +171,14 @@ impl SimpleTransferProtocol {
         };
         let dst_head = dst_chain.map(|dst| dst.head);
 
+        let src_head = Self::get_src_head(src_ref, src.as_metadata_chain()).await?;
+
         let listener_adapter = CompareChainsListenerAdapter::new(listener.clone());
         let Some(NewBlocks {
             src_head,
             mut blocks_desc_ordered,
         }) = Self::collect_new_blocks(
-            src_ref,
+            src_head,
             src.as_metadata_chain(),
             dst_chain,
             force,

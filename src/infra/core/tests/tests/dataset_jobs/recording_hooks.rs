@@ -10,7 +10,7 @@
 use std::sync::Mutex;
 
 use job_hooks::{JobHookError, JobHooks};
-use kamu_core::{CompactionResult, PollingIngestResult, ResetResult, TransformResult};
+use kamu_core::{CompactionResult, PollingIngestResult, ResetResult, SyncResult, TransformResult};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -141,6 +141,21 @@ impl CommittedHeads for ResetResult {
             return None;
         }
         Some((self.old_head.clone()?, self.new_head.clone()))
+    }
+}
+
+/// A dataset that the sync creates starts at its new head
+impl CommittedHeads for SyncResult {
+    fn committed_heads(&self) -> Option<(odf::Multihash, odf::Multihash)> {
+        match self {
+            Self::Updated {
+                old_head, new_head, ..
+            } => Some((
+                old_head.as_ref().unwrap_or(new_head).clone(),
+                new_head.clone(),
+            )),
+            Self::UpToDate => None,
+        }
     }
 }
 

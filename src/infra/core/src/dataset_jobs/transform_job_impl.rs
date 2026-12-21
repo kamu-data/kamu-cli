@@ -191,9 +191,7 @@ impl TransformJobImpl {
             Err(TransformJobError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(TransformJobError::RefCASFailed(_)) => SpanOutcome::RefMoved,
             Err(TransformJobError::Access(_)) => SpanOutcome::NotAllowed,
-            Err(TransformJobError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
-                SpanOutcome::Stopped
-            }
+            Err(TransformJobError::Hook(e)) => SpanOutcome::from(e),
             // An input without new data leaves nothing to transform; a flow treats it as up to
             // date, while `kamu pull` reports it
             Err(TransformJobError::Elaborate(TransformElaborateError::InputNotPulled(_))) => {
@@ -208,7 +206,6 @@ impl TransformJobImpl {
                     | TransformElaborateError::Internal(_),
                 )
                 | TransformJobError::Execute(_)
-                | TransformJobError::Hook(JobHookError::Internal(_))
                 | TransformJobError::Internal(_),
             ) => SpanOutcome::Failed,
         }
