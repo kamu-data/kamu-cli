@@ -7,8 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::assert_matches;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::{assert_matches, fs};
 
 use datafusion::arrow::array::{Array, Int32Array, StringArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
@@ -64,10 +65,7 @@ async fn test_verify_data_consistency() {
                 None,
             )
             .await,
-        VerificationResult {
-            outcome: Ok(()),
-            ..
-        }
+        VerificationResult { outcome: Ok(_), .. }
     );
 
     // Write data
@@ -135,10 +133,7 @@ async fn test_verify_data_consistency() {
                 None,
             )
             .await,
-        VerificationResult {
-            outcome: Ok(()),
-            ..
-        }
+        VerificationResult { outcome: Ok(_), .. }
     );
 
     // Overwrite with different data
@@ -146,13 +141,8 @@ async fn test_verify_data_consistency() {
     let record_batch =
         RecordBatch::try_new(Arc::clone(&schema), vec![Arc::clone(&a), Arc::clone(&b)]).unwrap();
 
-    let local_data_path = odf::utils::data::local_url::into_local_path(
-        bar.dataset
-            .as_data_repo()
-            .get_internal_url(&data_physical_hash)
-            .await,
-    )
-    .unwrap();
+    let local_data_path =
+        VerifyHarness::local_path(bar.dataset.as_data_repo(), &data_physical_hash).await;
 
     ParquetWriterHelper::from_record_batch(&local_data_path, &record_batch).unwrap();
 
@@ -180,6 +170,43 @@ async fn test_verify_data_consistency() {
             ..
         } if block_hash == head && expected == data_logical_hash,
     );
+
+    // Same size, but no longer Parquet: a derivative's file is compared by its
+    // contents, which cannot be read
+    let data_size = fs::metadata(&local_data_path).unwrap().len();
+    fs::write(
+        &local_data_path,
+        vec![0; usize::try_from(data_size).unwrap()],
+    )
+    .unwrap();
+
+    assert_matches!(
+        harness.verify_integrity(ResolvedDataset::from_created(&bar)).await,
+        VerificationResult {
+            outcome: Err(VerificationError::DataDoesNotMatchMetadata(
+                DataDoesNotMatchMetadata {
+                    block_hash,
+                    error: DataVerificationError::PhysicalHashMismatch { expected, .. },
+                }
+            )),
+            ..
+        } if block_hash == head && expected == data_physical_hash,
+    );
+
+    fs::remove_file(&local_data_path).unwrap();
+
+    assert_matches!(
+        harness.verify_integrity(ResolvedDataset::from_created(&bar)).await,
+        VerificationResult {
+            outcome: Err(VerificationError::DataDoesNotMatchMetadata(
+                DataDoesNotMatchMetadata {
+                    block_hash,
+                    error: DataVerificationError::FileNotFound { physical_hash },
+                }
+            )),
+            ..
+        } if block_hash == head && physical_hash == data_physical_hash,
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -199,10 +226,7 @@ async fn test_verify_checkpoint_of_block_without_data() {
         harness
             .verify_integrity(ResolvedDataset::from_created(&foo))
             .await,
-        VerificationResult {
-            outcome: Ok(()),
-            ..
-        }
+        VerificationResult { outcome: Ok(_), .. }
     );
 
     harness
@@ -220,6 +244,24 @@ async fn test_verify_checkpoint_of_block_without_data() {
             )),
             ..
         } if block_hash == head
+    );
+
+    fs::remove_file(
+        VerifyHarness::local_path(foo.dataset.as_checkpoint_repo(), &checkpoint_hash).await,
+    )
+    .unwrap();
+
+    assert_matches!(
+        harness.verify_integrity(ResolvedDataset::from_created(&foo)).await,
+        VerificationResult {
+            outcome: Err(VerificationError::CheckpointDoesNotMatchMetadata(
+                CheckpointDoesNotMatchMetadata {
+                    block_hash,
+                    error: CheckpointVerificationError::FileNotFound { physical_hash },
+                }
+            )),
+            ..
+        } if block_hash == head && physical_hash == checkpoint_hash
     );
 }
 
@@ -289,7 +331,7 @@ impl VerifyHarness {
         contents: &[u8],
     ) -> (odf::Multihash, odf::Multihash) {
         let checkpoint_path = self.temp_dir_path().join("checkpoint");
-        std::fs::write(&checkpoint_path, contents).unwrap();
+        fs::write(&checkpoint_path, contents).unwrap();
         let checkpoint_hash =
             odf::utils::data::hash::get_file_physical_hash(&checkpoint_path).unwrap();
 
@@ -323,15 +365,17 @@ impl VerifyHarness {
         checkpoint_hash: &odf::Multihash,
         contents: &[u8],
     ) {
-        let path = odf::utils::data::local_url::into_local_path(
-            created
-                .dataset
-                .as_checkpoint_repo()
-                .get_internal_url(checkpoint_hash)
-                .await,
-        )
-        .unwrap();
-        std::fs::write(path, contents).unwrap();
+        let path = Self::local_path(created.dataset.as_checkpoint_repo(), checkpoint_hash).await;
+        fs::write(path, contents).unwrap();
+    }
+
+    /// Where the repository keeps the file
+    async fn local_path(
+        repo: &dyn odf::storage::ObjectRepository,
+        physical_hash: &odf::Multihash,
+    ) -> PathBuf {
+        odf::utils::data::local_url::into_local_path(repo.get_internal_url(physical_hash).await)
+            .unwrap()
     }
 }
 

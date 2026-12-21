@@ -82,7 +82,8 @@ impl CompactCommand {
         listener.finish();
         draw_thread.join().unwrap();
 
-        result.outcome.map_err(CLIError::failure)
+        result.outcome.map_err(CLIError::failure)?;
+        Ok(())
     }
 }
 

@@ -203,6 +203,10 @@ pub enum VerifyTransformPlanError {
         TransformInputsChangedError,
     ),
 
+    /// A replayed transform names an input that does not exist
+    #[error(transparent)]
+    InputNotFound(#[from] odf::DatasetNotFoundError),
+
     #[error(transparent)]
     InputNotPulled(
         #[from]
@@ -230,6 +234,15 @@ pub enum VerifyTransformPlanError {
         #[backtrace]
         InternalError,
     ),
+}
+
+impl From<odf::DatasetRefUnresolvedError> for VerifyTransformPlanError {
+    fn from(v: odf::DatasetRefUnresolvedError) -> Self {
+        match v {
+            odf::DatasetRefUnresolvedError::NotFound(e) => Self::InputNotFound(e),
+            odf::DatasetRefUnresolvedError::Internal(e) => Self::Internal(e),
+        }
+    }
 }
 
 impl From<odf::GetRefError> for VerifyTransformPlanError {

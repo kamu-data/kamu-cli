@@ -426,7 +426,7 @@ impl TransformPlanner for TransformPlannerImpl {
 
             for input in &source.inputs {
                 if resolved_inputs.insert(input.dataset_ref.id().unwrap().clone()) {
-                    datasets_map.register(self.resolve_input(input).await.int_err()?);
+                    datasets_map.register(self.resolve_input(input).await?);
                 }
             }
 
@@ -497,8 +497,7 @@ impl TransformPlanner for TransformPlannerImpl {
                     let handle = self
                         .dataset_registry
                         .resolve_dataset_handle_by_ref(&input.dataset_ref)
-                        .await
-                        .int_err()?;
+                        .await?;
                     inputs.push(handle);
                 }
             }

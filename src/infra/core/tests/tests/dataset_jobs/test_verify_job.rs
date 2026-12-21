@@ -43,8 +43,8 @@ async fn test_verify_success() {
         harness.verify_dataset(ResolvedDataset::from_created(&foo)).await,
         VerificationResult {
             dataset_handle: Some(dataset_handle),
-            outcome: Ok(()),
-        } if dataset_handle == foo.handle
+            outcome: Ok(VerifiedChain { head, replayed_transforms: false }),
+        } if dataset_handle == foo.handle && head == harness.get_head(&foo).await
     );
 }
 
@@ -79,6 +79,46 @@ async fn test_verify_replay_with_unreadable_input_replays_nothing() {
             outcome: Err(VerificationError::DatasetNotFound(e)),
         } if dataset_handle == bar.handle
             && e.dataset_ref == foo.handle.as_local_ref()
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A missing input ends the verification as an unreadable one does, before the
+/// integrity checks could tell them apart
+#[tokio::test]
+async fn test_verify_replay_with_missing_input_is_not_found() {
+    let alias_foo = BaseRepoHarness::alias("foo");
+    let alias_bar = BaseRepoHarness::alias("bar");
+    let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
+    let (_, dataset_id_bar) = odf::DatasetID::new_generated_ed25519();
+
+    let harness = VerifyJobHarness::new(
+        MockDatasetPermissionChecker::new().expect_authorize_for(
+            DatasetPermission::Read,
+            &dataset_id_bar,
+            1,
+            true,
+        ),
+        MockDidGenerator::predefined_dataset_ids(vec![dataset_id_foo.clone(), dataset_id_bar]),
+    );
+
+    let foo = harness.create_root_dataset(&alias_foo).await;
+    let bar = harness
+        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .await;
+    harness.append_execute_transform(&bar, &foo).await;
+    harness.delete_dataset(&foo).await;
+
+    assert_matches!(
+        harness
+            .verify_dataset_with_replay(ResolvedDataset::from_created(&bar))
+            .await,
+        VerificationResult {
+            dataset_handle: Some(dataset_handle),
+            outcome: Err(VerificationError::DatasetNotFound(e)),
+        } if dataset_handle == bar.dataset_handle
+            && e.dataset_ref == dataset_id_foo.as_local_ref()
     );
 }
 
@@ -185,14 +225,15 @@ async fn test_verify_covers_head_of_the_job_transaction() {
     );
 
     // `HEAD` moves onto the broken block once the verification has started
+    let head_at_start = harness.get_head(&foo).await;
     assert_matches!(
         harness
             .verify_dataset_moving_head_to(&foo, &broken_head)
             .await,
         VerificationResult {
             dataset_handle: Some(dataset_handle),
-            outcome: Ok(()),
-        } if dataset_handle == foo.handle
+            outcome: Ok(VerifiedChain { head, .. }),
+        } if dataset_handle == foo.handle && head == head_at_start
     );
     assert_eq!(harness.get_head(&foo).await, broken_head);
 }

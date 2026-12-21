@@ -16,7 +16,7 @@ use kamu_core::*;
 use kamu_datasets::ResolvedDataset;
 use odf::dataset::{MetadataChainImpl, MetadataChainReferenceRepositoryImpl};
 use odf::storage::inmem::{NamedObjectRepositoryInMemory, ObjectRepositoryInMemory};
-use odf::storage::{MetadataBlockRepositoryImpl, ReferenceRepositoryImpl};
+use odf::storage::{GetError, MetadataBlockRepositoryImpl, ReferenceRepositoryImpl};
 
 use crate::utils::cached_object::CachedObject;
 
@@ -77,7 +77,17 @@ impl VerificationServiceImpl {
                     .as_data_repo()
                     .get_size(&output_slice.physical_hash)
                     .await
-                    .int_err()?;
+                    .map_err(|e| match e {
+                        GetError::NotFound(e) => {
+                            VerificationError::DataDoesNotMatchMetadata(DataDoesNotMatchMetadata {
+                                block_hash: block_hash.clone(),
+                                error: DataVerificationError::FileNotFound {
+                                    physical_hash: e.hash,
+                                },
+                            })
+                        }
+                        GetError::Access(_) | GetError::Internal(_) => e.int_err().into(),
+                    })?;
 
                 if size_actual != output_slice.size {
                     return Err(VerificationError::DataDoesNotMatchMetadata(
@@ -100,35 +110,40 @@ impl VerificationServiceImpl {
                 // Do a fast pass using physical hash
                 let physical_hash_actual = data_hashing_helper.physical_hash().await.int_err()?;
                 if physical_hash_actual != output_slice.physical_hash {
+                    let physical_hash_mismatch = DataVerificationError::PhysicalHashMismatch {
+                        expected: output_slice.physical_hash.clone(),
+                        actual: physical_hash_actual,
+                    };
                     // Root data files are non-reproducible by definition, so
                     // if physical hashes don't match - we can give up right away.
-                    if dataset_kind == odf::DatasetKind::Root {
-                        return Err(VerificationError::DataDoesNotMatchMetadata(
-                            DataDoesNotMatchMetadata {
-                                block_hash,
-                                error: DataVerificationError::PhysicalHashMismatch {
-                                    expected: output_slice.physical_hash.clone(),
-                                    actual: physical_hash_actual,
-                                },
-                            },
-                        ));
+                    let maybe_error = if dataset_kind == odf::DatasetKind::Root {
+                        Some(physical_hash_mismatch)
                     } else if check_logical_hashes {
                         // Derivative data may be replayed and produce different binary file
                         // but data must have same logical hash to be valid.
-                        let logical_hash_actual =
-                            data_hashing_helper.logical_hash().await.int_err()?;
-
-                        if logical_hash_actual != output_slice.logical_hash {
-                            return Err(VerificationError::DataDoesNotMatchMetadata(
-                                DataDoesNotMatchMetadata {
-                                    block_hash,
-                                    error: DataVerificationError::LogicalHashMismatch {
-                                        expected: output_slice.logical_hash.clone(),
-                                        actual: logical_hash_actual,
-                                    },
-                                },
-                            ));
+                        match data_hashing_helper.logical_hash().await {
+                            Ok(actual) if actual == output_slice.logical_hash => None,
+                            Ok(actual) => Some(DataVerificationError::LogicalHashMismatch {
+                                expected: output_slice.logical_hash.clone(),
+                                actual,
+                            }),
+                            Err(e) => {
+                                tracing::warn!(
+                                    %block_hash,
+                                    error = ?e,
+                                    error_msg = %e,
+                                    "Data file is not readable",
+                                );
+                                Some(physical_hash_mismatch)
+                            }
                         }
+                    } else {
+                        None
+                    };
+                    if let Some(error) = maybe_error {
+                        return Err(VerificationError::DataDoesNotMatchMetadata(
+                            DataDoesNotMatchMetadata { block_hash, error },
+                        ));
                     }
                 }
             }
@@ -139,7 +154,17 @@ impl VerificationServiceImpl {
                     .as_checkpoint_repo()
                     .get_size(&checkpoint.physical_hash)
                     .await
-                    .int_err()?;
+                    .map_err(|e| match e {
+                        GetError::NotFound(e) => VerificationError::CheckpointDoesNotMatchMetadata(
+                            CheckpointDoesNotMatchMetadata {
+                                block_hash: block_hash.clone(),
+                                error: CheckpointVerificationError::FileNotFound {
+                                    physical_hash: e.hash,
+                                },
+                            },
+                        ),
+                        GetError::Access(_) | GetError::Internal(_) => e.int_err().into(),
+                    })?;
 
                 if size_actual != checkpoint.size {
                     return Err(VerificationError::CheckpointDoesNotMatchMetadata(
@@ -282,9 +307,11 @@ impl VerificationService for VerificationServiceImpl {
     ) -> VerificationResult {
         let VerificationPlan {
             request,
+            head,
             maybe_replay,
         } = plan;
         let dataset_kind = request.target.get_kind();
+        let replayed_transforms = maybe_replay.is_some();
 
         let listener = maybe_listener.unwrap_or(Arc::new(NullVerificationListener {}));
         listener.begin();
@@ -320,6 +347,11 @@ impl VerificationService for VerificationServiceImpl {
                     .map_err(|e| {
                         VerificationError::VerifyTransform(VerifyTransformError::Execute(e))
                     })?;
+            }
+
+            VerifiedChain {
+                head,
+                replayed_transforms,
             }
         };
 

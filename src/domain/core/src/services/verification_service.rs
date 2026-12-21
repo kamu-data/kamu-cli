@@ -47,6 +47,8 @@ pub struct VerificationRequest<TTarget> {
 #[derive(Debug)]
 pub struct VerificationPlan {
     pub request: VerificationRequest<ResolvedDataset>,
+    /// The end of the verified block range
+    pub head: odf::Multihash,
     /// The transforms to replay, when the request asks for it and the target
     /// is a derivative. A replay that could not be planned fails the
     /// verification after the integrity checks, which explain a damaged chain
@@ -63,7 +65,7 @@ impl VerificationPlan {
         mut request: VerificationRequest<ResolvedDataset>,
         transform_planner: &dyn TransformPlanner,
     ) -> Result<Self, VerificationError> {
-        Self::pin_head(&mut request).await?;
+        let head = Self::pin_head(&mut request).await?;
 
         let maybe_replay = if Self::replays_transforms(&request) {
             Some(
@@ -78,7 +80,7 @@ impl VerificationPlan {
             None
         };
 
-        Ok(Self::detached(request, maybe_replay))
+        Ok(Self::detached(request, head, maybe_replay))
     }
 
     /// A plan whose replay could not be planned, so that verifying it runs the
@@ -87,8 +89,8 @@ impl VerificationPlan {
         mut request: VerificationRequest<ResolvedDataset>,
         error: VerifyTransformPlanError,
     ) -> Result<Self, VerificationError> {
-        Self::pin_head(&mut request).await?;
-        Ok(Self::detached(request, Some(Err(error))))
+        let head = Self::pin_head(&mut request).await?;
+        Ok(Self::detached(request, head, Some(Err(error))))
     }
 
     /// Whether verifying `request` replays the transforms of its target
@@ -99,20 +101,22 @@ impl VerificationPlan {
 
     async fn pin_head(
         request: &mut VerificationRequest<ResolvedDataset>,
-    ) -> Result<(), VerificationError> {
-        if request.block_range.1.is_none() {
-            let head = request
-                .target
-                .as_metadata_chain()
-                .resolve_ref(&odf::BlockRef::Head)
-                .await?;
-            request.block_range.1 = Some(head);
+    ) -> Result<odf::Multihash, VerificationError> {
+        if let Some(head) = &request.block_range.1 {
+            return Ok(head.clone());
         }
-        Ok(())
+        let head = request
+            .target
+            .as_metadata_chain()
+            .resolve_ref(&odf::BlockRef::Head)
+            .await?;
+        request.block_range.1 = Some(head.clone());
+        Ok(head)
     }
 
     fn detached(
         request: VerificationRequest<ResolvedDataset>,
+        head: odf::Multihash,
         maybe_replay: Option<Result<VerifyTransformOperation, VerifyTransformPlanError>>,
     ) -> Self {
         request.target.detach_from_transaction();
@@ -121,6 +125,7 @@ impl VerificationPlan {
         }
         Self {
             request,
+            head,
             maybe_replay,
         }
     }
@@ -132,7 +137,16 @@ impl VerificationPlan {
 pub struct VerificationResult {
     /// Handle of the dataset, if were able to resolve the requested reference
     pub dataset_handle: Option<odf::DatasetHandle>,
-    pub outcome: Result<(), VerificationError>,
+    pub outcome: Result<VerifiedChain, VerificationError>,
+}
+
+/// What a successful verification covered
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedChain {
+    /// The end of the verified block range
+    pub head: odf::Multihash,
+    /// Whether the transforms were replayed, which only a derivative has
+    pub replayed_transforms: bool,
 }
 
 impl VerificationResult {
@@ -377,6 +391,10 @@ impl From<VerifyTransformPlanError> for VerificationError {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataVerificationError {
+    /// The storage has no such file
+    FileNotFound {
+        physical_hash: odf::Multihash,
+    },
     SizeMismatch {
         expected: u64,
         actual: u64,
@@ -400,6 +418,11 @@ pub struct DataDoesNotMatchMetadata {
 impl Display for DataDoesNotMatchMetadata {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.error {
+            DataVerificationError::FileNotFound { physical_hash } => write!(
+                f,
+                "Data file {physical_hash} of block {} is missing",
+                self.block_hash,
+            ),
             DataVerificationError::SizeMismatch { expected, actual } => write!(
                 f,
                 "Data size for block {} is expected to be {expected} but actual {actual}",
@@ -442,6 +465,10 @@ impl Display for DataNotReproducible {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckpointVerificationError {
+    /// The storage has no such file
+    FileNotFound {
+        physical_hash: odf::Multihash,
+    },
     SizeMismatch {
         expected: u64,
         actual: u64,
@@ -461,6 +488,11 @@ pub struct CheckpointDoesNotMatchMetadata {
 impl Display for CheckpointDoesNotMatchMetadata {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.error {
+            CheckpointVerificationError::FileNotFound { physical_hash } => write!(
+                f,
+                "Checkpoint file {physical_hash} of block {} is missing",
+                self.block_hash,
+            ),
             CheckpointVerificationError::SizeMismatch { expected, actual } => write!(
                 f,
                 "Checkpoint size for block {} is expected to be {expected} but actual {actual}",
