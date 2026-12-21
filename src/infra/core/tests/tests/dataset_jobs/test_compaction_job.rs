@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use job_hooks::JobHookError;
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_accounts::DEFAULT_ACCOUNT_NAME;
@@ -20,8 +21,9 @@ use kamu_datasets::{
     MockDatasetPermissionChecker,
     ResolvedDataset,
 };
-use pretty_assertions::assert_matches;
+use pretty_assertions::{assert_eq, assert_matches};
 
+use super::recording_hooks::RecordingHooks;
 use crate::utils::RecordingListener;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -46,7 +48,8 @@ async fn test_try_compact_not_found_dataset() {
             .run(
                 &not_found_dataset_handle,
                 CompactionOptions::default(),
-                None
+                None,
+                CompactionJobAttempt::untracked(),
             )
             .await,
         Err(CompactionError::NotFound(e))
@@ -138,6 +141,124 @@ async fn test_compact_dataset_ref_moved_concurrently() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_compact_dataset_calls_hooks() {
+    for (operation, options) in CompactionJobHarness::compact_and_reset_to_metadata() {
+        let (harness, foo, compacted_head) =
+            CompactionJobHarness::new_compacting_new_root(&BaseRepoHarness::alias("foo")).await;
+
+        let hooks = RecordingHooks::default();
+        let result = harness
+            .compact_dataset_with_hooks(&foo, options, &hooks)
+            .await;
+
+        assert_matches!(result, Ok(CompactionResult::Success { .. }), "{operation}");
+        assert_eq!(
+            hooks.planned(),
+            vec![CompactionPlanPayload {
+                dataset_id: foo.dataset_handle.id.clone(),
+                old_block_hash: foo.head.clone(),
+                old_num_blocks: 2,
+                new_num_blocks: 2,
+            }],
+            "{operation}"
+        );
+        assert_eq!(
+            hooks.committed(),
+            vec![(foo.head.clone(), compacted_head)],
+            "{operation}"
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_compact_dataset_with_nothing_to_do_calls_no_commit_hook() {
+    let (harness, foo) =
+        CompactionJobHarness::new_with_root(&BaseRepoHarness::alias("foo"), None).await;
+
+    let hooks = RecordingHooks::default();
+    let result = harness
+        .compact_dataset_with_hooks(&foo, CompactionOptions::default(), &hooks)
+        .await;
+
+    assert_matches!(result, Ok(CompactionResult::NothingToDo));
+    assert_eq!(hooks.planned().len(), 1);
+    assert_eq!(hooks.committed(), vec![]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_compact_dataset_redoes_interrupted_commit_without_another_merge() {
+    let (harness, foo, compacted_head) =
+        CompactionJobHarness::new_compacting_new_root(&BaseRepoHarness::alias("foo")).await;
+
+    let hooks = RecordingHooks::interrupting_commits(2);
+    let result = harness
+        .compact_dataset_with_hooks(&foo, CompactionOptions::default(), &hooks)
+        .await;
+
+    // The mock executor accepts one merge only
+    assert_matches!(result, Ok(CompactionResult::Success { .. }));
+    assert_eq!(hooks.committed().len(), 3);
+    assert_eq!(harness.get_head(&foo).await, compacted_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_compact_dataset_fails_when_every_commit_is_interrupted() {
+    let (harness, foo, _) =
+        CompactionJobHarness::new_compacting_new_root(&BaseRepoHarness::alias("foo")).await;
+
+    let hooks = RecordingHooks::interrupting_commits(usize::MAX);
+    let result = harness
+        .compact_dataset_with_hooks(&foo, CompactionOptions::default(), &hooks)
+        .await;
+
+    // Not an interruption, after which the caller would run the job again
+    assert_matches!(result, Err(CompactionError::Internal(_)));
+    assert_eq!(harness.get_head(&foo).await, foo.head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_compact_dataset_stopped_when_planned() {
+    let must_not_merge = MockCompactionExecutor::new();
+    let (harness, foo) =
+        CompactionJobHarness::new_with_root(&BaseRepoHarness::alias("foo"), Some(must_not_merge))
+            .await;
+
+    let hooks = RecordingHooks::stopping_when_planned();
+    let result = harness
+        .compact_dataset_with_hooks(&foo, CompactionOptions::default(), &hooks)
+        .await;
+
+    assert_matches!(result, Err(CompactionError::Hook(JobHookError::Stopped)));
+    assert_eq!(harness.get_head(&foo).await, foo.head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_compact_dataset_stopped_on_commit() {
+    let (harness, foo, _) =
+        CompactionJobHarness::new_compacting_new_root(&BaseRepoHarness::alias("foo")).await;
+
+    let hooks = RecordingHooks::stopping_on_commit();
+    let result = harness
+        .compact_dataset_with_hooks(&foo, CompactionOptions::default(), &hooks)
+        .await;
+
+    assert_matches!(result, Err(CompactionError::Hook(JobHookError::Stopped)));
+    assert_eq!(harness.get_head(&foo).await, foo.head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseUseCaseHarness, base_use_case_harness)]
 struct CompactionJobHarness {
     base_use_case_harness: BaseUseCaseHarness,
@@ -152,16 +273,25 @@ impl CompactionJobHarness {
         Self::build(mock_dataset_permission_checker, mock_did_generator, None)
     }
 
-    fn with_compaction_executor(
-        mock_dataset_permission_checker: MockDatasetPermissionChecker,
-        mock_did_generator: MockDidGenerator,
-        mock_compaction_executor: MockCompactionExecutor,
-    ) -> Self {
-        Self::build(
-            mock_dataset_permission_checker,
-            mock_did_generator,
-            Some(mock_compaction_executor),
-        )
+    /// Creates root `alias`, permitted to maintain once. Without a mock the real
+    /// executor runs
+    async fn new_with_root(
+        alias: &odf::DatasetAlias,
+        maybe_mock_compaction_executor: Option<MockCompactionExecutor>,
+    ) -> (Self, CreateDatasetResult) {
+        let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
+        let harness = Self::build(
+            MockDatasetPermissionChecker::new().expect_authorize_for(
+                DatasetPermission::Maintain,
+                &dataset_id,
+                1,
+                true,
+            ),
+            MockDidGenerator::predefined_dataset_ids(vec![dataset_id]),
+            maybe_mock_compaction_executor,
+        );
+        let created = harness.create_root_dataset(alias).await;
+        (harness, created)
     }
 
     /// Creates root `alias`, permitted to maintain, and expects one
@@ -170,22 +300,15 @@ impl CompactionJobHarness {
     async fn new_compacting_new_root(
         alias: &odf::DatasetAlias,
     ) -> (Self, CreateDatasetResult, odf::Multihash) {
-        let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
         let reported_heads = ReportedHeads::default();
-        let harness = Self::with_compaction_executor(
-            MockDatasetPermissionChecker::new().expect_authorize_for(
-                DatasetPermission::Maintain,
-                &dataset_id,
-                1,
-                true,
+        let (harness, created) = Self::new_with_root(
+            alias,
+            Some(
+                MockCompactionExecutor::new()
+                    .make_expect_compaction_success(alias.clone(), reported_heads.clone()),
             ),
-            MockDidGenerator::predefined_dataset_ids(vec![dataset_id]),
-            MockCompactionExecutor::new().make_expect_compaction_success(
-                alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
-                reported_heads.clone(),
-            ),
-        );
-        let created = harness.create_root_dataset(alias).await;
+        )
+        .await;
         let compacted_head = harness
             .append_unreferenced_block(&created, "compacted")
             .await;
@@ -245,7 +368,30 @@ impl CompactionJobHarness {
         target: ResolvedDataset,
         options: CompactionOptions,
     ) -> Result<CompactionResult, CompactionError> {
-        self.job.run(target.get_handle(), options, None).await
+        self.job
+            .run(
+                target.get_handle(),
+                options,
+                None,
+                CompactionJobAttempt::untracked(),
+            )
+            .await
+    }
+
+    async fn compact_dataset_with_hooks(
+        &self,
+        target: &CreateDatasetResult,
+        options: CompactionOptions,
+        hooks: &RecordingHooks<CompactionPlanPayload>,
+    ) -> Result<CompactionResult, CompactionError> {
+        let attempt = CompactionJobAttempt {
+            operation_id: "attempt-1".to_string(),
+            maybe_stored_plan: None,
+            hooks,
+        };
+        self.job
+            .run(&target.dataset_handle, options, None, attempt)
+            .await
     }
 
     async fn compact_dataset_recording(
@@ -256,7 +402,12 @@ impl CompactionJobHarness {
         let listener = Arc::new(RecordingListener::default());
         let result = self
             .job
-            .run(target.get_handle(), options, Some(listener.clone()))
+            .run(
+                target.get_handle(),
+                options,
+                Some(listener.clone()),
+                CompactionJobAttempt::untracked(),
+            )
             .await;
         (result, listener.events())
     }

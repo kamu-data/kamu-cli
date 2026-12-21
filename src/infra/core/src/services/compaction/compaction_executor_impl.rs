@@ -211,9 +211,8 @@ impl CompactionExecutor for CompactionExecutorImpl {
         plan: CompactionPlan,
         maybe_listener: Option<Arc<dyn CompactionListener>>,
     ) -> Result<CompactionResult, CompactionExecutionError> {
-        // if slices amount +1(seed block) eq to amount of blocks we will not perform
-        // compaction
-        if plan.data_slice_batches.len() + 1 == plan.old_num_blocks {
+        // Every block would be kept as it is
+        if plan.new_num_blocks() == plan.old_num_blocks {
             return Ok(CompactionResult::NothingToDo);
         }
 

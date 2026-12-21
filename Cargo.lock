@@ -8364,7 +8364,7 @@ dependencies = [
  "serde_json",
  "strum 0.28.0",
  "test-log",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time-source",
  "tokio",
  "tracing",

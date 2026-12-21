@@ -63,7 +63,8 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Commits in a row that another writer may interrupt before the job fails
+/// Commits in a row whose hook another writer may interrupt before the job
+/// fails. A moved `HEAD` is no interruption: it fails the job at once
 pub(crate) const MAX_COMMIT_ATTEMPTS: usize = 10;
 
 /// Why a job failed after [`MAX_COMMIT_ATTEMPTS`]. Not an interruption, after

@@ -10,7 +10,7 @@
 use std::sync::Mutex;
 
 use job_hooks::{JobHookError, JobHooks};
-use kamu_core::{PollingIngestResult, TransformResult};
+use kamu_core::{CompactionResult, PollingIngestResult, TransformResult};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -111,6 +111,17 @@ where
 /// A job's result that tells which heads it moves between, if any
 pub trait CommittedHeads {
     fn committed_heads(&self) -> Option<(odf::Multihash, odf::Multihash)>;
+}
+
+impl CommittedHeads for CompactionResult {
+    fn committed_heads(&self) -> Option<(odf::Multihash, odf::Multihash)> {
+        match self {
+            Self::Success {
+                old_head, new_head, ..
+            } => Some((old_head.clone(), new_head.clone())),
+            Self::NothingToDo => None,
+        }
+    }
 }
 
 impl CommittedHeads for TransformResult {

@@ -11,13 +11,16 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use job_hooks::JobHookError;
 use kamu_accounts::Principal;
 use kamu_core::{
     CompactionError,
     CompactionExecutor,
     CompactionJob,
+    CompactionJobAttempt,
     CompactionListener,
     CompactionOptions,
+    CompactionPlanPayload,
     CompactionPlanner,
     CompactionPlanningError,
     CompactionResult,
@@ -25,7 +28,12 @@ use kamu_core::{
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
-use super::job_target::{authorize_and_resolve_job_target, commit_job_head};
+use super::job_target::{
+    MAX_COMMIT_ATTEMPTS,
+    authorize_and_resolve_job_target,
+    commit_job_head,
+    too_many_interrupted_commits,
+};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -44,10 +52,12 @@ impl CompactionJobImpl {
         target_handle: &odf::DatasetHandle,
         options: CompactionOptions,
         listener: Arc<dyn CompactionListener>,
+        attempt: CompactionJobAttempt<'_>,
     ) -> Result<CompactionResult, CompactionError> {
         // 1: Authorize and plan
         let (target, plan) =
-            transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+            transaction!(|transaction_catalog,
+                          dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn CompactionPlanner>| {
                 let target = authorize_and_resolve_job_target::<CompactionError>(
@@ -63,6 +73,12 @@ impl CompactionJobImpl {
                     .await?;
                 target.detach_from_transaction();
 
+                let payload = CompactionPlanPayload::from_plan(target_handle.id.clone(), &plan);
+                attempt
+                    .hooks
+                    .on_planned(&transaction_catalog, &payload)
+                    .await?;
+
                 (target, plan)
             });
 
@@ -72,23 +88,39 @@ impl CompactionJobImpl {
             .execute(target, plan, Some(listener))
             .await?;
 
-        // 3: Commit, if something got compacted
-        if let CompactionResult::Success {
+        let CompactionResult::Success {
             old_head, new_head, ..
         } = &result
-        {
-            transaction!(|dataset_registry: Arc<dyn DatasetRegistry>| {
+        else {
+            return Ok(result);
+        };
+
+        // 3: Commit the new chain. Redone only when the hook was interrupted, such as
+        // by an edit of the task's labels: the merged chain is still good. A moved
+        // `HEAD` makes it useless and ends the job
+        for _ in 0..MAX_COMMIT_ATTEMPTS {
+            let committed = transaction!(|transaction_catalog,
+                                          dataset_registry: Arc<dyn DatasetRegistry>|
+             -> Result<_, CompactionError> {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, &result)
+                    .await?;
                 commit_job_head::<CompactionError>(
                     dataset_registry.as_ref(),
                     target_handle,
                     Some(old_head),
                     new_head,
                 )
-                .await?;
+                .await
             });
+            if let Err(CompactionError::Hook(JobHookError::Interrupted)) = committed {
+                continue;
+            }
+            return committed.map(|()| result);
         }
 
-        Ok(result)
+        Err(too_many_interrupted_commits().into())
     }
 
     /// Compacting to metadata only drops all data, so it needs the right to
@@ -111,12 +143,16 @@ impl CompactionJobImpl {
                 CompactionError::Access(_)
                 | CompactionError::Planning(CompactionPlanningError::Access(_)),
             ) => SpanOutcome::NotAllowed,
+            Err(CompactionError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
+                SpanOutcome::Stopped
+            }
             Err(
                 CompactionError::Planning(
                     CompactionPlanningError::InvalidDatasetKind(_)
                     | CompactionPlanningError::Internal(_),
                 )
                 | CompactionError::Execution(_)
+                | CompactionError::Hook(JobHookError::Internal(_))
                 | CompactionError::Internal(_),
             ) => SpanOutcome::Failed,
         }
@@ -132,12 +168,13 @@ impl CompactionJob for CompactionJobImpl {
         target: &odf::DatasetHandle,
         options: CompactionOptions,
         maybe_listener: Option<Arc<dyn CompactionListener>>,
+        attempt: CompactionJobAttempt<'_>,
     ) -> Result<CompactionResult, CompactionError> {
         let listener = maybe_listener.unwrap_or_else(|| Arc::new(NullCompactionListener {}));
         listener.begin();
 
         let result = self
-            .compact_and_commit(target, options, listener.clone())
+            .compact_and_commit(target, options, listener.clone(), attempt)
             .await;
 
         match &result {

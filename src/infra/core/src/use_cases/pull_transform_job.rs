@@ -139,7 +139,16 @@ impl PullTransformJob {
             keep_metadata_only: true,
             ..Default::default()
         };
-        match self.compaction_job.run(target_handle, options, None).await {
+        match self
+            .compaction_job
+            .run(
+                target_handle,
+                options,
+                None,
+                CompactionJobAttempt::untracked(),
+            )
+            .await
+        {
             Ok(CompactionResult::NothingToDo) => Ok(None),
             Ok(CompactionResult::Success {
                 old_head, new_head, ..
@@ -156,7 +165,8 @@ impl PullTransformJob {
                     CompactionPlanningError::InvalidDatasetKind(_)
                     | CompactionPlanningError::Internal(_),
                 )
-                | CompactionError::Execution(_)),
+                | CompactionError::Execution(_)
+                | CompactionError::Hook(_)),
             ) => Err(PullError::Internal(e.int_err())),
         }
     }
