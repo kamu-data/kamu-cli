@@ -60,9 +60,9 @@ impl PullSyncJob {
             Err(SyncFromJobError::TargetDeleted(_)) => {
                 Err(Self::dataset_deleted(&psi, listener.as_deref()))
             }
-            Err(SyncFromJobError::Sync(e)) => {
-                Self::notify(listener.as_deref(), Err(&e));
-                Err(Self::into_pull_error(e))
+            Err(SyncFromJobError::Sync(e)) => Err(Self::sync_failed(e, listener.as_deref())),
+            Err(SyncFromJobError::Access(e)) => {
+                Err(Self::sync_failed(SyncError::Access(e), listener.as_deref()))
             }
             Err(SyncFromJobError::Hook(e)) => return Err(e.int_err()),
         };
@@ -93,6 +93,11 @@ impl PullSyncJob {
             Err(&DatasetAnyRefUnresolvedError::new(local_ref.clone()).into()),
         );
         PullError::NotFound(odf::DatasetNotFoundError::new(local_ref))
+    }
+
+    fn sync_failed(error: SyncError, listener: Option<&dyn SyncListener>) -> PullError {
+        Self::notify(listener, Err(&error));
+        Self::into_pull_error(error)
     }
 
     /// A lost commit race is the pull's [`PullError::RefMoved`], the same as

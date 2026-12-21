@@ -35,6 +35,9 @@ database-common = { workspace = true }
 database-common-macros = { workspace = true }
 internal-error = { workspace = true }
 job-hooks = { workspace = true }
+kamu-accounts = { workspace = true }
+kamu-accounts-services = { workspace = true }
+kamu-configuration = { workspace = true }
 kamu-core = { workspace = true }
 kamu-datasets = { workspace = true }
 kamu-resources = { workspace = true }
@@ -47,6 +50,8 @@ chrono = { version = "0.4", default-features = false, features = [
     "serde",
 ] }
 dill = { version = "0.18", default-features = false }
+http = { version = "1", default-features = false }
+secrecy = { version = "0.10", default-features = false }
 serde = { version = "1", features = [
     "derive",
 ] }
@@ -67,7 +72,6 @@ container-runtime = { workspace = true }
 kamu = { workspace = true, features = [
     "testing",
 ] }
-kamu-accounts = { workspace = true }
 kamu-core = { workspace = true, features = [
     "testing",
 ] }

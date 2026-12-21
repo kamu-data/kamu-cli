@@ -49,6 +49,9 @@ pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
 
     catalog_builder.add::<VerifyTaskWorker>();
     catalog_builder.add::<TaskWorkerAgent<VerifyTaskWorker>>();
+
+    catalog_builder.add::<SyncFromTaskWorker>();
+    catalog_builder.add::<TaskWorkerAgent<SyncFromTaskWorker>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

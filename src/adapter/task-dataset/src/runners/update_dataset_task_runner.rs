@@ -231,6 +231,7 @@ impl UpdateDatasetTaskRunner {
                 | SyncError::Access(_)
                 | SyncError::Internal(_)),
             )) => Ok(failed_outcome(&e, e.is_recoverable(), "Sync failed")),
+            Err(SyncFromJobError::Access(e)) => Ok(failed_outcome(&e, false, "Sync failed")),
             Err(SyncFromJobError::Hook(e)) => Err(e.int_err()),
         }
     }

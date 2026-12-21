@@ -60,6 +60,7 @@ impl LocalSyncHelper {
         {
             Ok(sync_result) => Ok(sync_result),
             Err(SyncFromJobError::Sync(e)) => Err(e),
+            Err(SyncFromJobError::Access(e)) => Err(SyncError::Access(e)),
             Err(SyncFromJobError::TargetDeleted(e)) => {
                 panic!("The sync target must not be deleted: {e}")
             }

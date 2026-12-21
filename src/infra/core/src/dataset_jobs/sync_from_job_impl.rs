@@ -269,6 +269,7 @@ impl SyncFromJobImpl {
             Ok(SyncResult::Updated { .. }) => SpanOutcome::Updated,
             Ok(SyncResult::UpToDate) => SpanOutcome::UpToDate,
             Err(SyncFromJobError::TargetDeleted(_)) => SpanOutcome::DatasetDeleted,
+            Err(SyncFromJobError::Access(_)) => SpanOutcome::NotAllowed,
             Err(SyncFromJobError::Sync(e)) => SpanOutcome::from(e),
             Err(SyncFromJobError::Hook(e)) => SpanOutcome::from(e),
         }

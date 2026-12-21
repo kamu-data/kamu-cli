@@ -14,6 +14,8 @@ mod job_task_worker;
 mod polling_ingest_task_worker;
 mod reset_task_worker;
 mod reset_to_metadata_task_worker;
+mod sync_from_task_worker;
+mod sync_task_endpoint;
 mod transform_task_worker;
 mod verify_task_worker;
 
@@ -24,5 +26,7 @@ pub(crate) use job_task_worker::*;
 pub use polling_ingest_task_worker::*;
 pub use reset_task_worker::*;
 pub use reset_to_metadata_task_worker::*;
+pub use sync_from_task_worker::*;
+pub(crate) use sync_task_endpoint::*;
 pub use transform_task_worker::*;
 pub use verify_task_worker::*;

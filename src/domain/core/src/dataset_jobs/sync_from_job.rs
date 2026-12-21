@@ -56,6 +56,12 @@ pub enum SyncFromJobError {
     #[error(transparent)]
     TargetDeleted(odf::DatasetNotFoundError),
 
+    /// The principal may not move `HEAD` of the target, or may not read an
+    /// input of the transform that the pulled blocks activate. A refusal by
+    /// the remote is a [`SyncError::Access`]
+    #[error(transparent)]
+    Access(odf::AccessError),
+
     #[error(transparent)]
     Sync(
         #[from]
@@ -88,7 +94,7 @@ impl From<DatasetPermissionError> for SyncFromJobError {
 
         match v {
             E::NotFound(e) => Self::TargetDeleted(e),
-            E::Access(e) => Self::Sync(SyncError::Access(e)),
+            E::Access(e) => Self::Access(e),
             e @ E::Internal(_) => Self::Sync(SyncError::Internal(e.int_err())),
         }
     }

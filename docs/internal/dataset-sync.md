@@ -168,8 +168,11 @@ gets the push of that plan, decided by where the remote is now:
 A push to IPNS publishes the dataset directory as it is stored and compares the heads itself
 ([§6.3](#63-ipfs)), so the heads of its request are not used.
 
-`kamu pull` ([dataset-pull.md](dataset-pull.md#62-per-job-runners)) and the update task
-([task-system.md](task-system.md#71-update-dataset)) both run `SyncFromJob`. Listeners follow the
+`kamu pull` ([dataset-pull.md](dataset-pull.md#62-per-job-runners)), the update task
+([task-system.md](task-system.md#71-update-dataset)) and the `SyncFrom` task
+([task-resources.md](task-resources.md#syncfrom)) all run `SyncFromJob`. The job reports a local refusal, of the
+target or of an input that the pulled blocks activate, as `SyncFromJobError::Access`, and a refusal by the remote as
+`SyncError::Access`. Listeners follow the
 rule in [dataset-pull.md](dataset-pull.md#63-listeners).
 
 `SyncOptions`:
@@ -544,6 +547,7 @@ How `kamu pull` uses pull aliases to decide that a dataset is synced belongs to
 | Pull that activates a transform | Read on its inputs, for the principal of the job ([below](#activated-transforms)) |
 | `kamu push` | `SyncTo`: Read on each pushed dataset, for the whole push before planning and again in `SyncToJob`; the remote server decides about the destination |
 | Update task sync jobs | `SyncFrom` in `SyncFromJob`, which always passes for `Principal::Node`, as which the task runs ([dataset-pull.md](dataset-pull.md#8-server-use)) |
+| `SyncFrom` tasks | `SyncFrom` in `SyncFromJob`, for the [identity of the task](task-resources.md#whom-a-task-runs-as) |
 
 On the server, `DatasetResolverLayer` resolves the dataset from the path first (optional only for
 `/push`), and with `allowAnonymous=false` `AuthPolicyLayer` rejects anonymous callers before

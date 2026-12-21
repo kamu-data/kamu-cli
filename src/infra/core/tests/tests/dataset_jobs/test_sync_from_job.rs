@@ -38,7 +38,7 @@ async fn test_sync_into_existing_dataset_unauthorized() {
 
     assert_matches!(
         harness.pull_into(PullLocalTarget::existing(foo)).await,
-        Err(SyncFromJobError::Sync(SyncError::Access(_)))
+        Err(SyncFromJobError::Access(_))
     );
 }
 
@@ -55,7 +55,7 @@ async fn test_sync_into_dataset_created_since_planning_unauthorized() {
         harness
             .pull_into(PullLocalTarget::to_create(foo.alias().into()))
             .await,
-        Err(SyncFromJobError::Sync(SyncError::Access(_)))
+        Err(SyncFromJobError::Access(_))
     );
 }
 
@@ -70,9 +70,7 @@ async fn test_a_pull_that_activates_a_transform_needs_its_inputs_readable() {
 
     assert_matches!(
         harness.pull_into(target.clone()).await,
-        Err(SyncFromJobError::Sync(SyncError::Access(
-            odf::AccessError::Unauthorized(_)
-        )))
+        Err(SyncFromJobError::Access(odf::AccessError::Unauthorized(_)))
     );
     assert_eq!(harness.get_head(&baz).await, head);
 
@@ -92,9 +90,7 @@ async fn test_a_pull_that_creates_a_derivative_needs_its_inputs_readable() {
 
     assert_matches!(
         harness.pull_into(target.clone()).await,
-        Err(SyncFromJobError::Sync(SyncError::Access(
-            odf::AccessError::Unauthorized(_)
-        )))
+        Err(SyncFromJobError::Access(odf::AccessError::Unauthorized(_)))
     );
 
     harness.delete_dataset(&foo).await;

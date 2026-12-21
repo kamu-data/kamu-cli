@@ -565,6 +565,7 @@ class "SqliteWebhookSubscriptionEventStore"
 class "SqliteWebhookWatermarkRepository"
 class "StorageReconcilerImpl"
 class "SyncFromJobImpl"
+class "SyncFromTaskWorker"
 class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
@@ -579,6 +580,7 @@ class "TaskWorkerAgent<PollingIngestTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetToMetadataTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<SyncFromTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<VerifyTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<WebhookDeliveryTaskWorker>" <<singleton>>
@@ -1579,6 +1581,15 @@ class "WsSmartTransferProtocolClient"
 "TaskWorkerAgent<ResetToMetadataTaskWorker>"  --> "TaskWorkersConfig"
 "TaskWorkerAgent<ResetToMetadataTaskWorker>"  --> "TaskWorkerMetrics"
 "TaskWorkerAgent<ResetToMetadataTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<SyncFromTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<SyncFromTaskWorker>"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "SyncFromTaskWorker"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<SyncFromTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<TransformTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<TransformTaskWorker>"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "CatalogWeakRef"

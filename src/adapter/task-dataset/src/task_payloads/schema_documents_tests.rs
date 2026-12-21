@@ -11,7 +11,12 @@
 //! write the same JSON
 
 use chrono::DateTime;
-use kamu_core::{CompactionPlanPayload, PollingIngestPlanPayload, TransformPlanPayload};
+use kamu_core::{
+    CompactionPlanPayload,
+    PollingIngestPlanPayload,
+    SyncFromPlanPayload,
+    TransformPlanPayload,
+};
 use kamu_task_system_services::testing::{
     assert_error_document_matches,
     assert_payload_document_matches,
@@ -189,6 +194,42 @@ fn test_verify_result_document_matches() {
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/VerifyResult.json"),
         &serde_json::to_value(result).unwrap(),
         &[],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_sync_from_plan_document_matches() {
+    let plan = SyncFromPlanPayload {
+        expected_head: Some(odf::Multihash::from_digest_sha3_256(b"head")),
+    };
+
+    assert_payload_document_matches(
+        "SyncFromPlan",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncFromPlan.json"),
+        &serde_json::to_value(plan).unwrap(),
+        &["expectedHead"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_sync_result_document_matches() {
+    let result = SyncResultPayload {
+        old_block_hash: Some(odf::Multihash::from_digest_sha3_256(b"old")),
+        new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+        num_blocks: 2,
+        num_records: 10,
+        new_watermark: Some(DateTime::UNIX_EPOCH),
+    };
+
+    assert_payload_document_matches(
+        "SyncResult",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncResult.json"),
+        &serde_json::to_value(result).unwrap(),
+        &["oldBlockHash", "newWatermark"],
     );
 }
 

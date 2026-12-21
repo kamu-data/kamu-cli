@@ -174,21 +174,26 @@ impl JobTaskWorkerHarness {
         .await
     }
 
+    /// Stores a block after `HEAD` without moving `HEAD` to it, as a transfer
+    /// does before its commit
+    pub async fn store_info_block(&self, name: &str) -> odf::Multihash {
+        self.append_with(
+            name,
+            MetadataFactory::set_info()
+                .description("concurrent")
+                .build(),
+            odf::dataset::AppendOpts {
+                update_ref: None,
+                ..odf::dataset::AppendOpts::default()
+            },
+        )
+        .await
+    }
+
     /// Another writer moves `HEAD` of the dataset right before the next commit;
     /// returns the head it moves to
     pub async fn race_next_commit(&self, name: &str) -> odf::Multihash {
-        let concurrent_head = self
-            .append_with(
-                name,
-                MetadataFactory::set_info()
-                    .description("concurrent")
-                    .build(),
-                odf::dataset::AppendOpts {
-                    update_ref: None,
-                    ..odf::dataset::AppendOpts::default()
-                },
-            )
-            .await;
+        let concurrent_head = self.store_info_block(name).await;
         self.catalog()
             .get_one::<DatasetReferenceRace>()
             .unwrap()

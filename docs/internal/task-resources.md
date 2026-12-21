@@ -499,8 +499,8 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `WebhookDelivery` and `Probe` are
-the kinds with a worker.
+`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `SyncFrom`, `WebhookDelivery` and
+`Probe` are the kinds with a worker.
 
 ### Dataset operations
 
@@ -636,6 +636,36 @@ replaced since. Creating it takes `Maintain`, as [any task of a dataset](#2-task
 A verify [flow](flow-system.md#mutations) creates one too. It is only started by hand, without a schedule or a
 reactive trigger.
 
+### SyncFrom
+
+`SyncFromTaskWorker` pulls a remote dataset into an existing local one through `SyncFromJob`, the job of
+`kamu pull`. With `force: true` the pull replaces a local history that has diverged. The saved plan, a
+`SyncFromPlan`, shows the head the commit expects; a later attempt pulls into the dataset as it is by then. The
+result is a `SyncResult` with the head before and after, and the blocks and records the pull added. A remote with
+nothing new ends the task as `NoOp`.
+
+Before each run, the worker checks the source again (`SyncEndpointRules`), as the identity of the task may have lost
+the administrator role since apply, and reads the values that `auth` names as that identity (`SyncTaskEndpoint`).
+Without `auth`, the credentials depend on the task:
+
+| The task | Uses |
+| --- | --- |
+| Created by the node, such as for a flow, or running as an administrator | What the node has access to: its stored access tokens, its cloud credentials, its disk and IPFS |
+| Any other | No credentials |
+
+Besides the [shared failures](#dataset-operations), where `ExecutionDenied` stands for a local refusal of the target
+or of an input that the pulled blocks activate:
+
+| Failure | Recoverable |
+| --- | --- |
+| The source breaks a rule of apply; the message gives the rule | no |
+| A set that `auth` names is gone or lacks the value, or the identity may not use it | no |
+| A value cannot be sent in an HTTP header | no |
+| The remote refused access | no |
+| The remote dataset does not exist, the histories diverged, the local dataset is ahead, the remote is another dataset or is corrupted: each with a message of its own | no |
+| The URL is of a kind the node cannot pull from | no |
+| The network and any other failure, as "The sync with the remote failed" | yes |
+
 ### WebhookDelivery
 
 `WebhookDeliveryTaskWorker` sends one event to the receiver of a webhook subscription. It is not a dataset
@@ -718,7 +748,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` with `SyncTaskEndpoint` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

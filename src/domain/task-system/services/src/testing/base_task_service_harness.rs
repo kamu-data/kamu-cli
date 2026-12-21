@@ -290,8 +290,16 @@ impl BaseTaskServiceHarness {
     }
 
     pub async fn make_admin(&self, account_name: &str) {
+        self.set_admin(account_name, true).await;
+    }
+
+    pub async fn revoke_admin(&self, account_name: &str) {
+        self.set_admin(account_name, false).await;
+    }
+
+    async fn set_admin(&self, account_name: &str, is_admin: bool) {
         self.ensure_test_account(account_name).await;
-        let (name, value) = AccountPropertyName::is_admin(true);
+        let (name, value) = AccountPropertyName::is_admin(is_admin);
         self.catalog
             .get_one::<dyn RebacService>()
             .unwrap()
