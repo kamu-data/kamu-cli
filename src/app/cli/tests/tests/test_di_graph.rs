@@ -25,7 +25,12 @@ use kamu_adapter_flow_dataset::{
 use kamu_adapter_flow_webhook::FLOW_TYPE_WEBHOOK_DELIVER;
 use kamu_adapter_http::AccessToken;
 use kamu_adapter_oauth::GithubAuthenticationConfig;
-use kamu_adapter_task_dataset::{PollingIngestTaskWorker, TransformTaskWorker};
+use kamu_adapter_task_dataset::{
+    CompactionTaskWorker,
+    PollingIngestTaskWorker,
+    ResetToMetadataTaskWorker,
+    TransformTaskWorker,
+};
 use kamu_adapter_task_webhook::WebhookDeliveryTaskWorker;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
@@ -119,6 +124,8 @@ fn test_di_cli_graph_validates(
         ProbeTaskWorker::KIND,
         TransformTaskWorker::KIND,
         PollingIngestTaskWorker::KIND,
+        CompactionTaskWorker::KIND,
+        ResetToMetadataTaskWorker::KIND,
     ] {
         assert!(registry.serves(&TaskKind::try_new(task_kind).unwrap()));
     }
@@ -210,6 +217,8 @@ fn test_di_server_background_catalog_acts_as_node(
         ProbeTaskWorker::AGENT_NAME,
         TransformTaskWorker::AGENT_NAME,
         PollingIngestTaskWorker::AGENT_NAME,
+        CompactionTaskWorker::AGENT_NAME,
+        ResetToMetadataTaskWorker::AGENT_NAME,
         WebhookDeliveryTaskWorker::AGENT_NAME,
     ] {
         assert!(

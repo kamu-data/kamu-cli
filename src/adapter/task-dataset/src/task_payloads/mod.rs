@@ -7,15 +7,21 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod compaction_result_payload;
 mod head_moved;
 mod input_dataset_compacted;
 mod polling_ingest_result_payload;
+mod reset_to_metadata_result_payload;
+mod rewritten_chain;
 mod transform_result_payload;
 
 #[cfg(test)]
 mod schema_documents_tests;
 
+pub use compaction_result_payload::*;
 pub use head_moved::*;
 pub use input_dataset_compacted::*;
 pub use polling_ingest_result_payload::*;
+pub use reset_to_metadata_result_payload::*;
+pub use rewritten_chain::*;
 pub use transform_result_payload::*;

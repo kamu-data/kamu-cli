@@ -714,6 +714,32 @@ impl BaseTaskServiceHarness {
             .unwrap();
     }
 
+    /// [`Self::abandon_claim`] while a worker runs the task's execution
+    pub async fn abandon_claim_of(&self, id: &ResourceID) {
+        let task_kind = self.task(id).await.spec().task_kind();
+        let claimed = in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn TaskQueueRepository>()
+                .unwrap()
+                .list_claimed(&task_kind)
+                .await
+                .unwrap()
+        })
+        .await;
+        let entry = claimed
+            .into_iter()
+            .find(|entry| entry.task_id == *id)
+            .expect("The task is not claimed");
+        let execution = TaskExecution::load(
+            self.catalog.clone(),
+            self.catalog.get_one().unwrap(),
+            entry.try_into().unwrap(),
+        )
+        .await
+        .unwrap();
+        Self::abandon_claim(&execution).await;
+    }
+
     /// Applies a `Probe` task, which has no target, as an administrator
     pub async fn apply_probe_as_admin(&self) -> TaskResourceState {
         self.apply_task_as_admin(Self::probe_spec(serde_json::json!({})))

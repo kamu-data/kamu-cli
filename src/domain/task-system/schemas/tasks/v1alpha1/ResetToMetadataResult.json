@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadataResult",
+  "title": "Reset to metadata result",
+  "description": "The result of a successful ResetToMetadata task: the chain without data that replaced the old one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "oldBlockHash",
+    "newBlockHash",
+    "oldNumBlocks",
+    "newNumBlocks"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "ResetToMetadataResult"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset before the reset"
+    },
+    "newBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset after the reset"
+    },
+    "oldNumBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks before the reset"
+    },
+    "newNumBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks after the reset"
+    }
+  }
+}

@@ -35,6 +35,12 @@ pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
 
     catalog_builder.add::<PollingIngestTaskWorker>();
     catalog_builder.add::<TaskWorkerAgent<PollingIngestTaskWorker>>();
+
+    catalog_builder.add::<CompactionTaskWorker>();
+    catalog_builder.add::<TaskWorkerAgent<CompactionTaskWorker>>();
+
+    catalog_builder.add::<ResetToMetadataTaskWorker>();
+    catalog_builder.add::<TaskWorkerAgent<ResetToMetadataTaskWorker>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

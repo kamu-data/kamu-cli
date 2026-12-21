@@ -19,9 +19,9 @@ use crate::utils::make_logged_clients;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// An administrator compacts alice's private dataset. No worker serves the
-/// kind, so the task finishes at once as rejected. The task is in alice's
-/// account, and those who may read the dataset may list and read it
+/// An administrator applies a garbage collection of alice's private dataset. No
+/// worker serves the kind, so the task finishes at once as rejected. The task is
+/// in alice's account, and those who may read the dataset may list and read it
 pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiServerClient) {
     let [alice, mut reader] = make_logged_clients(&anonymous, ["alice", "reader"]).await;
     let reader_id = reader.auth().logged_account_id();
@@ -32,14 +32,14 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         .await;
 
     let admin = &harness.admin;
-    admin.apply_compaction("alice/scores").await;
+    admin.apply_garbage_collection("alice/scores").await;
 
     let list_by_alias = ["tasks", "--target", "alice/scores", "--include-deleted"];
     let tasks = admin.list_json(&list_by_alias).await;
     let [task] = tasks.as_array().unwrap().as_slice() else {
         panic!("expected one task: {tasks:#}");
     };
-    assert_eq!(task["Kind"], "Compaction", "{task:#}");
+    assert_eq!(task["Kind"], "GarbageCollection", "{task:#}");
     assert_eq!(task["Target"], "alice/scores", "{task:#}");
     assert_eq!(task["Status"], "Finished", "{task:#}");
     assert_eq!(task["Outcome"], "Failed", "{task:#}");
@@ -55,7 +55,7 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         .await
         .id();
 
-    let manifest = ResourceCtx::compaction_manifest("alice/scores");
+    let manifest = ResourceCtx::garbage_collection_manifest("alice/scores");
     for account in ["alice", "reader"] {
         let ctx = harness.login(account).await;
         for list in [list_by_alias, list_by_did, list_by_pattern, list_any_type] {
@@ -127,13 +127,13 @@ pub async fn test_resources_task_is_cancelled_by_maintainers_of_its_target(
     }
 
     // The key of the dataset's tasks is its resource ID, which their specs name
-    harness.admin.apply_compaction("alice/scores").await;
+    harness.admin.apply_garbage_collection("alice/scores").await;
     let owner = harness.login("alice").await;
-    let compaction = owner
+    let finished = owner
         .get_one(["get", "tasks/%", "--include-deleted"])
         .await
         .into_json();
-    let key = compaction["spec"]["target"]["id"].as_str().unwrap();
+    let key = finished["spec"]["target"]["id"].as_str().unwrap();
     harness
         .admin
         .apply_probe_with_key("blocker", "24h", key)
@@ -170,7 +170,7 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
     let ctx = ResourceCtx::Local(kamu);
     for dataset in ["scores.a", "scores.b"] {
         ctx.add_root_dataset(dataset).await;
-        ctx.apply_compaction(dataset).await;
+        ctx.apply_garbage_collection(dataset).await;
     }
 
     for (target, expected) in [
@@ -204,10 +204,10 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
         watch.next_target().await;
     }
     ctx.add_root_dataset("scores.c").await;
-    ctx.apply_compaction("scores.c").await;
+    ctx.apply_garbage_collection("scores.c").await;
     ctx.assert_success(["rename", "scores.a", "renamed"], None)
         .await;
-    ctx.apply_compaction("renamed").await;
+    ctx.apply_garbage_collection("renamed").await;
     assert_eq!(watch.next_target().await, "kamu/renamed");
 
     ctx.assert_failure(
@@ -293,8 +293,8 @@ async fn check_watch_follows_access(
     assert_eq!(watch.next_target().await, "alice/scores");
 
     harness.revoke(lost_dataset_id, reader_id).await;
-    admin.apply_compaction("alice/scores").await;
-    admin.apply_compaction("alice/totals").await;
+    admin.apply_garbage_collection("alice/scores").await;
+    admin.apply_garbage_collection("alice/totals").await;
     assert_eq!(watch.next_target().await, "alice/totals");
 
     // A listing also starts with a target that is lost already
@@ -303,7 +303,7 @@ async fn check_watch_follows_access(
     harness
         .grant(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)
         .await;
-    admin.apply_compaction("alice/scores").await;
+    admin.apply_garbage_collection("alice/scores").await;
     watch.wait_row(|row| row["Target"] == "alice/scores").await;
 }
 

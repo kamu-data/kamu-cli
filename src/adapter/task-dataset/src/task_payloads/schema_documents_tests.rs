@@ -11,7 +11,7 @@
 //! write the same JSON
 
 use chrono::DateTime;
-use kamu_core::{PollingIngestPlanPayload, TransformPlanPayload};
+use kamu_core::{CompactionPlanPayload, PollingIngestPlanPayload, TransformPlanPayload};
 use kamu_task_system_services::testing::{
     assert_error_document_matches,
     assert_payload_document_matches,
@@ -104,6 +104,55 @@ fn test_polling_ingest_result_document_matches() {
         ),
         &serde_json::to_value(result).unwrap(),
         &["newWatermark"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_compaction_plan_document_matches() {
+    let plan = CompactionPlanPayload {
+        dataset_id: odf::DatasetID::new_seeded_ed25519(b"foo"),
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        old_num_blocks: 7,
+        new_num_blocks: 5,
+    };
+
+    assert_payload_document_matches(
+        "CompactionPlan",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/CompactionPlan.json"),
+        &serde_json::to_value(plan).unwrap(),
+        &[],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_rewritten_chain_documents_match() {
+    let chain = RewrittenChain {
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+        old_num_blocks: 7,
+        new_num_blocks: 5,
+    };
+
+    assert_payload_document_matches(
+        "CompactionResult",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/CompactionResult.json"),
+        &serde_json::to_value(CompactionResultPayload {
+            chain: chain.clone(),
+        })
+        .unwrap(),
+        &[],
+    );
+    assert_payload_document_matches(
+        "ResetToMetadataResult",
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/ResetToMetadataResult.json"
+        ),
+        &serde_json::to_value(ResetToMetadataResultPayload { chain }).unwrap(),
+        &[],
     );
 }
 

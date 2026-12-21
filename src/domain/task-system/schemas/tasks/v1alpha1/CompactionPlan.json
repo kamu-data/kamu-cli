@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/CompactionPlan",
+  "title": "Compaction plan",
+  "description": "A TaskPlan: what a Compaction or a ResetToMetadata task starts from, and how far it shortens the chain. Shown for inspection only: a task that is run again plans at the current head of the dataset.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "datasetId",
+    "oldBlockHash",
+    "oldNumBlocks",
+    "newNumBlocks"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "CompactionPlan"
+    },
+    "datasetId": {
+      "type": "string",
+      "description": "DID of the dataset"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Expected head of the dataset; the task commits nothing if it has moved"
+    },
+    "oldNumBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks in the chain"
+    },
+    "newNumBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks the chain will have; the same as `oldNumBlocks` when there is nothing to do"
+    }
+  }
+}

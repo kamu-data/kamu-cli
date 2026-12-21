@@ -22,21 +22,22 @@ impl ResourceCtx {
     const TASK_OUTCOME_CONDITION: &'static str =
         "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome";
 
-    pub fn compaction_manifest(dataset: &str) -> String {
+    /// A kind that no worker serves: its task is rejected right after it is applied
+    pub fn garbage_collection_manifest(dataset: &str) -> String {
         indoc::formatdoc!(
             r#"
             $schema: {task_schema}
             headers: {{}}
             spec:
-              kind: Compaction
+              kind: GarbageCollection
               target: Dataset:{dataset}
             "#,
             task_schema = Self::TASK_SCHEMA,
         )
     }
 
-    pub async fn apply_compaction(&self, dataset: &str) {
-        let manifest = Self::compaction_manifest(dataset);
+    pub async fn apply_garbage_collection(&self, dataset: &str) {
+        let manifest = Self::garbage_collection_manifest(dataset);
         self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
             .await;
     }
