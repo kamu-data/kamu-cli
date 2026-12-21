@@ -512,7 +512,8 @@ The runner sorts errors through `VerifyTaskWorker::failed_outcome`, so both task
 | Error | Becomes |
 | --- | --- |
 | The dataset is inconsistent | typed `TaskErrorDatasetVerify::Inconsistent` with the problem, the block and a message, unrecoverable |
-| Any other failure in the table of the [`Verify` task](task-resources.md#verify) | `TaskError::general` with its message, as recoverable as there |
+| The dataset was deleted before planning | empty, unrecoverable |
+| Any other failure of the [`Verify` task](task-resources.md#verify), a dataset deleted after planning included | `TaskError::general` with its message, as recoverable as there |
 | An internal error | empty, recoverable |
 
 The success result is `TaskResultDatasetVerify`.
