@@ -49,7 +49,12 @@ impl Command for ResetCommand {
         ))?;
 
         self.reset_job
-            .run(&dataset_handle, Some(&self.block_hash), None)
+            .run(
+                &dataset_handle,
+                Some(&self.block_hash),
+                None,
+                ResetJobAttempt::untracked(),
+            )
             .await
             .map_err(CLIError::failure)?;
 

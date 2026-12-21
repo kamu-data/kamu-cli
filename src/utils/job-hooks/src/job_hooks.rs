@@ -46,9 +46,9 @@ pub enum JobHookError {
     #[error("Job stopped by its caller")]
     Stopped,
 
-    /// Another writer changed what the hook writes. The job redoes an
-    /// interrupted commit itself; interrupted while planning, it ends and can
-    /// be run again
+    /// Another writer changed what the hook writes. A job that commits in a
+    /// transaction of its own redoes an interrupted commit itself; otherwise it
+    /// ends and can be run again
     #[error("Job progress changed concurrently")]
     Interrupted,
 
@@ -59,8 +59,7 @@ pub enum JobHookError {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Tries in a row that end with [`JobHookError::Interrupted`] before giving up:
-/// the job's tries to commit, and its caller's runs of a job interrupted while
-/// planning
+/// the job's tries to commit, and its caller's runs of a job that ended with it
 pub const MAX_INTERRUPTED_TRIES: usize = 3;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

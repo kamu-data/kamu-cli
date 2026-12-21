@@ -11,12 +11,14 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use job_hooks::JobHookError;
 use kamu_accounts::Principal;
 use kamu_core::{
     ResetError,
     ResetExecutionError,
     ResetExecutor,
     ResetJob,
+    ResetJobAttempt,
     ResetPlanner,
     ResetResult,
 };
@@ -39,6 +41,7 @@ impl ResetJobImpl {
         use odf::dataset::SetChainRefError as E;
 
         match result {
+            Ok(result) if result.is_unchanged() => SpanOutcome::UpToDate,
             Ok(_) => SpanOutcome::Updated,
             Err(ResetError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::CASFailed(
@@ -48,11 +51,15 @@ impl ResetJobImpl {
                 ResetError::Access(_)
                 | ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::Access(_))),
             ) => SpanOutcome::NotAllowed,
+            Err(ResetError::Hook(JobHookError::Stopped | JobHookError::Interrupted)) => {
+                SpanOutcome::Stopped
+            }
             Err(
                 ResetError::Planning(_)
                 | ResetError::Execution(ResetExecutionError::SetReferenceFailed(
                     E::BlockNotFound(_) | E::Internal(_),
                 ))
+                | ResetError::Hook(JobHookError::Internal(_))
                 | ResetError::Internal(_),
             ) => SpanOutcome::Failed,
         }
@@ -68,10 +75,12 @@ impl ResetJob for ResetJobImpl {
         target: &odf::DatasetHandle,
         maybe_new_head: Option<&odf::Multihash>,
         maybe_old_head: Option<&odf::Multihash>,
+        attempt: ResetJobAttempt<'_>,
     ) -> Result<ResetResult, ResetError> {
         // The block to reset to already exists, so planning and moving `HEAD`
         // share one short transaction
-        let result = transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+        let result = transaction!(|transaction_catalog,
+                                   dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                                    dataset_registry: Arc<dyn DatasetRegistry>,
                                    planner: Arc<dyn ResetPlanner>,
                                    executor: Arc<dyn ResetExecutor>|
@@ -86,6 +95,16 @@ impl ResetJob for ResetJobImpl {
             .await?;
             let plan = planner
                 .plan_reset(dataset.clone(), maybe_new_head, maybe_old_head)
+                .await?;
+
+            let result = ResetResult::from(plan.clone());
+            if result.is_unchanged() {
+                return Ok(result);
+            }
+
+            attempt
+                .hooks
+                .on_commit(&transaction_catalog, &result)
                 .await?;
             Ok(executor.execute(dataset, plan).await?)
         });

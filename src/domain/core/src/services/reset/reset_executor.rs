@@ -35,6 +35,22 @@ pub struct ResetResult {
     pub new_head: odf::Multihash,
 }
 
+impl ResetResult {
+    /// Whether `HEAD` was already at the new head
+    pub fn is_unchanged(&self) -> bool {
+        self.old_head.as_ref() == Some(&self.new_head)
+    }
+}
+
+impl From<ResetPlan> for ResetResult {
+    fn from(plan: ResetPlan) -> Self {
+        Self {
+            old_head: plan.old_head,
+            new_head: plan.new_head,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Error)]

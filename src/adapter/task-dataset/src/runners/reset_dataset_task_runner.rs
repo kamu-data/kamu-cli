@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 
-use internal_error::InternalError;
-use kamu_core::{ResetError, ResetExecutionError, ResetJob, ResetPlanningError};
+use internal_error::{ErrorIntoInternal, InternalError};
+use kamu_core::{ResetError, ResetExecutionError, ResetJob, ResetJobAttempt, ResetPlanningError};
 use kamu_task_system::*;
 use kamu_task_system_services::TaskSpanOutcome;
 
@@ -47,6 +47,7 @@ impl ResetDatasetTaskRunner {
                 target,
                 task_reset.new_head_hash.as_ref(),
                 task_reset.old_head_hash.as_ref(),
+                ResetJobAttempt::untracked(),
             )
             .await
         {
@@ -89,6 +90,7 @@ impl ResetDatasetTaskRunner {
             | ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::Internal(_)))) => {
                 Ok(failed_outcome(&e, true, "Reset failed"))
             }
+            ResetError::Hook(e) => Err(e.int_err()),
             ResetError::Internal(e) => Err(e),
         }
     }
