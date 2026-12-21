@@ -87,6 +87,7 @@ impl JobTaskWorker for PollingIngestTaskWorker {
     }
 
     fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<PollingIngestResult, PollingIngestJobError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
         let error = match result {
@@ -99,14 +100,10 @@ impl JobTaskWorker for PollingIngestTaskWorker {
         };
 
         let outcome = match &error {
-            // The same for both: the task does not tell whether a dataset exists
-            PollingIngestJobError::NotFound(_) | PollingIngestJobError::Access(_) => {
-                JobTaskOutcome::failed(
-                    &error,
-                    "The dataset does not exist, or the task may not use it",
-                    false,
-                )
+            PollingIngestJobError::NotFound(e) => {
+                JobTaskOutcome::failed_by_missing_dataset(e, target)?
             }
+            PollingIngestJobError::Access(e) => JobTaskOutcome::failed_by_access(e, target)?,
             PollingIngestJobError::RefCASFailed(e) => JobTaskOutcome::failed_by_moved_head(
                 e,
                 "The dataset was changed by another writer during the ingest",

@@ -161,16 +161,10 @@ async fn test_reset_task_does_not_tell_a_missing_dataset_from_a_refused_one() {
     let (refused, _) = ResetTaskWorkerHarness::with_blocks().await;
     refused.deny_next_commit();
 
-    for (case, harness) in [("missing", missing), ("refused", refused)] {
+    for harness in [missing, refused] {
         let id = harness.run_new_task(json!({})).await;
 
-        let failed = harness.failure(&id).await;
-        assert_eq!(
-            failed.message, "The dataset does not exist, or the task may not use it",
-            "{case}"
-        );
-        assert!(!failed.recoverable, "{case}");
-        assert_eq!(failed.error, None, "{case}");
+        harness.assert_denied(&id, "foo").await;
     }
 }
 

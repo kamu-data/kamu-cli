@@ -62,9 +62,10 @@ impl JobTaskWorker for CompactionTaskWorker {
     }
 
     fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<CompactionResult, CompactionError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
-        CompactionTaskHelper::outcome_of(result)
+        CompactionTaskHelper::outcome_of(target, result)
     }
 }
 

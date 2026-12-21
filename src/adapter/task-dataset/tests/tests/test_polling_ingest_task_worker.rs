@@ -280,7 +280,7 @@ async fn test_polling_ingest_task_passes_its_options_to_the_job() {
 #[tokio::test]
 async fn test_polling_ingest_task_failures() {
     let foo = odf::metadata::testing::handle(&"alice", &"foo", odf::DatasetKind::Root);
-    let access_message = "The dataset does not exist, or the task may not use it";
+    let access_message = "A dataset that the task needs does not exist, or the task may not use it";
     let hash = || odf::Multihash::from_digest_sha3_256(b"hash");
     let url = "http://example.com/?token=secret";
 

@@ -20,6 +20,7 @@ use kamu_datasets::{
     DatasetOperationRequest,
     DatasetPermissionError,
     DatasetRegistry,
+    InaccessibleTransformInput,
     InaccessibleTransformInputsError,
     ResolvedDataset,
     TransformInputsAccessChecker,
@@ -166,7 +167,10 @@ impl TransformInputsAccessCheckerImpl {
                 on_missing_input == OnMissingInput::Pass
             };
             if !is_accessible {
-                inaccessible_inputs.push(name);
+                inaccessible_inputs.push(InaccessibleTransformInput {
+                    dataset_ref: dataset_ref.clone(),
+                    name,
+                });
             }
         }
 

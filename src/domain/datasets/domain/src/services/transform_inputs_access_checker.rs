@@ -80,19 +80,27 @@ impl From<CheckTransformInputsError> for DatasetPermissionError {
 #[derive(thiserror::Error, Debug)]
 #[error("Some input dataset(s) are inaccessible: {}", Self::quoted(.inputs))]
 pub struct InaccessibleTransformInputsError {
-    /// Each input under the alias the transform gives it, or else its reference,
-    /// in input order
-    pub inputs: Vec<String>,
+    /// In input order
+    pub inputs: Vec<InaccessibleTransformInput>,
 }
 
 impl InaccessibleTransformInputsError {
-    fn quoted(inputs: &[String]) -> String {
+    fn quoted(inputs: &[InaccessibleTransformInput]) -> String {
         inputs
             .iter()
-            .map(|input| format!("'{input}'"))
+            .map(|input| format!("'{}'", input.name))
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug)]
+pub struct InaccessibleTransformInput {
+    pub dataset_ref: odf::DatasetRef,
+    /// The alias the transform gives the input, or else its reference
+    pub name: String,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

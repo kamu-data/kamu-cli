@@ -409,7 +409,8 @@ the principal:
   of its catalog, if there is one. Only executions register one (`TaskDatasetOperationAuditor`). In `LogOnly` it names the
   task's identity, and the guard repeats each check for that identity.
 - **Every run authorizes anew,** also one that continues a saved plan. A right lost while the task waited is noticed.
-- **The log tells a hidden dataset from a missing one**; the task does not.
+- **The log tells a hidden dataset from a missing one**; the task does not: both end it with
+  [`ExecutionDenied`](#dataset-operations).
 - **`WebhookDelivery` and `Probe` use no dataset,** so nothing is checked for them.
 - A task whose identity cannot be read does not start, as any other that [fails to start](#5-worker-runtime).
 
@@ -509,7 +510,7 @@ An operation with nothing to do ends as `NoOp`. Failures that all of them share:
 | Failure | `error` | Recoverable |
 | --- | --- | --- |
 | Another writer moved `HEAD` during the task | `HeadMoved`, with the expected and the found head | yes |
-| The dataset, or an input, does not exist, or the task may not use it: one message for both | — | no |
+| The dataset, or an input, does not exist, or the [identity of the task](#whom-a-task-runs-as) may not use it: the same for both | `ExecutionDenied`, with the DID of that dataset | no |
 
 A message is a fixed sentence: the job's error may show what a reader of the task must not see, such as the
 names of inputs or a secret inside a URL. The details, such as an engine's message about an invalid query, go

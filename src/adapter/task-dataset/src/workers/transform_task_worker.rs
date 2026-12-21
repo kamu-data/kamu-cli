@@ -81,6 +81,7 @@ impl JobTaskWorker for TransformTaskWorker {
     }
 
     fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<TransformResult, TransformJobError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
         let error = match result {
@@ -90,14 +91,8 @@ impl JobTaskWorker for TransformTaskWorker {
         };
 
         let outcome = match &error {
-            // The same for both: the task does not tell whether a dataset exists
-            TransformJobError::NotFound(_) | TransformJobError::Access(_) => {
-                JobTaskOutcome::failed(
-                    &error,
-                    "The dataset or one of its inputs does not exist, or the task may not use it",
-                    false,
-                )
-            }
+            TransformJobError::NotFound(e) => JobTaskOutcome::failed_by_missing_dataset(e, target)?,
+            TransformJobError::Access(e) => JobTaskOutcome::failed_by_access(e, target)?,
             TransformJobError::RefCASFailed(e) => JobTaskOutcome::failed_by_moved_head(
                 e,
                 "The dataset was changed by another writer during the transform",

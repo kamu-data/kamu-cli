@@ -123,7 +123,7 @@ async fn test_transform_task_of_a_flow_needs_the_permissions_of_its_owner() {
     let head = harness.head("bar").await;
     let id = harness.run_new_task_of_flow().await;
 
-    assert!(!harness.failure(&id).await.recoverable);
+    harness.assert_denied(&id, "foo").await;
     assert_eq!(harness.head("bar").await, head);
     assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 1);
 }
@@ -146,7 +146,7 @@ async fn test_transform_task_retried_with_its_plan_is_authorized_again() {
     harness.engine().hang(false);
     harness.run_task(&id).await;
 
-    assert!(!harness.failure(&id).await.recoverable);
+    harness.assert_denied(&id, "foo").await;
     assert_eq!(harness.head("bar").await, head);
 }
 
@@ -299,8 +299,8 @@ async fn test_transform_job_interrupted_by_another_writer_runs_again() {
 async fn test_transform_task_failures() {
     let input = MockTransformPlanner::diverged_input();
     let hash = || odf::Multihash::from_digest_sha3_256(b"hash");
-    let access_message =
-        "The dataset or one of its inputs does not exist, or the task may not use it";
+    let access_message = "A dataset that the task needs does not exist, or the task may not use it";
+    let denied = |dataset_id: &odf::DatasetID| json!({"kind": "ExecutionDenied", "dataset": {"did": dataset_id.to_string()}});
 
     let cases: [(
         &str,
@@ -314,14 +314,14 @@ async fn test_transform_task_failures() {
             odf::DatasetNotFoundError::new(input.as_local_ref()).into(),
             access_message,
             false,
-            None,
+            Some(denied(&input.id)),
         ),
         (
             "access refused",
             odf::AccessError::Unauthorized("secret reason".into()).into(),
             access_message,
             false,
-            None,
+            Some(denied(&JobTaskWorkerHarness::dataset_id("bar"))),
         ),
         (
             "input compacted",

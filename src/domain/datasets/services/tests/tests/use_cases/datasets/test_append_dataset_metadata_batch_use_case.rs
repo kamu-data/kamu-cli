@@ -519,7 +519,7 @@ async fn test_append_dataset_metadata_batch_with_unreadable_input_leaves_head() 
             )
             .await,
         Err(AppendDatasetMetadataBatchUseCaseError::InaccessibleTransformInputs(e))
-            if e.inputs == [alias_baz.to_string()]
+            if e.inputs.iter().map(|input| input.name.clone()).collect::<Vec<_>>() == [alias_baz.to_string()]
     );
     assert_eq!(harness.get_head(&bar).await, bar.head);
     assert_eq!("", harness.collected_outbox_messages());

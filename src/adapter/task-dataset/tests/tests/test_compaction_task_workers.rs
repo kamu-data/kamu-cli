@@ -237,20 +237,20 @@ async fn test_compaction_tasks_run_the_job_with_their_options() {
 async fn test_compaction_task_failures() {
     type MakeError = fn() -> CompactionError;
 
-    let access_message = "The dataset does not exist, or the task may not use it";
-    let cases: [(&str, MakeError, &str); 4] = [
+    // No message stands for a denial
+    let cases: [(&str, MakeError, Option<&str>); 4] = [
         (
             "not found",
             || {
                 odf::DatasetNotFoundError::new(CompactionTaskWorkersHarness::foo().as_local_ref())
                     .into()
             },
-            access_message,
+            None,
         ),
         (
             "access refused",
             || odf::AccessError::Unauthorized("secret reason".into()).into(),
-            access_message,
+            None,
         ),
         (
             "access refused when planning",
@@ -260,7 +260,7 @@ async fn test_compaction_task_failures() {
                 ))
                 .into()
             },
-            access_message,
+            None,
         ),
         (
             "not a root dataset",
@@ -270,7 +270,7 @@ async fn test_compaction_task_failures() {
                 })
                 .into()
             },
-            "Only a root dataset can be compacted",
+            Some("Only a root dataset can be compacted"),
         ),
     ];
 
@@ -280,6 +280,10 @@ async fn test_compaction_task_failures() {
 
         let id = harness.run_new_compaction(json!({})).await;
 
+        let Some(message) = message else {
+            harness.assert_denied(&id, "foo").await;
+            continue;
+        };
         let failed = harness.failure(&id).await;
         assert_eq!(failed.message, message, "{case}");
         assert!(!failed.recoverable, "{case}");

@@ -85,6 +85,7 @@ impl JobTaskWorker for ResetTaskWorker {
     }
 
     fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<ResetResult, ResetError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
         use odf::dataset::SetChainRefError as E;
@@ -96,15 +97,10 @@ impl JobTaskWorker for ResetTaskWorker {
         };
 
         let outcome = match &error {
-            // The same for both: the task does not tell whether a dataset exists
-            ResetError::NotFound(_)
-            | ResetError::Access(_)
-            | ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::Access(_))) => {
-                JobTaskOutcome::failed(
-                    &error,
-                    "The dataset does not exist, or the task may not use it",
-                    false,
-                )
+            ResetError::NotFound(e) => JobTaskOutcome::failed_by_missing_dataset(e, target)?,
+            ResetError::Access(e)
+            | ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::Access(e))) => {
+                JobTaskOutcome::failed_by_access(e, target)?
             }
             // The spec names the expected head, so a retry fails the same way
             ResetError::Planning(ResetPlanningError::OldHeadMismatch(e)) => {

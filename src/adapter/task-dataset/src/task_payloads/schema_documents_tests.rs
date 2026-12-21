@@ -178,6 +178,11 @@ fn test_reset_result_document_matches() {
 #[test]
 fn test_error_payload_documents_match() {
     assert_error_document_matches(
+        &ExecutionDenied::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/ExecutionDenied.json"),
+        &[],
+    );
+    assert_error_document_matches(
         &HeadMoved {
             expected_head: Some(odf::Multihash::from_digest_sha3_256(b"expected")),
             actual_head: None,

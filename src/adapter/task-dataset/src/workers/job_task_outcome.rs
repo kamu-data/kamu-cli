@@ -10,10 +10,11 @@
 use std::error::Error;
 
 use internal_error::{InternalError, ResultIntoInternal};
+use kamu_datasets::{DatasetPermissionMissingError, InaccessibleTransformInputsError};
 use kamu_task_system::TaskErrorPayload;
 use odf::metadata::tasks::TaskOutcome;
 
-use crate::HeadMoved;
+use crate::{ExecutionDenied, HeadMoved};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -33,6 +34,47 @@ impl JobTaskOutcome {
         recoverable: bool,
     ) -> TaskOutcome {
         Self::failed_outcome(error, message.into(), recoverable, None)
+    }
+
+    /// Fails the task because a dataset it needs does not exist
+    pub(crate) fn failed_by_missing_dataset(
+        error: &odf::DatasetNotFoundError,
+        target: &odf::DatasetHandle,
+    ) -> Result<TaskOutcome, InternalError> {
+        Self::denied(error, error.dataset_ref.id().unwrap_or(&target.id))
+    }
+
+    /// Fails the task because it may not use a dataset it needs: the one that
+    /// the error names, else the target
+    pub(crate) fn failed_by_access(
+        error: &odf::AccessError,
+        target: &odf::DatasetHandle,
+    ) -> Result<TaskOutcome, InternalError> {
+        let maybe_reason = error.source();
+        let maybe_dataset_ref = maybe_reason
+            .and_then(|reason| reason.downcast_ref::<DatasetPermissionMissingError>())
+            .map(|reason| &reason.dataset_ref)
+            .or_else(|| {
+                let reason = maybe_reason?.downcast_ref::<InaccessibleTransformInputsError>()?;
+                reason.inputs.first().map(|input| &input.dataset_ref)
+            });
+        let dataset_id = maybe_dataset_ref
+            .and_then(odf::DatasetRef::id)
+            .unwrap_or(&target.id);
+        Self::denied(error, dataset_id)
+    }
+
+    /// The same for both: the task does not tell whether a dataset exists
+    fn denied(
+        error: &impl Error,
+        dataset_id: &odf::DatasetID,
+    ) -> Result<TaskOutcome, InternalError> {
+        Self::failed_with(
+            error,
+            "A dataset that the task needs does not exist, or the task may not use it",
+            false,
+            &ExecutionDenied::new(dataset_id.clone()),
+        )
     }
 
     /// Fails the task, recoverably, because another writer moved `HEAD` first
@@ -79,6 +121,67 @@ impl JobTaskOutcome {
             recoverable,
             error: maybe_payload,
         })
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use kamu_datasets::{DatasetPermission, InaccessibleTransformInput};
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn test_denied_dataset_is_the_one_the_error_names_or_else_the_target() {
+        let target = odf::metadata::testing::handle(&"alice", &"bar", odf::DatasetKind::Derivative);
+        let input = odf::DatasetID::new_seeded_ed25519(b"input");
+        let missing = |dataset_ref| {
+            let error = odf::DatasetNotFoundError::new(dataset_ref);
+            JobTaskOutcome::failed_by_missing_dataset(&error, &target)
+        };
+        let refused = |reason| {
+            let error = odf::AccessError::Unauthorized(reason);
+            JobTaskOutcome::failed_by_access(&error, &target)
+        };
+
+        for (outcome, dataset) in [
+            (missing(input.as_local_ref()), &input),
+            (missing(target.alias.as_local_ref()), &target.id),
+            (
+                refused(
+                    DatasetPermissionMissingError {
+                        permission: DatasetPermission::Read,
+                        dataset_ref: input.as_local_ref(),
+                    }
+                    .into(),
+                ),
+                &input,
+            ),
+            (
+                refused(
+                    InaccessibleTransformInputsError {
+                        inputs: vec![InaccessibleTransformInput {
+                            dataset_ref: input.as_local_ref(),
+                            name: "secret".to_string(),
+                        }],
+                    }
+                    .into(),
+                ),
+                &input,
+            ),
+            (refused("secret reason".into()), &target.id),
+        ] {
+            let TaskOutcome::Failed(failed) = outcome.unwrap() else {
+                panic!("The task did not fail");
+            };
+            let denied = ExecutionDenied::from_task_error(&failed.error.unwrap());
+            assert_eq!(
+                denied.unwrap().unwrap(),
+                ExecutionDenied::new(dataset.clone())
+            );
+        }
     }
 }
 

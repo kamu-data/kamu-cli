@@ -53,6 +53,7 @@ impl CompactionTaskHelper {
     }
 
     pub(crate) fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<CompactionResult, CompactionError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
         let error = match result {
@@ -62,15 +63,10 @@ impl CompactionTaskHelper {
         };
 
         let outcome = match &error {
-            // The same for both: the task does not tell whether a dataset exists
-            CompactionError::NotFound(_)
-            | CompactionError::Access(_)
-            | CompactionError::Planning(CompactionPlanningError::Access(_)) => {
-                JobTaskOutcome::failed(
-                    &error,
-                    "The dataset does not exist, or the task may not use it",
-                    false,
-                )
+            CompactionError::NotFound(e) => JobTaskOutcome::failed_by_missing_dataset(e, target)?,
+            CompactionError::Access(e)
+            | CompactionError::Planning(CompactionPlanningError::Access(e)) => {
+                JobTaskOutcome::failed_by_access(e, target)?
             }
             CompactionError::RefCASFailed(e) => JobTaskOutcome::failed_by_moved_head(
                 e,

@@ -41,6 +41,7 @@ pub(crate) trait JobTaskWorker: Sync {
     /// committed, as its commit hook finished the task already. An internal
     /// error is returned, for the agent to log and record
     fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<Self::JobResult, Self::JobError>,
     ) -> Result<Option<TaskOutcome>, InternalError>;
 
@@ -96,7 +97,7 @@ pub(crate) trait JobTaskWorker: Sync {
             return Ok(TaskExecutionEnd::Finished);
         }
 
-        match Self::outcome_of(result).inspect_err(|_| TaskSpanOutcome::Failed.record())? {
+        match Self::outcome_of(&target, result).inspect_err(|_| TaskSpanOutcome::Failed.record())? {
             Some(outcome) => {
                 TaskSpanOutcome::from(&outcome).record();
                 execution.finish(outcome, OnCancellation::Cancel).await?;

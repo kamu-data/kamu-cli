@@ -24,7 +24,6 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 use odf::metadata::testing::MetadataFactory;
-use pretty_assertions::assert_eq;
 
 use crate::tests::use_cases::datasets::dataset_base_use_case_harness::{
     DatasetBaseUseCaseHarness,
@@ -60,15 +59,9 @@ async fn test_every_inaccessible_input_is_listed_once_in_input_order() {
 
     assert_matches!(
         result,
-        Err(CheckTransformInputsError::InaccessibleInputs(InaccessibleTransformInputsError { inputs }))
-            if inputs == ["missing-input", "bar-input"]
-    );
-    assert_eq!(
-        InaccessibleTransformInputsError {
-            inputs: vec!["missing-input".to_string(), "bar-input".to_string()],
-        }
-        .to_string(),
-        "Some input dataset(s) are inaccessible: 'missing-input', 'bar-input'"
+        Err(CheckTransformInputsError::InaccessibleInputs(e))
+            if TransformInputsHarness::names(&e) == ["missing-input", "bar-input"]
+                && e.to_string() == "Some input dataset(s) are inaccessible: 'missing-input', 'bar-input'"
     );
 }
 
@@ -105,8 +98,8 @@ async fn test_transform_activated_by_new_blocks_needs_readable_inputs() {
 
     assert_matches!(
         harness.check_activated("baz", Some(old_head), &new_head).await,
-        Err(CheckTransformInputsError::InaccessibleInputs(InaccessibleTransformInputsError { inputs }))
-            if inputs == ["bar"]
+        Err(CheckTransformInputsError::InaccessibleInputs(e))
+            if TransformInputsHarness::names(&e) == ["bar"]
     );
 }
 
@@ -171,8 +164,8 @@ async fn test_transform_activated_again_by_leaving_newer_blocks_is_checked() {
     for new_head in [first_head, &diverged_head] {
         assert_matches!(
             harness.check_activated("baz", Some(&old_head), new_head).await,
-            Err(CheckTransformInputsError::InaccessibleInputs(InaccessibleTransformInputsError { inputs }))
-                if inputs == [harness.find("foo").unwrap().id.to_string()]
+            Err(CheckTransformInputsError::InaccessibleInputs(e))
+                if TransformInputsHarness::names(&e) == [harness.find("foo").unwrap().id.to_string()]
         );
     }
 }
@@ -252,6 +245,14 @@ impl TransformInputsHarness {
             _base: base,
             datasets,
         }
+    }
+
+    fn names(error: &InaccessibleTransformInputsError) -> Vec<&str> {
+        error
+            .inputs
+            .iter()
+            .map(|input| input.name.as_str())
+            .collect()
     }
 
     fn alias(name: &str) -> odf::DatasetAlias {

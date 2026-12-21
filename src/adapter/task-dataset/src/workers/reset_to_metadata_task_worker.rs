@@ -65,9 +65,10 @@ impl JobTaskWorker for ResetToMetadataTaskWorker {
     }
 
     fn outcome_of(
+        target: &odf::DatasetHandle,
         result: Result<CompactionResult, CompactionError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
-        CompactionTaskHelper::outcome_of(result)
+        CompactionTaskHelper::outcome_of(target, result)
     }
 }
 

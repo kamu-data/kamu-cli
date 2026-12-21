@@ -16,12 +16,12 @@ use std::time::Duration;
 use background_agent_host::CancellationToken;
 use dill::CatalogBuilder;
 use kamu::*;
-use kamu_adapter_task_dataset::register_worker_dependencies;
+use kamu_adapter_task_dataset::{ExecutionDenied, register_worker_dependencies};
 use kamu_core::*;
 use kamu_datasets::{DatasetRegistry, DatasetRegistryExt};
 use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{TaskPayload, TaskWorkersConfig};
+use kamu_task_system::{TaskErrorPayload, TaskPayload, TaskWorkersConfig};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -250,6 +250,22 @@ impl JobTaskWorkerHarness {
         })
         .await
         .unwrap();
+    }
+
+    /// The task failed as it may not use the dataset, or as there is none
+    pub async fn assert_denied(&self, id: &ResourceID, dataset: &str) {
+        let failed = self.failure(id).await;
+        assert_eq!(
+            failed.message,
+            "A dataset that the task needs does not exist, or the task may not use it"
+        );
+        assert!(!failed.recoverable);
+        assert_eq!(
+            ExecutionDenied::from_task_error(&failed.error.unwrap())
+                .unwrap()
+                .unwrap(),
+            ExecutionDenied::new(Self::dataset_id(dataset))
+        );
     }
 
     pub async fn plan<T: DeserializeOwned>(&self, id: &ResourceID) -> Option<T> {
