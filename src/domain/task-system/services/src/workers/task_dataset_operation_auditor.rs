@@ -68,3 +68,51 @@ impl DatasetOperationAuditor for TaskDatasetOperationAuditor {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use kamu_datasets::{DatasetOperation, DatasetPermission};
+    use pretty_assertions::assert_eq;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn test_a_missing_dataset_is_not_counted_as_a_denial() {
+        use DatasetOperationDenialReason as R;
+
+        let mode = TaskExecutionIdentityMode::Enforce;
+        let target = odf::metadata::testing::handle(&"alice", &"foo", odf::DatasetKind::Root);
+        let request = DatasetOperationRequest::new(target.clone(), DatasetOperation::Compaction);
+
+        for (reason, expected) in [(R::Missing, 0), (R::Hidden, 1), (R::PermissionMissing, 1)] {
+            let auditor = TaskDatasetOperationAuditor {
+                task_id: ResourceID::new(Uuid::nil()),
+                task_kind: TaskKind::try_new("Compaction").unwrap(),
+                identity: Principal::new_test(),
+                mode,
+                metrics: Arc::new(TaskWorkerMetrics::new()),
+            };
+
+            auditor.on_denied(
+                &request,
+                &DatasetOperationDenial {
+                    dataset: target.clone(),
+                    permission: DatasetPermission::Maintain,
+                    reason,
+                },
+            );
+
+            let denials_total = &auditor.metrics.denials_total;
+            assert_eq!(
+                denials_total
+                    .with_label_values(&["Compaction", mode.into()])
+                    .get(),
+                expected,
+                "{reason:?}"
+            );
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

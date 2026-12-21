@@ -368,8 +368,8 @@ sequenceDiagram
 of a close with code 1013 ("try again later"): `Internal`, `UpdatedConcurrently` when the CAS on
 `HEAD` fails, `ObjectsNotUploaded` when the client did not upload every file the blocks
 reference, or `InaccessibleTransformInputs` when the blocks activate a transform whose inputs the
-pusher may not read ([§10](#activated-transforms)). The errors carry no heads or hashes, since a close frame reason holds at most 123 bytes;
-the server logs them. Progress requests carry `progress_requested: true`, so one still in flight is
+pusher may not read ([§10](#activated-transforms)). The errors carry no heads or hashes, since a
+close frame reason holds at most 123 bytes; the server logs them. Progress requests carry `progress_requested: true`, so one still in flight is
 skipped rather than taken for the confirmation. Peers without these messages still interoperate:
 
 | Peer | Behaviour |

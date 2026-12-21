@@ -212,8 +212,10 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
             return Ok(());
         };
         if let Some(old_head) = old_head
-            && Self::find_set_transform(dataset, old_head, None).await?
-                == Some(new_transform.clone())
+            && Self::find_set_transform(dataset, old_head, None)
+                .await?
+                .as_ref()
+                == Some(&new_transform)
         {
             return Ok(());
         }

@@ -116,8 +116,8 @@ is reserved for clustered deployments running tasks on several execution nodes.
 
 Recorded by `TaskWorkerAgent` ([task-resources.md](task-resources.md#5-worker-runtime)); the queue gauges
 are read when the agent starts and after each of its waits, so they lag by at most
-`maxListeningTimeout`. Label sets are pre-created when the agent is built. Denials are recorded by `TaskDatasetOperationAuditor`; the log names the task, the identity, the operation
-and the dataset.
+`maxListeningTimeout`. Label sets are pre-created when the agent is built. Denials are recorded
+by `TaskDatasetOperationAuditor`; the log names the task, the identity, the operation and the dataset.
 
 ### Flow agent
 
