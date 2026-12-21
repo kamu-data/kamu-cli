@@ -21,6 +21,7 @@ use kamu_adapter_flow_dataset::{
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
+    FLOW_TYPE_DATASET_VERIFY,
 };
 use kamu_adapter_flow_webhook::FLOW_TYPE_WEBHOOK_DELIVER;
 use kamu_adapter_http::AccessToken;
@@ -280,6 +281,7 @@ fn test_di_server_background_catalog_has_every_flow_controller(
         FLOW_TYPE_DATASET_RESET,
         FLOW_TYPE_DATASET_RESET_TO_METADATA,
         FLOW_TYPE_DATASET_TRANSFORM,
+        FLOW_TYPE_DATASET_VERIFY,
         FLOW_TYPE_SYSTEM_GC,
         FLOW_TYPE_WEBHOOK_DELIVER,
     ];

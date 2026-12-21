@@ -11,6 +11,7 @@ use kamu_adapter_task_dataset::{
     TaskErrorDatasetCommit,
     TaskErrorDatasetReset,
     TaskErrorDatasetUpdate,
+    TaskErrorDatasetVerify,
 };
 use kamu_adapter_task_webhook::TaskErrorWebhookDelivery;
 use kamu_datasets::DatasetRegistry;
@@ -85,6 +86,7 @@ pub enum TaskFailureReason {
     General(TaskFailureReasonGeneral),
     InputDatasetCompacted(TaskFailureReasonInputDatasetCompacted),
     WebhookDeliveryProblem(TaskFailureReasonWebhookDeliveryProblem),
+    VerificationFailed(TaskFailureReasonVerificationFailed),
 }
 
 /// Task failed for a reason without a dedicated type
@@ -112,6 +114,35 @@ pub struct TaskFailureReasonWebhookDeliveryProblem {
     target_url: url::Url,
     /// Description of the delivery problem
     message: String,
+}
+
+/// Dataset was verified and found inconsistent
+#[derive(SimpleObject, Debug)]
+pub struct TaskFailureReasonVerificationFailed {
+    /// What is wrong with the dataset
+    problem: VerificationProblem,
+    /// Hash of the block that has the problem
+    block_hash: Multihash<'static>,
+    /// Human-readable description of the failure
+    message: String,
+}
+
+/// What a verification found to be wrong with a dataset
+#[derive(Enum, Debug, Copy, Clone, Eq, PartialEq)]
+#[graphql(remote = "kamu_adapter_task_dataset::VerificationProblem")]
+pub enum VerificationProblem {
+    /// Dataset does not store the block
+    BlockNotFound,
+    /// Block has a version that the node does not support
+    BlockVersion,
+    /// Block cannot be read, or may not follow the one before it
+    BlockMalformed,
+    /// Data file of the block is missing, or is not the one it describes
+    DataDoesNotMatchMetadata,
+    /// Checkpoint of the block is missing, or is not the one it describes
+    CheckpointDoesNotMatchMetadata,
+    /// Replaying the transformation gives another result than the block records
+    TransformNotReproducible,
 }
 
 impl TaskFailureReason {
@@ -186,6 +217,16 @@ impl TaskFailureReason {
                         })
                     }
                 }
+            }
+
+            TaskErrorDatasetVerify::TYPE_ID => {
+                let TaskErrorDatasetVerify::Inconsistent(inconsistency) =
+                    TaskErrorDatasetVerify::from_task_error(e)?;
+                TaskFailureReason::VerificationFailed(TaskFailureReasonVerificationFailed {
+                    problem: inconsistency.details.problem.into(),
+                    block_hash: inconsistency.details.block_hash.into(),
+                    message: inconsistency.message,
+                })
             }
 
             TaskErrorWebhookDelivery::TYPE_ID => {

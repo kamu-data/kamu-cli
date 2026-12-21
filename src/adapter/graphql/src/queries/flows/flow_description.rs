@@ -19,6 +19,7 @@ use kamu_adapter_flow_dataset::{
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
+    FLOW_TYPE_DATASET_VERIFY,
     FlowScopeDataset,
 };
 use kamu_adapter_flow_webhook::{
@@ -31,6 +32,7 @@ use kamu_adapter_task_dataset::{
     TaskResultDatasetReset,
     TaskResultDatasetResetToMetadata,
     TaskResultDatasetUpdate,
+    TaskResultDatasetVerify,
 };
 use kamu_core::{CompactionResult, PullResultUpToDate};
 use kamu_flow_system as fs;
@@ -90,6 +92,7 @@ pub(crate) enum FlowDescriptionDataset {
     HardCompaction(FlowDescriptionDatasetHardCompaction),
     Reset(FlowDescriptionDatasetReset),
     ResetToMetadata(FlowDescriptionDatasetResetToMetadata),
+    Verify(FlowDescriptionDatasetVerify),
 }
 
 /// Dataset flow whose details could not be determined
@@ -150,6 +153,13 @@ pub(crate) struct FlowDescriptionDatasetResetToMetadata {
     reset_to_metadata_result: Option<FlowDescriptionDatasetReorganizationResult>,
 }
 
+/// Flow that checks the integrity of a dataset
+#[derive(SimpleObject)]
+pub(crate) struct FlowDescriptionDatasetVerify {
+    /// Result of the verification, null until the flow succeeds
+    verify_result: Option<FlowDescriptionVerifyResult>,
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Result of a flow that updates a dataset
@@ -187,7 +197,8 @@ impl FlowDescriptionUpdateResult {
                     ts::TaskResult::TASK_RESULT_EMPTY
                     | TaskResultDatasetHardCompact::TYPE_ID
                     | TaskResultDatasetResetToMetadata::TYPE_ID
-                    | TaskResultDatasetReset::TYPE_ID => Ok(None),
+                    | TaskResultDatasetReset::TYPE_ID
+                    | TaskResultDatasetVerify::TYPE_ID => Ok(None),
 
                     TaskResultDatasetUpdate::TYPE_ID => {
                         match TaskResultDatasetUpdate::from_task_result(result)? {
@@ -274,7 +285,9 @@ impl FlowDescriptionDatasetReorganizationResult {
         if let Some(outcome) = maybe_outcome {
             match outcome {
                 fs::FlowOutcome::Success(result) => match result.result_type.as_str() {
-                    TaskResultDatasetReset::TYPE_ID | TaskResultDatasetUpdate::TYPE_ID => Ok(None),
+                    TaskResultDatasetReset::TYPE_ID
+                    | TaskResultDatasetUpdate::TYPE_ID
+                    | TaskResultDatasetVerify::TYPE_ID => Ok(None),
 
                     ts::TaskResult::TASK_RESULT_EMPTY => Ok(Some(Self::NothingToDo(
                         FlowDescriptionReorganizationNothingToDo::default(),
@@ -353,7 +366,8 @@ impl FlowDescriptionResetResult {
                     ts::TaskResult::TASK_RESULT_EMPTY
                     | TaskResultDatasetHardCompact::TYPE_ID
                     | TaskResultDatasetResetToMetadata::TYPE_ID
-                    | TaskResultDatasetUpdate::TYPE_ID => Ok(None),
+                    | TaskResultDatasetUpdate::TYPE_ID
+                    | TaskResultDatasetVerify::TYPE_ID => Ok(None),
 
                     TaskResultDatasetReset::TYPE_ID => {
                         let r = TaskResultDatasetReset::from_task_result(result)?;
@@ -376,6 +390,36 @@ impl FlowDescriptionResetResult {
         } else {
             Ok(None)
         }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Dataset was verified and found consistent
+#[derive(SimpleObject)]
+struct FlowDescriptionVerifyResult {
+    /// Hash of the head block when the verification started: every block up to
+    /// it was verified
+    verified_head: Multihash<'static>,
+    /// Whether the transformation was replayed, which only a derivative dataset
+    /// has
+    replayed_transform: bool,
+}
+
+impl FlowDescriptionVerifyResult {
+    fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
+        let Some(fs::FlowOutcome::Success(result)) = maybe_outcome else {
+            return Ok(None);
+        };
+        if result.result_type != TaskResultDatasetVerify::TYPE_ID {
+            tracing::error!(result_type = %result.result_type, "Unexpected result type of a verify flow");
+            return Ok(None);
+        }
+        let verify_result = TaskResultDatasetVerify::from_task_result(result)?.verify_result;
+        Ok(Some(Self {
+            verified_head: verify_result.verified_head.into(),
+            replayed_transform: verify_result.replayed_transform,
+        }))
     }
 }
 
@@ -721,6 +765,14 @@ impl FlowDescriptionBuilder {
                         FlowDescriptionDatasetReorganizationResult::from_maybe_flow_outcome(
                             flow_state.outcome.as_ref(),
                         )?,
+                })
+            }
+
+            FLOW_TYPE_DATASET_VERIFY => {
+                FlowDescriptionDataset::Verify(FlowDescriptionDatasetVerify {
+                    verify_result: FlowDescriptionVerifyResult::from_maybe_flow_outcome(
+                        flow_state.outcome.as_ref(),
+                    )?,
                 })
             }
 

@@ -13,5 +13,6 @@ mod test_flow_controller_ingest;
 mod test_flow_controller_reset;
 mod test_flow_controller_reset_to_metadata;
 mod test_flow_controller_transform;
+mod test_flow_controller_verify;
 
 pub use dataset_update_flow_controller_harness::*;

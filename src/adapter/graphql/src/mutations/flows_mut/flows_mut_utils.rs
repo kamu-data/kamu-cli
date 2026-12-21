@@ -9,6 +9,7 @@
 
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
+use kamu_core::MetadataQueryService;
 use kamu_datasets::{CheckTransformInputsError, ResolvedDataset, TransformInputsAccessChecker};
 use kamu_flow_system as fs;
 
@@ -99,7 +100,7 @@ pub(crate) async fn ensure_expected_dataset_kind(
     let maybe_expected_kind = match dataset_flow_type {
         DatasetFlowType::Ingest | DatasetFlowType::HardCompaction => Some(odf::DatasetKind::Root),
         DatasetFlowType::ExecuteTransform => Some(odf::DatasetKind::Derivative),
-        DatasetFlowType::Reset | DatasetFlowType::ResetToMetadata => None,
+        DatasetFlowType::Reset | DatasetFlowType::ResetToMetadata | DatasetFlowType::Verify => None,
     };
 
     match maybe_expected_kind {
@@ -133,7 +134,7 @@ pub(crate) async fn ensure_flow_preconditions(
 
     match dataset_flow_type {
         DatasetFlowType::Ingest => {
-            let metadata_query_service = from_catalog_n!(ctx, dyn kamu_core::MetadataQueryService);
+            let metadata_query_service = from_catalog_n!(ctx, dyn MetadataQueryService);
             let source_res = metadata_query_service
                 .get_active_polling_source(resolved_dataset)
                 .await
@@ -146,47 +147,20 @@ pub(crate) async fn ensure_flow_preconditions(
         }
 
         DatasetFlowType::ExecuteTransform => {
-            let (metadata_query_service, transform_inputs_access_checker, principal) = from_catalog_n!(
-                ctx,
-                dyn kamu_core::MetadataQueryService,
-                dyn TransformInputsAccessChecker,
-                Principal
-            );
-            let source_res = metadata_query_service
-                .get_active_transform(resolved_dataset)
-                .await?;
-
-            match source_res {
-                Some((_, set_transform_block)) => {
-                    use CheckTransformInputsError as E;
-                    match transform_inputs_access_checker
-                        .check(
-                            &principal,
-                            dataset_request_state.dataset_handle(),
-                            &set_transform_block.event,
-                        )
-                        .await
-                    {
-                        Ok(()) => {}
-                        Err(E::InaccessibleInputs(e)) => {
-                            return Ok(Some(FlowPreconditionsNotMet {
-                                preconditions: e.to_string(),
-                            }));
-                        }
-                        // Flow mutations are reached with `Maintain` on the dataset only
-                        Err(E::Target(e)) => return Err(e.int_err().into()),
-                        Err(E::Internal(e)) => return Err(e.into()),
-                    }
-                }
-                None => {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "No SetTransform event defined".to_string(),
-                    }));
-                }
-            }
+            let Some(set_transform) = active_transform(ctx, dataset_request_state).await? else {
+                return Ok(Some(FlowPreconditionsNotMet {
+                    preconditions: "No SetTransform event defined".to_string(),
+                }));
+            };
+            return ensure_transform_inputs_accessible(ctx, dataset_request_state, &set_transform)
+                .await;
         }
 
-        DatasetFlowType::HardCompaction | DatasetFlowType::ResetToMetadata => (),
+        // Whether a verification replays the transform is not known here, see
+        // `ensure_transform_can_be_replayed`
+        DatasetFlowType::HardCompaction
+        | DatasetFlowType::ResetToMetadata
+        | DatasetFlowType::Verify => (),
 
         DatasetFlowType::Reset => {
             use odf::dataset::MetadataChainExt as _;
@@ -233,6 +207,66 @@ pub(crate) async fn ensure_flow_preconditions(
         }
     }
     Ok(None)
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Checks that the caller may read what a replay of the dataset's transform
+/// reads. A dataset without a transform has nothing to replay
+pub(crate) async fn ensure_transform_can_be_replayed(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+) -> Result<Option<FlowPreconditionsNotMet>> {
+    match active_transform(ctx, dataset_request_state).await? {
+        Some(set_transform) => {
+            ensure_transform_inputs_accessible(ctx, dataset_request_state, &set_transform).await
+        }
+        None => Ok(None),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn active_transform(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+) -> Result<Option<odf::metadata::SetTransform>> {
+    let metadata_query_service = from_catalog_n!(ctx, dyn MetadataQueryService);
+    let resolved_dataset = dataset_request_state.resolved_dataset(ctx).await?;
+    let maybe_transform = metadata_query_service
+        .get_active_transform(resolved_dataset)
+        .await?;
+    Ok(maybe_transform.map(|(_, set_transform_block)| set_transform_block.event))
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn ensure_transform_inputs_accessible(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+    set_transform: &odf::metadata::SetTransform,
+) -> Result<Option<FlowPreconditionsNotMet>> {
+    use CheckTransformInputsError as E;
+
+    let (transform_inputs_access_checker, principal) =
+        from_catalog_n!(ctx, dyn TransformInputsAccessChecker, Principal);
+
+    match transform_inputs_access_checker
+        .check(
+            &principal,
+            dataset_request_state.dataset_handle(),
+            set_transform,
+        )
+        .await
+    {
+        Ok(()) => Ok(None),
+        Err(E::InaccessibleInputs(e)) => Ok(Some(FlowPreconditionsNotMet {
+            preconditions: e.to_string(),
+        })),
+        // Flow mutations are reached with `Maintain` on the dataset only
+        Err(E::Target(e)) => Err(e.int_err().into()),
+        Err(E::Internal(e)) => Err(e.into()),
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -10,7 +10,9 @@
 mod flow_config_rule_compact;
 mod flow_config_rule_ingest;
 mod flow_config_rule_reset;
+mod flow_config_rule_verify;
 
 pub use flow_config_rule_compact::*;
 pub use flow_config_rule_ingest::*;
 pub use flow_config_rule_reset::*;
+pub use flow_config_rule_verify::*;

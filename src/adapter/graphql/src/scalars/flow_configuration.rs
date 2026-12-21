@@ -40,6 +40,7 @@ pub enum FlowConfigRule {
     Ingest(FlowConfigRuleIngest),
     Compaction(FlowConfigRuleCompaction),
     Reset(FlowConfigRuleReset),
+    Verify(FlowConfigRuleVerify),
 }
 
 impl From<fs::FlowConfigurationRule> for FlowConfigRule {
@@ -58,6 +59,11 @@ impl From<fs::FlowConfigurationRule> for FlowConfigRule {
             afs::FlowConfigRuleCompact::TYPE_ID => {
                 let compaction_rule = afs::FlowConfigRuleCompact::from_flow_config(&value).unwrap();
                 Self::Compaction(compaction_rule.into())
+            }
+
+            afs::FlowConfigRuleVerify::TYPE_ID => {
+                let verify_rule = afs::FlowConfigRuleVerify::from_flow_config(&value).unwrap();
+                Self::Verify(verify_rule.into())
             }
 
             _ => panic!(
@@ -191,6 +197,25 @@ impl FlowConfigResetInput {
                 Some(custom_args.new_head_hash.clone())
             }
             FlowConfigInputResetPropagationMode::ToSeed(_) => None,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Settings of a verify flow
+#[derive(SimpleObject, InputObject, Debug, Copy, Clone, PartialEq, Eq)]
+#[graphql(input_name = "FlowConfigVerifyInput")]
+pub struct FlowConfigRuleVerify {
+    /// Whether to also replay the transformation of a derivative dataset and
+    /// compare the results
+    pub replay_transform: bool,
+}
+
+impl From<afs::FlowConfigRuleVerify> for FlowConfigRuleVerify {
+    fn from(value: afs::FlowConfigRuleVerify) -> Self {
+        Self {
+            replay_transform: value.replay_transform,
         }
     }
 }

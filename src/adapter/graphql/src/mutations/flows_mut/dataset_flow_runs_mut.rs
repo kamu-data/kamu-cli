@@ -17,6 +17,7 @@ use super::{
     FlowPreconditionsNotMet,
     check_if_flow_belongs_to_dataset,
     ensure_flow_preconditions,
+    ensure_transform_can_be_replayed,
 };
 use crate::mutations::ensure_flow_applied_to_expected_dataset_kind;
 use crate::prelude::*;
@@ -330,6 +331,48 @@ impl<'a> DatasetFlowRunsMut<'a> {
                 &flow_binding,
                 logged_account.did,
                 None,
+            )
+            .await
+            .int_err()?;
+
+        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
+            flow: Flow::build_batch(vec![flow_state], ctx)
+                .await?
+                .pop()
+                .unwrap(),
+        }))
+    }
+
+    /// Manually triggers a flow that checks the integrity of the dataset,
+    /// without a replay of its transformation unless asked for
+    #[tracing::instrument(level = "info", name = DatasetFlowRunsMut_trigger_verify_flow, skip_all)]
+    #[graphql(guard = "LoggedInGuard::new()")]
+    pub async fn trigger_verify_flow(
+        &self,
+        ctx: &Context<'_>,
+        verify_config_input: Option<FlowConfigRuleVerify>,
+    ) -> Result<TriggerFlowResult> {
+        // No constraints on dataset kind for verify flows
+
+        let replay_transform = verify_config_input.is_some_and(|input| input.replay_transform);
+        if replay_transform
+            && let Some(e) =
+                ensure_transform_can_be_replayed(ctx, self.dataset_request_state).await?
+        {
+            return Ok(TriggerFlowResult::PreconditionsNotMet(e));
+        }
+
+        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
+        let logged_account = utils::get_logged_account(ctx);
+
+        let flow_binding = afs::verify_dataset_binding(self.dataset_request_state.dataset_id());
+
+        let flow_state = flow_run_service
+            .run_flow_manually(
+                utils::system_time_now(ctx),
+                &flow_binding,
+                logged_account.did,
+                Some(afs::FlowConfigRuleVerify { replay_transform }.into_flow_config()),
             )
             .await
             .int_err()?;

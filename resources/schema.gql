@@ -2637,6 +2637,11 @@ type DatasetFlowRunsMut {
 	"""
 	triggerResetToMetadataFlow: TriggerFlowResult!
 	"""
+	Manually triggers a flow that checks the integrity of the dataset,
+	without a replay of its transformation unless asked for
+	"""
+	triggerVerifyFlow(verifyConfigInput: FlowConfigVerifyInput): TriggerFlowResult!
+	"""
 	Cancels a scheduled or running flow of this dataset
 	"""
 	cancelFlowRun(flowId: FlowID!): CancelFlowRunResult!
@@ -2704,6 +2709,10 @@ enum DatasetFlowType {
 	Drops the dataset's data while keeping its metadata
 	"""
 	RESET_TO_METADATA
+	"""
+	Checks the integrity of a dataset
+	"""
+	VERIFY
 }
 
 """
@@ -4082,7 +4091,7 @@ type FlowConfigResetPropagationModeToSeed {
 """
 Settings specific to the flow type
 """
-union FlowConfigRule = FlowConfigRuleIngest | FlowConfigRuleCompaction | FlowConfigRuleReset
+union FlowConfigRule = FlowConfigRuleIngest | FlowConfigRuleCompaction | FlowConfigRuleReset | FlowConfigRuleVerify
 
 """
 Settings of a compaction flow
@@ -4129,6 +4138,17 @@ type FlowConfigRuleReset {
 }
 
 """
+Settings of a verify flow
+"""
+type FlowConfigRuleVerify {
+	"""
+	Whether to also replay the transformation of a derivative dataset and
+	compare the results
+	"""
+	replayTransform: Boolean!
+}
+
+"""
 Configuration used by the flow was changed
 """
 type FlowConfigSnapshotModified implements FlowEvent {
@@ -4144,6 +4164,17 @@ type FlowConfigSnapshotModified implements FlowEvent {
 	New configuration of the flow
 	"""
 	configSnapshot: FlowConfigRule!
+}
+
+"""
+Settings of a verify flow
+"""
+input FlowConfigVerifyInput {
+	"""
+	Whether to also replay the transformation of a derivative dataset and
+	compare the results
+	"""
+	replayTransform: Boolean!
 }
 
 """
@@ -4185,7 +4216,7 @@ type FlowConnection {
 """
 What a flow does, with its result once it succeeded
 """
-union FlowDescription = FlowDescriptionUnknown | FlowDescriptionDatasetPollingIngest | FlowDescriptionDatasetPushIngest | FlowDescriptionDatasetExecuteTransform | FlowDescriptionDatasetHardCompaction | FlowDescriptionDatasetReset | FlowDescriptionDatasetResetToMetadata | FlowDescriptionSystemGC | FlowDescriptionWebhookDeliver
+union FlowDescription = FlowDescriptionUnknown | FlowDescriptionDatasetPollingIngest | FlowDescriptionDatasetPushIngest | FlowDescriptionDatasetExecuteTransform | FlowDescriptionDatasetHardCompaction | FlowDescriptionDatasetReset | FlowDescriptionDatasetResetToMetadata | FlowDescriptionDatasetVerify | FlowDescriptionSystemGC | FlowDescriptionWebhookDeliver
 
 """
 Flow that runs the transformation of a derivative dataset
@@ -4266,6 +4297,16 @@ type FlowDescriptionDatasetResetToMetadata {
 	Result of the reset, null until the flow succeeds
 	"""
 	resetToMetadataResult: FlowDescriptionDatasetReorganizationResult
+}
+
+"""
+Flow that checks the integrity of a dataset
+"""
+type FlowDescriptionDatasetVerify {
+	"""
+	Result of the verification, null until the flow succeeds
+	"""
+	verifyResult: FlowDescriptionVerifyResult
 }
 
 """
@@ -4365,6 +4406,22 @@ type FlowDescriptionUpdateResultUpToDate {
 	The value indicates whether the api cache was used
 	"""
 	uncacheable: Boolean!
+}
+
+"""
+Dataset was verified and found consistent
+"""
+type FlowDescriptionVerifyResult {
+	"""
+	Hash of the head block when the verification started: every block up to
+	it was verified
+	"""
+	verifiedHead: Multihash!
+	"""
+	Whether the transformation was replayed, which only a derivative dataset
+	has
+	"""
+	replayedTransform: Boolean!
 }
 
 """
@@ -8964,7 +9021,7 @@ type Task {
 """
 Cause of a task failure
 """
-union TaskFailureReason = TaskFailureReasonGeneral | TaskFailureReasonInputDatasetCompacted | TaskFailureReasonWebhookDeliveryProblem
+union TaskFailureReason = TaskFailureReasonGeneral | TaskFailureReasonInputDatasetCompacted | TaskFailureReasonWebhookDeliveryProblem | TaskFailureReasonVerificationFailed
 
 """
 Task failed for a reason without a dedicated type
@@ -8988,6 +9045,24 @@ type TaskFailureReasonInputDatasetCompacted {
 	Input dataset that was compacted
 	"""
 	inputDataset: Dataset!
+	"""
+	Human-readable description of the failure
+	"""
+	message: String!
+}
+
+"""
+Dataset was verified and found inconsistent
+"""
+type TaskFailureReasonVerificationFailed {
+	"""
+	What is wrong with the dataset
+	"""
+	problem: VerificationProblem!
+	"""
+	Hash of the block that has the problem
+	"""
+	blockHash: Multihash!
 	"""
 	Human-readable description of the failure
 	"""
@@ -9529,6 +9604,36 @@ type UpsertDatasetEnvVarUpToDate implements UpsertDatasetEnvVarResult {
 URL is a String implementing the [URL Standard](http://url.spec.whatwg.org/)
 """
 scalar Url
+
+"""
+What a verification found to be wrong with a dataset
+"""
+enum VerificationProblem {
+	"""
+	Dataset does not store the block
+	"""
+	BLOCK_NOT_FOUND
+	"""
+	Block has a version that the node does not support
+	"""
+	BLOCK_VERSION
+	"""
+	Block cannot be read, or may not follow the one before it
+	"""
+	BLOCK_MALFORMED
+	"""
+	Data file of the block is missing, or is not the one it describes
+	"""
+	DATA_DOES_NOT_MATCH_METADATA
+	"""
+	Checkpoint of the block is missing, or is not the one it describes
+	"""
+	CHECKPOINT_DOES_NOT_MATCH_METADATA
+	"""
+	Replaying the transformation gives another result than the block records
+	"""
+	TRANSFORM_NOT_REPRODUCIBLE
+}
 
 """
 Versioned file archetype view of a dataset, where each version is a file

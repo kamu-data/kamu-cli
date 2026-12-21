@@ -26,6 +26,7 @@ use kamu_core::{
     PullResultUpToDate,
     PushIngestResultUpToDate,
     ResetResult,
+    TenancyConfig,
 };
 use kamu_datasets::{CreateDatasetResult, DatasetReferenceRepository};
 use kamu_flow_system::*;
@@ -35,6 +36,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use crate::utils::{
+    BaseGQLFlowHarness,
     BaseGQLFlowRunsHarness,
     FlowRunsHarnessOverrides,
     GraphQLQueryRequest,
@@ -4825,6 +4827,147 @@ async fn test_trigger_reset_flow_of_dataset_without_head() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_history_shows_what_a_verify_flow_was_asked_for_and_found() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let verified_head = odf::Multihash::from_digest_sha3_256(b"head");
+
+    for (input, replay_transform) in [
+        (value!(null), false),
+        (value!({ "replayTransform": false }), false),
+        (value!({ "replayTransform": true }), true),
+    ] {
+        let flow_id = harness
+            .run_verify_flow(
+                &bar_id,
+                &input,
+                ts::TaskOutcome::Success(
+                    TaskResultDatasetVerify {
+                        verify_result: VerifyResultPayload {
+                            verified_head: verified_head.clone(),
+                            replayed_transform: replay_transform,
+                        },
+                    }
+                    .into_task_result(),
+                ),
+            )
+            .await;
+
+        let flow = harness.get_flow(&bar_id, &flow_id).await;
+        assert_eq!(
+            flow["configSnapshot"],
+            json!({ "replayTransform": replay_transform })
+        );
+        assert_eq!(
+            flow["description"],
+            json!({
+                "__typename": "FlowDescriptionDatasetVerify",
+                "verifyResult": {
+                    "verifiedHead": verified_head.to_string(),
+                    "replayedTransform": replay_transform,
+                }
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_of_inconsistent_dataset_shows_the_problem() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let block_hash = odf::Multihash::from_digest_sha3_256(b"block");
+
+    let flow_id = harness
+        .run_verify_flow(
+            &foo_id,
+            &value!(null),
+            ts::TaskOutcome::Failed(
+                TaskErrorDatasetVerify::Inconsistent(DatasetInconsistency {
+                    message: "A data file is missing".to_string(),
+                    details: VerificationFailed {
+                        problem: VerificationProblem::DataDoesNotMatchMetadata,
+                        block_hash: block_hash.clone(),
+                    },
+                })
+                .into_task_error(),
+            ),
+        )
+        .await;
+
+    let flow = harness.get_flow(&foo_id, &flow_id).await;
+    assert_eq!(
+        flow["outcome"],
+        json!({
+            "reason": {
+                "problem": "DATA_DOES_NOT_MATCH_METADATA",
+                "blockHash": block_hash.to_string(),
+                "message": "A data file is missing",
+            }
+        })
+    );
+    assert_eq!(
+        flow["description"],
+        json!({
+            "__typename": "FlowDescriptionDatasetVerify",
+            "verifyResult": null,
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_needs_readable_inputs_only_for_a_replay() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let bar_id = harness.create_transform_of_foo().await;
+
+    // A maintainer of the transform who may not read its input
+    let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+
+    let response = harness
+        .trigger_verify_flow(
+            &bar_id,
+            &value!({ "replayTransform": true }),
+            &maintainer_catalog,
+        )
+        .await;
+    assert_eq!(
+        response,
+        json!({
+            "__typename": "FlowPreconditionsNotMet",
+            "message": BaseGQLFlowHarness::UNREADABLE_FOO,
+        })
+    );
+
+    let response = harness
+        .trigger_verify_flow(&bar_id, &value!(null), &maintainer_catalog)
+        .await;
+    assert_eq!(response["__typename"], "TriggerFlowSuccess");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_of_a_root_accepts_a_replay() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+
+    let response = harness
+        .trigger_verify_flow(
+            &foo_id,
+            &value!({ "replayTransform": true }),
+            &harness.catalog_authorized,
+        )
+        .await;
+
+    assert_eq!(response["__typename"], "TriggerFlowSuccess");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseGQLFlowRunsHarness, base_gql_flow_runs_harness)]
 struct FlowRunsHarness {
     base_gql_flow_runs_harness: BaseGQLFlowRunsHarness,
@@ -4833,6 +4976,17 @@ struct FlowRunsHarness {
 impl FlowRunsHarness {
     async fn with_overrides(overrides: FlowRunsHarnessOverrides) -> Self {
         let base_gql_flow_runs_harness = BaseGQLFlowRunsHarness::with_overrides(overrides).await;
+        Self {
+            base_gql_flow_runs_harness,
+        }
+    }
+
+    async fn with_tenancy(tenancy_config: TenancyConfig) -> Self {
+        let base_gql_flow_runs_harness = BaseGQLFlowRunsHarness::with_tenancy(
+            tenancy_config,
+            FlowRunsHarnessOverrides::default(),
+        )
+        .await;
         Self {
             base_gql_flow_runs_harness,
         }
@@ -4908,11 +5062,11 @@ impl FlowRunsHarness {
         dataset_id: &odf::DatasetID,
         old_head_hash: &odf::Multihash,
     ) -> serde_json::Value {
-        self.execute_reset_flow_trigger(self.trigger_reset_flow_mutation(
-            dataset_id,
-            ResetFlowMode::ToSeed,
-            old_head_hash,
-        ))
+        self.execute_flow_trigger(
+            self.trigger_reset_flow_mutation(dataset_id, ResetFlowMode::ToSeed, old_head_hash),
+            "triggerResetFlow",
+            &self.catalog_authorized,
+        )
         .await
     }
 
@@ -4921,25 +5075,64 @@ impl FlowRunsHarness {
         &self,
         dataset_id: &odf::DatasetID,
     ) -> serde_json::Value {
-        self.execute_reset_flow_trigger(
+        self.execute_flow_trigger(
             self.trigger_reset_flow_mutation_with_input(dataset_id, &async_graphql::Value::Null),
+            "triggerResetFlow",
+            &self.catalog_authorized,
         )
         .await
     }
 
-    async fn execute_reset_flow_trigger(&self, trigger: GraphQLQueryRequest) -> serde_json::Value {
+    /// Triggers a verify flow with `input`, finishes its task with
+    /// `task_outcome` and returns the flow ID
+    async fn run_verify_flow(
+        &self,
+        dataset_id: &odf::DatasetID,
+        input: &async_graphql::Value,
+        task_outcome: ts::TaskOutcome,
+    ) -> String {
+        self.run_triggered_flow(
+            self.trigger_verify_flow_mutation(dataset_id, input),
+            "triggerVerifyFlow",
+            task_outcome,
+        )
+        .await
+    }
+
+    /// Returns the `triggerVerifyFlow` result, run with `catalog`
+    async fn trigger_verify_flow(
+        &self,
+        dataset_id: &odf::DatasetID,
+        input: &async_graphql::Value,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        self.execute_flow_trigger(
+            self.trigger_verify_flow_mutation(dataset_id, input),
+            "triggerVerifyFlow",
+            catalog,
+        )
+        .await
+    }
+
+    /// Returns the result of the trigger, run with `catalog`
+    async fn execute_flow_trigger(
+        &self,
+        trigger: GraphQLQueryRequest,
+        trigger_method: &'static str,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
         let schema = kamu_adapter_graphql::schema_quiet();
         let response_json = trigger
-            .execute(&schema, &self.catalog_authorized)
+            .execute(&schema, catalog)
             .await
             .data
             .into_json()
             .unwrap();
 
-        response_json["datasets"]["byId"]["flows"]["runs"]["triggerResetFlow"].clone()
+        response_json["datasets"]["byId"]["flows"]["runs"][trigger_method].clone()
     }
 
-    /// Returns the flow's `description` and `outcome`
+    /// Returns the flow's `description`, `configSnapshot` and `outcome`
     async fn get_flow(&self, dataset_id: &odf::DatasetID, flow_id: &str) -> serde_json::Value {
         let query_code = indoc!(
             r#"
@@ -4961,6 +5154,17 @@ impl FlowRunsHarness {
                                                         }
                                                     }
                                                 }
+                                                ... on FlowDescriptionDatasetVerify {
+                                                    verifyResult {
+                                                        verifiedHead
+                                                        replayedTransform
+                                                    }
+                                                }
+                                            }
+                                            configSnapshot {
+                                                ... on FlowConfigRuleVerify {
+                                                    replayTransform
+                                                }
                                             }
                                             outcome {
                                                 ... on FlowFailedError {
@@ -4968,6 +5172,11 @@ impl FlowRunsHarness {
                                                         ... on TaskFailureReasonGeneral {
                                                             message
                                                             recoverable
+                                                        }
+                                                        ... on TaskFailureReasonVerificationFailed {
+                                                            problem
+                                                            blockHash
+                                                            message
                                                         }
                                                     }
                                                 }

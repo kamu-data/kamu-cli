@@ -477,6 +477,45 @@ impl BaseGQLFlowRunsHarness {
         )
     }
 
+    /// `input` is `null` or the settings of the flow
+    pub fn trigger_verify_flow_mutation(
+        &self,
+        id: &odf::DatasetID,
+        input: &async_graphql::Value,
+    ) -> GraphQLQueryRequest {
+        let mutation_code = indoc!(
+            r#"
+            mutation($datasetId: DatasetID!, $input: FlowConfigVerifyInput) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                triggerVerifyFlow(verifyConfigInput: $input) {
+                                    __typename
+                                    message
+                                    ... on TriggerFlowSuccess {
+                                        flow {
+                                            flowId
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+
+        GraphQLQueryRequest::new(
+            mutation_code,
+            async_graphql::Variables::from_value(value!({
+                "datasetId": id.to_string(),
+                "input": input.clone(),
+            })),
+        )
+    }
+
     pub fn trigger_reset_to_metadata_flow_mutation(
         &self,
         id: &odf::DatasetID,

@@ -20,7 +20,8 @@ use crate::FlowScopeDataset;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// What the controllers share whose `Task` resources move `HEAD` of a dataset
+/// What the controllers share whose `Task` resources target the dataset of the
+/// flow
 pub(crate) struct DatasetTaskHelper {
     dataset_entry_service: Arc<dyn DatasetEntryService>,
 }
@@ -46,7 +47,8 @@ impl DatasetTaskHelper {
             .int_err()
     }
 
-    /// The failure as the legacy task system records it
+    /// The failure of a task that moves `HEAD`, as the legacy task system records
+    /// it
     pub(crate) fn map_failure(
         flow: &fs::FlowState,
         failed: odf::metadata::tasks::TaskOutcomeFailed,

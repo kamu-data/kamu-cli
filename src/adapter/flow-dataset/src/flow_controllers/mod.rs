@@ -16,6 +16,7 @@ mod flow_controller_ingest;
 mod flow_controller_reset;
 mod flow_controller_reset_to_metadata;
 mod flow_controller_transform;
+mod flow_controller_verify;
 
 pub(crate) use dataset_task_helper::*;
 pub(crate) use dataset_update_task_helper::*;
@@ -26,3 +27,4 @@ pub use flow_controller_ingest::*;
 pub use flow_controller_reset::*;
 pub use flow_controller_reset_to_metadata::*;
 pub use flow_controller_transform::*;
+pub use flow_controller_verify::*;

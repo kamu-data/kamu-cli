@@ -22,6 +22,7 @@ pub fn register_dependencies(
     catalog_builder.add::<FlowControllerCompact>();
     catalog_builder.add::<FlowControllerReset>();
     catalog_builder.add::<FlowControllerResetToMetadata>();
+    catalog_builder.add::<FlowControllerVerify>();
 
     catalog_builder.add::<FlowDatasetsEventBridge>();
     catalog_builder.add::<DatasetResourceUpstreamFlowExtractor>();

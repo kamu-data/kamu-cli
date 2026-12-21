@@ -10,9 +10,7 @@
 use async_graphql::value;
 use chrono::{Duration, Utc};
 use indoc::indoc;
-use kamu_accounts::CurrentAccountSubject;
 use kamu_adapter_flow_dataset::{FLOW_TYPE_DATASET_COMPACT, FlowScopeDataset};
-use kamu_auth_rebac::{AccountToDatasetRelation, RebacService};
 use kamu_core::TenancyConfig;
 use kamu_flow_system::{
     FlowBinding,
@@ -1092,7 +1090,7 @@ async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
                         "triggers": {
                             "setTrigger": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": FlowTriggerHarness::UNREADABLE_FOO,
+                                "message": BaseGQLFlowHarness::UNREADABLE_FOO,
                             }
                         }
                     }
@@ -1110,7 +1108,7 @@ async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
         let response = request.execute(&schema, &maintainer_catalog).await;
         assert_eq!(
             FlowTriggerHarness::error_messages(&response),
-            [FlowTriggerHarness::UNREADABLE_FOO]
+            [BaseGQLFlowHarness::UNREADABLE_FOO]
         );
         for flow_type in ["EXECUTE_TRANSFORM", "HARD_COMPACTION"] {
             assert_eq!(
@@ -1162,7 +1160,7 @@ async fn test_transform_flow_of_unreadable_inputs_is_not_revived_with_its_scope(
         .await;
     assert_eq!(
         FlowTriggerHarness::error_messages(&response),
-        [FlowTriggerHarness::UNREADABLE_FOO]
+        [BaseGQLFlowHarness::UNREADABLE_FOO]
     );
     assert_eq!(
         harness
@@ -1182,6 +1180,28 @@ async fn test_transform_flow_of_unreadable_inputs_is_not_revived_with_its_scope(
             .await,
         Some(false)
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_has_no_triggers() {
+    let harness = FlowTriggerHarness::make().await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let schema = kamu_adapter_graphql::schema_quiet();
+
+    for request in [
+        harness.set_time_delta_trigger(&bar_id, "VERIFY", (1, "DAYS"), None),
+        harness.set_reactive_trigger_immediate(&bar_id, "VERIFY", false),
+    ] {
+        let response = request.execute(&schema, &harness.catalog_authorized).await;
+        let response_json = response.data.into_json().unwrap();
+        assert_eq!(
+            response_json["datasets"]["byId"]["flows"]["triggers"]["setTrigger"]["__typename"],
+            "FlowTypeIsNotSupported"
+        );
+    }
+    assert_eq!(harness.is_paused(&schema, &bar_id, "VERIFY").await, None);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1216,35 +1236,6 @@ impl FlowTriggerHarness {
         Self {
             base_gql_flow_harness,
         }
-    }
-
-    const UNREADABLE_FOO: &str =
-        "Flow didn't meet preconditions: 'Some input dataset(s) are inaccessible: 'foo''";
-
-    /// Root `foo` and `bar` transforming it, both private; returns the ID of `bar`
-    async fn create_transform_of_foo(&self) -> odf::DatasetID {
-        let alias = |name| odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name));
-        self.create_root_dataset(alias("foo")).await;
-        self.create_derived_dataset(alias("bar"), &[alias("foo")])
-            .await
-            .dataset_handle
-            .id
-    }
-
-    /// Catalog of another account, a maintainer of the given dataset only
-    async fn maintainer_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
-        let maintainer = CurrentAccountSubject::new_test_with(&"maintainer");
-        self.catalog_authorized
-            .get_one::<dyn RebacService>()
-            .unwrap()
-            .set_account_dataset_relation(
-                maintainer.account_id(),
-                AccountToDatasetRelation::Maintainer,
-                dataset_id,
-            )
-            .await
-            .unwrap();
-        self.catalog_for_subject(maintainer)
     }
 
     /// `None` when the dataset shows no trigger of the type
