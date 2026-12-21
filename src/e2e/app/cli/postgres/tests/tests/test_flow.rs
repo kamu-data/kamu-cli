@@ -286,6 +286,26 @@ kamu_cli_run_api_server_e2e_test!(
 
 kamu_cli_run_api_server_e2e_test!(
     storage = postgres,
+    fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_verify,
+    options = Options::default().with_frozen_system_time(),
+    extra_test_groups = "containerized, engine, transform, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_verify_as_task_resources,
+    options = Options::default()
+        .with_frozen_system_time()
+        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+    extra_test_groups = "containerized, engine, transform, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
     fixture = kamu_cli_e2e_repo_tests::test_transform_trigger_recovers_from_input_reset_to_metadata,
     options = Options::default().with_frozen_system_time(),
     extra_test_groups = "containerized, engine, transform, datafusion"

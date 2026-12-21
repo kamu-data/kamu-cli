@@ -619,6 +619,8 @@ The result is a `VerifyResult` with the verified head, and whether transforms we
 Running it takes `Read` on the target and, for a replay, on every input of the replayed transforms, also of transforms
 replaced since. Creating it takes `Maintain`, as [any task of a dataset](#2-task-resource).
 
+Users start a verification with a [flow](flow-system.md#mutations), by hand only.
+
 ### WebhookDelivery
 
 `WebhookDeliveryTaskWorker` sends one event to the receiver of a webhook subscription. It is not a dataset

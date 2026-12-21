@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::fs::{read_dir, remove_file};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
@@ -809,6 +810,19 @@ impl DatasetApi<'_> {
         .await;
 
         create_response
+    }
+
+    /// Loses the data files of the dataset, past the API
+    pub fn delete_data_files(&self, dataset_id: &odf::DatasetID) {
+        let data_dir = self
+            .client
+            .get_workspace_path()
+            .join(".kamu/datasets")
+            .join(dataset_id.as_multibase().to_stack_string())
+            .join("data");
+        for file in read_dir(data_dir).unwrap() {
+            remove_file(file.unwrap().path()).unwrap();
+        }
     }
 
     pub async fn create_leaderboard(&self) -> CreateDatasetResponse {
@@ -1967,6 +1981,20 @@ impl FlowApi<'_> {
             .await
     }
 
+    /// Triggers a verify flow and waits for it to finish
+    pub async fn run_verify(
+        &self,
+        dataset_id: &odf::DatasetID,
+        replay_transform: bool,
+    ) -> FlowSummary {
+        let arguments = format!("(verifyConfigInput: {{ replayTransform: {replay_transform} }})");
+        let trigger_response = self
+            .trigger_flow_with(dataset_id, "triggerVerifyFlow", &arguments)
+            .await;
+        self.wait_for_triggered_flow(dataset_id, trigger_response)
+            .await
+    }
+
     /// Waits for the flow a trigger started to finish, whatever its outcome
     async fn wait_for_triggered_flow(
         &self,
@@ -2239,6 +2267,12 @@ impl FlowApi<'_> {
                                           }
                                         }
                                       }
+                                      ... on FlowDescriptionDatasetVerify {
+                                        verifyResult {
+                                          verifiedHead
+                                          replayedTransform
+                                        }
+                                      }
                                     }
                                     status
                                     taskIds
@@ -2248,6 +2282,10 @@ impl FlowApi<'_> {
                                         reason {
                                           ... on TaskFailureReasonGeneral {
                                             recoverable
+                                          }
+                                          ... on TaskFailureReasonVerificationFailed {
+                                            problem
+                                            blockHash
                                           }
                                         }
                                       }
@@ -2307,6 +2345,8 @@ impl FlowApi<'_> {
                     outcome: node["outcome"]["__typename"]
                         .as_str()
                         .map(ToOwned::to_owned),
+                    verify_result: node["description"]["verifyResult"].clone(),
+                    failure_reason: node["outcome"]["reason"].clone(),
                     failure_recoverable: node["outcome"]["reason"]["recoverable"].as_bool(),
                     task_ids: node["taskIds"]
                         .as_array()
@@ -2426,6 +2466,10 @@ pub struct FlowSummary {
     pub status: String,
     /// GraphQL type name of the outcome, if the flow finished
     pub outcome: Option<String>,
+    /// Result of a verify flow, null until it succeeds
+    pub verify_result: serde_json::Value,
+    /// Fields of the failure's type, null unless the flow failed
+    pub failure_reason: serde_json::Value,
     pub failure_recoverable: Option<bool>,
     pub task_ids: Vec<String>,
     /// GraphQL type name of the start condition, if the flow waits for one

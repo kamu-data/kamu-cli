@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::fs::{read_dir, remove_file, write};
+use std::fs::write;
 
 use kamu_cli_e2e_common::{
     CreateDatasetResponse,
@@ -421,14 +421,7 @@ pub async fn test_resources_verify_tasks_check_the_data(mut client: KamuApiServe
         })
     );
 
-    let data_dir = client
-        .get_workspace_path()
-        .join(".kamu/datasets")
-        .join(root.dataset_id.as_multibase().to_stack_string())
-        .join("data");
-    for file in read_dir(data_dir).unwrap() {
-        remove_file(file.unwrap().path()).unwrap();
-    }
+    client.dataset().delete_data_files(&root.dataset_id);
 
     ctx.apply_verify("integrity", "player-scores", false).await;
     let failed = ctx.wait_full_outcome("integrity").await;

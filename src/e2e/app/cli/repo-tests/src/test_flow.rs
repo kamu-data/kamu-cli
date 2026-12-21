@@ -28,6 +28,7 @@ use kamu_cli_e2e_common::{
     city_population_root_snapshot,
 };
 use kamu_cli_puppet::KamuCliPuppet;
+use serde_json::json;
 
 use crate::mock_csv_source::MockCsvSource;
 use crate::resources::ResourceCtx;
@@ -1879,6 +1880,76 @@ pub async fn test_trigger_flow_reset_metadata_only_as_task_resource(client: Kamu
     ResourceCtx::login_as_admin(&client)
         .await
         .assert_dataset_tasks("player-scores", "ResetToMetadata", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A derivative is verified by replaying its transform with the real engine. A
+/// root whose data file was lost fails, and the flow names the block
+pub async fn test_trigger_flow_verify(mut kamu_api_server_client: KamuApiServerClient) {
+    kamu_api_server_client.auth().login_as_kamu().await;
+    let root = kamu_api_server_client
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    let derivative = kamu_api_server_client.dataset().create_leaderboard().await;
+    kamu_api_server_client
+        .flow()
+        .run_transform(&derivative.dataset_id)
+        .await;
+
+    let flow = kamu_api_server_client
+        .flow()
+        .run_verify(&derivative.dataset_id, true)
+        .await;
+    pretty_assertions::assert_eq!(
+        json!({
+            "verifiedHead": kamu_api_server_client
+                .odf_transfer()
+                .head(&derivative.dataset_alias)
+                .await,
+            "replayedTransform": true,
+        }),
+        flow.verify_result,
+        "{flow:?}"
+    );
+
+    kamu_api_server_client
+        .dataset()
+        .delete_data_files(&root.dataset_id);
+
+    let flow = kamu_api_server_client
+        .flow()
+        .run_verify(&root.dataset_id, false)
+        .await;
+    pretty_assertions::assert_eq!(
+        json!({
+            "problem": "DATA_DOES_NOT_MATCH_METADATA",
+            "blockHash": kamu_api_server_client
+                .odf_transfer()
+                .head(&root.dataset_alias)
+                .await,
+        }),
+        flow.failure_reason,
+        "{flow:?}"
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the flows report the same, and their work
+/// was done by `Task` resources
+pub async fn test_trigger_flow_verify_as_task_resources(client: KamuApiServerClient) {
+    test_trigger_flow_verify(client.clone()).await;
+
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    ctx.assert_dataset_tasks_of_kinds(
+        "leaderboard",
+        &[("Transform", "Success"), ("Verify", "Success")],
+    )
+    .await;
+    ctx.assert_dataset_tasks("player-scores", "Verify", &["Failed"])
         .await;
 }
 
