@@ -1,6 +1,6 @@
 # Task Resources — Architecture
 
-> **Status:** in progress; so far `Transform`, `PollingIngest`, `WebhookDelivery` and the test kind `Probe` have workers. The flow system runs its
+> **Status:** in progress; [some kinds](#6-running-a-task) have no worker yet. The flow system runs its
 > work as the tasks of [task-system.md](task-system.md). In the `New` mode of
 > [`flowSystem.taskSystem`](flow-system.md#activation), some flows
 > [run theirs as `Task` resources](flow-system.md#10-flow-types).

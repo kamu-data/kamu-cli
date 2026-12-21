@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use job_hooks::JobHookError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_accounts::DEFAULT_ACCOUNT_NAME;
@@ -220,6 +220,7 @@ async fn test_compact_dataset_fails_when_every_commit_is_interrupted() {
 
     // Not an interruption, after which the caller would run the job again
     assert_matches!(result, Err(CompactionError::Internal(_)));
+    assert_eq!(hooks.committed().len(), MAX_INTERRUPTED_TRIES);
     assert_eq!(harness.get_head(&foo).await, foo.head);
 }
 

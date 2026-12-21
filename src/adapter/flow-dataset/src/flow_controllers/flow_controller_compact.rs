@@ -63,7 +63,6 @@ impl FlowControllerCompact {
             .filter(|snapshot| snapshot.rule_type == FlowConfigRuleCompact::TYPE_ID)
             .map(FlowConfigRuleCompact::from_flow_config)
             .transpose()
-            .int_err()
     }
 }
 
