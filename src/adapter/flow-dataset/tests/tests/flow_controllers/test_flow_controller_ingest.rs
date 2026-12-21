@@ -107,7 +107,8 @@ async fn test_ingest_propagate_success_up_to_date_causes_no_interaction() {
             &ingest_flow,
             TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false },
-            )),
+            ))
+            .into_task_result(),
         )
         .await;
 }
@@ -164,7 +165,8 @@ async fn test_ingest_propagate_success_updated_notifies_dispatcher() {
                     num_records: 5,
                     updated_watermark: None,
                 },
-            },
+            }
+            .into_task_result(),
         )
         .await;
 }
@@ -203,7 +205,8 @@ async fn test_ingest_propagate_success_with_more_data_runs_next_iteration() {
                     num_records: 5,
                     updated_watermark: None,
                 },
-            },
+            }
+            .into_task_result(),
         )
         .await;
 }

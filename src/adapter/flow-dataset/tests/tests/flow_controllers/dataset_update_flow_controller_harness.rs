@@ -14,10 +14,11 @@ use kamu_accounts::TEST_ACCOUNT_ID;
 use kamu_adapter_task_dataset::{
     DatasetRefMovedError,
     HeadMoved,
+    RewrittenChain,
     TaskErrorDatasetCommit,
-    TaskResultDatasetUpdate,
 };
 use kamu_core::{
+    CompactionResult,
     DatasetUpdateKind,
     DatasetUpdateKindResolver,
     MockDatasetUpdateKindResolver,
@@ -27,7 +28,7 @@ use kamu_datasets::DatasetEntry;
 use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::*;
-use kamu_task_system::{LogicalPlan, TaskError, TaskErrorPayload, TaskOutcome};
+use kamu_task_system::{LogicalPlan, TaskError, TaskErrorPayload, TaskOutcome, TaskResult};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use time_source::SystemTimeSourceDefault;
 use wakeup_listener::WakeupListenerMetrics;
@@ -134,9 +135,9 @@ impl DatasetUpdateFlowControllerHarness {
             .unwrap()
     }
 
-    pub async fn propagate_success(&self, flow_state: &FlowState, update: TaskResultDatasetUpdate) {
+    pub async fn propagate_success(&self, flow_state: &FlowState, task_result: TaskResult) {
         self.controller
-            .propagate_success(flow_state, &update.into_task_result(), Utc::now())
+            .propagate_success(flow_state, &task_result, Utc::now())
             .await
             .unwrap();
     }
@@ -161,6 +162,27 @@ impl DatasetUpdateFlowControllerHarness {
             recoverable,
             error,
         })
+    }
+
+    /// What a compaction or a reset to metadata did, as its task records it and
+    /// as its flow does
+    pub fn rewritten_chain() -> (RewrittenChain, CompactionResult) {
+        let old_head = odf::Multihash::from_digest_sha3_256(b"old");
+        let new_head = odf::Multihash::from_digest_sha3_256(b"new");
+        (
+            RewrittenChain {
+                old_block_hash: old_head.clone(),
+                new_block_hash: new_head.clone(),
+                old_num_blocks: 7,
+                new_num_blocks: 5,
+            },
+            CompactionResult::Success {
+                old_head,
+                new_head,
+                old_num_blocks: 7,
+                new_num_blocks: 5,
+            },
+        )
     }
 
     /// Outcomes that every update of `dataset_id` maps alike, with what they map

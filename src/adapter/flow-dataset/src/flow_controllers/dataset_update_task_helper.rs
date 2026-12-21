@@ -9,21 +9,18 @@
 
 use std::sync::Arc;
 
-use internal_error::{InternalError, ResultIntoInternal};
-use kamu_adapter_task_dataset as ats;
+use internal_error::InternalError;
 use kamu_core::{DatasetUpdateKind, DatasetUpdateKindResolver, ResolveDatasetUpdateKindError};
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
-use kamu_task_system as ts;
-use kamu_task_system::TaskErrorPayload;
 
-use crate::FlowScopeDataset;
+use crate::DatasetTaskHelper;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What the controllers share whose `Task` resources update a dataset
 pub(crate) struct DatasetUpdateTaskHelper {
-    dataset_entry_service: Arc<dyn DatasetEntryService>,
+    dataset_task_helper: DatasetTaskHelper,
     dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
 }
 
@@ -33,7 +30,7 @@ impl DatasetUpdateTaskHelper {
         dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
     ) -> Self {
         Self {
-            dataset_entry_service,
+            dataset_task_helper: DatasetTaskHelper::new(dataset_entry_service),
             dataset_update_kind_resolver,
         }
     }
@@ -46,14 +43,7 @@ impl DatasetUpdateTaskHelper {
         flow: &fs::FlowState,
     ) -> Result<Option<(odf::metadata::datasets::DatasetHandle, DatasetUpdateKind)>, InternalError>
     {
-        let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
-
-        let Some(target) = self
-            .dataset_entry_service
-            .resolve_dataset_handle(&dataset_id.into(), None)
-            .await
-            .int_err()?
-        else {
+        let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
             return Ok(None);
         };
 
@@ -66,28 +56,6 @@ impl DatasetUpdateTaskHelper {
             Err(ResolveDatasetUpdateKindError::AmbiguousSource(_)) => Ok(None),
             Err(ResolveDatasetUpdateKindError::Internal(e)) => Err(e),
         }
-    }
-
-    /// The failure as the legacy task system records it
-    pub(crate) fn map_failure(
-        flow: &fs::FlowState,
-        failed: odf::metadata::tasks::TaskOutcomeFailed,
-    ) -> Result<ts::TaskError, InternalError> {
-        if let Some(error) = &failed.error
-            && let Some(head_moved) = ats::HeadMoved::from_task_error(error)
-        {
-            let head_moved = head_moved.int_err()?;
-            return Ok(
-                ats::TaskErrorDatasetCommit::RefMoved(ats::DatasetRefMovedError {
-                    dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
-                    block_ref: odf::BlockRef::Head,
-                    expected_block_hash: head_moved.expected_head,
-                    actual_block_hash: head_moved.actual_head,
-                })
-                .into_task_error(),
-            );
-        }
-        Ok(ts::TaskError::general(failed.message, failed.recoverable))
     }
 }
 

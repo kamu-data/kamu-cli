@@ -48,4 +48,15 @@ impl TryFrom<&CompactionResult> for RewrittenChain {
     }
 }
 
+impl From<RewrittenChain> for CompactionResult {
+    fn from(chain: RewrittenChain) -> Self {
+        Self::Success {
+            old_head: chain.old_block_hash,
+            new_head: chain.new_block_hash,
+            old_num_blocks: chain.old_num_blocks,
+            new_num_blocks: chain.new_num_blocks,
+        }
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

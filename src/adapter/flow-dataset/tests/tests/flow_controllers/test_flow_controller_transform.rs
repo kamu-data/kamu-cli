@@ -105,7 +105,7 @@ async fn test_transform_propagate_success_up_to_date_causes_no_interaction() {
     harness
         .propagate_success(
             &transform_flow,
-            TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Transform),
+            TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Transform).into_task_result(),
         )
         .await;
 }
@@ -162,7 +162,8 @@ async fn test_transform_propagate_success_updated_notifies_dispatcher() {
                     num_records: 5,
                     updated_watermark: None,
                 },
-            },
+            }
+            .into_task_result(),
         )
         .await;
 }

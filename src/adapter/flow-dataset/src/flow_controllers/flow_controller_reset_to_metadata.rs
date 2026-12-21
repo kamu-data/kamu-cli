@@ -13,12 +13,14 @@ use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
 use kamu_core::CompactionResult;
+use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
 
 use crate::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
+    DatasetTaskHelper,
     DatasetUpdateSource,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FlowScopeDataset,
@@ -26,14 +28,29 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[dill::component]
+pub struct FlowControllerResetToMetadata {
+    catalog: dill::Catalog,
+    flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+    dataset_task_helper: DatasetTaskHelper,
+}
+
+#[dill::component(pub)]
 #[dill::interface(dyn fs::FlowController)]
 #[dill::meta(fs::FlowControllerMeta {
     flow_type: FLOW_TYPE_DATASET_RESET_TO_METADATA,
 })]
-pub struct FlowControllerResetToMetadata {
-    catalog: dill::Catalog,
-    flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+impl FlowControllerResetToMetadata {
+    pub fn new(
+        catalog: dill::Catalog,
+        flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
+        dataset_entry_service: Arc<dyn DatasetEntryService>,
+    ) -> Self {
+        Self {
+            catalog,
+            flow_sensor_dispatcher,
+            dataset_task_helper: DatasetTaskHelper::new(dataset_entry_service),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -49,6 +66,58 @@ impl fs::FlowController for FlowControllerResetToMetadata {
     ) -> Result<ts::LogicalPlan, InternalError> {
         let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
         Ok(ats::LogicalPlanDatasetResetToMetadata { dataset_id }.into_logical_plan())
+    }
+
+    #[tracing::instrument(name = "FlowControllerResetToMetadata::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
+    async fn build_task_resource(
+        &self,
+        flow: &fs::FlowState,
+    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+        let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
+            return Ok(None);
+        };
+
+        Ok(Some(fs::FlowTaskResource {
+            account: target.account.clone(),
+            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::ResetToMetadata(
+                ts::TaskSpecResetToMetadata {
+                    common: ts::TaskSpecCommon::default(),
+                    params: ts::ResetToMetadataParams {
+                        target: Some(target),
+                    },
+                },
+            )),
+        }))
+    }
+
+    async fn map_task_outcome(
+        &self,
+        flow: &fs::FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<ts::TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        let result = match outcome {
+            Outcome::Success(success) => {
+                ts::TaskPayload::from_success::<ats::ResetToMetadataResultPayload>(success)
+                    .int_err()?
+                    .chain
+                    .into()
+            }
+            Outcome::NoOp(_) => CompactionResult::NothingToDo,
+            Outcome::Failed(failed) => {
+                return Ok(ts::TaskOutcome::Failed(DatasetTaskHelper::map_failure(
+                    flow, failed,
+                )?));
+            }
+            Outcome::Cancelled(_) => return Ok(ts::TaskOutcome::Cancelled),
+        };
+        Ok(ts::TaskOutcome::Success(
+            ats::TaskResultDatasetResetToMetadata {
+                compaction_metadata_only_result: result,
+            }
+            .into_task_result(),
+        ))
     }
 
     #[tracing::instrument(

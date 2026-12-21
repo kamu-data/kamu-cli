@@ -21,6 +21,7 @@ use kamu_task_system::TaskErrorPayload;
 use crate::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
+    DatasetTaskHelper,
     DatasetUpdateSource,
     DatasetUpdateTaskHelper,
     DerivedDatasetFlowSensor,
@@ -89,7 +90,7 @@ impl FlowControllerTransform {
             )
             .into_task_error());
         }
-        DatasetUpdateTaskHelper::map_failure(flow, failed)
+        DatasetTaskHelper::map_failure(flow, failed)
     }
 }
 
