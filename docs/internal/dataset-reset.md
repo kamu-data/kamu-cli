@@ -144,6 +144,9 @@ from `HEAD` (from an earlier reset, compaction, or an attempt that lost its `HEA
 moved after planning fails the swap as `SetReferenceFailed(CASFailed)` and nothing changes, in the
 CLI and in the reset tasks alike.
 
+**Another transform.** The new head of a derivative may be under another `SetTransform` than the current one. `ResetJob`
+then checks that the principal may read its inputs, [as a push does](dataset-sync.md#activated-transforms).
+
 **A plan that moves nothing.** When `HEAD` is already at the new head, `ResetJob` returns equal heads
 without executing the plan, so no message about the reference is posted.
 
@@ -233,7 +236,7 @@ flowchart LR
 
 | Error | Raised by | Meaning |
 | --- | --- | --- |
-| `ResetError::NotFound`, `Access` | job | the dataset is missing, or the caller lacks Maintain |
+| `ResetError::NotFound`, `Access` | job | the dataset is missing, the caller lacks Maintain, or may not read an input of the transform the reset activates |
 | `ResetError::Hook` | job | a [hook](dataset-operations.md#1-components) of the caller ended the job |
 | `ResetPlanningError::OldHeadMismatch` | planner | the head changed since the caller looked |
 | `ResetExecutionError::SetReferenceFailed(BlockNotFound)` | executor | the target block is not in the dataset's block store |
@@ -255,7 +258,7 @@ legacy tasks and GraphQL, by [task-system.md](task-system.md#73-reset). Reset to
 | What | Where |
 | --- | --- |
 | Planner and executor: drop the last block, reset to the current head, unknown block, old-head mismatch, default `Seed` | [`test_reset_service_impl.rs`](../../src/infra/core/tests/tests/test_reset_service_impl.rs) |
-| Job: authorization, a missing dataset, the commit hook | [`test_reset_job.rs`](../../src/infra/core/tests/tests/dataset_jobs/test_reset_job.rs) |
+| Job: authorization, an older transform, a missing dataset, the commit hook | [`test_reset_job.rs`](../../src/infra/core/tests/tests/dataset_jobs/test_reset_job.rs) |
 | Worker of `Reset` resources: results, failures, cancellation, a lost claim | [`test_reset_task_worker.rs`](../../src/adapter/task-dataset/tests/tests/test_reset_task_worker.rs) |
 | Metadata-only compaction; transform status after an input reset | `test_compaction_services_impl.rs` (`test_dataset_keep_metadata_only_compact`), `test_transform_services_impl.rs` |
 | Flow controllers, sensor recovery, flow agent | `test_flow_controller_reset.rs`, `test_flow_controller_reset_to_metadata.rs`, `test_derived_dataset_flow_sensor.rs`, `test_flow_agent/test_manual_triggers.rs` |

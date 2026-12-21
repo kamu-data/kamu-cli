@@ -208,6 +208,10 @@ impl TransformInputsHarness {
             .map(|(permission, name)| (*permission, (*name).to_string()))
             .collect();
         let mut mock_dataset_permission_checker = MockDatasetPermissionChecker::new();
+        // Asked only when `baz` is created from a snapshot
+        mock_dataset_permission_checker
+            .expect_check_permission()
+            .returning(|_, _, _| Ok(()));
         mock_dataset_permission_checker
             .expect_classify_dataset_handles_by_allowance()
             .returning(move |_, handles, permission| {

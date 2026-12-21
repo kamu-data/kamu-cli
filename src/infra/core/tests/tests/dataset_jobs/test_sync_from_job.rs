@@ -12,8 +12,19 @@ use std::sync::Arc;
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_core::*;
-use kamu_datasets::{DatasetPermission, MockDatasetPermissionChecker};
-use pretty_assertions::assert_matches;
+use kamu_datasets::{
+    CreateDatasetError,
+    CreateDatasetResult,
+    CreateDatasetUseCase,
+    CreateDatasetUseCaseOptions,
+    DatasetPermission,
+    MockDatasetPermissionChecker,
+};
+use odf::metadata::AsTypedBlock as _;
+use odf::metadata::testing::MetadataFactory;
+use pretty_assertions::{assert_eq, assert_matches};
+
+use super::switched_transform::SwitchedTransform;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -46,10 +57,51 @@ async fn test_sync_into_dataset_created_since_planning_unauthorized() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_a_pull_that_activates_a_transform_needs_its_inputs_readable() {
+    let (harness, SwitchedTransform { foo, baz }) =
+        SyncFromJobHarness::with_switched_transform().await;
+    let head = harness.get_head(&baz).await;
+    let target = PullLocalTarget::existing(baz.dataset_handle.clone());
+
+    assert_matches!(
+        harness.pull_into(target.clone()).await,
+        Err(SyncFromJobError::Sync(SyncError::Access(
+            odf::AccessError::Unauthorized(_)
+        )))
+    );
+    assert_eq!(harness.get_head(&baz).await, head);
+
+    // An input the node does not have is no obstacle
+    harness.delete_dataset(&foo).await;
+    harness.pull_into(target).await.unwrap();
+    assert_eq!(harness.get_head(&baz).await, baz.head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_a_pull_that_creates_a_derivative_needs_its_inputs_readable() {
+    let (harness, SwitchedTransform { foo, .. }) =
+        SyncFromJobHarness::with_switched_transform().await;
+    let target = PullLocalTarget::to_create(BaseRepoHarness::alias("pulled"));
+
+    assert_matches!(
+        harness.pull_into(target.clone()).await,
+        Err(SyncFromJobError::Sync(SyncError::Access(
+            odf::AccessError::Unauthorized(_)
+        )))
+    );
+
+    harness.delete_dataset(&foo).await;
+    harness.pull_into(target).await.unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The sync service has no expectations, so a transfer fails the test
 #[oop::extend(BaseUseCaseHarness, base_use_case_harness)]
 struct SyncFromJobHarness {
     base_use_case_harness: BaseUseCaseHarness,
@@ -58,6 +110,7 @@ struct SyncFromJobHarness {
 }
 
 impl SyncFromJobHarness {
+    /// A transfer fails the test
     fn denying_write_on_foo() -> Self {
         let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
 
@@ -76,15 +129,74 @@ impl SyncFromJobHarness {
         );
 
         let mut b = dill::CatalogBuilder::new_chained(base_use_case_harness.catalog());
-        b.add::<SyncFromJobImpl>()
-            .add_value(MockSyncService::new())
+        b.add_value(MockSyncService::new())
             .bind::<dyn SyncService, MockSyncService>();
-        let catalog = b.build();
+        Self::from_builder(base_use_case_harness, b)
+    }
 
+    /// Each pull transfers up to the block of `baz` whose transform reads `foo`,
+    /// also when it creates another dataset
+    async fn with_switched_transform() -> (Self, SwitchedTransform) {
+        let (base_use_case_harness, switched) = SwitchedTransform::create().await;
+
+        let new_head = switched.baz.head.clone();
+        let mut mock_sync_service = MockSyncService::new();
+        mock_sync_service
+            .expect_sync_from()
+            .returning(move |request, _, _| {
+                Ok(SyncFromTransfer::Transferred(SyncFromTransferred {
+                    target: Self::transferred_target(request.dst),
+                    new_head: new_head.clone(),
+                    num_blocks: 1,
+                    increment: MockSyncService::REPORTED_INCREMENT,
+                }))
+            });
+
+        let mut b = dill::CatalogBuilder::new_chained(base_use_case_harness.catalog());
+        b.add_value(mock_sync_service)
+            .bind::<dyn SyncService, MockSyncService>()
+            .add_value(StubCreateDatasetUseCase {
+                handle: switched.baz.dataset_handle.clone(),
+                dataset: switched.baz.dataset.clone(),
+            })
+            .bind::<dyn CreateDatasetUseCase, StubCreateDatasetUseCase>();
+
+        (Self::from_builder(base_use_case_harness, b), switched)
+    }
+
+    fn from_builder(
+        base_use_case_harness: BaseUseCaseHarness,
+        mut b: dill::CatalogBuilder,
+    ) -> Self {
+        let catalog = b.add::<SyncFromJobImpl>().build();
         Self {
             base_use_case_harness,
             job: catalog.get_one().unwrap(),
             alias_foo: BaseRepoHarness::alias("foo"),
+        }
+    }
+
+    fn transferred_target(dst: SyncFromTarget) -> SyncFromTransferredTarget {
+        match dst {
+            SyncFromTarget::Existing {
+                dataset,
+                expected_head,
+            } => SyncFromTransferredTarget::Existing {
+                dataset,
+                expected_head,
+            },
+            SyncFromTarget::New(alias) => {
+                let block = MetadataFactory::metadata_block(
+                    MetadataFactory::seed(odf::DatasetKind::Derivative).build(),
+                )
+                .build();
+                SyncFromTransferredTarget::New {
+                    alias,
+                    seed_block_bytes: BaseRepoHarness::serialize_block(&block).1,
+                    seed_block: block.into_typed().unwrap(),
+                    visibility: odf::DatasetVisibility::Private,
+                }
+            }
         }
     }
 
@@ -101,6 +213,30 @@ impl SyncFromJobHarness {
         self.job
             .run(&target, &remote_ref, SyncOptions::default(), None)
             .await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Answers with a dataset that is already stored, at the requested head
+struct StubCreateDatasetUseCase {
+    handle: odf::DatasetHandle,
+    dataset: Arc<dyn odf::Dataset>,
+}
+
+#[async_trait::async_trait]
+impl CreateDatasetUseCase for StubCreateDatasetUseCase {
+    async fn execute(
+        &self,
+        _dataset_alias: &odf::DatasetAlias,
+        _seed_block: odf::MetadataBlockTyped<odf::metadata::Seed>,
+        options: CreateDatasetUseCaseOptions,
+    ) -> Result<CreateDatasetResult, CreateDatasetError> {
+        Ok(CreateDatasetResult::new(
+            self.handle.clone(),
+            self.dataset.clone(),
+            options.initial_head.unwrap(),
+        ))
     }
 }
 

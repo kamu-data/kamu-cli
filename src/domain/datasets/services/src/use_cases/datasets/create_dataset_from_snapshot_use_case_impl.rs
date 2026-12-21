@@ -17,6 +17,7 @@ use kamu_accounts::{
     DidSecretKeyRepository,
     Principal,
 };
+use kamu_auth_rebac::{RebacDatasetRefUnresolvedError, RebacDatasetRegistryFacade};
 use kamu_core::DidGenerator;
 use kamu_datasets::{
     CreateDatasetFromSnapshotError,
@@ -24,6 +25,7 @@ use kamu_datasets::{
     CreateDatasetResult,
     CreateDatasetUseCaseOptions,
     DatasetEntry,
+    DatasetPermission,
     DatasetRegistry,
     ResolvedDataset,
 };
@@ -39,6 +41,7 @@ pub struct CreateDatasetFromSnapshotUseCaseImpl {
     system_time_source: Arc<dyn SystemTimeSource>,
     did_generator: Arc<dyn DidGenerator>,
     dataset_registry: Arc<dyn DatasetRegistry>,
+    rebac_dataset_registry_facade: Arc<dyn RebacDatasetRegistryFacade>,
     create_helper: Arc<CreateDatasetUseCaseHelper>,
     did_secret_encryption_key: Option<SecretString>,
     did_secret_key_repo: Arc<dyn DidSecretKeyRepository>,
@@ -59,6 +62,7 @@ impl CreateDatasetFromSnapshotUseCaseImpl {
         system_time_source: Arc<dyn SystemTimeSource>,
         did_generator: Arc<dyn DidGenerator>,
         dataset_registry: Arc<dyn DatasetRegistry>,
+        rebac_dataset_registry_facade: Arc<dyn RebacDatasetRegistryFacade>,
         create_helper: Arc<CreateDatasetUseCaseHelper>,
         did_secret_encryption_config: Arc<DidSecretEncryptionConfig>,
         did_secret_key_repo: Arc<dyn DidSecretKeyRepository>,
@@ -69,6 +73,7 @@ impl CreateDatasetFromSnapshotUseCaseImpl {
             system_time_source,
             did_generator,
             dataset_registry,
+            rebac_dataset_registry_facade,
             create_helper,
             did_secret_encryption_key: did_secret_encryption_config
                 .encryption_key
@@ -76,6 +81,46 @@ impl CreateDatasetFromSnapshotUseCaseImpl {
                 .map(|encryption_key| SecretString::from(encryption_key.clone())),
             did_secret_key_repo,
             rebac_svc,
+        }
+    }
+
+    /// Reports an input that the principal may not read as a missing one
+    async fn check_inputs_readable(
+        &self,
+        snapshot: &odf::DatasetSnapshot,
+    ) -> Result<(), CreateDatasetFromSnapshotError> {
+        use odf::metadata::EnumWithVariants as _;
+
+        let inputs = snapshot
+            .metadata
+            .iter()
+            .filter_map(|event| event.as_variant::<odf::metadata::SetTransform>())
+            .flat_map(|set_transform| &set_transform.inputs);
+
+        let mut missing_inputs = Vec::new();
+        for input in inputs {
+            use RebacDatasetRefUnresolvedError as E;
+            match self
+                .rebac_dataset_registry_facade
+                .resolve_dataset_handle_by_ref(&input.dataset_ref, DatasetPermission::Read)
+                .await
+            {
+                Ok(_) => {}
+                Err(E::NotFound(_) | E::Access(_)) => {
+                    missing_inputs.push(input.dataset_ref.clone());
+                }
+                Err(E::Internal(e)) => return Err(e.into()),
+            }
+        }
+
+        if missing_inputs.is_empty() {
+            Ok(())
+        } else {
+            Err(odf::dataset::MissingInputsError {
+                dataset_ref: snapshot.name.as_local_ref(),
+                missing_inputs,
+            }
+            .into())
         }
     }
 }
@@ -97,6 +142,10 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
 
         let principal_account =
             CreateDatasetUseCaseHelper::principal_owner_account(&self.principal)?;
+
+        // Checked before validation, which reports the missing inputs alone and so would
+        // tell them from the unreadable ones
+        self.check_inputs_readable(&snapshot).await?;
 
         // Validate / resolve metadata events from the snapshot
         odf::dataset::normalize_and_validate_dataset_snapshot(

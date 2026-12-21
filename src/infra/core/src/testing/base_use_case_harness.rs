@@ -15,7 +15,7 @@ use kamu_accounts::{CurrentAccountSubject, Principal};
 use kamu_auth_rebac_services::RebacDatasetRegistryFacadeImpl;
 use kamu_core::{MockDidGenerator, TenancyConfig};
 use kamu_datasets::{DatasetPermissionChecker, MockDatasetPermissionChecker};
-use kamu_datasets_services::DatasetOperationGuardImpl;
+use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use messaging_outbox::{MockOutbox, Outbox};
 use time_source::SystemTimeSourceStub;
 
@@ -150,6 +150,7 @@ impl BaseUseCaseHarness {
 
             b.add::<RebacDatasetRegistryFacadeImpl>();
             b.add::<DatasetOperationGuardImpl>();
+            b.add::<TransformInputsAccessCheckerImpl>();
             NoOpDatabasePlugin::init_database_components(&mut b);
 
             if let Some(mock_outbox) = options.mock_outbox {

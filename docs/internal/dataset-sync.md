@@ -512,6 +512,7 @@ How `kamu pull` uses pull aliases to decide that a dataset is synced belongs to
 | Server push to a new dataset | logged-in caller; the account in the path must be the caller's |
 | Server push that activates a transform | Read on its inputs, for the pusher ([below](#activated-transforms)) |
 | `kamu pull` sync jobs | `SyncFrom`: Write on an existing destination, for the whole plan and again in `SyncFromJob` on the destination it finds ([dataset-pull.md](dataset-pull.md#7-authorization)) |
+| Pull that activates a transform | Read on its inputs, for the principal of the job ([below](#activated-transforms)) |
 | `kamu push` | `SyncTo`: Read on each pushed dataset, for the whole push before planning and again in `SyncToJob`; the remote server decides about the destination |
 | Update task sync jobs | `SyncFrom` in `SyncFromJob`, which always passes for `Principal::Node`, as which the task runs ([dataset-pull.md](dataset-pull.md#8-server-use)) |
 
@@ -540,8 +541,16 @@ each input for the principal that moves `HEAD`, in the transaction of the move.
 - **The search follows block hashes,** not the hints of the chain: hints know only the blocks under `HEAD` and would skip
   a transform among the new ones.
 
-`AppendDatasetMetadataBatchUseCase` makes the check for a push. A block committed through the API is checked by
-`CommitDatasetEventUseCase`, which refuses missing inputs too.
+| Way to activate a transform | Where it is checked | A missing input |
+| --- | --- | --- |
+| Push | `AppendDatasetMetadataBatchUseCase` | allowed |
+| Pull | `SyncFromJob`, in the transaction that moves `HEAD` or creates the dataset | allowed |
+| [Reset to a block](dataset-reset.md#5-reset-to-a-block) | `ResetJob`, before its commit hook | allowed |
+| Block committed through the API | `CommitDatasetEventUseCase` | refused |
+| Creation from a snapshot | `CreateDatasetFromSnapshotUseCase`, before it writes anything | refused |
+
+A snapshot's unreadable inputs are reported with its missing ones, as `MissingInputs`, under the references that the
+snapshot gives them. A compaction keeps the active transform, so it checks none.
 
 ---
 

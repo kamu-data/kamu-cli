@@ -23,6 +23,7 @@ use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_matches};
 
 use super::recording_hooks::RecordingHooks;
+use super::switched_transform::SwitchedTransform;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -195,6 +196,28 @@ async fn test_a_reset_ended_by_its_hook_leaves_the_head() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_a_reset_to_an_older_transform_needs_its_inputs_readable() {
+    let (base_use_case_harness, SwitchedTransform { foo, baz }) = SwitchedTransform::create().await;
+    let harness = ResetJobHarness::from_base(base_use_case_harness);
+    let head = harness.get_head(&baz).await;
+    let hooks = RecordingHooks::default();
+
+    assert_matches!(
+        harness.reset_to(&baz, &baz.head, &hooks).await,
+        Err(ResetError::Access(odf::AccessError::Unauthorized(_)))
+    );
+    assert_eq!(hooks.committed(), vec![]);
+    assert_eq!(harness.get_head(&baz).await, head);
+
+    // An input the node does not have is no obstacle
+    harness.delete_dataset(&foo).await;
+    harness.reset_to(&baz, &baz.head, &hooks).await.unwrap();
+    assert_eq!(harness.get_head(&baz).await, baz.head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseUseCaseHarness, base_use_case_harness)]
 struct ResetJobHarness {
     base_use_case_harness: BaseUseCaseHarness,
@@ -211,7 +234,10 @@ impl ResetJobHarness {
                 .with_maybe_permission_checker(Some(mock_dataset_permission_checker))
                 .with_maybe_mock_did_generator(Some(mock_did_generator)),
         );
+        Self::from_base(base_use_case_harness)
+    }
 
+    fn from_base(base_use_case_harness: BaseUseCaseHarness) -> Self {
         let mut b = dill::CatalogBuilder::new_chained(base_use_case_harness.catalog());
         b.add::<ResetJobImpl>()
             .add::<ResetPlannerImpl>()

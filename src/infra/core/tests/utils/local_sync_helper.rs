@@ -13,7 +13,7 @@ use database_common::transaction;
 use kamu::SyncFromJobImpl;
 use kamu_core::*;
 use kamu_datasets::{AlwaysHappyDatasetPermissionChecker, DatasetRegistry, DatasetRegistryExt};
-use kamu_datasets_services::DatasetOperationGuardImpl;
+use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,6 +29,7 @@ impl LocalSyncHelper {
             catalog: dill::CatalogBuilder::new_chained(catalog)
                 .add::<SyncFromJobImpl>()
                 .add::<DatasetOperationGuardImpl>()
+                .add::<TransformInputsAccessCheckerImpl>()
                 .add::<AlwaysHappyDatasetPermissionChecker>()
                 .build(),
         }

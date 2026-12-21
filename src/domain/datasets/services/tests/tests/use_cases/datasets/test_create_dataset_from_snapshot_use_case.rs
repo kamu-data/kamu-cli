@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
@@ -19,7 +20,11 @@ use kamu_accounts::{
     SAMPLE_DID_SECRET_KEY_ENCRYPTION_KEY,
 };
 use kamu_core::MockDidGenerator;
-use kamu_datasets::CreateDatasetFromSnapshotUseCase;
+use kamu_datasets::{
+    CreateDatasetFromSnapshotError,
+    CreateDatasetFromSnapshotUseCase,
+    MockDatasetPermissionChecker,
+};
 use kamu_datasets_services::CreateDatasetFromSnapshotUseCaseImpl;
 use kamu_datasets_services::utils::CreateDatasetUseCaseHelper;
 use odf::metadata::testing::MetadataFactory;
@@ -295,6 +300,71 @@ async fn test_create_dataset_from_snapshot_creates_did_secret_key() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_unreadable_inputs_of_a_snapshot_are_reported_as_missing() {
+    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+
+    let harness = CreateFromSnapshotUseCaseHarness::new_with_permission_checker(
+        Some(MockDidGenerator::predefined_dataset_ids(vec![
+            foo_id.clone(),
+        ])),
+        Some(MockDatasetPermissionChecker::denying_ids(HashSet::from([
+            foo_id.clone(),
+        ]))),
+    )
+    .await;
+    harness
+        .use_case
+        .execute(
+            MetadataFactory::dataset_snapshot()
+                .name(alias_foo.clone())
+                .kind(odf::DatasetKind::Root)
+                .build(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    harness.reset_collected_outbox_messages();
+
+    // Each input under the reference of the snapshot: an alias does not reveal the
+    // ID of a private dataset
+    let input_refs = vec![
+        alias_foo.as_local_ref(),
+        odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("missing")).as_local_ref(),
+        foo_id.as_local_ref(),
+    ];
+    let result = harness
+        .use_case
+        .execute(
+            MetadataFactory::dataset_snapshot()
+                .name(alias_bar.clone())
+                .kind(odf::DatasetKind::Derivative)
+                .push_event(
+                    MetadataFactory::set_transform()
+                        .inputs_from_refs(input_refs.clone())
+                        .build(),
+                )
+                .build(),
+            Default::default(),
+        )
+        .await;
+
+    assert_matches!(
+        result.map(|created| created.head),
+        Err(CreateDatasetFromSnapshotError::MissingInputs(e))
+            if e.dataset_ref == alias_bar.as_local_ref() && e.missing_inputs == input_refs
+    );
+    assert_matches!(
+        harness.check_dataset_exists(&alias_bar).await,
+        Err(odf::DatasetRefUnresolvedError::NotFound(_))
+    );
+    assert_eq!(harness.collected_outbox_messages(), "");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(DatasetBaseUseCaseHarness, dataset_base_use_case_harness)]
 struct CreateFromSnapshotUseCaseHarness {
     dataset_base_use_case_harness: DatasetBaseUseCaseHarness,
@@ -304,6 +374,13 @@ struct CreateFromSnapshotUseCaseHarness {
 
 impl CreateFromSnapshotUseCaseHarness {
     async fn new(maybe_mock_did_generator: Option<MockDidGenerator>) -> Self {
+        Self::new_with_permission_checker(maybe_mock_did_generator, None).await
+    }
+
+    async fn new_with_permission_checker(
+        maybe_mock_did_generator: Option<MockDidGenerator>,
+        maybe_mock_dataset_permission_checker: Option<MockDatasetPermissionChecker>,
+    ) -> Self {
         let dataset_base_use_case_harness =
             DatasetBaseUseCaseHarness::new(DatasetBaseUseCaseHarnessOpts {
                 system_time_source_provider: SystemTimeSourceProvider::Stub(
@@ -312,6 +389,7 @@ impl CreateFromSnapshotUseCaseHarness {
                     ),
                 ),
                 maybe_mock_did_generator,
+                maybe_mock_dataset_permission_checker,
                 ..DatasetBaseUseCaseHarnessOpts::default()
             })
             .await;

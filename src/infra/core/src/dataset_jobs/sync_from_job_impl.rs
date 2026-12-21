@@ -33,10 +33,13 @@ use kamu_datasets::{
     DatasetOperation,
     DatasetOperationGuard,
     DatasetOperationRequest,
+    DatasetPermissionError,
     DatasetRegistry,
+    ResolvedDataset,
+    TransformInputsAccessChecker,
 };
 
-use super::job_target::commit_job_head;
+use super::job_target::{commit_job_head, resolve_job_target};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -160,15 +163,25 @@ impl SyncFromJobImpl {
         expected_head: Option<&odf::Multihash>,
         new_head: &odf::Multihash,
     ) -> Result<(), SyncFromJobError> {
-        transaction!(|dataset_registry: Arc<dyn DatasetRegistry>| {
-            commit_job_head::<SyncFromJobError>(
-                dataset_registry.as_ref(),
-                target,
-                expected_head,
-                new_head,
-            )
-            .await?;
-        });
+        transaction!(
+            |dataset_registry: Arc<dyn DatasetRegistry>,
+             transform_inputs_access_checker: Arc<dyn TransformInputsAccessChecker>| {
+                let dataset =
+                    resolve_job_target::<SyncFromJobError>(dataset_registry.as_ref(), target)
+                        .await?;
+                transform_inputs_access_checker
+                    .check_activated_transform(&self.principal, &dataset, expected_head, new_head)
+                    .await
+                    .map_err(DatasetPermissionError::from)?;
+                commit_job_head::<SyncFromJobError>(
+                    dataset_registry.as_ref(),
+                    target,
+                    expected_head,
+                    new_head,
+                )
+                .await?;
+            }
+        );
         Ok(())
     }
 
@@ -179,12 +192,24 @@ impl SyncFromJobImpl {
         seed_block: odf::MetadataBlockTyped<odf::metadata::Seed>,
         options: CreateDatasetUseCaseOptions,
     ) -> Result<(), SyncFromJobError> {
-        transaction!(|create_dataset_use_case: Arc<dyn CreateDatasetUseCase>| {
-            create_dataset_use_case
-                .execute(alias, seed_block, options)
-                .await
-                .map_err(SyncError::from)?;
-        });
+        transaction!(
+            |create_dataset_use_case: Arc<dyn CreateDatasetUseCase>,
+             transform_inputs_access_checker: Arc<dyn TransformInputsAccessChecker>| {
+                let created = create_dataset_use_case
+                    .execute(alias, seed_block, options)
+                    .await
+                    .map_err(SyncError::from)?;
+                transform_inputs_access_checker
+                    .check_activated_transform(
+                        &self.principal,
+                        &ResolvedDataset::from_created(&created),
+                        None,
+                        &created.head,
+                    )
+                    .await
+                    .map_err(DatasetPermissionError::from)?;
+            }
+        );
         Ok(())
     }
 

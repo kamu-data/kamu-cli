@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use internal_error::ResultIntoInternal;
 use job_hooks::JobHookError;
 use kamu_accounts::Principal;
 use kamu_core::{
@@ -22,7 +23,14 @@ use kamu_core::{
     ResetPlanner,
     ResetResult,
 };
-use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
+use kamu_datasets::{
+    DatasetOperation,
+    DatasetOperationGuard,
+    DatasetPermissionError,
+    DatasetRegistry,
+    ResolvedDataset,
+    TransformInputsAccessChecker,
+};
 
 use super::job_target::authorize_and_resolve_job_target;
 use crate::utils::span_outcome::SpanOutcome;
@@ -37,6 +45,34 @@ pub struct ResetJobImpl {
 }
 
 impl ResetJobImpl {
+    /// The block to reset to may be under another transform than `HEAD`
+    async fn check_activated_transform(
+        &self,
+        transform_inputs_access_checker: &dyn TransformInputsAccessChecker,
+        dataset: &ResolvedDataset,
+        result: &ResetResult,
+    ) -> Result<(), ResetError> {
+        // Moving `HEAD` reports a missing block
+        if !dataset
+            .as_metadata_chain()
+            .contains_block(&result.new_head)
+            .await
+            .int_err()?
+        {
+            return Ok(());
+        }
+        transform_inputs_access_checker
+            .check_activated_transform(
+                &self.principal,
+                dataset,
+                result.old_head.as_ref(),
+                &result.new_head,
+            )
+            .await
+            .map_err(DatasetPermissionError::from)?;
+        Ok(())
+    }
+
     fn span_outcome(result: &Result<ResetResult, ResetError>) -> SpanOutcome {
         use odf::dataset::SetChainRefError as E;
 
@@ -82,6 +118,9 @@ impl ResetJob for ResetJobImpl {
         let result = transaction!(|transaction_catalog,
                                    dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                                    dataset_registry: Arc<dyn DatasetRegistry>,
+                                   transform_inputs_access_checker: Arc<
+            dyn TransformInputsAccessChecker,
+        >,
                                    planner: Arc<dyn ResetPlanner>,
                                    executor: Arc<dyn ResetExecutor>|
          -> Result<ResetResult, ResetError> {
@@ -101,6 +140,12 @@ impl ResetJob for ResetJobImpl {
             if result.is_unchanged() {
                 return Ok(result);
             }
+            self.check_activated_transform(
+                transform_inputs_access_checker.as_ref(),
+                &dataset,
+                &result,
+            )
+            .await?;
 
             attempt
                 .hooks

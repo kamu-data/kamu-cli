@@ -30,8 +30,8 @@ pub trait TransformInputsAccessChecker: Send + Sync {
 
     /// Checks the transform that moving `HEAD` of `dataset` from `old_head` to
     /// `new_head` makes active, for the principal moving it. Passes when the
-    /// active transform stays the same. Call it before `HEAD` moves, in the same
-    /// transaction, with the blocks of `new_head` appended.
+    /// active transform stays the same. Call it in the transaction that moves
+    /// `HEAD`, with the blocks of `new_head` appended.
     ///
     /// Passes an input the node does not have: a dataset pushed or pulled here
     /// may be derived from datasets that live elsewhere
@@ -57,6 +57,21 @@ pub enum CheckTransformInputsError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// For callers that treat an inaccessible input as any other missing permission
+impl From<CheckTransformInputsError> for DatasetPermissionError {
+    fn from(e: CheckTransformInputsError) -> Self {
+        match e {
+            CheckTransformInputsError::InaccessibleInputs(e) => {
+                Self::Access(odf::AccessError::Unauthorized(e.into()))
+            }
+            CheckTransformInputsError::Target(e) => e,
+            CheckTransformInputsError::Internal(e) => Self::Internal(e),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

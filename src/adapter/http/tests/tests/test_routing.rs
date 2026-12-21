@@ -32,6 +32,7 @@ use kamu_auth_rebac_inmem::InMemoryRebacRepository;
 use kamu_auth_rebac_services::{
     DefaultAccountProperties,
     DefaultDatasetProperties,
+    RebacDatasetRegistryFacadeImpl,
     RebacServiceImpl,
 };
 use kamu_datasets::*;
@@ -88,6 +89,7 @@ impl RepoFixture {
             .add::<InMemoryAccountRepository>()
             .add::<PredefinedAccountsRegistrator>()
             .add::<RebacServiceImpl>()
+            .add::<RebacDatasetRegistryFacadeImpl>()
             .add::<InMemoryRebacRepository>()
             .add::<InMemoryDidSecretKeyRepository>()
             .add_value(DidSecretEncryptionConfig::sample())

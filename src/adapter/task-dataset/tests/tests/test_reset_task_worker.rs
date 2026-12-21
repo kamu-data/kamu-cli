@@ -13,7 +13,7 @@ use std::sync::Arc;
 use background_agent_host::CancellationToken;
 use kamu::*;
 use kamu_adapter_task_dataset::*;
-use kamu_datasets_services::DatasetOperationGuardImpl;
+use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::ResourceID;
 use kamu_task_system::TaskErrorPayload;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
@@ -252,7 +252,8 @@ impl ResetTaskWorkerHarness {
             b.add::<ResetJobImpl>()
                 .add::<ResetPlannerImpl>()
                 .add::<ResetExecutorImpl>()
-                .add::<DatasetOperationGuardImpl>();
+                .add::<DatasetOperationGuardImpl>()
+                .add::<TransformInputsAccessCheckerImpl>();
         })
         .await;
         Self { base }

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod recording_hooks;
+mod switched_transform;
 mod test_compaction_job;
 mod test_polling_ingest_job;
 mod test_reset_job;

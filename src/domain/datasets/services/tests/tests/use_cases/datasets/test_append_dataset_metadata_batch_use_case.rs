@@ -466,6 +466,7 @@ async fn test_append_dataset_metadata_batch_with_unreadable_input_leaves_head() 
     let alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
 
     let permission_checker = MockDatasetPermissionChecker::new()
+        .expect_check_read_a_dataset(1, true)
         .make_expect_classify_datasets_by_allowance(
             DatasetPermission::Write,
             1,
