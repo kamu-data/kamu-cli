@@ -234,6 +234,22 @@ async fn test_a_returned_error_fails_the_task() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_a_returned_error_gives_way_to_a_cancellation() {
+    let harness = TaskExecutionHarness::with_scripted_worker(1).await;
+    harness.script().push(Behavior::Fail);
+    let id = harness.apply(json!({})).await;
+
+    harness.request_deletion_during_next_finish(id);
+    harness.run_until_finished(&id).await;
+    harness.settle().await;
+
+    harness.assert_cancelled(&id).await;
+    assert_eq!(harness.script().attempts().len(), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_panics_exhaust_the_attempts() {
     for max_reschedule_attempts in [0, 2] {
         let harness =

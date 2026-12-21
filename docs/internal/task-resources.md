@@ -428,7 +428,7 @@ the work through it, and the agent ends the claim when the worker did not
 
 | Method | Effect | When deletion was requested |
 | --- | --- | --- |
-| `fail` | `Finished` with a recoverable `Failed` saying "Internal error", without a typed `error`. The details go only to the agent's log, at error level, and to the `errored` count of its metric | The same: the task did fail |
+| `fail` | `Finished` with a recoverable `Failed` saying "Internal error", without a typed `error`. The details go only to the agent's log, at error level, and to the `errored` count of its metric | `Finished` with `Cancelled`; the log and the metric still have the error |
 | `reschedule_after_crash` | Back to `Queued`, counting a reschedule attempt. Once `backgroundAgents.taskWorkers.maxRescheduleAttempts` were counted, `Finished` with a recoverable `Failed`, whose `error` is `ExecutionAttemptsExhausted`. A panic's message is only logged | `Finished` with `Cancelled` |
 | `release_on_shutdown` | Back to `Queued`, not counted | `Finished` with `Cancelled` |
 

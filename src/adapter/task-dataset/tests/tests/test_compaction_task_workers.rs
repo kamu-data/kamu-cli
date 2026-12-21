@@ -22,7 +22,7 @@ use kamu_datasets_services::DatasetOperationGuardImpl;
 use kamu_resources::ResourceID;
 use kamu_task_system::TaskErrorPayload;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use kamu_task_system_services::{TaskExecutionError, TaskWorker};
+use kamu_task_system_services::{TaskExecutionEnd, TaskExecutionError, TaskWorker};
 use odf::metadata::tasks::{TaskOutcome, TaskStatus};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_ne};
@@ -96,72 +96,66 @@ async fn test_compaction_tasks_with_nothing_to_do_are_no_ops() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_compaction_task_retried_after_a_crash_plans_again() {
-    for head_moves in [false, true] {
-        let (harness, id, head) = CompactionTaskWorkersHarness::with_hanging_merge().await;
+async fn test_compaction_tasks_retried_after_a_crash_plan_again() {
+    for kind in TestedKind::ALL {
+        for head_moves in [false, true] {
+            let case = format!("{kind:?}, head moves: {head_moves}");
+            let (harness, id, head) = CompactionTaskWorkersHarness::with_hanging_merge(kind).await;
 
-        // The execution is cut off during the merge
-        let mut crashed = harness.claim_task(&id).await;
-        harness
-            .run_until(
-                harness.compaction_worker().as_ref(),
-                &mut crashed,
-                harness.executor().wait_merging(),
-            )
-            .await;
-        BaseTaskServiceHarness::abandon_claim(&crashed).await;
+            harness.crash_during_merge(kind, &id).await;
+            let old_head = if head_moves {
+                harness.append_info("foo").await
+            } else {
+                head
+            };
+            harness.executor().hang(false);
+            harness.run(kind, &id).await;
 
-        let old_head = if head_moves {
-            harness.append_info("foo").await
-        } else {
-            head
-        };
-        harness.executor().hang(false);
-        harness.run_compaction(&id).await;
-
-        let plan = harness.plan(&id).await.unwrap();
-        assert_eq!(plan.old_block_hash, old_head, "{head_moves}");
-        let result: CompactionResultPayload = harness.result(&id).await;
-        assert_eq!(result.chain.old_block_hash, old_head, "{head_moves}");
-        assert_eq!(
-            result.chain.new_block_hash,
-            harness.head("foo").await,
-            "{head_moves}"
-        );
+            let plan = harness.plan(&id).await.unwrap();
+            assert_eq!(plan.old_block_hash, old_head, "{case}");
+            let chain = harness.resulting_chain(kind, &id).await;
+            assert_eq!(chain.old_block_hash, old_head, "{case}");
+            assert_eq!(chain.new_block_hash, harness.head("foo").await, "{case}");
+        }
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_compaction_task_fails_when_another_writer_commits_first() {
-    let harness = CompactionTaskWorkersHarness::with_data().await;
-    let expected_head = harness.head("foo").await;
-    let concurrent_head = harness.race_next_commit("foo").await;
+async fn test_compaction_tasks_fail_when_another_writer_commits_first() {
+    for kind in TestedKind::ALL {
+        let harness = CompactionTaskWorkersHarness::with_data().await;
+        let expected_head = harness.head("foo").await;
+        let concurrent_head = harness.race_next_commit("foo").await;
 
-    let id = harness.run_new_compaction(json!({})).await;
+        let id = harness.queue_kind(kind).await;
+        harness.run(kind, &id).await;
 
-    // The success recorded in the same transaction was rolled back
-    let failed = harness.failure(&id).await;
-    assert!(failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: Some(expected_head),
-            actual_head: Some(concurrent_head.clone()),
-        }
-    );
-    assert_eq!(harness.head("foo").await, concurrent_head);
-    assert!(harness.queue_is_empty().await);
+        // The success recorded in the same transaction was rolled back
+        let failed = harness.failure(&id).await;
+        assert!(failed.recoverable, "{kind:?}");
+        assert_eq!(
+            HeadMoved::from_task_error(&failed.error.unwrap())
+                .unwrap()
+                .unwrap(),
+            HeadMoved {
+                expected_head: Some(expected_head),
+                actual_head: Some(concurrent_head.clone()),
+            },
+            "{kind:?}"
+        );
+        assert_eq!(harness.head("foo").await, concurrent_head, "{kind:?}");
+        assert!(harness.queue_is_empty().await, "{kind:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
 async fn test_compaction_task_cancelled_during_the_merge() {
-    let (harness, id, head) = CompactionTaskWorkersHarness::with_hanging_merge().await;
+    let (harness, id, head) =
+        CompactionTaskWorkersHarness::with_hanging_merge(TestedKind::Compaction).await;
 
     harness
         .cancel_after(
@@ -178,7 +172,8 @@ async fn test_compaction_task_cancelled_during_the_merge() {
 
 #[tokio::test]
 async fn test_compaction_task_stops_its_merge_on_a_shutdown() {
-    let (harness, id, head) = CompactionTaskWorkersHarness::with_hanging_merge().await;
+    let (harness, id, head) =
+        CompactionTaskWorkersHarness::with_hanging_merge(TestedKind::Compaction).await;
 
     harness
         .shut_down_after(
@@ -194,23 +189,16 @@ async fn test_compaction_task_stops_its_merge_on_a_shutdown() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_compaction_task_that_lost_its_claim_during_the_merge_commits_nothing() {
-    let (harness, id, head) = CompactionTaskWorkersHarness::with_hanging_merge().await;
-    let mut stale = harness.claim_task(&id).await;
+async fn test_compaction_tasks_that_lost_their_claim_during_the_merge_commit_nothing() {
+    for kind in TestedKind::ALL {
+        let (harness, id, head) = CompactionTaskWorkersHarness::with_hanging_merge(kind).await;
 
-    let worker = harness.compaction_worker();
-    let (end, ()) = tokio::join!(
-        worker.execute(&mut stale, CancellationToken::new()),
-        async {
-            harness.executor().wait_merging().await;
-            harness.abandon_claim_of(&id).await;
-            harness.executor().finish_merge();
-        }
-    );
+        let end = harness.lose_claim_during_merge(kind, &id).await;
 
-    assert_matches!(end, Err(TaskExecutionError::ClaimLost));
-    assert_eq!(harness.head("foo").await, head);
-    assert_eq!(harness.status(&id).await, TaskStatus::Queued);
+        assert_matches!(end, Err(TaskExecutionError::ClaimLost), "{kind:?}");
+        assert_eq!(harness.head("foo").await, head, "{kind:?}");
+        assert_eq!(harness.status(&id).await, TaskStatus::Queued, "{kind:?}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -369,12 +357,12 @@ impl CompactionTaskWorkersHarness {
         harness
     }
 
-    /// A queued compaction of `foo` [with data](Self::with_data), whose merge
-    /// hangs, and the head of `foo`
-    async fn with_hanging_merge() -> (Self, ResourceID, odf::Multihash) {
+    /// A queued task of `foo` [with data](Self::with_data), whose merge hangs,
+    /// and the head of `foo`
+    async fn with_hanging_merge(kind: TestedKind) -> (Self, ResourceID, odf::Multihash) {
         let harness = Self::with_data().await;
         harness.executor().hang(true);
-        let id = harness.queue_compaction(json!({})).await;
+        let id = harness.queue_kind(kind).await;
         let head = harness.head("foo").await;
         (harness, id, head)
     }
@@ -429,26 +417,101 @@ impl CompactionTaskWorkersHarness {
         self.queue(limits).await
     }
 
-    async fn run_compaction(&self, id: &ResourceID) {
-        self.run_with(self.compaction_worker().as_ref(), id).await;
+    async fn queue_reset_to_metadata(&self) -> ResourceID {
+        self.queue(json!({
+            "kind": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata",
+            "target": "Dataset:alice/foo",
+        }))
+        .await
     }
 
     async fn run_new_compaction(&self, limits: serde_json::Value) -> ResourceID {
         let id = self.queue_compaction(limits).await;
-        self.run_compaction(&id).await;
+        self.run(TestedKind::Compaction, &id).await;
         id
     }
 
     async fn run_new_reset_to_metadata(&self) -> ResourceID {
-        let id = self
-            .queue(json!({
-                "kind": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata",
-                "target": "Dataset:alice/foo",
-            }))
-            .await;
-        self.run_with(self.reset_to_metadata_worker().as_ref(), &id)
-            .await;
+        let id = self.queue_reset_to_metadata().await;
+        self.run(TestedKind::ResetToMetadata, &id).await;
         id
+    }
+
+    async fn queue_kind(&self, kind: TestedKind) -> ResourceID {
+        match kind {
+            TestedKind::Compaction => self.queue_compaction(json!({})).await,
+            TestedKind::ResetToMetadata => self.queue_reset_to_metadata().await,
+        }
+    }
+
+    /// Runs the queued task to its end
+    async fn run(&self, kind: TestedKind, id: &ResourceID) {
+        match kind {
+            TestedKind::Compaction => self.run_with(self.compaction_worker().as_ref(), id).await,
+            TestedKind::ResetToMetadata => {
+                self.run_with(self.reset_to_metadata_worker().as_ref(), id)
+                    .await;
+            }
+        }
+    }
+
+    /// The execution is cut off during its merge, and the task queued again
+    async fn crash_during_merge(&self, kind: TestedKind, id: &ResourceID) {
+        let mut execution = self.claim_task(id).await;
+        let executor = self.executor();
+        let merging = executor.wait_merging();
+        match kind {
+            TestedKind::Compaction => {
+                self.run_until(self.compaction_worker().as_ref(), &mut execution, merging)
+                    .await;
+            }
+            TestedKind::ResetToMetadata => {
+                self.run_until(
+                    self.reset_to_metadata_worker().as_ref(),
+                    &mut execution,
+                    merging,
+                )
+                .await;
+            }
+        }
+        BaseTaskServiceHarness::abandon_claim(&execution).await;
+    }
+
+    /// The merge ends after the claim was taken from its execution
+    async fn lose_claim_during_merge(
+        &self,
+        kind: TestedKind,
+        id: &ResourceID,
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        let mut stale = self.claim_task(id).await;
+        let shutdown = CancellationToken::new();
+        let execute = async {
+            match kind {
+                TestedKind::Compaction => {
+                    self.compaction_worker().execute(&mut stale, shutdown).await
+                }
+                TestedKind::ResetToMetadata => {
+                    self.reset_to_metadata_worker()
+                        .execute(&mut stale, shutdown)
+                        .await
+                }
+            }
+        };
+        let (end, ()) = tokio::join!(execute, async {
+            self.executor().wait_merging().await;
+            self.abandon_claim_of(id).await;
+            self.executor().finish_merge();
+        });
+        end
+    }
+
+    async fn resulting_chain(&self, kind: TestedKind, id: &ResourceID) -> RewrittenChain {
+        match kind {
+            TestedKind::Compaction => self.result::<CompactionResultPayload>(id).await.chain,
+            TestedKind::ResetToMetadata => {
+                self.result::<ResetToMetadataResultPayload>(id).await.chain
+            }
+        }
     }
 
     async fn plan(&self, id: &ResourceID) -> Option<CompactionPlanPayload> {
@@ -483,6 +546,19 @@ impl CompactionTaskWorkersHarness {
             new_num_blocks,
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The kinds whose workers run the same job
+#[derive(Debug, Clone, Copy)]
+enum TestedKind {
+    Compaction,
+    ResetToMetadata,
+}
+
+impl TestedKind {
+    const ALL: [Self; 2] = [Self::Compaction, Self::ResetToMetadata];
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

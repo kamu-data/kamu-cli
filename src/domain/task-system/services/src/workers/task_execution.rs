@@ -212,7 +212,7 @@ impl TaskExecution {
     }
 
     /// Fails the task, recoverably, for an execution that returned an error: an
-    /// answer, not a crash
+    /// answer, not a crash. A task whose deletion was requested ends as cancelled
     pub(crate) async fn fail(&self, error: &InternalError) -> Result<(), TaskExecutionError> {
         // Says no more than that, with no typed error as no worker classified
         // it: the agent logs the details, which are not for the readers of the
@@ -223,7 +223,7 @@ impl TaskExecution {
                 recoverable: true,
                 error: None,
             });
-        self.finish(outcome, OnCancellation::Finish).await
+        self.finish(outcome, OnCancellation::Cancel).await
     }
 
     /// Queues the task again after its execution crashed, counting the attempt,
