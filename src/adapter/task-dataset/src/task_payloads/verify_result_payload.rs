@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 pub struct VerifyResultPayload {
     /// `HEAD` when the verification started: every block up to it was verified
     pub verified_head: odf::Multihash,
-    /// Whether the transforms were replayed, which only a derivative has
+    /// Whether transforms were replayed. False for a root, which has none, and
+    /// for a derivative whose transform never ran
     pub replayed_transform: bool,
 }
 

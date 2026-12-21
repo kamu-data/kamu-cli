@@ -145,7 +145,8 @@ pub struct VerificationResult {
 pub struct VerifiedChain {
     /// The end of the verified block range
     pub head: odf::Multihash,
-    /// Whether the transforms were replayed, which only a derivative has
+    /// Whether transforms were replayed. False for a root, which has none, and
+    /// for a derivative whose transform never ran
     pub replayed_transforms: bool,
 }
 

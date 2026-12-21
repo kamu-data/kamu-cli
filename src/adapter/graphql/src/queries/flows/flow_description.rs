@@ -401,8 +401,8 @@ struct FlowDescriptionVerifyResult {
     /// Hash of the head block when the verification started: every block up to
     /// it was verified
     verified_head: Multihash<'static>,
-    /// Whether the transformation was replayed, which only a derivative dataset
-    /// has
+    /// Whether transformations were replayed: not for a root dataset, nor for a
+    /// derivative one whose transformation never ran
     replayed_transform: bool,
 }
 

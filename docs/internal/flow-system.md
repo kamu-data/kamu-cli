@@ -931,7 +931,7 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerCompactionFlow(compactionConfigInput?)` | same | root; config validated |
 | `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
-| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the active transform readable by the caller. A root has nothing to replay |
+| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the replayed transforms, also of transforms replaced since, readable by the caller. A root has nothing to replay |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
 | `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
@@ -952,11 +952,11 @@ such as `FlowIncompatibleDatasetKind`, `FlowPreconditionsNotMet`, `FlowTypeIsNot
 `FlowInvalidRunConfigurations`, `FlowInvalidConfigInputError`, `FlowNotFound`. Only internal
 errors and a refused resume become GraphQL errors: the resume mutations return a `Boolean`.
 
-The flow preconditions of a transform, and of a verification that replays it, include `Read` on every
-input for the caller
+The flow preconditions of a transform include `Read` on every input for the caller
 (`TransformInputsAccessChecker`, which also checks every [transform that becomes
 active](dataset-sync.md#activated-transforms)). It names every input that fails, missing or unreadable
-alike.
+alike. A verification with a replay checks the inputs that the replay reads instead
+(`TransformPlanner::get_verification_inputs`), by the rule of `VerifyJob`, and names them by ID.
 
 ### Types
 

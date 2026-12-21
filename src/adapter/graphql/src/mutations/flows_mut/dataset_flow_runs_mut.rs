@@ -17,7 +17,7 @@ use super::{
     FlowPreconditionsNotMet,
     check_if_flow_belongs_to_dataset,
     ensure_flow_preconditions,
-    ensure_transform_can_be_replayed,
+    ensure_transforms_can_be_replayed,
 };
 use crate::mutations::ensure_flow_applied_to_expected_dataset_kind;
 use crate::prelude::*;
@@ -357,7 +357,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
         let replay_transform = verify_config_input.is_some_and(|input| input.replay_transform);
         if replay_transform
             && let Some(e) =
-                ensure_transform_can_be_replayed(ctx, self.dataset_request_state).await?
+                ensure_transforms_can_be_replayed(ctx, self.dataset_request_state).await?
         {
             return Ok(TriggerFlowResult::PreconditionsNotMet(e));
         }

@@ -59,6 +59,36 @@ impl TransformPlannerImpl {
         Ok(self.dataset_registry.get_dataset_by_handle(&handle).await)
     }
 
+    /// Fails when the input does not have the last block that a recorded
+    /// transform consumed, such as an input pulled only after its compaction
+    async fn ensure_consumed_block_present(
+        query_input: &odf::metadata::ExecuteTransformInput,
+        datasets_map: &ResolvedDatasetsMap,
+    ) -> Result<(), VerifyTransformPlanError> {
+        let Some(consumed_head) = query_input.last_block_hash() else {
+            return Ok(());
+        };
+        let input = datasets_map.get_by_id(&query_input.dataset_id);
+        if input
+            .as_metadata_chain()
+            .contains_block(consumed_head)
+            .await
+            .int_err()?
+        {
+            return Ok(());
+        }
+        Err(InvalidInputIntervalError {
+            input_dataset: input.get_handle().clone(),
+            head: consumed_head.clone(),
+            tail: query_input
+                .prev_block_hash
+                .as_ref()
+                .unwrap_or(consumed_head)
+                .clone(),
+        }
+        .into())
+    }
+
     /// Reads the derivative's side of the next transform as of `maybe_head`,
     /// or as of the current head, and resolves its inputs
     // TODO: PERF: Avoid multiple passes over metadata chain
@@ -443,6 +473,7 @@ impl TransformPlanner for TransformPlannerImpl {
                     .ok_or_else(|| TransformInputsChangedError {
                         dataset_handle: target.get_handle().clone(),
                     })?;
+                Self::ensure_consumed_block_present(slice, &datasets_map).await?;
 
                 inputs.push(
                     get_transform_input_from_query_input(slice.clone(), alias, &datasets_map)

@@ -606,7 +606,8 @@ It verifies the chain up to the head it finds when it starts, and changes nothin
 [concurrency key](#4-task-queue): writers of the dataset do not wait for it, nor it for them. It saves no plan, and an
 attempt after a restart verifies the head of that moment from the beginning.
 
-The result is a `VerifyResult` with the verified head, and whether transforms were replayed: never for a root.
+The result is a `VerifyResult` with the verified head, and whether transforms were replayed: never for a root,
+nor for a derivative whose transform never ran.
 
 | Failure | `error` | Recoverable |
 | --- | --- | --- |

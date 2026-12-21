@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use chrono::Utc;
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_adapter_task_dataset::{
@@ -25,6 +26,7 @@ use kamu_datasets::CreateDatasetResult;
 use kamu_task_system::{TaskDefinition, TaskError, TaskOutcome, TaskRunner};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
+use time_source::SystemTimeSourceStub;
 
 use crate::tests::utils::{EngineScript, ScriptedEngineProvisioner};
 
@@ -40,6 +42,10 @@ async fn test_verification_records_what_it_verified() {
             vec![foo.dataset_handle.as_local_ref()],
         )
         .await;
+    harness
+        .append_event(&foo, MetadataFactory::set_data_schema().build().into())
+        .await;
+    harness.append_transform_of(&bar, &foo).await;
 
     for (created, replay_transform) in [(&foo, false), (&bar, false), (&bar, true)] {
         let outcome = harness.run_verify(created, replay_transform).await;
@@ -115,8 +121,12 @@ struct VerifyDatasetTaskRunnerHarness {
 impl VerifyDatasetTaskRunnerHarness {
     /// Tasks run as the node, which may run every operation
     fn new() -> Self {
-        let base_use_case_harness =
-            BaseUseCaseHarness::new(BaseUseCaseHarnessOptions::new().as_task_node());
+        // A fixed time: the scripted engine sets the watermark to the time of the block
+        let base_use_case_harness = BaseUseCaseHarness::new(
+            BaseUseCaseHarnessOptions::new()
+                .as_task_node()
+                .with_system_time_source_stub(SystemTimeSourceStub::new_set(Utc::now())),
+        );
 
         let mut b = dill::CatalogBuilder::new_chained(base_use_case_harness.catalog());
         b.add::<VerifyDatasetTaskRunner>()
@@ -137,6 +147,30 @@ impl VerifyDatasetTaskRunnerHarness {
     async fn create_foo(&self) -> CreateDatasetResult {
         self.create_root_dataset(&BaseRepoHarness::alias("foo"))
             .await
+    }
+
+    /// Records the run of a transform that consumed all of `input`, as the
+    /// scripted engine reproduces it
+    async fn append_transform_of(
+        &self,
+        created: &CreateDatasetResult,
+        input: &CreateDatasetResult,
+    ) {
+        self.append_event(
+            created,
+            MetadataFactory::execute_transform()
+                .push_query_input(odf::metadata::ExecuteTransformInput {
+                    dataset_id: input.dataset_handle.id.clone(),
+                    prev_block_hash: None,
+                    new_block_hash: Some(self.get_head(input).await),
+                    prev_offset: None,
+                    new_offset: None,
+                })
+                .new_watermark(Some(self.system_time_source().now()))
+                .build()
+                .into(),
+        )
+        .await;
     }
 
     async fn append_data_without_its_file(&self, created: &CreateDatasetResult) {

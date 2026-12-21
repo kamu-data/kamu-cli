@@ -4418,8 +4418,8 @@ type FlowDescriptionVerifyResult {
 	"""
 	verifiedHead: Multihash!
 	"""
-	Whether the transformation was replayed, which only a derivative dataset
-	has
+	Whether transformations were replayed: not for a root dataset, nor for a
+	derivative one whose transformation never ran
 	"""
 	replayedTransform: Boolean!
 }

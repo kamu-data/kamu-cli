@@ -116,7 +116,8 @@ pub struct InputNotPulledError {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The block the last transform consumed is no longer an ancestor of the
-/// input's head: the input's history was rewritten
+/// input's head, or a replayed transform consumed blocks the input does not
+/// have: the input's history was rewritten
 #[derive(Error, Debug)]
 #[error("Invalid block interval [{head}, {tail}) in input dataset {input_dataset}")]
 pub struct InvalidInputIntervalError {

@@ -63,6 +63,52 @@ async fn test_verify_task_records_what_it_verified() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_verify_task_replays_nothing_when_the_transform_never_ran() {
+    let harness = VerifyTaskWorkerHarness::with_input_data().await;
+
+    let id = harness.run_new_task("bar", Some(true)).await;
+
+    let result: VerifyResultPayload = harness.result(&id).await;
+    assert!(!result.replayed_transform);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_verify_task_fails_for_good_when_an_input_lacks_a_consumed_block() {
+    let harness = VerifyTaskWorkerHarness::with_input_data().await;
+    let foo_id = JobTaskWorkerHarness::dataset_id("foo");
+    harness
+        .append(
+            "bar",
+            MetadataFactory::execute_transform()
+                .push_query_input(odf::metadata::ExecuteTransformInput {
+                    dataset_id: foo_id.clone(),
+                    prev_block_hash: None,
+                    new_block_hash: Some(odf::Multihash::from_digest_sha3_256(b"compacted")),
+                    prev_offset: None,
+                    new_offset: None,
+                })
+                .new_watermark(Some(harness.now()))
+                .build(),
+        )
+        .await;
+
+    let id = harness.run_new_task("bar", Some(true)).await;
+
+    let failed = harness.failure(&id).await;
+    assert!(!failed.recoverable);
+    assert_eq!(
+        InputDatasetCompacted::from_task_error(&failed.error.unwrap())
+            .unwrap()
+            .unwrap(),
+        InputDatasetCompacted::new(foo_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_verify_task_fails_for_good_when_a_data_file_is_missing() {
     let harness = VerifyTaskWorkerHarness::with_transformed_data().await;
     let block = harness
@@ -369,9 +415,16 @@ struct VerifyTaskWorkerHarness {
 
 impl VerifyTaskWorkerHarness {
     /// The head of `bar` is the block of its only transform
+    /// `bar` was never transformed
+    async fn with_input_data() -> Self {
+        Self {
+            base: DerivativeTaskWorkerHarness::with_input_data(TaskExecutionIdentityMode::Enforce)
+                .await,
+        }
+    }
+
     async fn with_transformed_data() -> Self {
-        let base =
-            DerivativeTaskWorkerHarness::with_input_data(TaskExecutionIdentityMode::Enforce).await;
+        let Self { base } = Self::with_input_data().await;
         let id = base
             .queue(json!({"kind": "Transform", "target": "Dataset:alice/bar"}))
             .await;

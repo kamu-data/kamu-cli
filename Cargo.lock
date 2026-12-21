@@ -8335,6 +8335,7 @@ dependencies = [
  "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.24",
+ "time-source",
  "tokio",
  "tracing",
 ]

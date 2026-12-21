@@ -21,7 +21,7 @@
     },
     "replayedTransform": {
       "type": "boolean",
-      "description": "Whether the transforms of the dataset were replayed. False for a root dataset, which has none"
+      "description": "Whether the transforms of the dataset were replayed. False for a root dataset, which has none, and for a derivative one whose transform never ran"
     }
   }
 }

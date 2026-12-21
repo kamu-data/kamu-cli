@@ -311,7 +311,6 @@ impl VerificationService for VerificationServiceImpl {
             maybe_replay,
         } = plan;
         let dataset_kind = request.target.get_kind();
-        let replayed_transforms = maybe_replay.is_some();
 
         let listener = maybe_listener.unwrap_or(Arc::new(NullVerificationListener {}));
         listener.begin();
@@ -335,8 +334,10 @@ impl VerificationService for VerificationServiceImpl {
                 .await?;
             }
 
+            let mut replayed_transforms = false;
             if let Some(replay) = maybe_replay {
                 let replay = replay.map_err(VerificationError::from)?;
+                replayed_transforms = !replay.steps.is_empty();
                 self.transform_executor
                     .execute_verify_transform(
                         request.target.clone(),

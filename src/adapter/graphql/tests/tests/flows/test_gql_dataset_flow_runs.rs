@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::Arc;
+
 use async_graphql::value;
 use chrono::{DateTime, Duration, Utc};
 use futures::TryStreamExt;
@@ -28,15 +30,20 @@ use kamu_core::{
     ResetResult,
     TenancyConfig,
 };
-use kamu_datasets::{CreateDatasetResult, DatasetReferenceRepository};
+use kamu_datasets::{
+    CreateDatasetResult,
+    DatasetReferenceRepository,
+    DatasetRegistry,
+    DatasetRegistryExt,
+};
 use kamu_flow_system::*;
 use kamu_task_system::{self as ts, TaskError};
 use odf::dataset::MetadataChainIncrementInterval;
+use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use crate::utils::{
-    BaseGQLFlowHarness,
     BaseGQLFlowRunsHarness,
     FlowRunsHarnessOverrides,
     GraphQLQueryRequest,
@@ -4920,32 +4927,62 @@ async fn test_verify_flow_of_inconsistent_dataset_shows_the_problem() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_verify_flow_needs_readable_inputs_only_for_a_replay() {
+async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
     let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
     let bar_id = harness.create_transform_of_foo().await;
+    let foo = harness.dataset_handle("foo").await;
 
     // A maintainer of the transform who may not read its input
     let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+    let replay = value!({ "replayTransform": true });
 
+    // The transform never ran, so a replay reads nothing
     let response = harness
-        .trigger_verify_flow(
+        .trigger_verify_flow(&bar_id, &replay, &maintainer_catalog)
+        .await;
+    assert_eq!(response["__typename"], "TriggerFlowSuccess");
+
+    harness
+        .append_event(
             &bar_id,
-            &value!({ "replayTransform": true }),
-            &maintainer_catalog,
+            MetadataFactory::execute_transform()
+                .empty_query_inputs_from_particular_ids([foo.id.clone()])
+                .build(),
         )
         .await;
-    assert_eq!(
-        response,
-        json!({
-            "__typename": "FlowPreconditionsNotMet",
-            "message": BaseGQLFlowHarness::UNREADABLE_FOO,
-        })
-    );
+    // A replay still reads the input after another transform replaced the one that ran
+    harness
+        .append_event(
+            &bar_id,
+            MetadataFactory::set_transform()
+                .inputs_from_refs([bar_id.as_local_ref()])
+                .build(),
+        )
+        .await;
+
+    let response = harness
+        .trigger_verify_flow(&bar_id, &replay, &maintainer_catalog)
+        .await;
+    let unreadable = json!({
+        "__typename": "FlowPreconditionsNotMet",
+        "message": format!(
+            "Flow didn't meet preconditions: 'Some input dataset(s) are inaccessible: '{}''",
+            foo.id
+        ),
+    });
+    assert_eq!(response, unreadable);
 
     let response = harness
         .trigger_verify_flow(&bar_id, &value!(null), &maintainer_catalog)
         .await;
     assert_eq!(response["__typename"], "TriggerFlowSuccess");
+
+    // A missing input is not told apart from an unreadable one
+    harness.delete_dataset(&foo).await;
+    let response = harness
+        .trigger_verify_flow(&bar_id, &replay, &maintainer_catalog)
+        .await;
+    assert_eq!(response, unreadable);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -5081,6 +5118,47 @@ impl FlowRunsHarness {
             &self.catalog_authorized,
         )
         .await
+    }
+
+    async fn dataset_handle(&self, name: &str) -> odf::DatasetHandle {
+        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name));
+        self.dataset_registry()
+            .resolve_dataset_handle_by_ref(&alias.as_local_ref())
+            .await
+            .unwrap()
+    }
+
+    /// Appends a block that is not validated, as if the operation it records
+    /// had run
+    async fn append_event(
+        &self,
+        dataset_id: &odf::DatasetID,
+        event: impl Into<odf::MetadataEvent>,
+    ) {
+        let dataset = self
+            .dataset_registry()
+            .get_dataset_by_id(dataset_id)
+            .await
+            .unwrap();
+        let chain = dataset.as_metadata_chain();
+        let head = chain.resolve_ref(&odf::BlockRef::Head).await.unwrap();
+        let head_block = chain.get_block(&head).await.unwrap();
+        chain
+            .append(
+                MetadataFactory::metadata_block(event)
+                    .prev(&head, head_block.sequence_number)
+                    .build(),
+                odf::dataset::AppendOpts {
+                    validation: odf::dataset::AppendValidation::None,
+                    ..odf::dataset::AppendOpts::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    fn dataset_registry(&self) -> Arc<dyn DatasetRegistry> {
+        self.catalog_authorized.get_one().unwrap()
     }
 
     /// Triggers a verify flow with `input`, finishes its task with
