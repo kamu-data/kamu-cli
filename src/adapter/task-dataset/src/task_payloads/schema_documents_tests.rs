@@ -225,10 +225,12 @@ fn test_sync_result_document_matches() {
         new_watermark: Some(DateTime::UNIX_EPOCH),
     };
 
+    let result = serde_json::to_value(result).unwrap();
+    assert_eq!(result["kind"], SyncResultPayload::KIND);
     assert_payload_document_matches(
         "SyncResult",
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncResult.json"),
-        &serde_json::to_value(result).unwrap(),
+        &result,
         &["oldBlockHash", "newWatermark"],
     );
 }

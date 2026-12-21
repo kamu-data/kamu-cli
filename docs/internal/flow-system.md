@@ -773,6 +773,8 @@ Each controller also builds a `Task` resource:
 - **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner.
 - **`FlowControllerIngest`**: a `PollingIngest` of the dataset, in the account of its owner, with
   `fetch_uncacheable` of the configuration.
+- Both, for a dataset with a pull alias: a [`SyncFrom`](task-resources.md#syncfrom) from the alias's URL,
+  without `auth`, so it uses the node's credentials. The flow records its result as that of a legacy pull.
 - **`FlowControllerCompact`**: a `Compaction` of the dataset, in the account of its owner, with the limits of
   the configuration, if any.
 - **`FlowControllerReset`**: a `Reset` of the dataset, in the account of its owner, with the heads of the
@@ -784,9 +786,16 @@ Each controller also builds a `Task` resource:
   owner of its dataset. The flow of a subscription without a dataset, or of a deleted one, stays in the
   legacy task system.
 
-A dataset with a pull alias is synced instead, which only the legacy task system does, so its transform or
-ingest flow stays there (`DatasetUpdateKindResolver`), and so it does with several pull aliases. Any flow of
-a deleted dataset stays there too. The legacy task reports the failure.
+Some pulled datasets stay in the legacy task system, which reports the failure if there is one:
+
+| Pull alias | Why |
+| --- | --- |
+| Several | It is ambiguous (`DatasetUpdateKindResolver`) |
+| Of an `odf+` repository, without an account | Its URL needs a call to the remote, and a flow builds its task inside a transaction (`RemoteDatasetUrlResolver::resolve_dataset_url_without_calls`) |
+| Named by ID, or of an unknown repository | It has no URL |
+| A URL with a user name, a password, a query or a fragment | Every reader of the task would see it (`SyncEndpointRules`) |
+
+Any flow of a deleted dataset stays there too.
 
 No API sets a trigger for the GC flow.
 

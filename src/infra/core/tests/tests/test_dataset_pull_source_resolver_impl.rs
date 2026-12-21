@@ -91,6 +91,36 @@ async fn test_pull_alias_in_unknown_repository_is_reported() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// A flow builds its task inside a transaction, where no server may be asked
+#[tokio::test]
+async fn test_url_of_a_remote_resolves_without_calls_unless_the_account_is_unknown() {
+    let harness = PullSourceHarness::new();
+    harness.add_repository("folder", "https://example.com/folder/");
+    harness.add_repository("node", "odf+https://node.example.com/");
+
+    for (remote_ref, expected) in [
+        ("https://example.com/foo", Some("https://example.com/foo/")),
+        ("folder/bar", Some("https://example.com/folder/bar/")),
+        (
+            "node/alice/bar",
+            Some("odf+https://node.example.com/alice/bar/"),
+        ),
+        ("node/bar", None),
+    ] {
+        assert_eq!(
+            harness.resolve_url_without_calls(remote_ref).unwrap(),
+            expected.map(|url| Url::parse(url).unwrap()),
+            "{remote_ref}"
+        );
+    }
+    assert_matches!(
+        harness.resolve_url_without_calls("missing/foo"),
+        Err(ResolveRemoteSourceError::RepositoryNotFound(_))
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_several_pull_aliases_are_ambiguous() {
     let harness = PullSourceHarness::new();
@@ -221,6 +251,7 @@ async fn test_dataset_of_another_account_is_not_found_by_its_pull_alias() {
 struct PullSourceHarness {
     base_repo_harness: BaseRepoHarness,
     remote_repo_registry: Arc<dyn RemoteRepositoryRegistry>,
+    remote_dataset_url_resolver: Arc<dyn RemoteDatasetUrlResolver>,
     pull_source_resolver: Arc<dyn DatasetPullSourceResolver>,
 }
 
@@ -259,6 +290,7 @@ impl PullSourceHarness {
         Self {
             base_repo_harness,
             remote_repo_registry: catalog.get_one().unwrap(),
+            remote_dataset_url_resolver: catalog.get_one().unwrap(),
             pull_source_resolver: catalog.get_one().unwrap(),
         }
     }
@@ -301,6 +333,14 @@ impl PullSourceHarness {
         target: &odf::DatasetHandle,
     ) -> Result<Option<DatasetPullSource>, ResolvePullSourceError> {
         self.pull_source_resolver.resolve_pull_source(target).await
+    }
+
+    fn resolve_url_without_calls(
+        &self,
+        remote_ref: &str,
+    ) -> Result<Option<Url>, ResolveRemoteSourceError> {
+        self.remote_dataset_url_resolver
+            .resolve_dataset_url_without_calls(&BaseRepoHarness::remote_ref(remote_ref))
     }
 
     async fn find_dataset_by_pull_alias(&self, alias: &str) -> Option<odf::DatasetHandle> {

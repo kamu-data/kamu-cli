@@ -15,12 +15,7 @@ use kamu_adapter_task_dataset::{
     PollingIngestResultPayload,
     TaskResultDatasetUpdate,
 };
-use kamu_core::{
-    AmbiguousPullSourceError,
-    DatasetUpdateKind,
-    PollingIngestResultUpToDate,
-    PullResultUpToDate,
-};
+use kamu_core::{DatasetUpdateKind, PollingIngestResultUpToDate, PullResultUpToDate};
 use kamu_flow_system::*;
 use kamu_task_system::{
     LogicalPlan,
@@ -255,22 +250,48 @@ async fn test_ingest_task_resource_takes_its_options_from_the_configuration() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_ingest_flow_of_a_synced_dataset_stays_in_the_legacy_task_system() {
-    let resolutions: [ResolveUpdateKind; 2] = [
-        || {
-            Ok(DatasetUpdateKind::SyncFrom {
-                remote_ref: "remote/foo".parse().unwrap(),
-            })
-        },
-        || Err(AmbiguousPullSourceError.into()),
-    ];
-    for resolve in resolutions {
+async fn test_ingest_flow_of_a_synced_dataset_pulls_from_its_alias() {
+    let harness = FlowControllerIngestHarness::with_update_kind(
+        DatasetUpdateFlowControllerHarness::synced_from_url(),
+    );
+    let dataset_id = harness.add_root("alice", "foo");
+    let flow = harness.make_default_flow(&dataset_id).await;
+
+    let task = harness.build_task_resource(&flow).await.unwrap();
+
+    DatasetUpdateFlowControllerHarness::assert_sync_from_task(task, &dataset_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_flow_of_some_synced_datasets_stays_in_the_legacy_task_system() {
+    for resolve in DatasetUpdateFlowControllerHarness::legacy_pull_sources() {
         let harness = FlowControllerIngestHarness::with_update_kind(resolve);
         let dataset_id = harness.add_root("alice", "foo");
         let flow = harness.make_default_flow(&dataset_id).await;
 
         assert!(harness.build_task_resource(&flow).await.is_none());
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_flow_records_the_outcomes_of_a_pull_as_those_of_a_legacy_pull() {
+    let harness = FlowControllerIngestHarness::with_update_kind(
+        DatasetUpdateFlowControllerHarness::synced_from_url(),
+    );
+    let dataset_id = harness.add_root("alice", "foo");
+    let flow = harness.make_default_flow(&dataset_id).await;
+
+    for (outcome, expected) in DatasetUpdateFlowControllerHarness::sync_outcomes() {
+        pretty_assertions::assert_eq!(harness.map_task_outcome(&flow, outcome).await, expected);
+    }
+    pretty_assertions::assert_eq!(
+        harness.map_synced_no_op(&flow).await,
+        DatasetUpdateFlowControllerHarness::synced_up_to_date()
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

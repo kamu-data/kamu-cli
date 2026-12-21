@@ -12,7 +12,12 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
-use kamu_core::{DatasetUpdateKind, DatasetUpdateKindResolver, PullResultUpToDate};
+use kamu_core::{
+    DatasetUpdateKind,
+    DatasetUpdateKindResolver,
+    PullResultUpToDate,
+    RemoteDatasetUrlResolver,
+};
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
@@ -48,6 +53,7 @@ impl FlowControllerTransform {
         flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
         dataset_entry_service: Arc<dyn DatasetEntryService>,
         dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
+        remote_dataset_url_resolver: Arc<dyn RemoteDatasetUrlResolver>,
     ) -> Self {
         Self {
             catalog,
@@ -55,6 +61,7 @@ impl FlowControllerTransform {
             dataset_update_task_helper: DatasetUpdateTaskHelper::new(
                 dataset_entry_service,
                 dataset_update_kind_resolver,
+                remote_dataset_url_resolver,
             ),
         }
     }
@@ -148,17 +155,20 @@ impl fs::FlowController for FlowControllerTransform {
         .into_logical_plan())
     }
 
-    /// A dataset with a pull alias, which is synced instead, is left to the
-    /// legacy task system
+    /// A `Transform`, or a `SyncFrom` for a dataset with a pull alias
     #[tracing::instrument(name = "FlowControllerTransform::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
     async fn build_task_resource(
         &self,
         flow: &fs::FlowState,
     ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
-        let Some((target, DatasetUpdateKind::Transform)) =
-            self.dataset_update_task_helper.resolve_target(flow).await?
-        else {
-            return Ok(None);
+        let target = match self.dataset_update_task_helper.resolve_target(flow).await? {
+            Some((target, DatasetUpdateKind::Transform)) => target,
+            Some((target, DatasetUpdateKind::SyncFrom { remote_ref })) => {
+                return self
+                    .dataset_update_task_helper
+                    .sync_from_task(target, remote_ref);
+            }
+            Some((_, DatasetUpdateKind::PollingIngest)) | None => return Ok(None),
         };
 
         Ok(Some(fs::FlowTaskResource {
@@ -182,12 +192,22 @@ impl fs::FlowController for FlowControllerTransform {
         use odf::metadata::tasks::TaskOutcome as Outcome;
 
         Ok(match outcome {
-            Outcome::Success(success) => ts::TaskOutcome::Success(Self::map_result(
-                ts::TaskPayload::from_success(success).int_err()?,
-            )),
+            Outcome::Success(success) => {
+                ts::TaskOutcome::Success(match DatasetUpdateTaskHelper::sync_result(&success)? {
+                    Some(result) => result,
+                    None => Self::map_result(ts::TaskPayload::from_success(success).int_err()?),
+                })
+            }
             Outcome::NoOp(_) => ts::TaskOutcome::Success(
-                ats::TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Transform)
-                    .into_task_result(),
+                match self
+                    .dataset_update_task_helper
+                    .synced_up_to_date(flow)
+                    .await?
+                {
+                    Some(result) => result,
+                    None => ats::TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Transform)
+                        .into_task_result(),
+                },
             ),
             Outcome::Failed(failed) => ts::TaskOutcome::Failed(Self::map_failure(flow, failed)?),
             Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,

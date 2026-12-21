@@ -33,6 +33,11 @@ pub struct SyncResultPayload {
     pub new_watermark: Option<DateTime<Utc>>,
 }
 
+impl SyncResultPayload {
+    /// The `kind` it is stored with
+    pub const KIND: &'static str = "SyncResult";
+}
+
 impl TryFrom<&SyncResult> for SyncResultPayload {
     type Error = InternalError;
 

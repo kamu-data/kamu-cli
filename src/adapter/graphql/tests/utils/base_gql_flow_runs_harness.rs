@@ -16,7 +16,13 @@ use indoc::indoc;
 use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
-use kamu_core::{DatasetUpdateKindResolver, MockDatasetUpdateKindResolver, TenancyConfig};
+use kamu_core::{
+    DatasetUpdateKindResolver,
+    MockDatasetUpdateKindResolver,
+    MockRemoteDatasetUrlResolver,
+    RemoteDatasetUrlResolver,
+    TenancyConfig,
+};
 use kamu_datasets::{
     DatasetIncrementQueryService,
     DeleteDatasetUseCase,
@@ -122,6 +128,8 @@ impl BaseGQLFlowRunsHarness {
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
             .add_value(MockDatasetUpdateKindResolver::new())
             .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
+            .add_value(MockRemoteDatasetUrlResolver::new())
+            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
             .add_value(FlowAgentConfig {
                 awaiting_step: Duration::seconds(1),
                 mandatory_throttling_period: Duration::minutes(1),

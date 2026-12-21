@@ -17,12 +17,7 @@ use kamu_adapter_task_dataset::{
     TaskResultDatasetUpdate,
     TransformResultPayload,
 };
-use kamu_core::{
-    AmbiguousPullSourceError,
-    DatasetUpdateKind,
-    PullResultUpToDate,
-    ResolveDatasetUpdateKindError,
-};
+use kamu_core::{DatasetUpdateKind, PullResultUpToDate};
 use kamu_flow_system::*;
 use kamu_task_system::{
     LogicalPlan,
@@ -194,19 +189,25 @@ async fn test_transform_task_resource_belongs_to_the_owner_of_the_dataset() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_transform_flow_of_a_synced_dataset_stays_in_the_legacy_task_system() {
-    for resolve in [
-        || {
-            Ok(DatasetUpdateKind::SyncFrom {
-                remote_ref: "remote/foo".parse().unwrap(),
-            })
-        },
-        || {
-            Err(ResolveDatasetUpdateKindError::AmbiguousSource(
-                AmbiguousPullSourceError,
-            ))
-        },
-    ] {
+async fn test_transform_flow_of_a_synced_dataset_pulls_from_its_alias() {
+    let harness = FlowControllerTransformHarness::with_update_kind(
+        DatasetUpdateFlowControllerHarness::synced_from_url(),
+    );
+    let dataset_id = harness.add_derivative("alice", "foo");
+    let flow = harness
+        .make_transform_flow(FlowID::new(1), &dataset_id)
+        .await;
+
+    let task = harness.build_task_resource(&flow).await.unwrap();
+
+    DatasetUpdateFlowControllerHarness::assert_sync_from_task(task, &dataset_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_some_synced_datasets_stays_in_the_legacy_task_system() {
+    for resolve in DatasetUpdateFlowControllerHarness::legacy_pull_sources() {
         let harness = FlowControllerTransformHarness::with_update_kind(resolve);
         let dataset_id = harness.add_derivative("alice", "foo");
         let flow = harness
@@ -215,6 +216,27 @@ async fn test_transform_flow_of_a_synced_dataset_stays_in_the_legacy_task_system
 
         assert!(harness.build_task_resource(&flow).await.is_none());
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_records_the_outcomes_of_a_pull_as_those_of_a_legacy_pull() {
+    let harness = FlowControllerTransformHarness::with_update_kind(
+        DatasetUpdateFlowControllerHarness::synced_from_url(),
+    );
+    let dataset_id = harness.add_derivative("alice", "foo");
+    let flow = harness
+        .make_transform_flow(FlowID::new(1), &dataset_id)
+        .await;
+
+    for (outcome, expected) in DatasetUpdateFlowControllerHarness::sync_outcomes() {
+        pretty_assertions::assert_eq!(harness.map_task_outcome(&flow, outcome).await, expected);
+    }
+    pretty_assertions::assert_eq!(
+        harness.map_synced_no_op(&flow).await,
+        DatasetUpdateFlowControllerHarness::synced_up_to_date()
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

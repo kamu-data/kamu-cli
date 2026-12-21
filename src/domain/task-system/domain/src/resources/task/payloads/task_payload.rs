@@ -58,6 +58,15 @@ impl TaskPayload {
         serde_json::from_value(result.unwrap_or_default())
     }
 
+    /// The `kind` of the payload a task succeeded with
+    pub fn success_kind(success: &odf::metadata::tasks::TaskOutcomeSuccess) -> Option<&str> {
+        success
+            .entries
+            .get(Self::RESULT_FIELD)?
+            .get("kind")?
+            .as_str()
+    }
+
     pub(super) fn to_entries(
         payload: &impl Serialize,
     ) -> Result<BTreeMap<String, serde_json::Value>, serde_json::Error> {

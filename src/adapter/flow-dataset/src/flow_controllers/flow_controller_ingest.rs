@@ -17,6 +17,7 @@ use kamu_core::{
     DatasetUpdateKindResolver,
     PollingIngestResultUpToDate,
     PullResultUpToDate,
+    RemoteDatasetUrlResolver,
 };
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
@@ -57,6 +58,7 @@ impl FlowControllerIngest {
         ingest_flow_evaluator: Arc<dyn IngestFlowEvaluator>,
         dataset_entry_service: Arc<dyn DatasetEntryService>,
         dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
+        remote_dataset_url_resolver: Arc<dyn RemoteDatasetUrlResolver>,
     ) -> Self {
         Self {
             catalog,
@@ -66,6 +68,7 @@ impl FlowControllerIngest {
             dataset_update_task_helper: DatasetUpdateTaskHelper::new(
                 dataset_entry_service,
                 dataset_update_kind_resolver,
+                remote_dataset_url_resolver,
             ),
         }
     }
@@ -98,7 +101,17 @@ impl FlowControllerIngest {
 
     /// The outcome of the task does not say why there was nothing to ingest, so
     /// the metadata of the dataset is asked
-    async fn up_to_date_result(&self, flow: &fs::FlowState) -> ts::TaskResult {
+    async fn up_to_date_result(
+        &self,
+        flow: &fs::FlowState,
+    ) -> Result<ts::TaskResult, InternalError> {
+        if let Some(result) = self
+            .dataset_update_task_helper
+            .synced_up_to_date(flow)
+            .await?
+        {
+            return Ok(result);
+        }
         let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
         let uncacheable = self
             .ingest_flow_evaluator
@@ -113,10 +126,12 @@ impl FlowControllerIngest {
                 );
                 false
             });
-        ats::TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::PollingIngest(
-            PollingIngestResultUpToDate { uncacheable },
-        ))
-        .into_task_result()
+        Ok(
+            ats::TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::PollingIngest(
+                PollingIngestResultUpToDate { uncacheable },
+            ))
+            .into_task_result(),
+        )
     }
 
     async fn run_next_iteration_ingest(
@@ -167,17 +182,20 @@ impl fs::FlowController for FlowControllerIngest {
         .into_logical_plan())
     }
 
-    /// A dataset with a pull alias, which is synced instead, is left to the
-    /// legacy task system
+    /// A `PollingIngest`, or a `SyncFrom` for a dataset with a pull alias
     #[tracing::instrument(name = "FlowControllerIngest::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
     async fn build_task_resource(
         &self,
         flow: &fs::FlowState,
     ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
-        let Some((target, DatasetUpdateKind::PollingIngest)) =
-            self.dataset_update_task_helper.resolve_target(flow).await?
-        else {
-            return Ok(None);
+        let target = match self.dataset_update_task_helper.resolve_target(flow).await? {
+            Some((target, DatasetUpdateKind::PollingIngest)) => target,
+            Some((target, DatasetUpdateKind::SyncFrom { remote_ref })) => {
+                return self
+                    .dataset_update_task_helper
+                    .sync_from_task(target, remote_ref);
+            }
+            Some((_, DatasetUpdateKind::Transform)) | None => return Ok(None),
         };
 
         Ok(Some(fs::FlowTaskResource {
@@ -203,10 +221,13 @@ impl fs::FlowController for FlowControllerIngest {
         use odf::metadata::tasks::TaskOutcome as Outcome;
 
         Ok(match outcome {
-            Outcome::Success(success) => ts::TaskOutcome::Success(Self::map_result(
-                ts::TaskPayload::from_success(success).int_err()?,
-            )),
-            Outcome::NoOp(_) => ts::TaskOutcome::Success(self.up_to_date_result(flow).await),
+            Outcome::Success(success) => {
+                ts::TaskOutcome::Success(match DatasetUpdateTaskHelper::sync_result(&success)? {
+                    Some(result) => result,
+                    None => Self::map_result(ts::TaskPayload::from_success(success).int_err()?),
+                })
+            }
+            Outcome::NoOp(_) => ts::TaskOutcome::Success(self.up_to_date_result(flow).await?),
             Outcome::Failed(failed) => {
                 ts::TaskOutcome::Failed(DatasetTaskHelper::map_failure(flow, failed)?)
             }

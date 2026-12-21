@@ -32,6 +32,8 @@ use kamu_core::{
     DatasetUpdateKind,
     DatasetUpdateKindResolver,
     MockDatasetUpdateKindResolver,
+    MockRemoteDatasetUrlResolver,
+    RemoteDatasetUrlResolver,
     TransformStatus,
 };
 use kamu_datasets::{
@@ -1095,6 +1097,8 @@ impl FlowTaskResourcesHarness {
 
         b.add_value(mock_dataset_update_kind_resolver)
             .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
+            .add_value(MockRemoteDatasetUrlResolver::new())
+            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
             .add_value(mock_transform_flow_evaluator)
             .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
             .add::<DependencyGraphServiceImpl>()

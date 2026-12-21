@@ -15,20 +15,35 @@ use kamu_adapter_task_dataset::{
     DatasetRefMovedError,
     HeadMoved,
     RewrittenChain,
+    SyncResultPayload,
     TaskErrorDatasetCommit,
+    TaskResultDatasetUpdate,
 };
 use kamu_core::{
+    AmbiguousPullSourceError,
     CompactionResult,
     DatasetUpdateKind,
     DatasetUpdateKindResolver,
     MockDatasetUpdateKindResolver,
+    MockRemoteDatasetUrlResolver,
+    PullResultUpToDate,
+    RemoteDatasetUrlResolver,
     ResolveDatasetUpdateKindError,
 };
 use kamu_datasets::DatasetEntry;
 use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::*;
-use kamu_task_system::{LogicalPlan, TaskError, TaskErrorPayload, TaskOutcome, TaskResult};
+use kamu_task_system::{
+    LogicalPlan,
+    TaskError,
+    TaskErrorPayload,
+    TaskOutcome,
+    TaskPayload,
+    TaskResourceSpec,
+    TaskResourceSpecInput,
+    TaskResult,
+};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use time_source::SystemTimeSourceDefault;
 use wakeup_listener::WakeupListenerMetrics;
@@ -70,6 +85,8 @@ impl DatasetUpdateFlowControllerHarness {
             .add_value(mock_dataset_update_kind_resolver)
             .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
             .add::<FakeDatasetEntryService>()
+            .add_value(Self::call_free_url_resolver())
+            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
             .add::<SystemTimeSourceDefault>();
         register_controller(&mut b);
 
@@ -79,6 +96,19 @@ impl DatasetUpdateFlowControllerHarness {
             dataset_entry_service: catalog.get_one().unwrap(),
             flow_event_store: catalog.get_one().unwrap(),
         }
+    }
+
+    /// Resolves a URL reference as it is, and finds the account of no alias
+    fn call_free_url_resolver() -> MockRemoteDatasetUrlResolver {
+        let mut mock = MockRemoteDatasetUrlResolver::new();
+        mock.expect_resolve_dataset_url_without_calls()
+            .returning(|remote_ref| match remote_ref {
+                odf::DatasetRefRemote::Url(url) => Ok(Some(url.as_ref().clone())),
+                odf::DatasetRefRemote::ID(..)
+                | odf::DatasetRefRemote::Alias(_)
+                | odf::DatasetRefRemote::Handle(_) => Ok(None),
+            });
+        mock
     }
 
     pub fn controller(&self) -> &dyn FlowController {
@@ -182,6 +212,106 @@ impl DatasetUpdateFlowControllerHarness {
                 old_num_blocks: 7,
                 new_num_blocks: 5,
             },
+        )
+    }
+
+    /// The URL that [`Self::synced_from_url`] pulls from
+    pub const PULL_URL: &str = "https://example.com/foo/";
+
+    /// The dataset has a pull alias that is a URL
+    pub fn synced_from_url() -> ResolveUpdateKind {
+        || {
+            Ok(DatasetUpdateKind::SyncFrom {
+                remote_ref: Self::PULL_URL.parse().unwrap(),
+            })
+        }
+    }
+
+    /// Pull sources that a flow leaves to the legacy task system: an alias that
+    /// becomes a URL only by asking the remote, a URL that a task may not hold,
+    /// and several aliases
+    pub fn legacy_pull_sources() -> [ResolveUpdateKind; 3] {
+        [
+            || {
+                Ok(DatasetUpdateKind::SyncFrom {
+                    remote_ref: "remote/foo".parse().unwrap(),
+                })
+            },
+            || {
+                Ok(DatasetUpdateKind::SyncFrom {
+                    remote_ref: "https://example.com/foo?token=secret".parse().unwrap(),
+                })
+            },
+            || Err(AmbiguousPullSourceError.into()),
+        ]
+    }
+
+    /// Checks the task of a flow of `dataset_id`, a dataset that
+    /// [`Self::synced_from_url`] describes
+    pub fn assert_sync_from_task(task: FlowTaskResource, dataset_id: &odf::DatasetID) {
+        pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+        let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
+            odf::metadata::tasks::TaskSpec::SyncFrom(spec),
+        )) = task.spec
+        else {
+            panic!("Not a canonical pull: {:?}", task.spec);
+        };
+        let target = spec.target.unwrap();
+        assert_eq!(target.did, *dataset_id);
+        assert_eq!(target.account, task.account);
+        pretty_assertions::assert_eq!(
+            spec.source,
+            odf::metadata::tasks::SyncEndpoint {
+                url: Self::PULL_URL.to_string(),
+                auth: None,
+            }
+        );
+        assert_eq!(spec.force, None);
+    }
+
+    /// The outcomes of a `SyncFrom` task, with what they map to
+    pub fn sync_outcomes() -> [(odf::metadata::tasks::TaskOutcome, TaskOutcome); 2] {
+        let new_head = odf::Multihash::from_digest_sha3_256(b"new");
+        [None, Some(odf::Multihash::from_digest_sha3_256(b"old"))].map(|old_head| {
+            (
+                TaskPayload::to_success(&SyncResultPayload {
+                    old_block_hash: old_head.clone(),
+                    new_block_hash: new_head.clone(),
+                    num_blocks: 2,
+                    num_records: 5,
+                    new_watermark: None,
+                })
+                .unwrap(),
+                TaskOutcome::Success(
+                    TaskResultDatasetUpdate::Updated {
+                        old_head,
+                        new_head: new_head.clone(),
+                        has_more: false,
+                        increment: odf::dataset::MetadataChainIncrementInterval {
+                            num_blocks: 2,
+                            num_records: 5,
+                            updated_watermark: None,
+                        },
+                    }
+                    .into_task_result(),
+                ),
+            )
+        })
+    }
+
+    /// A `NoOp` of the task of a dataset that [`Self::synced_from_url`]
+    /// describes, as its flow records it
+    pub async fn map_synced_no_op(&self, flow_state: &FlowState) -> TaskOutcome {
+        self.map_task_outcome(
+            flow_state,
+            odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {}),
+        )
+        .await
+    }
+
+    pub fn synced_up_to_date() -> TaskOutcome {
+        TaskOutcome::Success(
+            TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::Sync).into_task_result(),
         )
     }
 

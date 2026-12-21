@@ -501,7 +501,8 @@ calls it with no transaction held:
 | Pull URL of an ID | not supported |
 
 When a reference to an `odf+` repository names no account and the server is multi-tenant, the
-account is asked from the server's `info` and `accounts/me` endpoints.
+account is asked from the server's `info` and `accounts/me` endpoints. `resolve_dataset_url_without_calls`
+asks no server, for callers inside a transaction: it answers `None` for such a reference.
 
 A push target is chosen in this order:
 

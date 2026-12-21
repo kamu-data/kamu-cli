@@ -20,7 +20,12 @@ use kamu_accounts::{DEFAULT_ACCOUNT_NAME, TEST_ACCOUNT_ID};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::{DatasetRefUpdatedWatermarkProvider, FlowControllerWebhookDeliver};
 use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
-use kamu_core::{DatasetUpdateKindResolver, MockDatasetUpdateKindResolver};
+use kamu_core::{
+    DatasetUpdateKindResolver,
+    MockDatasetUpdateKindResolver,
+    MockRemoteDatasetUrlResolver,
+    RemoteDatasetUrlResolver,
+};
 use kamu_datasets::*;
 use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_datasets_services::testing::{FakeDatasetEntryService, FakeDatasetReferenceService};
@@ -190,6 +195,9 @@ impl FlowHarness {
             .add::<InMemoryWebhookSubscriptionEventStore>()
             .add::<WebhookSubscriptionQueryServiceImpl>()
             .add_value(WebhooksConfig::default());
+
+            b.add_value(MockRemoteDatasetUrlResolver::new())
+                .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>();
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
