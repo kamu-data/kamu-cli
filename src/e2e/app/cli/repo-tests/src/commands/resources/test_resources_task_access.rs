@@ -8,7 +8,16 @@
 // by the Apache License, Version 2.0.
 
 use kamu_auth_rebac::AccountToDatasetRelation;
-use kamu_cli_e2e_common::{CreateDatasetResponse, KamuApiServerClient, KamuApiServerClientExt};
+use kamu_cli_e2e_common::{
+    CreateDatasetResponse,
+    DATASET_DERIVATIVE_LEADERBOARD_SNAPSHOT_STR,
+    DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_1,
+    DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2,
+    DATASET_ROOT_PLAYER_SCORES_SNAPSHOT,
+    KamuApiServerClient,
+    KamuApiServerClientExt,
+    RequestBody,
+};
 use kamu_cli_puppet::KamuCliPuppet;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
@@ -164,6 +173,107 @@ pub async fn test_resources_task_is_cancelled_by_maintainers_of_its_target(
         .assert_success(cancel, Some(&["Deleted: Task/transform"]))
         .await;
     assert_eq!(owner.wait_outcome("transform").await, "Cancelled");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A maintainer runs a task on a dataset of another account. The next one waits
+/// behind a probe that shares its concurrency key, and the maintainer loses
+/// the role before it starts
+pub async fn test_resources_task_runs_with_permissions_of_its_creator(
+    anonymous: KamuApiServerClient,
+) {
+    let [alice, mut maintainer] = make_logged_clients(&anonymous, ["alice", "maintainer"]).await;
+    let maintainer_id = maintainer.auth().logged_account_id();
+    let harness = TaskAccessHarness::new(anonymous, alice).await;
+    let dataset_id = harness.create_private_dataset("scores").await;
+    harness
+        .grant(
+            &dataset_id,
+            &maintainer_id,
+            AccountToDatasetRelation::Maintainer,
+        )
+        .await;
+    let owner = harness.login("alice").await;
+    let maintainer = harness.login("maintainer").await;
+
+    maintainer
+        .apply_reset("allowed", "alice/scores", None, None)
+        .await;
+    assert_eq!(owner.wait_outcome("allowed").await, "Success");
+
+    let task = owner
+        .get_one(["get", "tasks/allowed", "--include-deleted"])
+        .await
+        .into_json();
+    let key = task["spec"]["target"]["id"].as_str().unwrap();
+    harness
+        .admin
+        .apply_probe_with_key("blocker", "24h", key)
+        .await;
+    harness.admin.wait_any_running().await;
+    maintainer.apply_transform("denied", "alice/scores").await;
+    harness.revoke(&dataset_id, &maintainer_id).await;
+    harness
+        .admin
+        .assert_success(["delete", "tasks/blocker", "--force"], None)
+        .await;
+
+    TaskAccessHarness::assert_denied(&owner.wait_full_outcome("denied").await, &dataset_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Bob's flow reads a private dataset of alice, and bob loses access to it. An
+/// administrator triggers the flow, whose task still runs as bob
+pub async fn test_resources_transform_flow_stops_reading_a_lost_input(
+    anonymous: KamuApiServerClient,
+) {
+    let (harness, input_id) = TaskAccessHarness::with_transform_flow_of_lost_input(anonymous).await;
+
+    let bob = harness.login("bob").await;
+    bob.assert_dataset_tasks("bob/leaderboard", "Transform", &["Success", "Failed"])
+        .await;
+    let tasks = bob.list_json(&["tasks", "--include-deleted"]).await;
+    let failed = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["Outcome"] == "Failed")
+        .unwrap();
+    let outcome = bob
+        .wait_full_outcome(failed["Name"].as_str().unwrap())
+        .await;
+    TaskAccessHarness::assert_denied(&outcome, &input_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `executionIdentity: LogOnly` the flow of
+/// [`test_resources_transform_flow_stops_reading_a_lost_input`] reads on, and
+/// the denial is counted. As its tasks run as the node, maintainers create none
+pub async fn test_resources_transform_flow_reads_a_lost_input_in_log_only(
+    anonymous: KamuApiServerClient,
+) {
+    let (harness, _) = TaskAccessHarness::with_transform_flow_of_lost_input(anonymous).await;
+
+    let bob = harness.login("bob").await;
+    bob.assert_dataset_tasks("bob/leaderboard", "Transform", &["Success", "Success"])
+        .await;
+    harness
+        .anonymous
+        .system()
+        .wait_for_metrics_containing(
+            r#"task_worker_denials_total{kind="Transform",mode="log_only"}"#,
+        )
+        .await;
+
+    bob.assert_failure_with_stdin(
+        ["apply", "--stdin"],
+        &ResourceCtx::garbage_collection_manifest("bob/leaderboard"),
+        Some(&["Unauthorized"]),
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -332,6 +442,71 @@ impl TaskAccessHarness {
         }
     }
 
+    /// Bob's `leaderboard`, transformed once from alice's private
+    /// `player-scores`, and once more after bob lost the right to read them and
+    /// they got new data. Returns the ID of the input too
+    async fn with_transform_flow_of_lost_input(
+        anonymous: KamuApiServerClient,
+    ) -> (Self, odf::DatasetID) {
+        let [alice, mut bob, admin] =
+            make_logged_clients(&anonymous, ["alice", "bob", "admin"]).await;
+        let bob_id = bob.auth().logged_account_id();
+        let harness = Self::new(anonymous, alice).await;
+
+        let input = harness
+            .alice
+            .dataset()
+            .create_dataset_with_visibility(
+                &DATASET_ROOT_PLAYER_SCORES_SNAPSHOT,
+                odf::DatasetVisibility::Private,
+            )
+            .await;
+        let input_id = input.dataset_id;
+        harness
+            .grant(&input_id, &bob_id, AccountToDatasetRelation::Reader)
+            .await;
+        let leaderboard = DATASET_DERIVATIVE_LEADERBOARD_SNAPSHOT_STR
+            .replace("player-scores", "alice/player-scores")
+            .escape_default()
+            .to_string();
+        let leaderboard_id = bob.dataset().create_dataset(&leaderboard).await.dataset_id;
+
+        for (data, is_revoked) in [
+            (DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_1, false),
+            (DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2, true),
+        ] {
+            harness
+                .alice
+                .dataset()
+                .ingest_data(&input.dataset_alias, RequestBody::NdJson(data.into()))
+                .await;
+            if is_revoked {
+                harness.revoke(&input_id, &bob_id).await;
+            }
+            admin.flow().run_transform(&leaderboard_id).await;
+        }
+
+        (harness, input_id)
+    }
+
+    /// The task failed because it may not use the dataset, and names it by its
+    /// ID only
+    fn assert_denied(outcome: &serde_json::Value, dataset_id: &odf::DatasetID) {
+        assert_eq!(
+            *outcome,
+            json!({
+                "kind": "Failed",
+                "message": "A dataset that the task needs does not exist, or the task may not \
+                            use it",
+                "recoverable": false,
+                "error": {
+                    "kind": "ExecutionDenied",
+                    "dataset": {"did": dataset_id.to_string()},
+                },
+            })
+        );
+    }
+
     async fn login(&self, account_name: &str) -> ResourceCtx {
         ResourceCtx::login(&self.anonymous, account_name).await
     }
@@ -341,7 +516,10 @@ impl TaskAccessHarness {
             .alice
             .dataset()
             .create_dataset_from_snapshot_with_visibility(
-                MetadataFactory::dataset_snapshot().name(name).build(),
+                MetadataFactory::dataset_snapshot()
+                    .name(name)
+                    .push_event(MetadataFactory::set_info().description(name).build())
+                    .build(),
                 odf::DatasetVisibility::Private,
             )
             .await;

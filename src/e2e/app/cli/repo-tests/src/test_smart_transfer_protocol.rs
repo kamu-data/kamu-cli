@@ -11,12 +11,15 @@ use std::assert_matches;
 use std::str::FromStr;
 
 use chrono::DateTime;
+use kamu_auth_rebac::AccountToDatasetRelation;
 use kamu_cli_e2e_common::*;
 use kamu_cli_puppet::extensions::{DatasetListOptions, KamuCliPuppetExt, RepoAlias};
 use kamu_cli_puppet::{ExecuteCommandResult, KamuCliPuppet, NewWorkspaceOptions};
 use odf::metadata::testing::MetadataFactory;
 use serde_json::json;
 use test_utils::LocalS3Server;
+
+use crate::utils::{generate_password, make_logged_clients};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -323,6 +326,67 @@ pub async fn test_smart_push_several_datasets_pushes_the_ones_it_can(
             .block_hashes(&server_conflicting_dataset.dataset_id)
             .await
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Bob pulls a private dataset of alice, derives another one from it, and loses
+/// access to the input before pushing the result
+pub async fn test_smart_push_refuses_a_transform_of_an_unreadable_dataset(
+    anonymous: KamuApiServerClient,
+) {
+    let [alice, mut bob] = make_logged_clients(&anonymous, ["alice", "bob"]).await;
+    let bob_id = bob.auth().logged_account_id();
+    let input = alice
+        .dataset()
+        .create_dataset_with_visibility(
+            &DATASET_ROOT_PLAYER_SCORES_SNAPSHOT,
+            odf::DatasetVisibility::Private,
+        )
+        .await;
+    let alice_datasets = alice.dataset();
+    let collaboration = alice_datasets.collaboration();
+    collaboration
+        .set_role(&input.dataset_id, &bob_id, AccountToDatasetRelation::Reader)
+        .await
+        .unwrap();
+
+    let kamu = KamuCliPuppet::new_workspace_tmp_multi_tenant().await;
+    let token = bob
+        .auth()
+        .login_with_password("bob", &generate_password(&"bob"))
+        .await;
+    let server_url = bob.get_base_url().as_str();
+    kamu.execute(["login", server_url, "--access-token", token.as_str()])
+        .await
+        .success();
+    let input_url = bob.dataset().get_odf_endpoint(&input.dataset_alias);
+    kamu.execute(["pull", input_url.as_str(), "--as", "player-scores"])
+        .await
+        .success();
+    kamu.execute_with_input(
+        ["add", "--stdin"],
+        DATASET_DERIVATIVE_LEADERBOARD_SNAPSHOT_STR,
+    )
+    .await
+    .success();
+    collaboration
+        .unset_role(&input.dataset_id, &[&bob_id])
+        .await
+        .unwrap();
+
+    let target_url = bob
+        .dataset()
+        .get_odf_endpoint(&"bob/leaderboard".parse().unwrap());
+    kamu.assert_failure_command_execution(
+        ["push", "leaderboard", "--to", target_url.as_str()],
+        None,
+        Some([
+            "Destination refused the commit: the transform reads 1 dataset\\(s\\) that you have \
+             no access to there",
+        ]),
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

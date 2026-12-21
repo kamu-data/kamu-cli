@@ -454,7 +454,9 @@ rolls back the whole activation, including the task.
 - **A `Task` resource** comes from `FlowController::build_task_resource`, which gives its spec and account.
   `None` means that the flow runs only in the legacy task system; which controllers
   build one is in [Flow types](#10-flow-types). `FlowTaskService` applies the resource on behalf of the
-  node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID
+  node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. The task [runs with the
+  permissions](task-resources.md#whom-a-task-runs-as) of that account, so a flow fails once the owner of its dataset
+  loses access to an input. Its numeric task ID
   comes from the sequence of the legacy tasks, so one history can hold both. A rejected apply fails the
   activation.
 
@@ -940,8 +942,9 @@ such as `FlowIncompatibleDatasetKind`, `FlowPreconditionsNotMet`, `FlowTypeIsNot
 errors and a refused resume become GraphQL errors: the resume mutations return a `Boolean`.
 
 The flow preconditions of a transform include `Read` on every input for the caller
-(`TransformInputsAccessChecker`, which also checks a `SetTransform` that `commitEvent` adds). It
-names every input that fails, missing or unreadable alike.
+(`TransformInputsAccessChecker`, which also checks every [transform that becomes
+active](dataset-sync.md#activated-transforms)). It names every input that fails, missing or unreadable
+alike.
 
 ### Types
 

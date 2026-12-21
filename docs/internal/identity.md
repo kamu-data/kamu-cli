@@ -8,7 +8,8 @@ Two values describe who is behind a piece of work, and they are not the same thi
 | `Principal` | The identity **acting** ([RFC-020, Principals](https://github.com/open-data-fabric/open-data-fabric/blob/master/rfcs/020-auth.md#principals)): whose permissions are checked, whose account a bare alias names, who owns what it creates | The auth layer and the components that call it ([Who reads it](#who-reads-it)); the dataset registries, pull planning, dataset creation |
 
 For a request or a CLI command the principal is derived from the caller. Background work has no
-caller and runs as `Principal::Node`.
+caller and runs as `Principal::Node`, except for the work of a `Task`, which runs as the
+[task's own identity](task-resources.md#whom-a-task-runs-as).
 
 ## The principal
 
