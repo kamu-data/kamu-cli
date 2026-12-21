@@ -62,6 +62,7 @@ the caller is known; that job must not reach the permission layer.
 |---|---|
 | HTTP authentication layer, Flight SQL auth layer, the CLI catalog (`app.rs`) | The caller with `CurrentAccountSubject::register`, which adds `Principal::from(&subject)` beside it |
 | Background catalog (`configure_background_catalog` in `app.rs`) | `Principal::Node` only |
+| Catalog of a task's execution (`TaskExecutionParentCatalog`) | The principal the task runs as ([task-resources.md](task-resources.md#whom-a-task-runs-as)) |
 | `KamuBackgroundCatalog::node_catalog` (search lazy init, the admin index reset) | `Principal::Node` only |
 | Test harnesses | `CurrentAccountSubject::register`; `register_acting_as` (test-only) to act as another principal such as `Node`; a bare `Principal` value where a mock ignores it |
 
@@ -133,6 +134,12 @@ flowchart TD
   `Node`.
 - It lives for the whole of `app::run`. A `CatalogWeakRef` falls back to the next live catalog in
   its chain, which holds no principal.
+
+**A `Task` is the exception: its worker runs as the task's own identity.** The agent that claims it and records its
+progress stays in the background catalog, while the work is resolved from a catalog of its own for each execution. That one
+is another sibling on the same parent, which the background catalog holds as `TaskExecutionParentCatalog`. A singleton
+that keeps a `CatalogWeakRef` must therefore not be first resolved by a job: its later work would lose its principal with
+the execution. The agents are, by the start of the server; nothing else a job reaches keeps one.
 
 The command itself still resolves from the CLI catalog and runs as the caller.
 

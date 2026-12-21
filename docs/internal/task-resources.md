@@ -139,7 +139,7 @@ do administrators, except that they cannot create a `WebhookDelivery`.
 
 | Operation | Allowed to |
 | --- | --- |
-| Create, update | Administrators only, until execution identity is enforced |
+| Create, update | Administrators only |
 | Create a `WebhookDelivery` | The node only, for flows: the payload is signed with the subscription's secret, so whoever creates one can forge an event |
 | Read | The account itself, and anyone who reads the target |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
@@ -213,9 +213,8 @@ generation recorded as reconciled.
 
 Admission checks no permissions and does not look the target up again. Apply checks the caller. The
 [operation job](dataset-operations.md#5-who-runs-it) that a worker of a dataset kind runs checks the
-permission the operation needs, so a change in between is seen there; until execution identity is
-enforced, it runs as the node, which passes. Admission runs right after apply, so a check there would
-catch nothing these two miss.
+permission the operation needs [for the identity of the task](#whom-a-task-runs-as), so a change in between is seen
+there. Admission runs right after apply, so a check there would catch nothing these two miss.
 
 **Cancellation and finalization** of a task whose deletion was requested:
 
@@ -393,6 +392,26 @@ included, at the cost of a reschedule attempt each.
 | Served kinds | `TaskWorkerRegistry`: one kind per registered worker, read by admission. Every process registers the workers, a CLI command included, though only the API server hosts their agents, so both admit the same kinds. Two workers of one kind are a misconfiguration |
 | `worker_id` | `{process}/{kind}/{slot}`, `process` generated once per process; a label, never compared |
 | Metrics | [metrics.md](metrics.md#task-workers) |
+
+### Whom a task runs as
+
+A worker resolves its work from the catalog of the execution (`TaskExecution::catalog`), which holds the principal the
+task runs as. The changes of the task itself are the node's: they use the catalog of the agent
+([identity.md](identity.md#background-work-runs-as-the-node)). `backgroundAgents.taskWorkers.executionIdentity` selects
+the principal:
+
+| Mode | The work runs as | What the task's identity is denied |
+| --- | --- | --- |
+| `Enforce` (default) | the `TaskExecutionIdentity` recorded at admission | fails the task, and is logged and counted |
+| `LogOnly` | the node | is logged and counted, and the task runs on |
+
+- **One place sees every check.** Jobs ask `DatasetOperationGuard`, which reports denials to the `DatasetOperationAuditor`
+  of its catalog, if there is one. Only executions register one (`TaskDatasetOperationAuditor`). In `LogOnly` it names the
+  task's identity, and the guard repeats each check for that identity.
+- **Every run authorizes anew,** also one that continues a saved plan. A right lost while the task waited is noticed.
+- **The log tells a hidden dataset from a missing one**; the task does not.
+- **`WebhookDelivery` and `Probe` use no dataset,** so nothing is checked for them.
+- A task whose identity cannot be read does not start, as any other that [fails to start](#5-worker-runtime).
 
 ### Rejected approaches
 

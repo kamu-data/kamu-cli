@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use background_agent_host::CancellationToken;
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use dill::CatalogBuilder;
 use internal_error::InternalError;
 use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
@@ -26,7 +26,7 @@ use kamu_core::*;
 use kamu_datasets::ResolvedDatasetsMap;
 use kamu_datasets_services::DatasetOperationGuardImpl;
 use kamu_resources::ResourceID;
-use kamu_task_system::TaskErrorPayload;
+use kamu_task_system::{TaskErrorPayload, TaskExecutionIdentityMode, TaskWorkersConfig};
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use kamu_task_system_services::{TaskExecution, TaskExecutionError, TaskWorker};
 use odf::metadata::tasks::{TaskOutcome, TaskStatus};
@@ -104,6 +104,67 @@ async fn test_transform_task_retried_after_a_crash_follows_its_saved_plan() {
     let operation_ids = harness.engine().operation_ids();
     assert_eq!(operation_ids.len(), 2);
     assert_ne!(operation_ids[0], operation_ids[1]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_of_a_flow_needs_the_permissions_of_its_owner() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.run_new_task_of_flow().await;
+    assert_eq!(
+        harness.result(&id).await.new_block_hash,
+        harness.head("bar").await
+    );
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 0);
+
+    harness.append_input_data().await;
+    harness.revoke_owner_of("foo");
+    let head = harness.head("bar").await;
+    let id = harness.run_new_task_of_flow().await;
+
+    assert!(!harness.failure(&id).await.recoverable);
+    assert_eq!(harness.head("bar").await, head);
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_retried_with_its_plan_is_authorized_again() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.queue_task_of_flow().await;
+    let head = harness.head("bar").await;
+
+    harness.engine().hang(true);
+    let mut crashed = harness.claim_task(&id).await;
+    harness.run_until_engine_hangs(&mut crashed).await;
+    BaseTaskServiceHarness::abandon_claim(&crashed).await;
+    assert!(harness.plan(&id).await.is_some());
+
+    harness.revoke_owner_of("foo");
+    harness.engine().hang(false);
+    harness.run_task(&id).await;
+
+    assert!(!harness.failure(&id).await.recoverable);
+    assert_eq!(harness.head("bar").await, head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_log_only_transform_task_succeeds_and_reports_what_it_would_be_denied() {
+    let harness =
+        TransformTaskWorkerHarness::with_input_data_in(TaskExecutionIdentityMode::LogOnly).await;
+    harness.revoke_owner_of("foo");
+
+    let id = harness.run_new_task_of_flow().await;
+
+    assert_eq!(
+        harness.result(&id).await.new_block_hash,
+        harness.head("bar").await
+    );
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::LogOnly), 1);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -393,7 +454,11 @@ struct TransformTaskWorkerHarness {
 impl TransformTaskWorkerHarness {
     /// `foo` was never pulled
     async fn new() -> Self {
-        let harness = Self::build(|b| {
+        Self::new_in(TaskExecutionIdentityMode::Enforce).await
+    }
+
+    async fn new_in(execution_identity: TaskExecutionIdentityMode) -> Self {
+        let harness = Self::build(execution_identity, |b| {
             JobTaskWorkerHarness::register_datasets(b);
             b.add::<TransformJobImpl>()
                 .add::<TransformPlannerImpl>()
@@ -432,26 +497,35 @@ impl TransformTaskWorkerHarness {
 
     /// `foo` has a watermark to transform
     async fn with_input_data() -> Self {
-        let harness = Self::new().await;
+        Self::with_input_data_in(TaskExecutionIdentityMode::Enforce).await
+    }
+
+    async fn with_input_data_in(execution_identity: TaskExecutionIdentityMode) -> Self {
+        let harness = Self::new_in(execution_identity).await;
         harness
             .append("foo", MetadataFactory::set_data_schema().build())
             .await;
+        harness.append_input_data().await;
         harness
-            .append(
-                "foo",
-                MetadataFactory::add_data()
-                    .new_watermark(Some(harness.now()))
-                    .build(),
-            )
-            .await;
-        harness
+    }
+
+    /// Advances the watermark of `foo`
+    async fn append_input_data(&self) {
+        self.advance_clock(TimeDelta::seconds(1));
+        self.append(
+            "foo",
+            MetadataFactory::add_data()
+                .new_watermark(Some(self.now()))
+                .build(),
+        )
+        .await;
     }
 
     /// The job is a script that ends each run as given
     async fn with_job_ending(
         ends: impl IntoIterator<Item = Result<TransformResult, TransformJobError>>,
     ) -> Self {
-        let harness = Self::build(|b| {
+        let harness = Self::build(TaskExecutionIdentityMode::Enforce, |b| {
             b.add_value(TransformJobScript::default())
                 .add::<ScriptedTransformJob>();
         })
@@ -460,9 +534,17 @@ impl TransformTaskWorkerHarness {
         harness
     }
 
-    async fn build(register_job: fn(&mut CatalogBuilder)) -> Self {
+    async fn build(
+        execution_identity: TaskExecutionIdentityMode,
+        register_job: fn(&mut CatalogBuilder),
+    ) -> Self {
+        let workers_config = TaskWorkersConfig {
+            execution_identity,
+            ..TaskWorkersConfig::default()
+        };
         Self {
-            base: JobTaskWorkerHarness::new(&["foo", "bar"], register_job).await,
+            base: JobTaskWorkerHarness::with_config(&["foo", "bar"], register_job, workers_config)
+                .await,
         }
     }
 
@@ -478,9 +560,27 @@ impl TransformTaskWorkerHarness {
         self.catalog().get_one().unwrap()
     }
 
+    fn task_spec() -> serde_json::Value {
+        json!({"kind": "Transform", "target": "Dataset:alice/bar"})
+    }
+
     async fn queue_task(&self) -> ResourceID {
-        self.queue(json!({"kind": "Transform", "target": "Dataset:alice/bar"}))
-            .await
+        self.queue(Self::task_spec()).await
+    }
+
+    async fn queue_task_of_flow(&self) -> ResourceID {
+        self.queue_as_flow(Self::task_spec()).await
+    }
+
+    fn revoke_owner_of(&self, name: &str) {
+        self.revoke(
+            JobTaskWorkerHarness::OWNER,
+            &JobTaskWorkerHarness::dataset_id(name),
+        );
+    }
+
+    fn denials(&self, mode: TaskExecutionIdentityMode) -> u64 {
+        self.denials_total(TransformTaskWorker::KIND, mode)
     }
 
     async fn run_task(&self, id: &ResourceID) {
@@ -489,6 +589,12 @@ impl TransformTaskWorkerHarness {
 
     async fn run_new_task(&self) -> ResourceID {
         let id = self.queue_task().await;
+        self.run_task(&id).await;
+        id
+    }
+
+    async fn run_new_task_of_flow(&self) -> ResourceID {
+        let id = self.queue_task_of_flow().await;
         self.run_task(&id).await;
         id
     }

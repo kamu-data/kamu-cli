@@ -362,6 +362,7 @@ backgroundAgents:
     concurrency: 1
     concurrencyByKind: {}
     maxRescheduleAttempts: 3
+    executionIdentity: Enforce
   housekeeping:             # HousekeepingConfig, see housekeeping.md
     resourceRetention:
       enabled: true
@@ -390,7 +391,7 @@ backgroundAgents:
 - `batching.outboxMessages` and `concurrency.outboxConsumers` — see
   [outbox.md](outbox.md#8-configuration--metrics).
 - `taskWorkers` — the agents of the `Task` resource's workers: how many tasks of a kind run at once,
-  and how often a crashed one is run again ([task-resources.md](task-resources.md#5-worker-runtime)).
+  how often a crashed one is run again, and whose permissions a task has ([task-resources.md](task-resources.md#5-worker-runtime)).
 - `housekeeping` — the housekeeping jobs, which have no wakeup listener: each sleeps until its
   next deadline, at most its `interval` ([housekeeping.md](housekeeping.md#6-configuration)).
 - `restartBackoff` and `shutdownTimeout` — the agent host: the delay before an agent that failed is

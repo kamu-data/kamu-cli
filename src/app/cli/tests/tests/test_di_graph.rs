@@ -38,7 +38,12 @@ use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
 use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
 use kamu_task_system::TaskKind;
-use kamu_task_system_services::{ProbeTaskWorker, TaskWorker, TaskWorkerRegistry};
+use kamu_task_system_services::{
+    ProbeTaskWorker,
+    TaskExecutionParentCatalog,
+    TaskWorker,
+    TaskWorkerRegistry,
+};
 use kamu_webhooks::{WebhookDeliveryService, WebhookSender, WebhookSubscriptionQueryService};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -92,6 +97,10 @@ test_di_permutations!(test_di_server_background_catalog_acts_as_node);
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 test_di_permutations!(test_di_server_background_catalog_has_every_flow_controller);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+test_di_permutations!(test_di_task_executions_run_as_their_own_principal);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Implementations
@@ -281,6 +290,37 @@ fn test_di_server_background_catalog_has_every_flow_controller(
         .get::<dill::AllOf<dyn FlowController>>()
         .unwrap();
     assert_eq!(controllers.len(), flow_types.len());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The catalog of an execution is built when a task is claimed, beside the
+/// background catalog the workers' agents are resolved from
+fn test_di_task_executions_run_as_their_own_principal(
+    tenancy_config: TenancyConfig,
+    repositories_config: RepositoriesConfig,
+) {
+    let harness = DiGraphHarness::new(tenancy_config, repositories_config);
+    let background_catalog = harness.server_background_catalog_builder().build();
+    let principal = Principal::new_test();
+
+    let mut execution_catalog_builder = background_catalog
+        .get_one::<TaskExecutionParentCatalog>()
+        .unwrap()
+        .builder_as(principal.clone());
+    let validate_result = execution_catalog_builder.validate();
+    assert!(validate_result.is_ok(), "{}", validate_result.unwrap_err());
+
+    let execution_catalog = execution_catalog_builder.build();
+    assert_eq!(
+        *execution_catalog.get_one::<Principal>().unwrap(),
+        principal
+    );
+    assert!(
+        execution_catalog
+            .get_one::<CurrentAccountSubject>()
+            .is_err()
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

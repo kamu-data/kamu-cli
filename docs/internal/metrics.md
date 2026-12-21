@@ -112,10 +112,12 @@ is reserved for clustered deployments running tasks on several execution nodes.
 | `task_queue_entries` | gauge | `kind`, `state` = `queued` / `claimed` | Entries of the kind in the task queue |
 | `task_queue_oldest_wait_seconds` | gauge | `kind` | How long the oldest unclaimed entry of the kind has waited; `0` when none waits |
 | `task_worker_loop_errors_total` | counter | `kind` | Failed claims and queue reads; the agent retries at its next wakeup instead of restarting |
+| `task_worker_denials_total` | counter | `kind`, `mode` = `enforce` / `log_only` | Dataset operations denied to the [identity of a task](task-resources.md#whom-a-task-runs-as) while it ran. `enforce`: the task failed; `log_only`: it ran on, and would fail under `Enforce`. A dataset that does not exist is not counted |
 
 Recorded by `TaskWorkerAgent` ([task-resources.md](task-resources.md#5-worker-runtime)); the queue gauges
 are read when the agent starts and after each of its waits, so they lag by at most
-`maxListeningTimeout`. Label sets are pre-created when the agent is built.
+`maxListeningTimeout`. Label sets are pre-created when the agent is built. Denials are recorded by `TaskDatasetOperationAuditor`; the log names the task, the identity, the operation
+and the dataset.
 
 ### Flow agent
 
@@ -271,6 +273,7 @@ Thresholds are starting points; tune them to the deployment (longest normal inge
 | Flow activations failing | `increase(flow_agent_activations_total{outcome="failed"}[15m]) > 0` | A failed flow is retried every `awaitingStepSecs`; a lasting increase means a flow stuck in retries |
 | Scheduler lagging | `histogram_quantile(0.95, rate(flow_agent_activation_delay_seconds_bucket[10m])) > 60`, `for: 15m` | Slow database, exhausted connection pool, or a burst of due flows |
 | Task worker failing to claim | `increase(task_worker_loop_errors_total[15m]) > 0`, `for: 15m` | The kind's agent keeps failing to claim or read the queue, usually the database: its queue does not move. It is not restarted, so "Agent restarting" stays quiet |
+| Task denied | `increase(task_worker_denials_total{mode="log_only"}[1h]) > 0` | Before a switch to `Enforce`: tasks that would start to fail, named in the log |
 | Task queue waiting | `task_queue_oldest_wait_seconds > 900`, `for: 15m` | Entries of the kind wait longer than its workers keep up with: concurrency too low, or a head blocking its concurrency key |
 | Task slot saturated | `histogram_quantile(0.95, rate(task_agent_task_queue_wait_seconds_bucket[30m])) > 900`, `for: 30m` | More work than one task slot handles — a capacity signal |
 | Outbox backlog growing | `outbox_messages_pending_total > 1000`, `for: 15m` | Consumers fall behind producers. Units are global message IDs, not messages of this producer: tune per deployment |

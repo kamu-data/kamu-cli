@@ -17,6 +17,9 @@ use internal_error::{ErrorIntoInternal, InternalError};
 use kamu_accounts::Principal;
 use kamu_datasets::{
     ClassifyByAllowanceDatasetPermissionError,
+    DatasetOperationAuditor,
+    DatasetOperationDenial,
+    DatasetOperationDenialReason,
     DatasetOperationGuard,
     DatasetOperationRequest,
     DatasetPermission,
@@ -28,15 +31,32 @@ use kamu_datasets::{
 
 pub struct DatasetOperationGuardImpl {
     dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+    maybe_auditor: Option<Arc<dyn DatasetOperationAuditor>>,
 }
 
 #[component(pub)]
 #[interface(dyn DatasetOperationGuard)]
 impl DatasetOperationGuardImpl {
-    pub fn new(dataset_permission_checker: Arc<dyn DatasetPermissionChecker>) -> Self {
+    pub fn new(
+        dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+        maybe_auditor: Option<Arc<dyn DatasetOperationAuditor>>,
+    ) -> Self {
         Self {
             dataset_permission_checker,
+            maybe_auditor,
         }
+    }
+
+    fn required_permissions(
+        request: &DatasetOperationRequest,
+    ) -> impl Iterator<Item = (DatasetPermission, &odf::DatasetHandle)> {
+        once((request.operation.target_permission(), &request.target)).chain(
+            request
+                .operation
+                .read_inputs()
+                .iter()
+                .map(|input| (DatasetPermission::Read, input)),
+        )
     }
 
     /// Classifies every distinct (permission, dataset) pair of the requests, one
@@ -52,14 +72,7 @@ impl DatasetOperationGuardImpl {
             HashMap<odf::DatasetID, odf::DatasetHandle>,
         > = HashMap::new();
         for request in requests {
-            let checks = once((request.operation.target_permission(), &request.target)).chain(
-                request
-                    .operation
-                    .read_inputs()
-                    .iter()
-                    .map(|input| (DatasetPermission::Read, input)),
-            );
-            for (permission, handle) in checks {
+            for (permission, handle) in Self::required_permissions(request) {
                 handles_by_permission
                     .entry(permission)
                     .or_default()
@@ -133,40 +146,88 @@ impl DatasetOperationGuardImpl {
         Ok(())
     }
 
-    fn check_request(
-        verdicts: &HashMap<(DatasetPermission, odf::DatasetID), Verdict>,
-        request: &DatasetOperationRequest,
-    ) -> Result<(), DatasetPermissionError> {
-        Self::check(
-            verdicts,
-            request.operation.target_permission(),
-            &request.target,
-        )?;
-        for input in request.operation.read_inputs() {
-            Self::check(verdicts, DatasetPermission::Read, input)?;
-        }
-        Ok(())
+    /// The denial of each request, if any, in request order
+    async fn find_denials(
+        &self,
+        principal: &Principal,
+        requests: &[DatasetOperationRequest],
+    ) -> Result<Vec<Option<DatasetOperationDenial>>, InternalError> {
+        let verdicts = self.classify(principal, requests).await?;
+        requests
+            .iter()
+            .map(|request| Self::denial_of(&verdicts, request))
+            .collect()
     }
 
-    fn check(
+    /// [`Self::find_denials`], reported to the auditor of the catalog, if any
+    async fn check(
+        &self,
+        principal: &Principal,
+        requests: &[DatasetOperationRequest],
+    ) -> Result<Vec<Option<DatasetOperationDenial>>, InternalError> {
+        let denials = self.find_denials(principal, requests).await?;
+
+        if let Some(auditor) = &self.maybe_auditor {
+            match auditor.audited_principal() {
+                None => Self::report(auditor.as_ref(), requests, &denials),
+                Some(audited_principal) => {
+                    match self.find_denials(audited_principal, requests).await {
+                        Ok(denials) => Self::report(auditor.as_ref(), requests, &denials),
+                        // The operation does not depend on it
+                        Err(e) => {
+                            tracing::error!(error = ?e, error_msg = %e, "Dataset operations could not be audited");
+                        }
+                    }
+                }
+            }
+        }
+        Ok(denials)
+    }
+
+    fn report(
+        auditor: &dyn DatasetOperationAuditor,
+        requests: &[DatasetOperationRequest],
+        denials: &[Option<DatasetOperationDenial>],
+    ) {
+        for (request, denial) in requests.iter().zip(denials) {
+            if let Some(denial) = denial {
+                auditor.on_denied(request, denial);
+            }
+        }
+    }
+
+    /// The target's denial comes first, then those of the inputs in order
+    fn denial_of(
+        verdicts: &HashMap<(DatasetPermission, odf::DatasetID), Verdict>,
+        request: &DatasetOperationRequest,
+    ) -> Result<Option<DatasetOperationDenial>, InternalError> {
+        for (permission, handle) in Self::required_permissions(request) {
+            if let Some(reason) = Self::denial_reason(verdicts, permission, handle)? {
+                return Ok(Some(DatasetOperationDenial {
+                    dataset: handle.clone(),
+                    permission,
+                    reason,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn denial_reason(
         verdicts: &HashMap<(DatasetPermission, odf::DatasetID), Verdict>,
         permission: DatasetPermission,
         handle: &odf::DatasetHandle,
-    ) -> Result<(), DatasetPermissionError> {
-        match Self::verdict(verdicts, permission, handle)? {
-            Verdict::Allowed => Ok(()),
-            Verdict::NotFound => Err(odf::DatasetNotFoundError::new(handle.as_local_ref()).into()),
-            // A dataset the principal may not read is not found for it
+    ) -> Result<Option<DatasetOperationDenialReason>, InternalError> {
+        use DatasetOperationDenialReason as R;
+
+        Ok(match Self::verdict(verdicts, permission, handle)? {
+            Verdict::Allowed => None,
+            Verdict::NotFound => Some(R::Missing),
             Verdict::Denied => match Self::verdict(verdicts, DatasetPermission::Read, handle)? {
-                Verdict::Allowed => Err(DatasetPermissionError::not_enough_permissions(
-                    handle.as_local_ref(),
-                    permission,
-                )),
-                Verdict::NotFound | Verdict::Denied => {
-                    Err(odf::DatasetNotFoundError::new(handle.as_local_ref()).into())
-                }
+                Verdict::Allowed => Some(R::PermissionMissing),
+                Verdict::NotFound | Verdict::Denied => Some(R::Hidden),
             },
-        }
+        })
     }
 
     fn verdict<'a>(
@@ -193,8 +254,11 @@ impl DatasetOperationGuard for DatasetOperationGuardImpl {
         principal: &Principal,
         request: &DatasetOperationRequest,
     ) -> Result<(), DatasetPermissionError> {
-        let verdicts = self.classify(principal, slice::from_ref(request)).await?;
-        Self::check_request(&verdicts, request)
+        let denials = self.check(principal, slice::from_ref(request)).await?;
+        match denials.into_iter().flatten().next() {
+            None => Ok(()),
+            Some(denial) => Err(denial.into()),
+        }
     }
 
     async fn check_operations(
@@ -202,18 +266,17 @@ impl DatasetOperationGuard for DatasetOperationGuardImpl {
         principal: &Principal,
         requests: &[DatasetOperationRequest],
     ) -> Result<Vec<Result<(), DatasetPermissionError>>, InternalError> {
-        let verdicts = self.classify(principal, requests).await?;
-        Ok(requests
-            .iter()
-            .map(|request| Self::check_request(&verdicts, request))
+        let denials = self.check(principal, requests).await?;
+        Ok(denials
+            .into_iter()
+            .map(|maybe_denial| maybe_denial.map_or(Ok(()), |denial| Err(denial.into())))
             .collect())
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Outcome of one (permission, dataset) check. No error is stored; `check`
-/// rebuilds it per request.
+/// Outcome of one (permission, dataset) check
 enum Verdict {
     Allowed,
     NotFound,

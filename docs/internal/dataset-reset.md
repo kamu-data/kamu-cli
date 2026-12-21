@@ -94,7 +94,7 @@ latest block. The ideas reset relies on:
 | Entry point | Mechanism | Authorization | `HEAD` swap |
 | --- | --- | --- | --- |
 | `kamu reset <dataset> <hash>` | reset to a block, via `ResetJob` | Maintain (`Reset` through [`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs)), in the job | CAS on the planned head, see [§5](#5-reset-to-a-block) |
-| GraphQL `runs.triggerResetFlow` | reset to a block (custom hash or `toSeed`), via the reset task, which runs `ResetJob` | Maintain, checked by the mutation; the task runs as `Principal::Node` | CAS on the planned head |
+| GraphQL `runs.triggerResetFlow` | reset to a block (custom hash or `toSeed`), via the reset task, which runs `ResetJob` | Maintain, checked by the mutation; [whom the task runs as](dataset-operations.md#5-who-runs-it) depends on the task system | CAS on the planned head |
 | `Reset` task, applied directly | reset to a block or the `Seed`, via `ResetTaskWorker`, which runs `ResetJob` | at apply, which only administrators may do ([task-resources.md](task-resources.md#2-task-resource)) | CAS on the planned head |
 | `kamu system compact --hard --keep-metadata-only <pattern>…` | reset to metadata, via `CompactionJob` | Maintain (`ResetToMetadata`), in the job | CAS on the planned head |
 | GraphQL `runs.triggerResetToMetadataFlow` | reset to metadata, via the reset-to-metadata task, which runs `CompactionJob` | Maintain, checked by the mutation | CAS on the planned head |

@@ -236,6 +236,7 @@
           "default": {
             "concurrency": 1,
             "concurrencyByKind": {},
+            "executionIdentity": "Enforce",
             "maxRescheduleAttempts": 3
           },
           "description": "Agents running queued tasks, one per task kind, in the API server"
@@ -279,6 +280,11 @@
           "default": {},
           "description": "Tasks running at once, by task kind. 0 is treated as 1",
           "type": "object"
+        },
+        "executionIdentity": {
+          "$ref": "#/$defs/TaskExecutionIdentityConfig",
+          "default": "Enforce",
+          "description": "Whose permissions a task runs with"
         },
         "maxRescheduleAttempts": {
           "default": 3,
@@ -1344,6 +1350,14 @@
       },
       "type": "object"
     },
+    "TaskExecutionIdentityConfig": {
+      "description": "`Enforce` runs a task as the account that created it, or that owns the flow\nit belongs to, with the permissions of that account. `LogOnly` runs it as\nthe node, which may do everything, and logs and counts what the account\nwould be denied",
+      "enum": [
+        "Enforce",
+        "LogOnly"
+      ],
+      "type": "string"
+    },
     "UploadsConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1442,6 +1456,7 @@
         "taskWorkers": {
           "concurrency": 1,
           "concurrencyByKind": {},
+          "executionIdentity": "Enforce",
           "maxRescheduleAttempts": 3
         }
       },

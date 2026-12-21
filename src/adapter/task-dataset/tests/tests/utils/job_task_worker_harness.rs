@@ -16,13 +16,12 @@ use std::time::Duration;
 use background_agent_host::CancellationToken;
 use dill::CatalogBuilder;
 use kamu::*;
-use kamu_accounts::Principal;
 use kamu_adapter_task_dataset::register_worker_dependencies;
 use kamu_core::*;
 use kamu_datasets::{DatasetRegistry, DatasetRegistryExt};
 use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::TaskPayload;
+use kamu_task_system::{TaskPayload, TaskWorkersConfig};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -49,6 +48,14 @@ impl JobTaskWorkerHarness {
     /// The datasets named belong to [`Self::OWNER`] and hold no blocks before
     /// [`Self::create_dataset`]. `register_job` registers the job the workers run
     pub async fn new(datasets: &[&str], register_job: fn(&mut CatalogBuilder)) -> Self {
+        Self::with_config(datasets, register_job, TaskWorkersConfig::default()).await
+    }
+
+    pub async fn with_config(
+        datasets: &[&str],
+        register_job: fn(&mut CatalogBuilder),
+        workers_config: TaskWorkersConfig,
+    ) -> Self {
         let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
             register_task_queue: |b| {
                 b.add_value(TaskQueueScript::default());
@@ -56,6 +63,7 @@ impl JobTaskWorkerHarness {
             },
             register_workers: Some(register_worker_dependencies),
             register_additional_dependencies: Some(register_job),
+            workers_config,
             transactional: true,
             fake_time: true,
             ..BaseTaskServiceHarnessOpts::default()
@@ -80,7 +88,6 @@ impl JobTaskWorkerHarness {
             .add_value(RunInfoDir::new(run_info_dir))
             .add_value(CacheDir::new(cache_dir))
             .add_value(TenancyConfig::SingleTenant)
-            .add_value(Principal::Node)
             .add_builder(odf::dataset::DatasetStorageUnitLocalFs::builder(
                 datasets_dir,
             ))
@@ -200,6 +207,13 @@ impl JobTaskWorkerHarness {
     /// Applies a task and has it admitted
     pub async fn queue(&self, spec: serde_json::Value) -> ResourceID {
         let task = self.apply_task_as_admin(spec).await;
+        self.settle().await;
+        *task.id()
+    }
+
+    /// [`Self::queue`] for a task of a flow, which runs as [`Self::OWNER`]
+    pub async fn queue_as_flow(&self, spec: serde_json::Value) -> ResourceID {
+        let task = self.apply_task_as_node(Self::OWNER, spec).await;
         self.settle().await;
         *task.id()
     }

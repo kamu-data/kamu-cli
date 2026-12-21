@@ -45,6 +45,7 @@
   &quot;taskWorkers&quot;: {
     &quot;concurrency&quot;: 1,
     &quot;concurrencyByKind&quot;: {},
+    &quot;executionIdentity&quot;: &quot;Enforce&quot;,
     &quot;maxRescheduleAttempts&quot;: 3
   }
 }</code></pre></td>
@@ -561,6 +562,7 @@ on a shutdown, before they are aborted
 <td><pre><code class="language-json">{
   &quot;concurrency&quot;: 1,
   &quot;concurrencyByKind&quot;: {},
+  &quot;executionIdentity&quot;: &quot;Enforce&quot;,
   &quot;maxRescheduleAttempts&quot;: 3
 }</code></pre></td>
 <td>Agents running queued tasks, one per task kind, in the API server</td>
@@ -613,6 +615,12 @@ the kind. 0 is treated as 1
 <td><code>object</code></td>
 <td><code class="language-json">{}</code></td>
 <td>Tasks running at once, by task kind. 0 is treated as 1</td>
+</tr>
+<tr>
+<td><code>executionIdentity</code></td>
+<td><a href="#taskexecutionidentityconfig"><code>TaskExecutionIdentityConfig</code></a></td>
+<td><code class="language-json">&quot;Enforce&quot;</code></td>
+<td>Whose permissions a task runs with</td>
 </tr>
 <tr>
 <td><code>maxRescheduleAttempts</code></td>
@@ -2049,6 +2057,21 @@ iteration. This ensures that one data slice doesn't become too big.
 
 </td>
 </tr>
+</tbody>
+</table>
+
+## `TaskExecutionIdentityConfig`
+
+`Enforce` runs a task as the account that created it, or that owns the flow
+it belongs to, with the permissions of that account. `LogOnly` runs it as
+the node, which may do everything, and logs and counts what the account
+would be denied
+
+<table>
+<thead><tr><th>Variants</th></tr></thead>
+<tbody>
+<tr><td><code>Enforce</code></td></tr>
+<tr><td><code>LogOnly</code></td></tr>
 </tbody>
 </table>
 

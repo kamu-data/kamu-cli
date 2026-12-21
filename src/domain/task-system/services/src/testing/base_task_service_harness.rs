@@ -11,10 +11,10 @@ use std::assert_matches;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use background_agent_host::CancellationToken;
+use background_agent_host::{BackgroundAgent, CancellationToken};
 use chrono::{DateTime, TimeDelta, Utc};
 use database_common::testing::in_committed_transaction;
-use dill::CatalogBuilder;
+use dill::{AllOf, CatalogBuilder};
 use event_sourcing::EventStore;
 use kamu_accounts::{AccountHandle, Principal, RequestOrigin};
 use kamu_accounts_services::AccountServiceImpl;
@@ -60,6 +60,7 @@ use kamu_resources_services::testing::{
 };
 use kamu_task_system::{
     KamuTaskKind,
+    TaskExecutionIdentityMode,
     TaskKind,
     TaskLifecycleConditions,
     TaskPayload,
@@ -84,8 +85,10 @@ use crate::testing::{FakeTaskWorkerDescriptor, TaskQueueScript};
 use crate::{
     TaskExecution,
     TaskExecutionEnd,
+    TaskExecutionParentCatalog,
     TaskQueueService,
     TaskWorker,
+    TaskWorkerMetrics,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
 };
@@ -191,7 +194,13 @@ impl BaseTaskServiceHarness {
                 }
             },
         );
-        let catalog = base.catalog().clone();
+        // As in production, the agents are first resolved from the background catalog, a
+        // sibling of the catalogs their executions run in
+        let catalog = CatalogBuilder::new_chained(base.catalog())
+            .add_value(Principal::Node)
+            .add_value(TaskExecutionParentCatalog::new(base.catalog().clone()))
+            .build();
+        let _: Vec<Arc<dyn BackgroundAgent>> = catalog.get::<AllOf<_>>().unwrap();
 
         let harness = Self {
             base,
@@ -247,6 +256,7 @@ impl BaseTaskServiceHarness {
         match principal {
             Principal::Node => true,
             Principal::Anonymous => false,
+            Principal::User(account) if account.name == Self::ADMIN => true,
             Principal::User(account) => grants
                 .lock()
                 .unwrap()
@@ -350,6 +360,13 @@ impl BaseTaskServiceHarness {
             ),
             permission,
         );
+    }
+
+    pub fn revoke(&self, account_name: &str, dataset_id: &odf::DatasetID) {
+        self.grants.lock().unwrap().remove(&(
+            odf::AccountName::new_unchecked(account_name),
+            dataset_id.clone(),
+        ));
     }
 
     /// Params of an apply by `actor`: in `account` as the manifest names it, or
@@ -612,12 +629,36 @@ impl BaseTaskServiceHarness {
         })
         .await;
         assert_eq!(entry.entry().task_id, *id);
+        let work_catalog = self
+            .catalog
+            .get_one::<TaskExecutionParentCatalog>()
+            .unwrap()
+            .execution_catalog(
+                &state,
+                self.catalog
+                    .get_one::<TaskWorkersConfig>()
+                    .unwrap()
+                    .execution_identity,
+                self.catalog.get_one::<TaskWorkerMetrics>().unwrap(),
+            )
+            .unwrap();
         TaskExecution::new(
             self.catalog.clone(),
+            work_catalog,
             self.catalog.get_one().unwrap(),
             entry,
             state,
         )
+    }
+
+    /// Operations denied to the identities of tasks of the kind
+    pub fn denials_total(&self, task_kind: &str, mode: TaskExecutionIdentityMode) -> u64 {
+        self.catalog
+            .get_one::<TaskWorkerMetrics>()
+            .unwrap()
+            .denials_total
+            .with_label_values(&[task_kind, mode.into()])
+            .get()
     }
 
     /// Runs the queued task to its end

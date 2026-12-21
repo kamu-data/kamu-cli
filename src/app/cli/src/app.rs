@@ -674,6 +674,9 @@ pub fn configure_process_catalog(
 pub fn configure_background_catalog(cli_base_catalog: &dill::Catalog) -> dill::CatalogBuilder {
     let mut b = dill::CatalogBuilder::new_chained(cli_base_catalog);
     b.add_value(Principal::Node);
+    b.add_value(kamu_task_system_services::TaskExecutionParentCatalog::new(
+        cli_base_catalog.clone(),
+    ));
     b
 }
 

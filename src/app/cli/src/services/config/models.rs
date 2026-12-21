@@ -17,7 +17,7 @@ use kamu_accounts::*;
 use kamu_adapter_http::smart_protocol::SmartTransferProtocolServerConfig;
 use kamu_datasets::{SecretsEncryptionConfig, VersionedFilesConfig};
 use kamu_flow_system::FlowTaskSystem;
-use kamu_task_system::{TaskKind, TaskWorkersConfig};
+use kamu_task_system::{TaskExecutionIdentityMode, TaskKind, TaskWorkersConfig};
 use setty::types::DurationString;
 use url::Url;
 
@@ -983,6 +983,10 @@ pub struct BackgroundAgentsTaskWorkersConfig {
     /// its first crash. A graceful shutdown does not count
     #[config(default = TaskWorkersConfig::DEFAULT_MAX_RESCHEDULE_ATTEMPTS)]
     pub max_reschedule_attempts: u32,
+
+    /// Whose permissions a task runs with
+    #[config(default = TaskExecutionIdentityConfig::Enforce)]
+    pub execution_identity: TaskExecutionIdentityConfig,
 }
 
 impl BackgroundAgentsTaskWorkersConfig {
@@ -1008,7 +1012,27 @@ impl BackgroundAgentsTaskWorkersConfig {
             default_concurrency: NonZeroUsize::new(self.concurrency).unwrap_or(NonZeroUsize::MIN),
             concurrency_by_kind,
             max_reschedule_attempts: self.max_reschedule_attempts,
+            execution_identity: self.execution_identity.into(),
         })
+    }
+}
+
+/// `Enforce` runs a task as the account that created it, or that owns the flow
+/// it belongs to, with the permissions of that account. `LogOnly` runs it as
+/// the node, which may do everything, and logs and counts what the account
+/// would be denied
+#[derive(setty::Config, Copy)]
+pub enum TaskExecutionIdentityConfig {
+    Enforce,
+    LogOnly,
+}
+
+impl From<TaskExecutionIdentityConfig> for TaskExecutionIdentityMode {
+    fn from(value: TaskExecutionIdentityConfig) -> Self {
+        match value {
+            TaskExecutionIdentityConfig::Enforce => Self::Enforce,
+            TaskExecutionIdentityConfig::LogOnly => Self::LogOnly,
+        }
     }
 }
 
@@ -1339,6 +1363,26 @@ mod tests {
         };
 
         assert!(config.into_system().is_err());
+    }
+
+    #[test]
+    fn test_tasks_run_as_their_identity_unless_configured() {
+        let default_config = BackgroundAgentsTaskWorkersConfig::default();
+        let log_only_config = BackgroundAgentsTaskWorkersConfig {
+            execution_identity: TaskExecutionIdentityConfig::LogOnly,
+            ..BackgroundAgentsTaskWorkersConfig::default()
+        };
+
+        let identity_of = |config: &BackgroundAgentsTaskWorkersConfig| {
+            config.into_system().unwrap().execution_identity
+        };
+        assert_eq!(
+            (identity_of(&default_config), identity_of(&log_only_config)),
+            (
+                TaskExecutionIdentityMode::Enforce,
+                TaskExecutionIdentityMode::LogOnly
+            )
+        );
     }
 
     #[test]

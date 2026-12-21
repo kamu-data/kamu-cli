@@ -36,7 +36,10 @@ use crate::{TaskQueueError, TaskQueueService};
 /// interrupts it. The methods ending in `_in` join a transaction of the caller
 /// and leave redoing it to the caller, which [`Self::redo_interrupted`] does
 pub struct TaskExecution {
+    /// For the changes of the task itself, which the node makes
     catalog: dill::Catalog,
+    /// For the work of the task. `None` when it is not to be run
+    work_catalog: Option<dill::Catalog>,
     time_source: Arc<dyn SystemTimeSource>,
     entry: ClaimedTaskQueueEntry,
     state: TaskResourceState,
@@ -47,29 +50,39 @@ impl TaskExecution {
     pub const CANCELLATION_CHECK_INTERVAL: TimeDelta = TimeDelta::seconds(5);
 
     /// `state` is the task as the claim recorded it. `catalog` opens the
-    /// transactions, so it must not belong to one
+    /// transactions of the task's own changes, and `work_catalog` those of its
+    /// work, so they must not belong to one
     pub(crate) fn new(
         catalog: dill::Catalog,
+        work_catalog: dill::Catalog,
         time_source: Arc<dyn SystemTimeSource>,
         entry: ClaimedTaskQueueEntry,
         state: TaskResourceState,
     ) -> Self {
         Self {
             catalog,
+            work_catalog: Some(work_catalog),
             time_source,
             entry,
             state,
         }
     }
 
-    /// For a claim made earlier. `catalog` as in [`Self::new`]
+    /// For a claim made earlier, only to end it: no worker may run it.
+    /// `catalog` as in [`Self::new`]
     pub(crate) async fn load(
         catalog: dill::Catalog,
         time_source: Arc<dyn SystemTimeSource>,
         entry: ClaimedTaskQueueEntry,
     ) -> Result<Self, InternalError> {
         let state = Self::read(&catalog, &entry).await?;
-        Ok(Self::new(catalog, time_source, entry, state))
+        Ok(Self {
+            catalog,
+            work_catalog: None,
+            time_source,
+            entry,
+            state,
+        })
     }
 
     pub fn id(&self) -> &ResourceID {
@@ -89,10 +102,15 @@ impl TaskExecution {
         Ok(())
     }
 
-    /// Resolves what the worker needs for this execution. It belongs to no
-    /// transaction
+    /// Resolves what the worker needs for this execution, with the principal
+    /// that the task runs as. It belongs to no transaction
+    ///
+    /// # Panics
+    /// If the execution only ends an earlier claim
     pub fn catalog(&self) -> &dill::Catalog {
-        &self.catalog
+        self.work_catalog
+            .as_ref()
+            .expect("An execution that only ends a claim runs no work")
     }
 
     /// Identifies this execution among all executions of the task. Whatever it
