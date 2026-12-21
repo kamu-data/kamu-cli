@@ -1727,10 +1727,15 @@ pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerCl
             .collect::<Vec<_>>()
     );
 
-    kamu_api_server_client
+    let flow = kamu_api_server_client
         .flow()
         .run_reset(&root_dataset_id)
         .await;
+    pretty_assertions::assert_eq!(
+        Some("FlowSuccessResult"),
+        flow.outcome.as_deref(),
+        "{flow:?}"
+    );
 
     pretty_assertions::assert_eq!(
         vec![(0, odf::metadata::MetadataEventTypeFlags::SEED)],
@@ -1826,10 +1831,15 @@ pub async fn test_trigger_flow_reset_metadata_only(
             .collect::<Vec<_>>()
     );
 
-    kamu_api_server_client
+    let flow = kamu_api_server_client
         .flow()
         .run_reset_to_metadata_only(&root_dataset_id)
         .await;
+    pretty_assertions::assert_eq!(
+        Some("FlowSuccessResult"),
+        flow.outcome.as_deref(),
+        "{flow:?}"
+    );
 
     pretty_assertions::assert_eq!(
         "", // empty, as we have reset all data records

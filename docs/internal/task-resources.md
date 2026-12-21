@@ -564,7 +564,7 @@ through `ResetJob`. The job plans and commits in one transaction, so there is no
 | `ref` | The reference to move. Apply refuses any other than `head` | `head` |
 
 The result is a `ResetResult` with the head before and after. The task ends as `NoOp` if `HEAD` is at the new block
-already.
+already, unless `oldBlockHash` names another head: that check comes first.
 
 | Failure | `error` | Recoverable |
 | --- | --- | --- |

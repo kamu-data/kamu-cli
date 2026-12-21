@@ -189,19 +189,19 @@ pub(crate) async fn ensure_flow_preconditions(
         DatasetFlowType::HardCompaction | DatasetFlowType::ResetToMetadata => (),
 
         DatasetFlowType::Reset => {
-            if let Some(reset_configuration) = reset_configuration {
-                use odf::dataset::MetadataChainExt as _;
-                let metadata_chain = resolved_dataset.as_metadata_chain();
-                let Some(current_head_hash) = metadata_chain
-                    .try_get_ref(&odf::BlockRef::Head)
-                    .await
-                    .int_err()?
-                else {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "Dataset does not contain any blocks".to_string(),
-                    }));
-                };
+            use odf::dataset::MetadataChainExt as _;
+            let metadata_chain = resolved_dataset.as_metadata_chain();
+            let Some(current_head_hash) = metadata_chain
+                .try_get_ref(&odf::BlockRef::Head)
+                .await
+                .int_err()?
+            else {
+                return Ok(Some(FlowPreconditionsNotMet {
+                    preconditions: "Dataset does not contain any blocks".to_string(),
+                }));
+            };
 
+            if let Some(reset_configuration) = reset_configuration {
                 if let Some(new_head_hash) = &reset_configuration.new_head_hash() {
                     if !metadata_chain
                         .contains_block(new_head_hash)

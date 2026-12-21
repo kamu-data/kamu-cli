@@ -452,7 +452,7 @@ rolls back the whole activation, including the task.
 - **A legacy task** comes from `build_task_logical_plan` and names its flow in the metadata
   `METADATA_TASK_FLOW_ID`.
 - **A `Task` resource** comes from `FlowController::build_task_resource`, which gives its spec and account.
-  `None`, the default, means that the flow runs only in the legacy task system; which controllers
+  `None` means that the flow runs only in the legacy task system; which controllers
   build one is in [Flow types](#10-flow-types). `FlowTaskService` applies the resource on behalf of the
   node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. Its numeric task ID
   comes from the sequence of the legacy tasks, so one history can hold both. A rejected apply fails the

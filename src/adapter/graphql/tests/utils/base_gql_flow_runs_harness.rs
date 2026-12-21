@@ -289,18 +289,30 @@ impl BaseGQLFlowRunsHarness {
         mode: ResetFlowMode<'_>,
         old_head_hash: &odf::Multihash,
     ) -> GraphQLQueryRequest {
+        self.trigger_reset_flow_mutation_with_input(
+            id,
+            &value!({
+                "mode": mode.to_input_value(),
+                "oldHeadHash": old_head_hash.to_string()
+            }),
+        )
+    }
+
+    /// Resets to the seed block when the input is null
+    pub fn trigger_reset_flow_mutation_with_input(
+        &self,
+        id: &odf::DatasetID,
+        reset_config_input: &async_graphql::Value,
+    ) -> GraphQLQueryRequest {
         let mutation_code = indoc!(
             r#"
-            mutation($datasetId: DatasetID!, $mode: FlowConfigInputResetPropagationMode!, $oldHeadHash: String!) {
+            mutation($datasetId: DatasetID!, $resetConfigInput: FlowConfigResetInput) {
                 datasets {
                     byId (datasetId: $datasetId) {
                         flows {
                             runs {
                                 triggerResetFlow (
-                                    resetConfigInput: {
-                                        mode: $mode,
-                                        oldHeadHash: $oldHeadHash,
-                                    }
+                                    resetConfigInput: $resetConfigInput
                                 ) {
                                     __typename,
                                     message
@@ -346,8 +358,7 @@ impl BaseGQLFlowRunsHarness {
             mutation_code,
             async_graphql::Variables::from_value(value!({
                 "datasetId": id.to_string(),
-                "mode": mode.to_input_value(),
-                "oldHeadHash": old_head_hash.to_string()
+                "resetConfigInput": (reset_config_input.clone())
             })),
         )
     }

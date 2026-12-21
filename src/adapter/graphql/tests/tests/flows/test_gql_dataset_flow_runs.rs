@@ -4809,14 +4809,18 @@ async fn test_trigger_reset_flow_of_dataset_without_head() {
 
     harness.remove_head_reference(foo_id).await;
 
-    let response = harness.trigger_reset_to_seed_flow(foo_id, &foo.head).await;
-    assert_eq!(
-        response,
-        serde_json::json!({
-            "__typename": "FlowPreconditionsNotMet",
-            "message": "Flow didn't meet preconditions: 'Dataset does not contain any blocks'",
-        })
-    );
+    for response in [
+        harness.trigger_reset_to_seed_flow(foo_id, &foo.head).await,
+        harness.trigger_reset_flow_without_input(foo_id).await,
+    ] {
+        assert_eq!(
+            response,
+            serde_json::json!({
+                "__typename": "FlowPreconditionsNotMet",
+                "message": "Flow didn't meet preconditions: 'Dataset does not contain any blocks'",
+            })
+        );
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -4904,9 +4908,28 @@ impl FlowRunsHarness {
         dataset_id: &odf::DatasetID,
         old_head_hash: &odf::Multihash,
     ) -> serde_json::Value {
+        self.execute_reset_flow_trigger(self.trigger_reset_flow_mutation(
+            dataset_id,
+            ResetFlowMode::ToSeed,
+            old_head_hash,
+        ))
+        .await
+    }
+
+    /// Returns the `triggerResetFlow` result of a reset with no settings
+    async fn trigger_reset_flow_without_input(
+        &self,
+        dataset_id: &odf::DatasetID,
+    ) -> serde_json::Value {
+        self.execute_reset_flow_trigger(
+            self.trigger_reset_flow_mutation_with_input(dataset_id, &async_graphql::Value::Null),
+        )
+        .await
+    }
+
+    async fn execute_reset_flow_trigger(&self, trigger: GraphQLQueryRequest) -> serde_json::Value {
         let schema = kamu_adapter_graphql::schema_quiet();
-        let response_json = self
-            .trigger_reset_flow_mutation(dataset_id, ResetFlowMode::ToSeed, old_head_hash)
+        let response_json = trigger
             .execute(&schema, &self.catalog_authorized)
             .await
             .data
