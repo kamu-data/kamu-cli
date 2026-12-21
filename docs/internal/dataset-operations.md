@@ -85,6 +85,7 @@ flowchart LR
   the old one, so the job fails. `ResetJob` has a single transaction and no plan to report: interrupted, it ends, and
   its caller may run it again. The workers of `Task` resources use them
   (`TaskJobHooks`); `kamu pull` and the task runners pass `JobAttempt::untracked()`, whose hooks do nothing.
+  `VerifyJob` takes none: it commits nothing, and an interrupted verification starts over at the head of that moment.
 - **Use cases** that cover several operations (`PullDatasetUseCase`, `PushDatasetUseCase`) plan
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,
   `kamu reset` and `kamu verify` run their one job directly. `PushIngestDataUseCase` is not a job:

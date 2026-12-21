@@ -14,7 +14,7 @@ use serde_with::serde_as;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The history of an input was rewritten, so the derivative cannot continue
-/// from the block it consumed last
+/// from the block it consumed last, or replay what it consumed
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

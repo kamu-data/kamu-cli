@@ -335,6 +335,7 @@ A successful run leaves nothing behind ([§10](#10-local-files)).
 | Transform flow | `DerivedDatasetFlowSensor` → `FlowControllerTransform` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner::run_transform_update` → `TransformJob` | `Transform` in the job, which always passes for `Principal::Node`, as which the task runs; the GraphQL mutations that configure or trigger the flow check access ([flow-system.md](flow-system.md#12-graphql-api)) | the rule of [§4.4](#44-transactions), when the task runs | once |
 | `Transform` task resource, applied directly or created by the transform flow in the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) | `TransformTaskWorker` → `TransformJob` ([task-resources.md](task-resources.md#transform)) | `Transform` in the job, for [the task's identity](task-resources.md#whom-a-task-runs-as); applied directly, also Maintain [at apply](task-resources.md#2-task-resource) | the rule of [§4.4](#44-transactions), with the task's changes in the same transactions | once |
 | `kamu verify <derivative>` | `VerifyCommand` → `VerifyJob` → `VerificationPlan::build` → `build_transform_verification_plan`; then `VerificationServiceImpl` → `execute_verify_transform` | Read on the target; with replay, also Read on every input the replay reads (`get_verification_inputs`), checked before replaying (`Verify` through [`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs)) | the job's: authorization and the replay plan in one, the replay with none open; a replay that cannot be planned fails after the integrity checks, which explain a damaged chain better | never |
+| `Verify` task resource with `replayTransform`, applied directly | `VerifyTaskWorker` → `VerifyJob` ([task-resources.md](task-resources.md#verify)) | as `kamu verify`, for [the task's identity](task-resources.md#whom-a-task-runs-as); also Maintain [at apply](task-resources.md#2-task-resource) | the job's, as for `kamu verify`; the task records its outcome in one of its own | never |
 
 **`kamu pull`.** Planning, depth ordering, concurrency and authorization belong to pull
 ([dataset-pull.md](dataset-pull.md)). What matters for transforms: a transform at depth 1 sees
@@ -363,7 +364,9 @@ and system time, using the `SetTransform`, `SetDataSchema` and `SetVocab` in eff
 `execute_verify_transform` runs each through the engine and builds the event with
 `prepare_execute_transform`, without committing. It then compares the result with the recorded
 event, ignoring the physical hash and size of the data slice and the whole checkpoint, which are
-not reproducible.
+not reproducible. An input that does not exist fails the verification with `DatasetNotFound` before
+the integrity checks, exactly as one the principal may not read, so the result does not tell which
+it was.
 
 ---
 

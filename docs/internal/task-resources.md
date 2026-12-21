@@ -486,13 +486,13 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `WebhookDelivery` and `Probe` are the
-kinds with a worker.
+`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `WebhookDelivery` and `Probe` are
+the kinds with a worker.
 
 ### Dataset operations
 
 The worker of a dataset operation runs the operation's [job](dataset-operations.md#1-components), whose
-transactions the task joins (`JobTaskWorker`):
+transactions the task joins (`JobTaskWorker`), except for [`Verify`](#verify), which commits nothing:
 
 | The job | The task |
 | --- | --- |
@@ -592,6 +592,33 @@ already, unless `oldBlockHash` names another head: that check comes first.
 | The dataset is not at `oldBlockHash` | `HeadMoved` | no: the spec names the head, so a retry fails the same way |
 | The dataset does not store the new block | `ResetHeadNotFound`, with its hash | no |
 
+### Verify
+
+`VerifyTaskWorker` checks a dataset of any kind through `VerifyJob`, the job of `kamu verify`:
+
+1. **Integrity**, always: the blocks form a valid chain, and every data file and checkpoint is stored and matches its
+   block.
+2. **Replay**, of a derivative with `replayTransform: true`: each transform in its history
+   [runs again](derived-dataset-transform.md#6-entry-points) and must give the recorded result. Without the field there
+   is no replay, unlike in `kamu verify`.
+
+It verifies the chain up to the head it finds when it starts, and changes nothing. So it has no
+[concurrency key](#4-task-queue): writers of the dataset do not wait for it, nor it for them. It saves no plan, and an
+attempt after a restart verifies the head of that moment from the beginning.
+
+The result is a `VerifyResult` with the verified head, and whether transforms were replayed: never for a root.
+
+| Failure | `error` | Recoverable |
+| --- | --- | --- |
+| The dataset is inconsistent | `VerificationFailed`, with the problem and the hash of the block that has it | no |
+| The history of an input lacks blocks that a transform read | `InputDatasetCompacted`, with the DID of the input | no |
+| An input has no data yet | — | yes |
+| A block names an input that its transform does not have | — | no |
+| The engine failed or could not start | — | as the engine's error says |
+
+Running it takes `Read` on the target and, for a replay, on every input of the replayed transforms, also of transforms
+replaced since. Creating it takes `Maintain`, as [any task of a dataset](#2-task-resource).
+
 ### WebhookDelivery
 
 `WebhookDeliveryTaskWorker` sends one event to the receiver of a webhook subscription. It is not a dataset
@@ -674,7 +701,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::fs::write;
+use std::fs::{read_dir, remove_file, write};
 
 use kamu_cli_e2e_common::{
     CreateDatasetResponse,
@@ -391,6 +391,56 @@ pub async fn test_resources_reset_tasks_move_the_head(mut client: KamuApiServerC
         json!({"kind": "ResetHeadNotFound", "newBlockHash": unknown_head})
     );
     assert_eq!(client.odf_transfer().head(&dataset_alias).await, old_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A derivative is verified by replaying its transform with the real engine. A
+/// root whose data file was lost fails, and the task names the block
+pub async fn test_resources_verify_tasks_check_the_data(mut client: KamuApiServerClient) {
+    client.auth().login_as_kamu().await;
+    let root = client
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    let derivative = client.dataset().create_leaderboard().await;
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    ctx.apply_transform("transform", "leaderboard").await;
+    assert_eq!(ctx.wait_outcome("transform").await, "Success");
+
+    ctx.apply_verify("replay", "leaderboard", true).await;
+    assert_eq!(
+        ctx.wait_full_outcome("replay").await,
+        json!({
+            "kind": "Success",
+            "result": {
+                "kind": "VerifyResult",
+                "verifiedHead": client.odf_transfer().head(&derivative.dataset_alias).await,
+                "replayedTransform": true,
+            },
+        })
+    );
+
+    let data_dir = client
+        .get_workspace_path()
+        .join(".kamu/datasets")
+        .join(root.dataset_id.as_multibase().to_stack_string())
+        .join("data");
+    for file in read_dir(data_dir).unwrap() {
+        remove_file(file.unwrap().path()).unwrap();
+    }
+
+    ctx.apply_verify("integrity", "player-scores", false).await;
+    let failed = ctx.wait_full_outcome("integrity").await;
+    assert_eq!(failed["recoverable"], false, "{failed:#}");
+    assert_eq!(
+        failed["error"],
+        json!({
+            "kind": "VerificationFailed",
+            "problem": "DataDoesNotMatchMetadata",
+            "blockHash": client.odf_transfer().head(&root.dataset_alias).await,
+        })
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

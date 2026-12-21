@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kamu.dev/schemas/tasks/v1alpha1/InputDatasetCompacted",
   "title": "Input dataset compacted",
-  "description": "A TaskError: the history of an input was rewritten by a compaction or a reset, so the derivative dataset cannot continue from the block it consumed last. Not recoverable.",
+  "description": "A TaskError: the history of an input was rewritten by a compaction or a reset, so the derivative dataset cannot continue from the block it consumed last, or replay what it consumed. Not recoverable.",
   "allOf": [
     {
       "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
