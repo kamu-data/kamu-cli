@@ -100,7 +100,19 @@ the repository model and both protocols. This page does not restate them; read t
 ## 4. Sync requests
 
 A dataset behind a URL is a `SyncRefRemote`: opened through `DatasetFactory` as an `odf::Dataset`
-over the URL's storage (file, S3, HTTP, IPFS gateway).
+over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its `RemoteAccess` names:
+
+| `RemoteAccess` | HTTP and the Smart protocol | S3 | `file://`, IPFS |
+| --- | --- | --- | --- |
+| `Node` (`get_dataset`) | the node's token for the server (`OdfServerAccessTokenResolver`) | the node's AWS credentials chain | opened |
+| `Anonymous` | no `Authorization` | unsigned requests | refused |
+| `HttpHeaders` | these headers, also for a `Bearer` token | refused | refused |
+| `S3` | refused | its keys, or unsigned without; its endpoint and region | refused |
+
+A credential that does not fit the URL is `UnsupportedProtocol`. `kamu pull`, `kamu push` and the
+update task pass `Node`. Header values are marked sensitive and S3 keys are `SecretString`s, so
+neither shows in `Debug` output or traces. A redirect to another server is refused for requests
+with a header other than `Authorization` (`http_client_for`): `reqwest` drops only that one.
 
 | Request | Source | Destination | Run by |
 | --- | --- | --- | --- |
@@ -306,8 +318,9 @@ and the increment.
 The client is `WsSmartTransferProtocolClient`; the server is `AxumServerPullProtocolInstance` /
 `AxumServerPushProtocolInstance`, started by `GET {dataset}/pull` and `GET {dataset}/push` WebSocket
 upgrades. The client sends `x-odf-smtp-version` on the upgrade request, and the server rejects a
-missing or incompatible version before upgrading. The client sends `Authorization: Bearer` with a
-token found by `OdfServerAccessTokenResolver` for the server URL (from `kamu login`). Messages are
+missing or incompatible version before upgrading. The client authenticates with the headers of the
+sync's `RemoteAccess` ([§4](#4-sync-requests)): for `Node`, `Authorization: Bearer` with the token
+`OdfServerAccessTokenResolver` finds for the server URL (from `kamu login`). Messages are
 JSON; a response that can fail is a `Result` of the success type and a typed error. Field names are
 the Rust ones (snake_case), not the camelCase of the ODF AsyncAPI specification.
 
@@ -626,7 +639,8 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   commit split, first pull, forced pull, and a `HEAD` moved, a dataset deleted or a concurrent
   first pull during the transfer, on local FS and S3: `test_sync_service_local_commit.rs`; a
   remote head moved during a push: `test_sync_service_remote_ref_moved.rs`; IPNS:
-  `test_sync_service_ipns_push.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
+  `test_sync_service_ipns_push.rs`. The credentials each `RemoteAccess` sends, over HTTP, the Smart
+  protocol and S3, and the refused redirects: `src/adapter/http/tests/tests/test_remote_access.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
   through `SyncFromJob`; the races run from a `SyncListener` while the transfer is in progress.
 - Hooks and stored plans of the jobs: `test_sync_from_job.rs` and `test_sync_to_job.rs` in
   `src/infra/core/tests/tests/dataset_jobs/`.

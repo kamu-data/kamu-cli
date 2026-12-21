@@ -51,6 +51,7 @@ kamu-signing = { workspace = true, default-features = false, features = [
 ] }
 messaging-outbox = { workspace = true }
 odf = { workspace = true, features = [
+    "http",
     "utoipa",
 ] }
 s3-utils = { workspace = true }

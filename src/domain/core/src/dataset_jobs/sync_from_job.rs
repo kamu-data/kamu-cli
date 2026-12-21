@@ -39,6 +39,7 @@ pub trait SyncFromJob: Send + Sync {
         &self,
         target: &PullLocalTarget,
         src: &odf::DatasetRefRemote,
+        src_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: SyncFromJobAttempt<'_>,

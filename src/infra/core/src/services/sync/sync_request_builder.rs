@@ -46,6 +46,7 @@ impl SyncRequestBuilder {
             self.remote_dataset_url_resolver.as_ref(),
             self.dataset_factory.as_ref(),
             dst_ref,
+            &odf::dataset::RemoteAccess::Node,
             create_dst_if_not_exists,
         )
         .await?;
@@ -79,6 +80,7 @@ impl SyncRequestBuilder {
         remote_dataset_url_resolver: &dyn RemoteDatasetUrlResolver,
         dataset_factory: &dyn odf::dataset::DatasetFactory,
         remote_ref: odf::DatasetRefRemote,
+        access: &odf::dataset::RemoteAccess,
         create_if_not_exists: bool,
     ) -> Result<(SyncRefRemote, Option<odf::Multihash>), SyncError> {
         let remote_dataset_url = remote_dataset_url_resolver
@@ -86,7 +88,7 @@ impl SyncRequestBuilder {
             .await?;
 
         let dataset = dataset_factory
-            .get_dataset(&remote_dataset_url, create_if_not_exists)
+            .get_dataset_with_access(&remote_dataset_url, access, create_if_not_exists)
             .await?;
 
         let maybe_head = if create_if_not_exists && is_ipfs_protocol(&remote_dataset_url) {
@@ -100,6 +102,7 @@ impl SyncRequestBuilder {
 
         let destination = SyncRefRemote {
             url: Arc::new(remote_dataset_url),
+            access: access.clone(),
             dataset,
         };
         Ok((destination, maybe_head))

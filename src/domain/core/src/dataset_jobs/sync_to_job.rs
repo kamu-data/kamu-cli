@@ -36,6 +36,7 @@ pub trait SyncToJob: Send + Sync {
         &self,
         src: &odf::DatasetHandle,
         dst: odf::DatasetRefRemote,
+        dst_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: SyncToJobAttempt<'_>,

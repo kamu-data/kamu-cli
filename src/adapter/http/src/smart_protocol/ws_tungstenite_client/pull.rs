@@ -277,10 +277,11 @@ impl WsSmartTransferProtocolClient {
     pub(super) async fn pull_flow(
         &self,
         http_src_url: &Url,
+        src_access: &odf::dataset::RemoteAccess,
         dst: &SyncFromTarget,
         transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError> {
-        let maybe_access_token = self.access_token(http_src_url);
+        let auth_headers = self.auth_headers(http_src_url, src_access)?;
 
         let (dst_dataset, dst_head) = match dst {
             SyncFromTarget::Existing {
@@ -294,18 +295,13 @@ impl WsSmartTransferProtocolClient {
         // different dataset, so compare the IDs before transferring anything
         if transfer_options.force_update_if_diverged
             && let Some(dst_dataset) = dst_dataset
-            && let Some(mismatch) = Self::find_pull_dataset_id_mismatch(
-                http_src_url,
-                maybe_access_token.as_deref(),
-                dst_dataset,
-            )
-            .await
+            && let Some(mismatch) =
+                Self::find_pull_dataset_id_mismatch(http_src_url, &auth_headers, dst_dataset).await
         {
             return Err(mismatch.into());
         }
 
-        let mut ws_stream =
-            Self::connect(http_src_url, "pull", maybe_access_token.as_deref()).await?;
+        let mut ws_stream = Self::connect(http_src_url, "pull", &auth_headers).await?;
 
         let flow_result = async {
             let ws_stream = &mut ws_stream;
@@ -330,6 +326,7 @@ impl WsSmartTransferProtocolClient {
                                         .compare_heads_with_remote(
                                             dst_dataset.as_metadata_chain(),
                                             http_src_url,
+                                            src_access,
                                             true,
                                             &e,
                                         )
@@ -340,7 +337,7 @@ impl WsSmartTransferProtocolClient {
                                             let maybe_mismatch =
                                                 Self::find_pull_dataset_id_mismatch(
                                                     http_src_url,
-                                                    maybe_access_token.as_deref(),
+                                                    &auth_headers,
                                                     dst_dataset,
                                                 )
                                                 .await;

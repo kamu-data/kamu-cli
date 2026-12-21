@@ -119,6 +119,7 @@ impl PullSyncJob {
             .run(
                 &psi.local_target,
                 &psi.remote_ref,
+                &odf::dataset::RemoteAccess::Node,
                 options.sync_options,
                 listener,
                 SyncFromJobAttempt::untracked(),

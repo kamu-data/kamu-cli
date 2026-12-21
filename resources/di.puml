@@ -35,6 +35,7 @@ interface "CommitDatasetEventUseCase" <<i>>
 interface "CompactionExecutor" <<i>>
 interface "CompactionJob" <<i>>
 interface "CompactionPlanner" <<i>>
+interface "ConfigValueResolver" <<i>>
 interface "CreateAccountUseCase" <<i>>
 interface "CreateDatasetFromSnapshotUseCase" <<i>>
 interface "CreateDatasetUseCase" <<i>>
@@ -270,6 +271,7 @@ class "CompactionJobImpl"
 class "CompactionPlannerImpl"
 class "CompactionTaskWorker"
 class "ConfigService"
+class "ConfigValueResolverImpl"
 class "ConfigurationDatasetLifecycleMessageConsumer"
 class "ConfigurationResourceLifecycleMessageConsumer"
 class "ConfirmDeleteService"
@@ -1018,6 +1020,11 @@ class "WsSmartTransferProtocolClient"
 "ResourceTargetLookupService"  --> "ReadableDatasetsLookup"
 "WorkspaceService"  --> "bool"
 "WorkspaceService"  --> "WorkspaceLayout"
+"ConfigValueResolver" <|-- "ConfigValueResolverImpl"
+"ConfigValueResolverImpl"  --> "AccountService"
+"ConfigValueResolverImpl"  --> "ResourceAccountAccessPort"
+"ConfigValueResolverImpl"  --> "GenericResourceQueryService"
+"ConfigValueResolverImpl"  --> "SecretsEncryptionConfig"
 "DatasetEnvVarMutationAdapter" <|-- "DatasetEnvVarMutationAdapterImpl"
 "DatasetEnvVarMutationAdapterImpl"  --> "AccountService"
 "DatasetEnvVarMutationAdapterImpl"  --> "DatasetEntryRepository"

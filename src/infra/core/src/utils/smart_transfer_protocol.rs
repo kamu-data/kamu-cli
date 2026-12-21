@@ -49,6 +49,7 @@ pub trait SmartTransferProtocolClient: Sync + Send {
     async fn pull_protocol_client_flow(
         &self,
         http_src_url: &Url,
+        src_access: &odf::dataset::RemoteAccess,
         dst: &SyncFromTarget,
         transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError>;
@@ -60,6 +61,7 @@ pub trait SmartTransferProtocolClient: Sync + Send {
         src: Arc<dyn odf::Dataset>,
         src_head: &odf::Multihash,
         http_dst_url: &Url,
+        dst_access: &odf::dataset::RemoteAccess,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError>;

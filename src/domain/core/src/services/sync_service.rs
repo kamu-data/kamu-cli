@@ -70,6 +70,7 @@ pub struct SyncToRequest {
 #[derive(Debug, Clone)]
 pub struct SyncFromRequest {
     pub src: odf::DatasetRefRemote,
+    pub src_access: odf::dataset::RemoteAccess,
     pub dst: SyncFromTarget,
 }
 
@@ -117,6 +118,7 @@ impl SyncFromTarget {
 #[derive(Clone)]
 pub struct SyncRefRemote {
     pub url: Arc<Url>,
+    pub access: odf::dataset::RemoteAccess,
     pub dataset: Arc<dyn odf::Dataset>,
 }
 
@@ -130,6 +132,7 @@ impl std::fmt::Debug for SyncRefRemote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncRefRemote")
             .field("url", &self.url)
+            .field("access", &self.access)
             .finish_non_exhaustive()
     }
 }

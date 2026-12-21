@@ -12,15 +12,28 @@ use std::sync::Arc;
 use internal_error::InternalError;
 use url::Url;
 
-use crate::Dataset;
+use crate::{Dataset, RemoteAccess};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[async_trait::async_trait]
 pub trait DatasetFactory: Send + Sync {
-    async fn get_dataset<'a, 'b>(
-        &'a self,
-        url: &'b Url,
+    /// Opens the dataset with the access of this node
+    async fn get_dataset(
+        &self,
+        url: &Url,
+        create_if_not_exists: bool,
+    ) -> Result<Arc<dyn Dataset>, BuildDatasetError> {
+        self.get_dataset_with_access(url, &RemoteAccess::Node, create_if_not_exists)
+            .await
+    }
+
+    /// Opens the dataset with `access` alone: what only this node can reach,
+    /// such as its disk, is refused unless that is [`RemoteAccess::Node`]
+    async fn get_dataset_with_access(
+        &self,
+        url: &Url,
+        access: &RemoteAccess,
         create_if_not_exists: bool,
     ) -> Result<Arc<dyn Dataset>, BuildDatasetError>;
 }

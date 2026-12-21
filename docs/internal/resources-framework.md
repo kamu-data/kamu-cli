@@ -2302,6 +2302,24 @@ case-insensitive matching and trip the CLI's duplicate-selector check; see
 | `https://opendatafabric.org/schemas/config/v1alpha1/VariableSet` | `VariableSet` | `variablesets`, `vs` | `spec.variables` (name → `{ value }`; accepts scalar shorthand on input via ODF's `StructOrString`, but always round-trips as the structured `{ value }` form once parsed — RFC-adopted, see [`VariableSetSpec`](/src/domain/configuration/domain/src/resources/variable_set/spec.rs)) | Projects variable entries; status uses the standard ODF resource status. |
 | `https://opendatafabric.org/schemas/config/v1alpha1/SecretSet` | `SecretSet` | `secretsets`, `ss` | `spec.secrets` (name → plaintext / `{ value }` / `{ value, contentEncoding: jwe }`) | Materializes an **encrypted** read-side projection (`SecretSetEntry`) for consumers (see [Secret handling](#secret-handling-invariant) for where encryption actually happens). |
 
+### Values referenced by other resources
+
+A resource that needs a configured value, such as the token of a sync task, names it by an ODF
+`ValueRef`: a set by ID, or by type and name with an optional account, and a `path`, the key of the
+entry. `ConfigValueResolver`
+([`config_value_resolver.rs`](/src/domain/configuration/services/src/config_value_resolver.rs))
+serves both steps for a principal:
+
+| Method | Does |
+| --- | --- |
+| `resolve_value_handle` | turns the reference into a `ValueHandle`, looking a name up in the reference's account or the caller's default one; the key is not checked yet |
+| `get_value` | reads the current value of a handle as a `SecretString`, decrypting a secret |
+
+Both read the accepted **spec**, not the projection: a value can be used as soon as its set is
+applied, even in the same manifest as the resource that uses it. A set being deleted, one of an
+account the principal may not use (`ResourceAccountAccessPort`), and a missing key are all
+`ConfigValueNotFoundError`, so the result does not reveal which sets exist.
+
 ### Legacy dataset association — the `legacy-config-target-dataset` label
 
 > **Temporary.** This label exists only to keep pre-resources ingest flows working, and is expected

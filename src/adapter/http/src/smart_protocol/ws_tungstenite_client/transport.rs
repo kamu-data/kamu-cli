@@ -39,7 +39,7 @@ impl WsSmartTransferProtocolClient {
     pub(super) async fn connect(
         http_dataset_url: &Url,
         flow: &str,
-        maybe_access_token: Option<&str>,
+        auth_headers: &http::HeaderMap,
     ) -> Result<TungsteniteStream, SyncError> {
         let ws_url = Self::generate_ws_url(http_dataset_url, flow);
 
@@ -50,12 +50,7 @@ impl WsSmartTransferProtocolClient {
             OdfSmtpVersion::name(),
             http::HeaderValue::from(SMART_TRANSFER_PROTOCOL_VERSION),
         );
-        if let Some(access_token) = maybe_access_token {
-            request.headers_mut().append(
-                http::header::AUTHORIZATION,
-                http::HeaderValue::from_str(&format!("Bearer {access_token}")).int_err()?,
-            );
-        }
+        request.headers_mut().extend(auth_headers.clone());
 
         match connect_async(request).await {
             Ok((ws_stream, _)) => Ok(ws_stream),

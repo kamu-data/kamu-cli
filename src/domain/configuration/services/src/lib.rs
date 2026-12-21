@@ -10,6 +10,7 @@
 #[cfg(feature = "testing")]
 pub mod testing;
 
+mod config_value_resolver;
 mod dataset_env_var_mutation_adapter;
 mod dataset_env_var_resolver;
 mod dataset_env_var_spec_resolver;
@@ -21,6 +22,7 @@ mod resource_extension_schemas;
 mod resources;
 mod spec_pre_apply;
 
+pub use config_value_resolver::*;
 pub use dataset_env_var_mutation_adapter::*;
 pub use dataset_env_var_resolver::*;
 pub use dataset_env_var_spec_resolver::*;

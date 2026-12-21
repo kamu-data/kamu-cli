@@ -83,6 +83,7 @@ impl LocalSyncHelper {
             .run(
                 &target,
                 &src_ref,
+                &odf::dataset::RemoteAccess::Node,
                 options,
                 maybe_listener,
                 SyncFromJobAttempt::untracked(),
@@ -110,7 +111,11 @@ impl LocalSyncHelper {
             dst
         });
 
-        Ok(SyncFromRequest { src: src_ref, dst })
+        Ok(SyncFromRequest {
+            src: src_ref,
+            src_access: odf::dataset::RemoteAccess::Node,
+            dst,
+        })
     }
 
     /// Resolves `dst_ref` to a pull target the way the pull planner does

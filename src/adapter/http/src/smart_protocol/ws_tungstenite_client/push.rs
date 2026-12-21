@@ -348,16 +348,18 @@ impl WsSmartTransferProtocolClient {
         src: Arc<dyn odf::Dataset>,
         src_head: &odf::Multihash,
         http_dst_url: &Url,
+        dst_access: &odf::dataset::RemoteAccess,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError> {
+        let auth_headers = self.auth_headers(http_dst_url, dst_access)?;
+
         // A forced push skips the head check that would otherwise reveal a
         // different dataset, so compare the IDs before transferring anything
         if transfer_options.force_update_if_diverged
             && dst_head.is_some()
-            && let Some(mismatch) = self
-                .find_push_dataset_id_mismatch(src.as_ref(), http_dst_url)
-                .await
+            && let Some(mismatch) =
+                Self::find_push_dataset_id_mismatch(src.as_ref(), http_dst_url, &auth_headers).await
         {
             return Err(mismatch.into());
         }
@@ -374,14 +376,20 @@ impl WsSmartTransferProtocolClient {
             Err(PrepareDatasetTransferEstimateError::InvalidInterval(e)) => {
                 // The destination head is missing from the source chain
                 if let Some(err) = self
-                    .compare_heads_with_remote(src.as_metadata_chain(), http_dst_url, false, &e)
+                    .compare_heads_with_remote(
+                        src.as_metadata_chain(),
+                        http_dst_url,
+                        dst_access,
+                        false,
+                        &e,
+                    )
                     .await
                 {
                     return Err(err);
                 }
-                let maybe_mismatch = self
-                    .find_push_dataset_id_mismatch(src.as_ref(), http_dst_url)
-                    .await;
+                let maybe_mismatch =
+                    Self::find_push_dataset_id_mismatch(src.as_ref(), http_dst_url, &auth_headers)
+                        .await;
                 return Err(Self::diverged_or_id_mismatch(e, maybe_mismatch));
             }
             Err(PrepareDatasetTransferEstimateError::Internal(e)) => {
@@ -397,9 +405,7 @@ impl WsSmartTransferProtocolClient {
         // Read before connecting, so a failure here leaves the remote untouched
         let increment = sync_increment(src.as_metadata_chain(), dst_head, src_head).await?;
 
-        let maybe_access_token = self.access_token(http_dst_url);
-        let mut ws_stream =
-            Self::connect(http_dst_url, "push", maybe_access_token.as_deref()).await?;
+        let mut ws_stream = Self::connect(http_dst_url, "push", &auth_headers).await?;
 
         let flow_result = async {
             let ws_stream = &mut ws_stream;

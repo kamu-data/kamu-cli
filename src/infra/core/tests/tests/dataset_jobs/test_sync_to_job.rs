@@ -296,6 +296,7 @@ impl SyncToJobHarness {
             .run(
                 &self.foo.dataset_handle,
                 (&self.remote_url).into(),
+                &odf::dataset::RemoteAccess::Node,
                 options,
                 None,
                 attempt,

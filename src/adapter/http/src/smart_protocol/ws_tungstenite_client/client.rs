@@ -35,10 +35,14 @@ impl WsSmartTransferProtocolClient {
         self.dataset_factory.as_ref()
     }
 
-    /// The access token this node holds for the server at `url`
-    pub(super) fn access_token(&self, url: &Url) -> Option<String> {
-        self.dataset_credential_resolver
-            .resolve_odf_dataset_access_token(url)
+    /// The headers that authenticate requests to the dataset at `url`
+    pub(super) fn auth_headers(
+        &self,
+        url: &Url,
+        access: &odf::dataset::RemoteAccess,
+    ) -> Result<http::HeaderMap, SyncError> {
+        let headers = access.headers_for(url, self.dataset_credential_resolver.as_ref())?;
+        Ok(headers)
     }
 }
 
@@ -49,10 +53,12 @@ impl SmartTransferProtocolClient for WsSmartTransferProtocolClient {
     async fn pull_protocol_client_flow(
         &self,
         http_src_url: &Url,
+        src_access: &odf::dataset::RemoteAccess,
         dst: &SyncFromTarget,
         transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError> {
-        self.pull_flow(http_src_url, dst, transfer_options).await
+        self.pull_flow(http_src_url, src_access, dst, transfer_options)
+            .await
     }
 
     async fn push_protocol_client_flow(
@@ -60,11 +66,19 @@ impl SmartTransferProtocolClient for WsSmartTransferProtocolClient {
         src: Arc<dyn odf::Dataset>,
         src_head: &odf::Multihash,
         http_dst_url: &Url,
+        dst_access: &odf::dataset::RemoteAccess,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError> {
-        self.push_flow(src, src_head, http_dst_url, dst_head, transfer_options)
-            .await
+        self.push_flow(
+            src,
+            src_head,
+            http_dst_url,
+            dst_access,
+            dst_head,
+            transfer_options,
+        )
+        .await
     }
 }
 

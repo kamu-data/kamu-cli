@@ -88,6 +88,7 @@ impl PushDatasetUseCaseImpl {
             .run(
                 &push_item.local_handle,
                 (&push_item.remote_target.url).into(),
+                &odf::dataset::RemoteAccess::Node,
                 sync_options,
                 listener.clone(),
                 SyncToJobAttempt::untracked(),

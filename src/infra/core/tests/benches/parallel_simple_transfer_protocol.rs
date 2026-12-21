@@ -167,6 +167,7 @@ async fn do_test_sync(
         .sync_from(
             SyncFromRequest {
                 src: pull_repo_url.clone(),
+                src_access: odf::dataset::RemoteAccess::Node,
                 dst: SyncFromTarget::existing(
                     dataset_registry
                         .get_dataset_by_ref(&dataset_alias.as_local_ref())

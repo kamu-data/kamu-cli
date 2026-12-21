@@ -55,6 +55,7 @@ impl SyncToJobImpl {
         &self,
         src: &odf::DatasetHandle,
         dst: odf::DatasetRefRemote,
+        dst_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: &SyncToJobAttempt<'_>,
@@ -62,7 +63,9 @@ impl SyncToJobImpl {
         // 1: Nothing is left to do, nor to authorize, when an earlier attempt pushed the
         // planned head
         if let Some(plan) = &attempt.maybe_stored_plan {
-            let (_, dst_head) = self.resolve_destination(dst.clone(), options).await?;
+            let (_, dst_head) = self
+                .resolve_destination(dst.clone(), dst_access, options)
+                .await?;
             if dst_head.as_ref() == Some(&plan.source_head) {
                 return self.completed_push(src, plan).await;
             }
@@ -88,7 +91,7 @@ impl SyncToJobImpl {
             })?;
 
         // 3: Resolve the destination, which may call the remote
-        let (dst, dst_head) = self.resolve_destination(dst, options).await?;
+        let (dst, dst_head) = self.resolve_destination(dst, dst_access, options).await?;
         let plan = match &attempt.maybe_stored_plan {
             Some(stored_plan) => {
                 Self::ensure_destination_not_moved(stored_plan, dst_head)?;
@@ -126,12 +129,14 @@ impl SyncToJobImpl {
     async fn resolve_destination(
         &self,
         dst: odf::DatasetRefRemote,
+        dst_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
     ) -> Result<(SyncRefRemote, Option<odf::Multihash>), SyncError> {
         SyncRequestBuilder::resolve_sync_destination(
             self.remote_dataset_url_resolver.as_ref(),
             self.dataset_factory.as_ref(),
             dst,
+            dst_access,
             options.create_if_not_exists,
         )
         .await
@@ -189,12 +194,13 @@ impl SyncToJob for SyncToJobImpl {
         &self,
         src: &odf::DatasetHandle,
         dst: odf::DatasetRefRemote,
+        dst_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: SyncToJobAttempt<'_>,
     ) -> Result<SyncResult, SyncToJobError> {
         let result = self
-            .plan_and_transfer(src, dst, options, maybe_listener, &attempt)
+            .plan_and_transfer(src, dst, dst_access, options, maybe_listener, &attempt)
             .await;
         match &result {
             Ok(SyncResult::Updated { .. }) => SpanOutcome::Updated,

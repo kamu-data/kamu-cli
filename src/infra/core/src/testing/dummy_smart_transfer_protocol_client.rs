@@ -25,6 +25,7 @@ impl SmartTransferProtocolClient for DummySmartTransferProtocolClient {
     async fn pull_protocol_client_flow(
         &self,
         _http_src_url: &Url,
+        _src_access: &odf::dataset::RemoteAccess,
         _dst: &SyncFromTarget,
         _transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError> {
@@ -36,6 +37,7 @@ impl SmartTransferProtocolClient for DummySmartTransferProtocolClient {
         _src: Arc<dyn odf::Dataset>,
         _src_head: &odf::Multihash,
         _http_dst_url: &Url,
+        _dst_access: &odf::dataset::RemoteAccess,
         _dst_head: Option<&odf::Multihash>,
         _transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError> {

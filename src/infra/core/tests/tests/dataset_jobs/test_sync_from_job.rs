@@ -322,6 +322,7 @@ impl SyncFromJobHarness {
             .run(
                 &target,
                 &remote_ref,
+                &odf::dataset::RemoteAccess::Node,
                 SyncOptions::default(),
                 None,
                 SyncFromJobAttempt {

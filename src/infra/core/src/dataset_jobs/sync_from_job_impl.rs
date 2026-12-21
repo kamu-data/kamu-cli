@@ -60,6 +60,7 @@ impl SyncFromJobImpl {
         &self,
         target: &PullLocalTarget,
         src: &odf::DatasetRefRemote,
+        src_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: &SyncFromJobAttempt<'_>,
@@ -110,6 +111,7 @@ impl SyncFromJobImpl {
             .sync_from(
                 SyncFromRequest {
                     src: src.clone(),
+                    src_access: src_access.clone(),
                     dst,
                 },
                 options,
@@ -281,12 +283,13 @@ impl SyncFromJob for SyncFromJobImpl {
         &self,
         target: &PullLocalTarget,
         src: &odf::DatasetRefRemote,
+        src_access: &odf::dataset::RemoteAccess,
         options: SyncOptions,
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: SyncFromJobAttempt<'_>,
     ) -> Result<SyncResult, SyncFromJobError> {
         let result = self
-            .transfer_and_commit(target, src, options, maybe_listener, &attempt)
+            .transfer_and_commit(target, src, src_access, options, maybe_listener, &attempt)
             .await;
         Self::span_outcome(&result).record();
         result

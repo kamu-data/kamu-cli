@@ -137,19 +137,24 @@ impl SyncServiceImpl {
             .await
     }
 
-    #[tracing::instrument(level = "debug", name = SyncServiceImpl_transfer_smart_pull, skip_all, fields(%src_url, ?dst, ?opts))]
+    #[tracing::instrument(level = "debug", name = SyncServiceImpl_transfer_smart_pull, skip_all, fields(?src, ?dst, ?opts))]
     async fn transfer_smart_pull(
         &self,
-        src_url: &Url,
+        src: &SyncRefRemote,
         dst: &SyncFromTarget,
         opts: SyncOptions,
     ) -> Result<SyncFromTransfer, SyncError> {
-        let http_src_url = odf_to_transport_protocol(src_url)?;
+        let http_src_url = odf_to_transport_protocol(&src.url)?;
 
         tracing::info!("Starting transfer using Smart Transfer Protocol (Pull flow)");
 
         self.smart_transfer_protocol
-            .pull_protocol_client_flow(&http_src_url, dst, Self::smart_transfer_options(opts))
+            .pull_protocol_client_flow(
+                &http_src_url,
+                &src.access,
+                dst,
+                Self::smart_transfer_options(opts),
+            )
             .await
     }
 
@@ -167,6 +172,7 @@ impl SyncServiceImpl {
                 (*request.src).clone(),
                 &request.src_head,
                 &http_dst_url,
+                &request.dst.access,
                 request.dst_head.as_ref(),
                 Self::smart_transfer_options(opts),
             )
@@ -403,25 +409,34 @@ impl SyncServiceImpl {
     async fn open_remote_source(
         &self,
         remote_ref: odf::DatasetRefRemote,
+        access: odf::dataset::RemoteAccess,
     ) -> Result<SyncRefRemote, SyncError> {
         let url = Arc::new(
             self.remote_dataset_url_resolver
                 .resolve_dataset_url(&remote_ref)
                 .await?,
         );
-        let dataset = self.dataset_factory.get_dataset(&url, false).await?;
+        let dataset = self
+            .dataset_factory
+            .get_dataset_with_access(&url, &access, false)
+            .await?;
 
-        Ok(SyncRefRemote { url, dataset })
+        Ok(SyncRefRemote {
+            url,
+            access,
+            dataset,
+        })
     }
 
     async fn sync_from_impl(
         &self,
         src_ref: odf::DatasetRefRemote,
+        src_access: odf::dataset::RemoteAccess,
         dst: &SyncFromTarget,
         opts: SyncOptions,
         listener: Arc<dyn SyncListener>,
     ) -> Result<SyncFromTransfer, SyncError> {
-        let src = self.open_remote_source(src_ref).await?;
+        let src = self.open_remote_source(src_ref, src_access).await?;
 
         if is_odf_protocol(&src.url) {
             // The Simple protocol fails on a missing source `HEAD` itself; the smart one does not
@@ -431,7 +446,7 @@ impl SyncServiceImpl {
             {
                 return Err(DatasetAnyRefUnresolvedError::new(src.as_internal_any_ref()).into());
             }
-            self.transfer_smart_pull(src.url.as_ref(), dst, opts).await
+            self.transfer_smart_pull(&src, dst, opts).await
         } else {
             self.transfer_generic(src, dst, opts, listener).await
         }
@@ -464,8 +479,14 @@ impl SyncService for SyncServiceImpl {
     ) -> Result<SyncFromTransfer, SyncError> {
         let listener = listener.unwrap_or(Arc::new(NullSyncListener));
         listener.begin();
-        self.sync_from_impl(request.src, &request.dst, options, listener)
-            .await
+        self.sync_from_impl(
+            request.src,
+            request.src_access,
+            &request.dst,
+            options,
+            listener,
+        )
+        .await
     }
 }
 
