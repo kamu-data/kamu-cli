@@ -8,7 +8,11 @@
 // by the Apache License, Version 2.0.
 
 mod csv_source;
+mod derivative_task_worker_harness;
 mod job_task_worker_harness;
+mod scripted_engine;
 
 pub use csv_source::*;
+pub use derivative_task_worker_harness::*;
 pub use job_task_worker_harness::*;
+pub use scripted_engine::*;

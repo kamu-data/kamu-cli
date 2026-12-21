@@ -31,6 +31,7 @@ use kamu_adapter_task_dataset::{
     ResetTaskWorker,
     ResetToMetadataTaskWorker,
     TransformTaskWorker,
+    VerifyTaskWorker,
 };
 use kamu_adapter_task_webhook::WebhookDeliveryTaskWorker;
 use kamu_cli::config::CLIConfig;
@@ -137,6 +138,7 @@ fn test_di_cli_graph_validates(
         CompactionTaskWorker::KIND,
         ResetToMetadataTaskWorker::KIND,
         ResetTaskWorker::KIND,
+        VerifyTaskWorker::KIND,
     ] {
         assert!(registry.serves(&TaskKind::try_new(task_kind).unwrap()));
     }
@@ -231,6 +233,7 @@ fn test_di_server_background_catalog_acts_as_node(
         CompactionTaskWorker::AGENT_NAME,
         ResetToMetadataTaskWorker::AGENT_NAME,
         ResetTaskWorker::AGENT_NAME,
+        VerifyTaskWorker::AGENT_NAME,
         WebhookDeliveryTaskWorker::AGENT_NAME,
     ] {
         assert!(

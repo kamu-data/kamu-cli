@@ -9,33 +9,24 @@
 
 use std::assert_matches;
 use std::collections::VecDeque;
-use std::future::pending;
 use std::iter::repeat_with;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use background_agent_host::CancellationToken;
-use chrono::{TimeDelta, Utc};
-use dill::CatalogBuilder;
 use internal_error::InternalError;
 use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
-use kamu::*;
 use kamu_adapter_task_dataset::*;
 use kamu_core::engine::*;
 use kamu_core::*;
-use kamu_datasets::ResolvedDatasetsMap;
-use kamu_datasets_services::DatasetOperationGuardImpl;
 use kamu_resources::ResourceID;
-use kamu_task_system::{TaskErrorPayload, TaskExecutionIdentityMode, TaskWorkersConfig};
+use kamu_task_system::{TaskErrorPayload, TaskExecutionIdentityMode};
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use kamu_task_system_services::{TaskExecution, TaskExecutionError, TaskWorker};
 use odf::metadata::tasks::{TaskOutcome, TaskStatus};
-use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
-use tokio::sync::Notify;
 
-use crate::tests::utils::JobTaskWorkerHarness;
+use crate::tests::utils::{DerivativeTaskWorkerHarness, JobTaskWorkerHarness};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Real job
@@ -467,115 +458,45 @@ async fn test_transform_task_leaves_an_internal_error_to_the_agent() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// `Transform` tasks of derivative `bar`, whose input is root `foo`, both owned
-/// by `alice`
-#[oop::extend(JobTaskWorkerHarness, base)]
+/// `Transform` tasks of derivative `bar`
+#[oop::extend(DerivativeTaskWorkerHarness, base)]
 struct TransformTaskWorkerHarness {
-    base: JobTaskWorkerHarness,
+    base: DerivativeTaskWorkerHarness,
 }
 
 impl TransformTaskWorkerHarness {
-    /// `foo` was never pulled
     async fn new() -> Self {
-        Self::new_in(TaskExecutionIdentityMode::Enforce).await
+        Self {
+            base: DerivativeTaskWorkerHarness::new(TaskExecutionIdentityMode::Enforce).await,
+        }
     }
 
-    async fn new_in(execution_identity: TaskExecutionIdentityMode) -> Self {
-        let harness = Self::build(execution_identity, |b| {
-            JobTaskWorkerHarness::register_datasets(b);
-            b.add::<TransformJobImpl>()
-                .add::<TransformPlannerImpl>()
-                .add::<TransformExecutorImpl>()
-                .add::<DatasetOperationGuardImpl>()
-                .add_value(EngineScript::default())
-                .add::<ScriptedEngineProvisioner>();
-        })
-        .await;
-        harness
-            .create_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .build(),
-            )
-            .await;
-        harness
-            .create_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("bar")
-                    .kind(odf::DatasetKind::Derivative)
-                    .push_event(
-                        MetadataFactory::set_transform()
-                            .inputs_from_refs([
-                                JobTaskWorkerHarness::dataset_id("foo").as_local_ref()
-                            ])
-                            .build(),
-                    )
-                    .push_event(MetadataFactory::set_data_schema().build())
-                    .build(),
-            )
-            .await;
-        harness
-    }
-
-    /// `foo` has a watermark to transform
     async fn with_input_data() -> Self {
         Self::with_input_data_in(TaskExecutionIdentityMode::Enforce).await
     }
 
     async fn with_input_data_in(execution_identity: TaskExecutionIdentityMode) -> Self {
-        let harness = Self::new_in(execution_identity).await;
-        harness
-            .append("foo", MetadataFactory::set_data_schema().build())
-            .await;
-        harness.append_input_data().await;
-        harness
-    }
-
-    /// Advances the watermark of `foo`
-    async fn append_input_data(&self) {
-        self.advance_clock(TimeDelta::seconds(1));
-        self.append(
-            "foo",
-            MetadataFactory::add_data()
-                .new_watermark(Some(self.now()))
-                .build(),
-        )
-        .await;
+        Self {
+            base: DerivativeTaskWorkerHarness::with_input_data(execution_identity).await,
+        }
     }
 
     /// The job is a script that ends each run as given
     async fn with_job_ending(
         ends: impl IntoIterator<Item = Result<TransformResult, TransformJobError>>,
     ) -> Self {
-        let harness = Self::build(TaskExecutionIdentityMode::Enforce, |b| {
-            b.add_value(TransformJobScript::default())
-                .add::<ScriptedTransformJob>();
-        })
-        .await;
+        let harness = Self {
+            base: DerivativeTaskWorkerHarness::without_datasets(|b| {
+                b.add_value(TransformJobScript::default())
+                    .add::<ScriptedTransformJob>();
+            })
+            .await,
+        };
         harness.job_script().ends.lock().unwrap().extend(ends);
         harness
     }
 
-    async fn build(
-        execution_identity: TaskExecutionIdentityMode,
-        register_job: fn(&mut CatalogBuilder),
-    ) -> Self {
-        let workers_config = TaskWorkersConfig {
-            execution_identity,
-            ..TaskWorkersConfig::default()
-        };
-        Self {
-            base: JobTaskWorkerHarness::with_config(&["foo", "bar"], register_job, workers_config)
-                .await,
-        }
-    }
-
     fn worker(&self) -> Arc<TransformTaskWorker> {
-        self.catalog().get_one().unwrap()
-    }
-
-    fn engine(&self) -> Arc<EngineScript> {
         self.catalog().get_one().unwrap()
     }
 
@@ -597,13 +518,6 @@ impl TransformTaskWorkerHarness {
 
     async fn queue_task_by_owner(&self) -> ResourceID {
         self.queue_by_owner(Self::task_spec()).await
-    }
-
-    fn revoke_owner_of(&self, name: &str) {
-        self.revoke(
-            JobTaskWorkerHarness::OWNER,
-            &JobTaskWorkerHarness::dataset_id(name),
-        );
     }
 
     fn denials(&self, mode: TaskExecutionIdentityMode) -> u64 {
@@ -642,115 +556,6 @@ impl TransformTaskWorkerHarness {
 
     async fn plan(&self, id: &ResourceID) -> Option<TransformPlanPayload> {
         self.base.plan(id).await
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// What the engine does: advances the watermark, or hangs until it is stopped
-#[derive(Default)]
-struct EngineScript {
-    hang: Mutex<bool>,
-    operation_ids: Mutex<Vec<String>>,
-    running: Mutex<usize>,
-    started: Notify,
-}
-
-impl EngineScript {
-    fn hang(&self, hang: bool) {
-        *self.hang.lock().unwrap() = hang;
-    }
-
-    fn operation_ids(&self) -> Vec<String> {
-        self.operation_ids.lock().unwrap().clone()
-    }
-
-    fn running(&self) -> usize {
-        *self.running.lock().unwrap()
-    }
-
-    async fn wait_running(&self) {
-        tokio::time::timeout(Duration::from_secs(5), self.started.notified())
-            .await
-            .expect("The engine did not start");
-    }
-}
-
-#[dill::component]
-#[dill::interface(dyn EngineProvisioner)]
-struct ScriptedEngineProvisioner {
-    script: Arc<EngineScript>,
-}
-
-#[async_trait::async_trait]
-impl EngineProvisioner for ScriptedEngineProvisioner {
-    async fn provision_engine(
-        &self,
-        _engine_id: &str,
-        _maybe_listener: Option<Arc<dyn EngineProvisioningListener>>,
-    ) -> Result<Arc<dyn Engine>, EngineProvisioningError> {
-        Ok(Arc::new(ScriptedEngine {
-            script: self.script.clone(),
-        }))
-    }
-}
-
-struct ScriptedEngine {
-    script: Arc<EngineScript>,
-}
-
-#[async_trait::async_trait]
-impl Engine for ScriptedEngine {
-    async fn execute_raw_query(
-        &self,
-        _request: RawQueryRequestExt,
-    ) -> Result<RawQueryResponseExt, EngineError> {
-        unimplemented!()
-    }
-
-    async fn execute_transform(
-        &self,
-        _request: TransformRequestExt,
-        operation_id: &str,
-        _datasets_map: &ResolvedDatasetsMap,
-    ) -> Result<TransformResponseExt, EngineError> {
-        self.script
-            .operation_ids
-            .lock()
-            .unwrap()
-            .push(operation_id.to_string());
-        let _running = RunningEngine::start(&self.script);
-        let hang = *self.script.hang.lock().unwrap();
-        if hang {
-            pending::<()>().await;
-        }
-        Ok(TransformResponseExt {
-            new_offset_interval: None,
-            new_watermark: Some(Utc::now()),
-            output_schema: None,
-            new_checkpoint: None,
-            new_data: None,
-            run_dir: None,
-        })
-    }
-}
-
-/// Counts an engine run until it ends or is dropped
-struct RunningEngine<'a> {
-    script: &'a EngineScript,
-}
-
-impl<'a> RunningEngine<'a> {
-    fn start(script: &'a EngineScript) -> Self {
-        *script.running.lock().unwrap() += 1;
-        script.started.notify_one();
-        Self { script }
-    }
-}
-
-impl Drop for RunningEngine<'_> {
-    fn drop(&mut self) {
-        *self.script.running.lock().unwrap() -= 1;
     }
 }
 

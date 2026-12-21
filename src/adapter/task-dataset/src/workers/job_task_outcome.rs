@@ -10,6 +10,8 @@
 use std::error::Error;
 
 use internal_error::{InternalError, ResultIntoInternal};
+use kamu_core::EngineProvisioningError;
+use kamu_core::engine::EngineError;
 use kamu_datasets::{DatasetPermissionMissingError, InaccessibleTransformInputsError};
 use kamu_task_system::TaskErrorPayload;
 use odf::metadata::tasks::TaskOutcome;
@@ -87,6 +89,27 @@ impl JobTaskOutcome {
             actual_head: error.actual.clone(),
         };
         Self::failed_with(error, message, true, &payload)
+    }
+
+    /// Fails the task because the engine that runs its transform failed
+    pub(crate) fn failed_by_engine(error: &EngineError) -> TaskOutcome {
+        // The engine's own message may name columns of the inputs
+        let message = match error {
+            EngineError::InvalidQuery(_) => "The engine rejected the query",
+            EngineError::ProcessError(_)
+            | EngineError::ContractError(_)
+            | EngineError::InternalError(_) => "The engine failed to run the transform",
+        };
+        Self::failed(error, message, error.is_recoverable())
+    }
+
+    /// Fails the task because the engine it needs could not start
+    pub(crate) fn failed_by_engine_provisioning(error: &EngineProvisioningError) -> TaskOutcome {
+        Self::failed(
+            error,
+            "The engine could not be started",
+            error.is_recoverable(),
+        )
     }
 
     /// [`Self::failed`] with a typed error

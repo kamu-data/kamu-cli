@@ -9,7 +9,6 @@
 
 use background_agent_host::CancellationToken;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_core::engine::EngineError;
 use kamu_core::{
     TransformElaborateError,
     TransformExecuteError,
@@ -128,29 +127,20 @@ impl JobTaskWorker for TransformTaskWorker {
                 }
                 TransformElaborateError::Internal(_) => return Err(error.int_err()),
             },
-            TransformJobError::Execute(e) => {
-                let message = match e {
-                    // The engine's own message may name columns of the inputs
-                    TransformExecuteError::EngineError(EngineError::InvalidQuery(_)) => {
-                        "The engine rejected the query"
-                    }
-                    TransformExecuteError::EngineError(
-                        EngineError::ProcessError(_)
-                        | EngineError::ContractError(_)
-                        | EngineError::InternalError(_),
-                    ) => "The engine failed to run the transform",
-                    TransformExecuteError::EngineProvisioningError(_) => {
-                        "The engine could not be started"
-                    }
-                    TransformExecuteError::IncompatibleSchema(_) => {
-                        "The output of the transform does not fit the schema of the dataset"
-                    }
-                    TransformExecuteError::CommitError(_) | TransformExecuteError::Internal(_) => {
-                        return Err(error.int_err());
-                    }
-                };
-                JobTaskOutcome::failed(e, message, e.is_recoverable())
-            }
+            TransformJobError::Execute(e) => match e {
+                TransformExecuteError::EngineError(e) => JobTaskOutcome::failed_by_engine(e),
+                TransformExecuteError::EngineProvisioningError(e) => {
+                    JobTaskOutcome::failed_by_engine_provisioning(e)
+                }
+                TransformExecuteError::IncompatibleSchema(_) => JobTaskOutcome::failed(
+                    e,
+                    "The output of the transform does not fit the schema of the dataset",
+                    e.is_recoverable(),
+                ),
+                TransformExecuteError::CommitError(_) | TransformExecuteError::Internal(_) => {
+                    return Err(error.int_err());
+                }
+            },
             TransformJobError::Hook(_) | TransformJobError::Internal(_) => {
                 return Err(error.int_err());
             }

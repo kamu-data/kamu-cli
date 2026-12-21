@@ -16,6 +16,8 @@ use kamu_task_system_services::testing::{
     assert_error_document_matches,
     assert_payload_document_matches,
 };
+use serde_json::{Value, json};
+use strum::IntoEnumIterator;
 
 use super::*;
 
@@ -171,6 +173,44 @@ fn test_reset_result_document_matches() {
         &serde_json::to_value(result).unwrap(),
         &[],
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_verify_result_document_matches() {
+    let result = VerifyResultPayload {
+        verified_head: odf::Multihash::from_digest_sha3_256(b"head"),
+        replayed_transform: true,
+    };
+
+    assert_payload_document_matches(
+        "VerifyResult",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/VerifyResult.json"),
+        &serde_json::to_value(result).unwrap(),
+        &[],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_verification_failed_document_matches() {
+    let document = include_str!(
+        "../../../../domain/task-system/schemas/tasks/v1alpha1/VerificationFailed.json"
+    );
+    assert_error_document_matches(
+        &VerificationFailed {
+            problem: VerificationProblem::BlockMalformed,
+            block_hash: odf::Multihash::from_digest_sha3_256(b"block"),
+        },
+        document,
+        &[],
+    );
+
+    let document: Value = serde_json::from_str(document).unwrap();
+    let problems: Vec<VerificationProblem> = VerificationProblem::iter().collect();
+    assert_eq!(document["properties"]["problem"]["enum"], json!(problems));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -16,4 +16,5 @@ mod test_reset_task_worker;
 mod test_transform_task_worker;
 mod test_update_dataset_task_planner;
 mod test_update_dataset_task_runner;
+mod test_verify_task_worker;
 mod utils;

@@ -17,6 +17,8 @@ mod reset_result_payload;
 mod reset_to_metadata_result_payload;
 mod rewritten_chain;
 mod transform_result_payload;
+mod verification_failed;
+mod verify_result_payload;
 
 #[cfg(test)]
 mod schema_documents_tests;
@@ -31,3 +33,5 @@ pub use reset_result_payload::*;
 pub use reset_to_metadata_result_payload::*;
 pub use rewritten_chain::*;
 pub use transform_result_payload::*;
+pub use verification_failed::*;
+pub use verify_result_payload::*;

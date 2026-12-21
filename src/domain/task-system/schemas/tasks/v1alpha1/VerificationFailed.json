@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/VerificationFailed",
+  "title": "Verification failed",
+  "description": "A TaskError: the dataset is inconsistent. Not recoverable.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "problem",
+    "blockHash"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "VerificationFailed"
+    },
+    "problem": {
+      "type": "string",
+      "enum": [
+        "BlockNotFound",
+        "BlockVersion",
+        "BlockMalformed",
+        "DataDoesNotMatchMetadata",
+        "CheckpointDoesNotMatchMetadata",
+        "TransformNotReproducible"
+      ]
+    },
+    "blockHash": {
+      "type": "string",
+      "description": "Hash of the block that has the problem"
+    }
+  }
+}

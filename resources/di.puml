@@ -578,6 +578,7 @@ class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetToMetadataTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<VerifyTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<WebhookDeliveryTaskWorker>" <<singleton>>
 class "TaskWorkerMetrics" <<singleton>>
 class "TaskWorkerRegistry" <<singleton>>
@@ -601,6 +602,7 @@ class "UpdateVersionedFileUseCaseImpl"
 class "VariableSetReconcilerImpl"
 class "VerificationServiceImpl"
 class "VerifyJobImpl"
+class "VerifyTaskWorker"
 class "VersionedFilesConfig" <<singleton>>
 class "ViewCollectionEntriesUseCaseImpl"
 class "ViewVersionedFileHistoryUseCaseImpl"
@@ -1578,6 +1580,15 @@ class "WsSmartTransferProtocolClient"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkersConfig"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "TaskWorkerMetrics"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<VerifyTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<VerifyTaskWorker>"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "VerifyTaskWorker"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<VerifyTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<WebhookDeliveryTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<WebhookDeliveryTaskWorker>"
 "TaskWorkerAgent<WebhookDeliveryTaskWorker>"  --> "CatalogWeakRef"
