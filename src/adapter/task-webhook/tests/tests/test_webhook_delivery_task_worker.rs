@@ -186,6 +186,24 @@ async fn test_nothing_is_sent_when_the_subscription_does_not_take_the_event() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Whoever maintains one dataset sends nothing to the subscriptions of another
+#[test_log::test(tokio::test)]
+async fn test_nothing_is_sent_to_a_subscription_of_another_dataset() {
+    let harness = WebhookDeliveryHarness::new([]).await;
+    harness
+        .add_dataset(WebhookDeliveryHarness::OWNER, "bar")
+        .await;
+    let id = harness.queue_for("alice/bar", json!({})).await;
+
+    harness.run(&id).await;
+
+    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_eq!(harness.sent().len(), 0);
+    assert_eq!(harness.recorded_attempts().await, 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[test_log::test(tokio::test)]
 async fn test_a_failed_attempt_is_retried_by_the_policy_of_the_task() {
     let harness = WebhookDeliveryHarness::new([
@@ -410,14 +428,14 @@ impl WebhookDeliveryHarness {
             ..BaseTaskServiceHarnessOpts::default()
         })
         .await;
-        base.add_dataset(Self::OWNER, "foo").await;
+        let dataset = base.add_dataset(Self::OWNER, "foo").await;
 
         let harness = Self {
             base,
             subscription_id: WebhookSubscriptionID::new(Uuid::new_v4()),
         };
         harness.sender().answers.lock().unwrap().extend(answers);
-        harness.create_subscription().await;
+        harness.create_subscription(dataset.did).await;
         harness
     }
 
@@ -457,7 +475,7 @@ impl WebhookDeliveryHarness {
         self.get()
     }
 
-    async fn create_subscription(&self) {
+    async fn create_subscription(&self, dataset_id: odf::DatasetID) {
         let secret = self
             .get::<dyn WebhookSecretGenerator>()
             .generate_secret()
@@ -466,7 +484,7 @@ impl WebhookDeliveryHarness {
             self.subscription_id,
             Self::target_url(),
             WebhookSubscriptionLabel::try_new("test").unwrap(),
-            None,
+            Some(dataset_id),
             vec![WebhookEventTypeCatalog::dataset_ref_updated()],
             secret,
         );
@@ -489,10 +507,13 @@ impl WebhookDeliveryHarness {
 
     /// Applies a delivery with the retry policy and has it admitted
     async fn queue(&self, retry_policy: serde_json::Value) -> ResourceID {
-        let mut spec = BaseTaskServiceHarness::webhook_delivery_spec(
-            "alice/foo",
-            *self.subscription_id.as_ref(),
-        );
+        self.queue_for("alice/foo", retry_policy).await
+    }
+
+    /// [`Self::queue`] with a target that need not be the subscription's dataset
+    async fn queue_for(&self, dataset: &str, retry_policy: serde_json::Value) -> ResourceID {
+        let mut spec =
+            BaseTaskServiceHarness::webhook_delivery_spec(dataset, *self.subscription_id.as_ref());
         spec["retryPolicy"] = retry_policy;
         let task = self.apply_task_as_node(Self::OWNER, spec).await;
         self.settle().await;

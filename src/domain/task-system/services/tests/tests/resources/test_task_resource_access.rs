@@ -9,6 +9,7 @@
 
 use kamu_datasets::DatasetPermission;
 use kamu_resources::{
+    ApplyResourceApplicationDecision,
     ApplyResourcePlanningDecision,
     ApplyResourceRejectionCategory,
     ApplyResourceUseCaseError,
@@ -18,8 +19,13 @@ use kamu_resources::{
     ResourceOperationError,
     ResourceOperationRequest,
 };
-use kamu_task_system::TaskResourceSpecInput;
-use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use kamu_task_system::{
+    TaskExecutionIdentityMode,
+    TaskResource,
+    TaskResourceSpecInput,
+    TaskWorkersConfig,
+};
+use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 use uuid::Uuid;
@@ -44,52 +50,73 @@ impl Outcome {
             Err(ResourceOperationError::Internal(err)) => panic!("{err:?}"),
         }
     }
+
+    fn of_apply(result: Result<(), ApplyResourceUseCaseError<TaskResource>>) -> Self {
+        match result {
+            Ok(()) => Self::Allowed,
+            Err(err) => {
+                assert_matches!(err, ApplyResourceUseCaseError::Access(_));
+                Self::Denied
+            }
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_only_administrators_create_tasks() {
-    let harness = BaseTaskServiceHarness::new().await;
-    let dataset = harness.add_dataset("alice", "foo").await;
-    harness.grant("bob", &dataset, DatasetPermission::Maintain);
-    let spec = json!({"kind": "Transform", "target": "Dataset:alice/foo"});
+async fn test_maintainers_of_the_target_create_tasks() {
+    let specs = [
+        json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+        BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
+    ];
 
-    for actor in ["alice", "bob"] {
-        assert_matches!(
-            harness.apply_task(actor, None, None, spec.clone()).await,
-            Err(ApplyResourceUseCaseError::Access(_)),
-            "{actor}"
-        );
+    for (mode, maintainer) in [
+        (TaskExecutionIdentityMode::Enforce, Outcome::Allowed),
+        // The task would run with the permissions of the node
+        (TaskExecutionIdentityMode::LogOnly, Outcome::Denied),
+    ] {
+        let harness = TaskAccessHarness::new(mode).await;
+
+        for (actor, expected) in [
+            ("alice", &maintainer),
+            ("maintainer", &maintainer),
+            ("editor", &Outcome::Denied),
+            ("reader", &Outcome::Denied),
+            (ADMIN, &Outcome::Allowed),
+        ] {
+            for spec in &specs {
+                let case = format!("{actor}, {mode:?}, {}", spec["kind"]);
+
+                let planned = harness.plan_task(actor, None, None, spec.clone()).await;
+                assert_eq!(&Outcome::of_apply(planned.map(|_| ())), expected, "{case}");
+
+                let applied = harness.apply_task(actor, None, None, spec.clone()).await;
+                if let Ok(decision) = &applied {
+                    assert_matches!(
+                        decision,
+                        ApplyResourceApplicationDecision::Applied(result)
+                            if result.state.headers().account == harness.dataset.account,
+                        "{case}"
+                    );
+                }
+                assert_eq!(&Outcome::of_apply(applied.map(|_| ())), expected, "{case}");
+            }
+        }
     }
-
-    let state = harness.apply_task_as_admin(spec).await;
-    assert_eq!(state.headers().account, dataset.account);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_only_the_node_creates_webhook_deliveries() {
+async fn test_only_administrators_create_tasks_without_a_target() {
     let harness = BaseTaskServiceHarness::new().await;
-    let dataset = harness.add_dataset("alice", "foo").await;
-    let spec = BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4());
+    let spec = BaseTaskServiceHarness::probe_spec(json!({}));
 
-    for actor in ["alice", ADMIN] {
-        assert_matches!(
-            harness.apply_task(actor, None, None, spec.clone()).await,
-            Err(ApplyResourceUseCaseError::Access(_)),
-            "{actor}"
-        );
-        assert_matches!(
-            harness.plan_task(actor, None, None, spec.clone()).await,
-            Err(ApplyResourceUseCaseError::Access(_)),
-            "{actor}"
-        );
-    }
+    let applied = harness.apply_task("alice", None, None, spec).await;
+    assert_eq!(Outcome::of_apply(applied.map(|_| ())), Outcome::Denied);
 
-    let task = harness.apply_task_as_node("alice", spec).await;
-    assert_eq!(task.headers().account, dataset.account);
+    harness.apply_probe_as_admin().await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -149,59 +176,63 @@ async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
 
 #[tokio::test]
 async fn test_access_to_a_task_follows_access_to_its_target() {
-    let harness = BaseTaskServiceHarness::new().await;
-    let dataset = harness.add_dataset("alice", "foo").await;
-    harness.grant("bob", &dataset, DatasetPermission::Maintain);
-    harness.grant("carol", &dataset, DatasetPermission::Read);
-    let transform = harness
-        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
-        .await;
-    let webhook_delivery = harness
-        .apply_task_as_node(
-            "alice",
-            BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
-        )
-        .await;
+    use Outcome::{Allowed, Denied, Hidden};
 
-    // Read, delete, update. Only administrators update a task, as they create it
+    // Read, delete, update; then update in `LogOnly`, where the task runs with
+    // the permissions of the node
     let cases = [
-        (
-            "alice",
-            [Outcome::Allowed, Outcome::Allowed, Outcome::Denied],
-        ),
-        ("bob", [Outcome::Allowed, Outcome::Allowed, Outcome::Denied]),
-        (
-            "carol",
-            [Outcome::Allowed, Outcome::Denied, Outcome::Denied],
-        ),
-        ("dave", [Outcome::Hidden, Outcome::Hidden, Outcome::Denied]),
-        (
-            ADMIN,
-            [Outcome::Allowed, Outcome::Allowed, Outcome::Allowed],
-        ),
+        ("alice", [Allowed, Allowed, Allowed], Denied),
+        ("maintainer", [Allowed, Allowed, Allowed], Denied),
+        ("editor", [Allowed, Denied, Denied], Denied),
+        ("reader", [Allowed, Denied, Denied], Denied),
+        ("stranger", [Hidden, Hidden, Hidden], Denied),
+        (ADMIN, [Allowed, Allowed, Allowed], Allowed),
     ];
 
-    for task in [&transform, &webhook_delivery] {
-        let account = &task.headers().account;
-        let kind = task.spec().kind();
-        let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
+    for mode in [
+        TaskExecutionIdentityMode::Enforce,
+        TaskExecutionIdentityMode::LogOnly,
+    ] {
+        let harness = TaskAccessHarness::new(mode).await;
+        let transform = harness
+            .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+            .await;
+        let webhook_delivery = harness
+            .apply_task_as_node(
+                "alice",
+                BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
+            )
+            .await;
 
-        let operations = [
-            ResourceOperation::Read { resource: task },
-            ResourceOperation::Delete { resource: task },
-            ResourceOperation::Update {
-                current: task,
-                new_spec: &new_spec,
-            },
-        ]
-        .map(|operation| ResourceOperationRequest { account, operation });
+        for task in [&transform, &webhook_delivery] {
+            let account = &task.headers().account;
+            let kind = task.spec().kind();
+            let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
 
-        for (actor, expected) in &cases {
-            let mut outcomes = Vec::new();
-            for request in &operations {
-                outcomes.push(Outcome::of(harness.check_operation(actor, request).await));
+            for (actor, [read, delete, update], update_in_log_only) in &cases {
+                let update = match mode {
+                    TaskExecutionIdentityMode::Enforce => update,
+                    TaskExecutionIdentityMode::LogOnly => update_in_log_only,
+                };
+                for (operation, expected) in [
+                    (ResourceOperation::Read { resource: task }, read),
+                    (ResourceOperation::Delete { resource: task }, delete),
+                    (
+                        ResourceOperation::Update {
+                            current: task,
+                            new_spec: &new_spec,
+                        },
+                        update,
+                    ),
+                ] {
+                    let request = ResourceOperationRequest { account, operation };
+                    assert_eq!(
+                        &Outcome::of(harness.check_operation(actor, &request).await),
+                        expected,
+                        "{actor}, {kind}, {mode:?}"
+                    );
+                }
             }
-            assert_eq!(outcomes, expected, "{actor}, {kind}");
         }
     }
 }
@@ -281,6 +312,41 @@ async fn test_task_without_a_target_is_hidden_from_other_accounts() {
         Outcome::of(harness.check_operation("alice", &request).await),
         Outcome::Hidden
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// Harness
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Alice's dataset `foo`, shared with an account per permission that is named
+/// after the role holding it
+#[oop::extend(BaseTaskServiceHarness, base)]
+struct TaskAccessHarness {
+    base: BaseTaskServiceHarness,
+    dataset: odf::metadata::datasets::DatasetHandle,
+}
+
+impl TaskAccessHarness {
+    async fn new(execution_identity: TaskExecutionIdentityMode) -> Self {
+        let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
+            workers_config: TaskWorkersConfig {
+                execution_identity,
+                ..TaskWorkersConfig::default()
+            },
+            ..BaseTaskServiceHarnessOpts::default()
+        })
+        .await;
+        let dataset = base.add_dataset("alice", "foo").await;
+        for (account, permission) in [
+            ("maintainer", DatasetPermission::Maintain),
+            ("editor", DatasetPermission::Write),
+            ("reader", DatasetPermission::Read),
+        ] {
+            base.grant(account, &dataset, permission);
+        }
+        Self { base, dataset }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

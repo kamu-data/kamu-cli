@@ -95,7 +95,7 @@ history and treats the metadata chain as append-only. The pieces compaction work
 | --- | --- | --- | --- |
 | `kamu system compact --hard <pattern>…` | `CompactCommand` → `CompactionJob`, per dataset | Maintain, per dataset, in the job | the job, CAS on the planned head |
 | Compaction flow, manual or scheduled | GraphQL `runs.triggerCompactionFlow` or a schedule set with `triggers.setTrigger` → `FlowControllerCompact` → hard compaction task | Maintain, checked by the GraphQL mutations ([flow-system.md](flow-system.md#12-graphql-api)); the task runs as `Principal::Node` ([identity.md](identity.md#background-work-runs-as-the-node)) | `CompactionJob`, run by the task's worker or runner, CAS on the planned head |
-| `Compaction` task, applied directly | `CompactionTaskWorker` → `CompactionJob` | at apply, which only administrators may do ([task-resources.md](task-resources.md#2-task-resource)) | the job, CAS on the planned head |
+| `Compaction` task, applied directly | `CompactionTaskWorker` → `CompactionJob` | Maintain, [at apply](task-resources.md#2-task-resource) for the creator, and in the job for [the task's identity](task-resources.md#whom-a-task-runs-as) | the job, CAS on the planned head |
 | Metadata-only, from `kamu pull` or a reset-to-metadata flow | see [dataset-reset.md](dataset-reset.md#6-reset-to-metadata) | | |
 
 **CLI.** `kamu system compact` requires `--hard`; without it the command fails with "Soft

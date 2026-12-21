@@ -334,6 +334,7 @@ impl WebhookDeliveryTaskWorker {
 /// What the spec of a claimed task asks to deliver
 struct ClaimedDelivery {
     id: WebhookDeliveryID,
+    dataset_id: Option<odf::DatasetID>,
     subscription_id: WebhookSubscriptionID,
     event_type: WebhookEventType,
     payload: serde_json::Value,
@@ -349,6 +350,7 @@ impl ClaimedDelivery {
         let params = &spec.params;
         Ok(Self {
             id: WebhookDeliveryID::new(*execution.id().as_ref()),
+            dataset_id: params.target.as_ref().map(|target| target.did.clone()),
             subscription_id: WebhookSubscriptionID::new(params.subscription),
             event_type: WebhookEventType::try_new(&params.event_type).int_err()?,
             payload: serde_json::Value::Object(params.payload.clone()),
@@ -366,7 +368,9 @@ impl ClaimedDelivery {
     }
 
     /// Whether the subscription still exists, is enabled and takes the event
-    /// type
+    /// type. It must be one of the target dataset: applying the task took
+    /// `Maintain` on that dataset only, and the payload is signed with the
+    /// subscription's secret
     async fn is_wanted(
         &self,
         webhook_subscription_query_service: &dyn WebhookSubscriptionQueryService,
@@ -375,7 +379,8 @@ impl ClaimedDelivery {
             .find_webhook_subscription(self.subscription_id, WebhookSubscriptionQueryMode::Active)
             .await?;
         Ok(maybe_subscription.is_some_and(|subscription| {
-            subscription.status() == WebhookSubscriptionStatus::Enabled
+            subscription.dataset_id() == self.dataset_id.as_ref()
+                && subscription.status() == WebhookSubscriptionStatus::Enabled
                 && subscription.event_types().contains(&self.event_type)
         }))
     }

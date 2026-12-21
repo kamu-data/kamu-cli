@@ -2065,7 +2065,8 @@ iteration. This ensures that one data slice doesn't become too big.
 `Enforce` runs a task as the account that created it, or that owns the flow
 it belongs to, with the permissions of that account. `LogOnly` runs it as
 the node, which may do everything, and logs and counts what the account
-would be denied
+would be denied. With `Enforce`, whoever maintains a dataset may create
+tasks for it; with `LogOnly`, only administrators create tasks
 
 <table>
 <thead><tr><th>Variants</th></tr></thead>

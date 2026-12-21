@@ -23,15 +23,29 @@ use kamu_resources::{
     ResourceOperationRequest,
 };
 use kamu_resources_services::DefaultResourceOperationGuard;
-use kamu_task_system::{KamuTaskKind, TaskResource, TaskResourceState};
+use kamu_task_system::{
+    TaskExecutionIdentityMode,
+    TaskResource,
+    TaskResourceState,
+    TaskWorkersConfig,
+};
 
 use crate::{TaskTargetAccessHelper, TaskTargetCheck};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+const ADMINISTRATORS_ONLY_WITHOUT_TARGET: &str =
+    "Only administrators can apply tasks without a target dataset";
+
+const ADMINISTRATORS_ONLY_IN_LOG_ONLY: &str =
+    "Only administrators can apply tasks while tasks run as the node";
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskResourceOperationGuard {
     default_guard: Arc<DefaultResourceOperationGuard>,
     target_access_helper: TaskTargetAccessHelper,
+    workers_config: Arc<TaskWorkersConfig>,
 }
 
 #[dill::component(pub)]
@@ -41,6 +55,7 @@ impl TaskResourceOperationGuard {
         default_guard: Arc<DefaultResourceOperationGuard>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
+        workers_config: Arc<TaskWorkersConfig>,
     ) -> Self {
         Self {
             default_guard,
@@ -48,6 +63,7 @@ impl TaskResourceOperationGuard {
                 dataset_permission_checker,
                 rebac_service,
             ),
+            workers_config,
         }
     }
 
@@ -91,25 +107,39 @@ impl TaskResourceOperationGuard {
         {
             TaskTargetCheck::Allowed => Ok(()),
             TaskTargetCheck::Hidden => Err(hidden()),
-            TaskTargetCheck::MissingPermission => Err(odf::AccessError::Unauthorized(
-                format!(
-                    "{permission} permission on dataset '{}' is required",
-                    target.name
-                )
-                .into(),
-            )
-            .into()),
+            TaskTargetCheck::MissingPermission => Err(Self::permission_missing(target, permission)),
         }
     }
 
-    fn creation_denied() -> ResourceOperationError {
-        odf::AccessError::Unauthorized("Only administrators can create tasks directly".into())
-            .into()
+    /// The target whose maintainers may apply the task, or a denial when only
+    /// administrators may. In `LogOnly` a task runs with the node's
+    /// permissions, which nobody else may lend themselves
+    fn target_to_maintain<'a>(
+        &self,
+        maybe_target: Option<&'a odf::metadata::datasets::DatasetHandle>,
+    ) -> Result<&'a odf::metadata::datasets::DatasetHandle, ResourceOperationError> {
+        match self.workers_config.execution_identity {
+            TaskExecutionIdentityMode::Enforce => {
+                maybe_target.ok_or_else(|| Self::unauthorized(ADMINISTRATORS_ONLY_WITHOUT_TARGET))
+            }
+            TaskExecutionIdentityMode::LogOnly => {
+                Err(Self::unauthorized(ADMINISTRATORS_ONLY_IN_LOG_ONLY))
+            }
+        }
     }
 
-    fn webhook_delivery_denied() -> ResourceOperationError {
-        odf::AccessError::Unauthorized("Only the node can create webhook delivery tasks".into())
-            .into()
+    fn permission_missing(
+        target: &odf::metadata::datasets::DatasetHandle,
+        permission: DatasetPermission,
+    ) -> ResourceOperationError {
+        Self::unauthorized(format!(
+            "{permission} permission on dataset '{}' is required",
+            target.name
+        ))
+    }
+
+    fn unauthorized(message: impl Into<String>) -> ResourceOperationError {
+        odf::AccessError::Unauthorized(message.into().into()).into()
     }
 }
 
@@ -134,15 +164,6 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
         principal: &odf::metadata::auth::PrincipalHandle,
         request: &ResourceOperationRequest<'_, TaskResource>,
     ) -> Result<(), ResourceOperationError> {
-        // The worker signs whatever payload the spec gives with the secret of
-        // the subscription, so whoever creates one can forge an event
-        if let ResourceOperation::Create { spec } = &request.operation
-            && spec.kind() == KamuTaskKind::WebhookDelivery.uri()
-            && !principal.is_node()
-        {
-            return Err(Self::webhook_delivery_denied());
-        }
-
         if self
             .target_access_helper
             .is_administrator(principal)
@@ -152,8 +173,26 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
         }
 
         match &request.operation {
-            ResourceOperation::Create { .. } | ResourceOperation::Update { .. } => {
-                Err(Self::creation_denied())
+            ResourceOperation::Create { spec } => {
+                let target = self.target_to_maintain(spec.resolved_target())?;
+                let permission = DatasetPermission::Maintain;
+                match self
+                    .target_access_helper
+                    .check(principal, target, permission)
+                    .await?
+                {
+                    TaskTargetCheck::Allowed => Ok(()),
+                    // Pre-apply already refused a target the principal cannot read
+                    TaskTargetCheck::Hidden | TaskTargetCheck::MissingPermission => {
+                        Err(Self::permission_missing(target, permission))
+                    }
+                }
+            }
+            // The spec cannot change, so the task keeps its target
+            ResourceOperation::Update { current, .. } => {
+                self.target_to_maintain(current.spec().target())?;
+                self.check_target(principal, current, DatasetPermission::Maintain)
+                    .await
             }
             ResourceOperation::Read { resource } => {
                 match self.uses_account(principal, request.account).await? {

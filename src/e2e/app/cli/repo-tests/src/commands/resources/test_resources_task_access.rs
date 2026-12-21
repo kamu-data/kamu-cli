@@ -66,11 +66,14 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
             let view = ctx.get_one(["get", &selector]).await;
             assert_eq!(view.id(), task_id, "{account}");
         }
-
-        // Only an administrator creates tasks
-        ctx.assert_failure_with_stdin(["apply", "--stdin"], &manifest, None)
-            .await;
     }
+
+    // Creating a task takes more than reading its target
+    harness
+        .login("reader")
+        .await
+        .assert_failure_with_stdin(["apply", "--stdin"], &manifest, None)
+        .await;
 
     let stranger = harness.login("bob").await;
     stranger

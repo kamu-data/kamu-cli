@@ -134,13 +134,12 @@ implement `TaskErrorPayload`, which writes them as an ODF `TaskError` with a sho
 classified has no `error` at all.
 
 **Access** (`TaskResourceOperationGuard`, `TaskResourcePlacement`). A task lands in the account that
-owns its target, and an explicit account that differs is rejected. The node passes every check, and so
-do administrators, except that they cannot create a `WebhookDelivery`.
+owns its target, and an explicit account that differs is rejected. The node and administrators pass
+every check.
 
 | Operation | Allowed to |
 | --- | --- |
-| Create, update | Administrators only |
-| Create a `WebhookDelivery` | The node only, for flows: the payload is signed with the subscription's secret, so whoever creates one can forge an event |
+| Create, update | Anyone who maintains the target, as the task runs with [their own permissions](#whom-a-task-runs-as). Administrators only: a `Probe`, which has no target, and every task in `LogOnly`, where tasks run as the node |
 | Read | The account itself, and anyone who reads the target |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
 | List another account | Administrators; with `--target`, anyone who reads all the given datasets |
@@ -614,12 +613,15 @@ sequenceDiagram
     end
 ```
 
-- **Target.** The dataset of the subscription. It decides the [account and who sees the task](#2-task-resource).
+- **Target.** The dataset of the subscription. It decides the [account, and who creates and sees the
+  task](#2-task-resource). Whoever maintains the dataset also manages its subscriptions, so they may apply a delivery,
+  with a payload of their own.
 - **Order.** The [concurrency key](#4-task-queue) is the subscription, so its deliveries go out one at a time.
 - **Attempts.** `WebhookDeliveryProgress` counts them. The delivery ID is the task's ID, so an attempt after a
   crash or a shutdown repeats the ID with the next number.
 - **Nothing to send.** If the subscription is removed, not enabled, or no longer takes the event type, the task
-  ends as `NoOp`.
+  ends as `NoOp`. So does one whose target is not the subscription's dataset: otherwise the maintainer of any
+  dataset could have an event signed for the subscriptions of another.
 - **Cancellation** does not interrupt a send, which takes at most `webhooks.deliveryTimeout`: the task records
   how it really ended. A shutdown does interrupt it, and the event is sent again.
 

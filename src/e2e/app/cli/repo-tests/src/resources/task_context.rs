@@ -14,7 +14,7 @@ use super::ResourceCtx;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Tasks, which only an administrator creates
+/// Tasks, which administrators create, and those who maintain their target
 impl ResourceCtx {
     pub const TASK_SCHEMA: &'static str = "https://opendatafabric.org/schemas/tasks/v1alpha1/Task";
     pub const PROBE_KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/Probe";

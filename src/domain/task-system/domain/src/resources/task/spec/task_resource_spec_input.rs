@@ -46,6 +46,14 @@ impl TaskResourceSpecInput {
         }
     }
 
+    /// The target of a prepared spec, which is in the stored form
+    pub fn resolved_target(&self) -> Option<&odf::metadata::datasets::DatasetHandle> {
+        match self {
+            Self::Manifest(_) => None,
+            Self::Canonical(spec) => spec.target(),
+        }
+    }
+
     /// The stored form, before its target is resolved: finish it with
     /// [`TaskResourceSpec::canonicalized`]. Kinds whose other references the
     /// node cannot resolve yet are refused.

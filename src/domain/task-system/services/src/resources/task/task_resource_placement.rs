@@ -26,12 +26,7 @@ impl ResourcePlacement<TaskResource> for TaskResourcePlacement {
         _principal: &odf::metadata::auth::PrincipalHandle,
         spec: &TaskResourceSpecInput,
     ) -> Result<ResourcePlacementOutcome, InternalError> {
-        // Placement sees the spec pre-apply prepared, which is canonical
-        let target = match spec {
-            TaskResourceSpecInput::Canonical(spec) => spec.target(),
-            TaskResourceSpecInput::Manifest(_) => None,
-        };
-        Ok(match target {
+        Ok(match spec.resolved_target() {
             Some(target) => ResourcePlacementOutcome::Account(target.account.clone()),
             None => ResourcePlacementOutcome::Default,
         })
