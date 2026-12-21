@@ -18,7 +18,7 @@ use background_agent_host::CancellationToken;
 use chrono::Utc;
 use dill::CatalogBuilder;
 use internal_error::InternalError;
-use job_hooks::JobHookError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu::*;
 use kamu_adapter_task_dataset::*;
 use kamu_core::engine::*;
@@ -342,7 +342,7 @@ async fn test_transform_task_failures() {
 #[tokio::test]
 async fn test_transform_job_interrupted_every_time_ends_with_an_error() {
     let harness = TransformTaskWorkerHarness::with_job_ending(
-        repeat_with(|| Err(JobHookError::Interrupted.into())).take(10),
+        repeat_with(|| Err(JobHookError::Interrupted.into())).take(MAX_INTERRUPTED_TRIES),
     )
     .await;
     let id = harness.queue_task().await;
@@ -354,7 +354,10 @@ async fn test_transform_job_interrupted_every_time_ends_with_an_error() {
         .await;
 
     assert_matches!(end, Err(TaskExecutionError::Internal(_)));
-    assert_eq!(harness.job_script().operation_ids().len(), 10);
+    assert_eq!(
+        harness.job_script().operation_ids().len(),
+        MAX_INTERRUPTED_TRIES
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

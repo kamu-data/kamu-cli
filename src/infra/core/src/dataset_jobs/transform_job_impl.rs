@@ -12,7 +12,7 @@ use std::sync::Arc;
 use database_common::transaction;
 use dill::{component, interface};
 use internal_error::InternalError;
-use job_hooks::JobHookError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     TransformElaborateError,
@@ -35,12 +35,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::job_target::{
-    MAX_COMMIT_ATTEMPTS,
-    commit_job_head,
-    resolve_job_target,
-    too_many_interrupted_commits,
-};
+use super::job_target::{commit_job_head, resolve_job_target, too_many_interrupted_commits};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -142,7 +137,7 @@ impl TransformJobImpl {
 
         // 3: Commit the appended blocks. An interrupted commit is redone alone, without
         // another run of the engine
-        for _ in 0..MAX_COMMIT_ATTEMPTS {
+        for _ in 0..MAX_INTERRUPTED_TRIES {
             let committed = transaction!(|transaction_catalog,
                                           dataset_registry: Arc<dyn DatasetRegistry>|
              -> Result<_, TransformJobError> {

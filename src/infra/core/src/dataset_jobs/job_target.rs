@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::InternalError;
+use job_hooks::MAX_INTERRUPTED_TRIES;
 use kamu_accounts::Principal;
 use kamu_datasets::{
     DatasetOperation,
@@ -63,15 +64,11 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Commits in a row whose hook another writer may interrupt before the job
-/// fails. A moved `HEAD` is no interruption: it fails the job at once
-pub(crate) const MAX_COMMIT_ATTEMPTS: usize = 10;
-
-/// Why a job failed after [`MAX_COMMIT_ATTEMPTS`]. Not an interruption, after
+/// Why a job failed after [`MAX_INTERRUPTED_TRIES`]. Not an interruption, after
 /// which the caller would run the whole job again
 pub(crate) fn too_many_interrupted_commits() -> InternalError {
     InternalError::new(format!(
-        "Each of {MAX_COMMIT_ATTEMPTS} attempts to commit was interrupted by another writer"
+        "Each of {MAX_INTERRUPTED_TRIES} attempts to commit was interrupted by another writer"
     ))
 }
 

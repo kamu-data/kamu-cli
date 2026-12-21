@@ -9,7 +9,7 @@
 
 use background_agent_host::CancellationToken;
 use internal_error::InternalError;
-use job_hooks::{JobError, JobHookError};
+use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system_services::{
     OnCancellation,
@@ -44,10 +44,6 @@ pub(crate) trait JobTaskWorker: Sync {
         result: Result<Self::JobResult, Self::JobError>,
     ) -> Result<Option<TaskOutcome>, InternalError>;
 
-    /// Runs of the job, each interrupted by another writer, before the task
-    /// fails
-    const MAX_RUNS: usize = 10;
-
     /// Runs the job to its end and ends the task as it ended. Records `target`
     /// and `outcome` on the current span, which must declare both
     async fn execute_job(
@@ -81,7 +77,7 @@ pub(crate) trait JobTaskWorker: Sync {
             };
 
             // Another writer changed the task, such as its labels
-            if run < Self::MAX_RUNS
+            if run < MAX_INTERRUPTED_TRIES
                 && let Err(e) = &result
                 && let Some(JobHookError::Interrupted) = e.hook_error()
             {

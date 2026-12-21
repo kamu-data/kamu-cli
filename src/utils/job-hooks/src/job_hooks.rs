@@ -58,6 +58,13 @@ pub enum JobHookError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Tries in a row that end with [`JobHookError::Interrupted`] before giving up:
+/// the job's tries to commit, and its caller's runs of a job interrupted while
+/// planning
+pub const MAX_INTERRUPTED_TRIES: usize = 3;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// The error of a job that takes hooks
 pub trait JobError: From<JobHookError> {
     /// The error of the hook that ended the job, if one did

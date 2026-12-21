@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
-use job_hooks::JobHookError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     DataWriterMetadataState,
@@ -30,7 +30,6 @@ use kamu_core::{
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
 use super::job_target::{
-    MAX_COMMIT_ATTEMPTS,
     authorize_and_resolve_job_target,
     commit_job_head,
     too_many_interrupted_commits,
@@ -114,7 +113,7 @@ impl PollingIngestJobImpl {
 
         // 3: Commit the appended blocks. An interrupted commit is redone alone: some
         // sources, such as MQTT, do not deliver the same data to another fetch
-        for _ in 0..MAX_COMMIT_ATTEMPTS {
+        for _ in 0..MAX_INTERRUPTED_TRIES {
             let committed = transaction!(|transaction_catalog,
                                           dataset_registry: Arc<dyn DatasetRegistry>|
              -> Result<_, PollingIngestJobError> {

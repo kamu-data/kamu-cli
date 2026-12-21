@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
-use job_hooks::JobHookError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     CompactionError,
@@ -29,7 +29,6 @@ use kamu_core::{
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
 use super::job_target::{
-    MAX_COMMIT_ATTEMPTS,
     authorize_and_resolve_job_target,
     commit_job_head,
     too_many_interrupted_commits,
@@ -98,7 +97,7 @@ impl CompactionJobImpl {
         // 3: Commit the new chain. Redone only when the hook was interrupted, such as
         // by an edit of the task's labels: the merged chain is still good. A moved
         // `HEAD` makes it useless and ends the job
-        for _ in 0..MAX_COMMIT_ATTEMPTS {
+        for _ in 0..MAX_INTERRUPTED_TRIES {
             let committed = transaction!(|transaction_catalog,
                                           dataset_registry: Arc<dyn DatasetRegistry>|
              -> Result<_, CompactionError> {

@@ -11,7 +11,7 @@ use std::assert_matches;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use job_hooks::JobHookError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_core::testing::ReportedHeads;
@@ -124,7 +124,7 @@ async fn test_polling_ingest_fails_when_every_commit_is_interrupted() {
 
     // Not an interruption, after which the caller would run the job again
     assert_matches!(result, Err(PollingIngestJobError::Internal(_)));
-    assert_eq!(hooks.committed().len(), 10);
+    assert_eq!(hooks.committed().len(), MAX_INTERRUPTED_TRIES);
     assert_eq!(harness.get_head(&harness.foo).await, old_head);
 }
 

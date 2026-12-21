@@ -477,8 +477,8 @@ transactions the task joins (`JobTaskWorker`):
 | Moves `HEAD` | Finishes as `Success` with its result in the same transaction: both happen or neither |
 
 When another writer changed the task meanwhile, such as its labels, an interrupted commit is redone by the
-[job](dataset-operations.md#1-components), and a job interrupted while planning is run again by the worker, up to
-10 times. Each run has an operation ID of its own, so it never uses the files of an earlier one.
+[job](dataset-operations.md#1-components), and a job interrupted while planning is run again by the worker, with
+at most 3 tries in all for each. Each run has an operation ID of its own, so it never uses the files of an earlier one.
 
 An operation with nothing to do ends as `NoOp`. Failures that all of them share:
 
