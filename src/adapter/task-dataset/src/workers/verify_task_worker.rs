@@ -99,7 +99,7 @@ impl VerifyTaskWorker {
         })
     }
 
-    fn failed_outcome(
+    pub(crate) fn failed_outcome(
         target: &odf::DatasetHandle,
         error: VerificationError,
     ) -> Result<TaskOutcome, InternalError> {

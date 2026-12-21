@@ -13,9 +13,12 @@ use kamu_adapter_task_dataset::{
     LogicalPlanDatasetHardCompact,
     LogicalPlanDatasetReset,
     LogicalPlanDatasetResetToMetadata,
+    LogicalPlanDatasetVerify,
     ResetDatasetTaskPlanner,
     TaskDefinitionDatasetHardCompact,
     TaskDefinitionDatasetResetToMetadata,
+    TaskDefinitionDatasetVerify,
+    VerifyDatasetTaskPlanner,
 };
 use kamu_core::CompactionOptions;
 use kamu_datasets::CreateDatasetResult;
@@ -34,7 +37,7 @@ use pretty_assertions::assert_eq;
 #[tokio::test]
 async fn test_hard_compaction_targets_the_dataset_with_its_slice_limits() {
     let alias_foo = BaseRepoHarness::alias("foo");
-    let harness = CompactionAndResetTaskPlannersHarness::new();
+    let harness = DatasetTaskPlannersHarness::new();
     let foo = harness.create_root_dataset(&alias_foo).await;
 
     let task_definition = harness
@@ -64,9 +67,10 @@ async fn test_planning_for_deleted_dataset_fails_unrecoverably() {
         PlannedTask::HardCompaction,
         PlannedTask::Reset,
         PlannedTask::ResetToMetadata,
+        PlannedTask::Verify,
     ] {
         let alias_foo = BaseRepoHarness::alias("foo");
-        let harness = CompactionAndResetTaskPlannersHarness::new();
+        let harness = DatasetTaskPlannersHarness::new();
         let foo = harness.create_root_dataset(&alias_foo).await;
         harness.delete_dataset(&foo).await;
 
@@ -86,7 +90,7 @@ async fn test_planning_for_deleted_dataset_fails_unrecoverably() {
 async fn test_reset_to_metadata_of_derived_dataset_targets_the_dataset() {
     let alias_foo = BaseRepoHarness::alias("foo");
     let alias_bar = BaseRepoHarness::alias("bar");
-    let harness = CompactionAndResetTaskPlannersHarness::new();
+    let harness = DatasetTaskPlannersHarness::new();
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
         .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
@@ -102,28 +106,49 @@ async fn test_reset_to_metadata_of_derived_dataset_targets_the_dataset() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_verification_targets_the_dataset_with_its_replay_option() {
+    let alias_foo = BaseRepoHarness::alias("foo");
+    let harness = DatasetTaskPlannersHarness::new();
+    let foo = harness.create_root_dataset(&alias_foo).await;
+
+    for replay_transform in [false, true] {
+        let task_definition = harness.plan_verify(&foo, replay_transform).await.unwrap();
+
+        let task_verify = task_definition
+            .downcast::<TaskDefinitionDatasetVerify>()
+            .unwrap();
+        assert_eq!(foo.dataset_handle, task_verify.target);
+        assert_eq!(replay_transform, task_verify.replay_transform);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Clone, Copy)]
 enum PlannedTask {
     HardCompaction,
     Reset,
     ResetToMetadata,
+    Verify,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[oop::extend(BaseUseCaseHarness, base_use_case_harness)]
-struct CompactionAndResetTaskPlannersHarness {
+struct DatasetTaskPlannersHarness {
     base_use_case_harness: BaseUseCaseHarness,
     catalog: dill::Catalog,
 }
 
-impl CompactionAndResetTaskPlannersHarness {
+impl DatasetTaskPlannersHarness {
     fn new() -> Self {
         let base_use_case_harness = BaseUseCaseHarness::new(BaseUseCaseHarnessOptions::new());
 
         let mut b = dill::CatalogBuilder::new_chained(base_use_case_harness.catalog());
         b.add::<CompactionDatasetTaskPlanner>()
-            .add::<ResetDatasetTaskPlanner>();
+            .add::<ResetDatasetTaskPlanner>()
+            .add::<VerifyDatasetTaskPlanner>();
 
         Self {
             base_use_case_harness,
@@ -140,6 +165,7 @@ impl CompactionAndResetTaskPlannersHarness {
             PlannedTask::HardCompaction => self.plan_hard_compaction(created).await,
             PlannedTask::Reset => self.plan_reset(created).await,
             PlannedTask::ResetToMetadata => self.plan_reset_to_metadata(created).await,
+            PlannedTask::Verify => self.plan_verify(created, false).await,
         }
     }
 
@@ -185,6 +211,20 @@ impl CompactionAndResetTaskPlannersHarness {
         }
         .into_logical_plan();
         self.prepare::<CompactionDatasetTaskPlanner>(&logical_plan)
+            .await
+    }
+
+    async fn plan_verify(
+        &self,
+        created: &CreateDatasetResult,
+        replay_transform: bool,
+    ) -> Result<TaskDefinition, TaskError> {
+        let logical_plan = LogicalPlanDatasetVerify {
+            dataset_id: created.dataset_handle.id.clone(),
+            replay_transform,
+        }
+        .into_logical_plan();
+        self.prepare::<VerifyDatasetTaskPlanner>(&logical_plan)
             .await
     }
 

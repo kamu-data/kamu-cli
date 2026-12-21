@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod test_compaction_and_reset_task_planners;
+mod test_compaction_reset_and_verify_task_planners;
 mod test_compaction_task_runners;
 mod test_compaction_task_workers;
 mod test_polling_ingest_task_worker;
@@ -16,5 +16,6 @@ mod test_reset_task_worker;
 mod test_transform_task_worker;
 mod test_update_dataset_task_planner;
 mod test_update_dataset_task_runner;
+mod test_verify_dataset_task_runner;
 mod test_verify_task_worker;
 mod utils;
