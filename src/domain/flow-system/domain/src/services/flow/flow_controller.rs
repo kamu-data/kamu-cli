@@ -45,10 +45,8 @@ pub trait FlowController: Send + Sync {
     /// in the legacy task system
     async fn build_task_resource(
         &self,
-        _flow: &FlowState,
-    ) -> Result<Option<FlowTaskResource>, InternalError> {
-        Ok(None)
-    }
+        flow: &FlowState,
+    ) -> Result<Option<FlowTaskResource>, InternalError>;
 
     /// The outcome of a [task built as a resource](Self::build_task_resource)
     /// as the flow records it. A controller whose tasks have typed results or

@@ -758,7 +758,7 @@ not change.
 | `dev.kamu.flow.webhook.deliver` | `FlowControllerWebhookDeliver` | webhook subscription | — | `LogicalPlanWebhookDeliver` | `DatasetUpdatedWebhookSensor` |
 | `dev.kamu.flow.system.gc` | `FlowControllerSystemGC` | system | — | `LogicalPlanProbe` (a 20 s placeholder) | — |
 
-These controllers also build a `Task` resource; the others build none:
+Each controller also builds a `Task` resource:
 
 - **`FlowControllerSystemGC`**: a `Probe` with the same 20 seconds, owned by the
   [node](identity.md#the-principal).

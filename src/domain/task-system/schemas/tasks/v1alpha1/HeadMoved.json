@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kamu.dev/schemas/tasks/v1alpha1/HeadMoved",
   "title": "Head moved",
-  "description": "A TaskError: another writer moved the head of the dataset, so the task committed nothing. Recoverable, unless the head expected is named by the spec of the task.",
+  "description": "A TaskError: another writer moved the head of the dataset, so the task committed nothing. Recoverable, unless the dataset was not at the head that the spec of the task names.",
   "allOf": [
     {
       "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
