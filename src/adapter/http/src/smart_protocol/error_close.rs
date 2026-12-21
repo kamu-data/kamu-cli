@@ -129,6 +129,14 @@ mod tests {
                 },
             ))
             .unwrap(),
+            ErrorReplyClose::push_not_completed(
+                DatasetPushCompleteError::InaccessibleTransformInputs(
+                    DatasetPushInaccessibleTransformInputsError {
+                        num_inputs: usize::MAX,
+                    },
+                ),
+            )
+            .unwrap(),
         ] {
             assert_matches!(ClientBeforeTypedReply::read_completion(&close), Err(_));
 
@@ -149,6 +157,11 @@ mod tests {
             DatasetPushCompleteError::ObjectsNotUploaded(DatasetPushObjectsNotUploadedError {
                 num_objects: usize::MAX,
             }),
+            DatasetPushCompleteError::InaccessibleTransformInputs(
+                DatasetPushInaccessibleTransformInputsError {
+                    num_inputs: usize::MAX,
+                },
+            ),
         ] {
             let close = ErrorReplyClose::push_not_completed(error.clone()).unwrap();
 

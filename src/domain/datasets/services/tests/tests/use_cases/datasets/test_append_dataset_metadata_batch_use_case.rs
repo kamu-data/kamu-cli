@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::assert_matches;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
@@ -20,6 +20,8 @@ use kamu_datasets::{
     AppendDatasetMetadataBatchUseCaseError,
     AppendDatasetMetadataBatchUseCaseOptions,
     CreateDatasetResult,
+    DatasetPermission,
+    MockDatasetPermissionChecker,
     ResolvedDataset,
     SetRefCheckRefMode,
 };
@@ -457,6 +459,73 @@ async fn test_append_dataset_metadata_batch_replaces_diverged_history_at_expecte
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_append_dataset_metadata_batch_with_unreadable_input_leaves_head() {
+    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
+    let alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
+
+    let permission_checker = MockDatasetPermissionChecker::new()
+        .make_expect_classify_datasets_by_allowance(
+            DatasetPermission::Write,
+            1,
+            HashSet::from([alias_bar.clone()]),
+        )
+        .make_expect_classify_datasets_by_allowance(DatasetPermission::Read, 1, HashSet::new());
+    let harness = AppendDatasetMetadataBatchUseCaseHarness::with_permission_checker(
+        MockDidGenerator::predefined_dataset_ids(vec![
+            odf::DatasetID::new_seeded_ed25519(b"foo"),
+            odf::DatasetID::new_seeded_ed25519(b"bar"),
+            odf::DatasetID::new_seeded_ed25519(b"baz"),
+        ]),
+        Some(permission_checker),
+    )
+    .await;
+    let foo = harness
+        .create_root_dataset(&harness.catalog, &alias_foo)
+        .await;
+    let bar = harness
+        .create_derived_dataset(
+            &harness.catalog,
+            &alias_bar,
+            vec![foo.dataset_handle.as_local_ref()],
+        )
+        .await;
+    let baz = harness
+        .create_root_dataset(&harness.catalog, &alias_baz)
+        .await;
+    harness.reset_collected_outbox_messages();
+
+    let block = MetadataFactory::metadata_block(
+        MetadataFactory::set_transform()
+            .inputs_from_refs_and_aliases(vec![(
+                baz.dataset_handle.id.clone(),
+                alias_baz.to_string(),
+            )])
+            .build(),
+    )
+    .prev(&bar.head, 1)
+    .system_time(harness.system_time_source().now())
+    .build();
+    let (hash, bytes) = BaseRepoHarness::serialize_block(&block);
+
+    assert_matches!(
+        harness
+            .append_batch(
+                &bar,
+                VecDeque::from([(hash, block, bytes)]),
+                SetRefCheckRefMode::default()
+            )
+            .await,
+        Err(AppendDatasetMetadataBatchUseCaseError::InaccessibleTransformInputs(e))
+            if e.inputs == [alias_baz.to_string()]
+    );
+    assert_eq!(harness.get_head(&bar).await, bar.head);
+    assert_eq!("", harness.collected_outbox_messages());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(DatasetBaseUseCaseHarness, dataset_base_use_case_harness)]
 struct AppendDatasetMetadataBatchUseCaseHarness {
     dataset_base_use_case_harness: DatasetBaseUseCaseHarness,
@@ -466,6 +535,14 @@ struct AppendDatasetMetadataBatchUseCaseHarness {
 
 impl AppendDatasetMetadataBatchUseCaseHarness {
     async fn new(mock_did_generator: MockDidGenerator) -> Self {
+        Self::with_permission_checker(mock_did_generator, None).await
+    }
+
+    /// Without a checker, everything is allowed
+    async fn with_permission_checker(
+        mock_did_generator: MockDidGenerator,
+        maybe_mock_dataset_permission_checker: Option<MockDatasetPermissionChecker>,
+    ) -> Self {
         let dataset_base_use_case_harness =
             DatasetBaseUseCaseHarness::new(DatasetBaseUseCaseHarnessOpts {
                 system_time_source_provider: SystemTimeSourceProvider::Stub(
@@ -474,6 +551,7 @@ impl AppendDatasetMetadataBatchUseCaseHarness {
                     ),
                 ),
                 maybe_mock_did_generator: Some(mock_did_generator),
+                maybe_mock_dataset_permission_checker,
                 ..DatasetBaseUseCaseHarnessOpts::default()
             })
             .await;

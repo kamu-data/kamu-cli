@@ -10,17 +10,19 @@ use std::assert_matches;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use kamu::testing::BaseRepoHarness;
 use kamu_accounts::Principal;
 use kamu_datasets::{
     CheckTransformInputsError,
     ClassifyByAllowanceDatasetPermissionError,
+    CreateDatasetResult,
     DatasetPermission,
     DatasetPermissionError,
     InaccessibleTransformInputsError,
     MockDatasetPermissionChecker,
+    ResolvedDataset,
     TransformInputsAccessChecker,
 };
-use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 
@@ -91,6 +93,103 @@ async fn test_target_without_write_fails_before_its_inputs() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_activated_by_new_blocks_needs_readable_inputs() {
+    let harness = TransformInputsHarness::new(&[(DatasetPermission::Read, "bar")]).await;
+    let old_head = harness.head("baz");
+
+    // The transform is not the last block, and `HEAD` is still at the old head
+    let transform = harness.append_transform(old_head, &["foo", "bar"]).await;
+    let new_head = harness.append_info(&transform).await;
+
+    assert_matches!(
+        harness.check_activated("baz", Some(old_head), &new_head).await,
+        Err(CheckTransformInputsError::InaccessibleInputs(InaccessibleTransformInputsError { inputs }))
+            if inputs == ["bar"]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_activated_by_new_blocks_may_name_inputs_missing_on_the_node() {
+    let harness = TransformInputsHarness::new(&[]).await;
+    let old_head = harness.head("baz");
+
+    let new_head = harness
+        .append_transform(old_head, &["foo", "missing"])
+        .await;
+
+    harness
+        .check_activated("baz", Some(old_head), &new_head)
+        .await
+        .unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_that_stays_active_is_not_checked() {
+    let harness = TransformInputsHarness::new(&[(DatasetPermission::Read, "foo")]).await;
+    let old_head = harness.head("baz");
+
+    let without_transform = harness.append_info(old_head).await;
+    let same_transform = harness.append_transform(&without_transform, &["foo"]).await;
+    let same_transform_again = harness.append_transform(&same_transform, &["foo"]).await;
+
+    for (old_head, new_head) in [
+        (old_head, &without_transform),
+        (old_head, old_head),
+        // Back to an earlier block, as a reset does
+        (&without_transform, old_head),
+        (&same_transform, &same_transform_again),
+    ] {
+        harness
+            .check_activated("baz", Some(old_head), new_head)
+            .await
+            .unwrap();
+    }
+
+    // A dataset that did not exist before had none
+    assert_matches!(
+        harness.check_activated("baz", None, old_head).await,
+        Err(CheckTransformInputsError::InaccessibleInputs(_))
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_activated_again_by_leaving_newer_blocks_is_checked() {
+    let harness = TransformInputsHarness::new(&[(DatasetPermission::Read, "foo")]).await;
+    let first_head = harness.head("baz");
+
+    let old_head = harness.append_transform(first_head, &["bar"]).await;
+    let diverged_head = harness.append_info(first_head).await;
+
+    for new_head in [first_head, &diverged_head] {
+        assert_matches!(
+            harness.check_activated("baz", Some(&old_head), new_head).await,
+            Err(CheckTransformInputsError::InaccessibleInputs(InaccessibleTransformInputsError { inputs }))
+                if inputs == [harness.find("foo").unwrap().id.to_string()]
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_root_dataset_activates_no_transform() {
+    let harness = TransformInputsHarness::new(&[]).await;
+
+    harness
+        .check_activated("foo", None, harness.head("foo"))
+        .await
+        .unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -98,7 +197,7 @@ async fn test_target_without_write_fails_before_its_inputs() {
 struct TransformInputsHarness {
     _base: DatasetBaseUseCaseHarness,
     checker: Arc<dyn TransformInputsAccessChecker>,
-    datasets: Vec<odf::DatasetHandle>,
+    datasets: Vec<CreateDatasetResult>,
 }
 
 impl TransformInputsHarness {
@@ -132,24 +231,17 @@ impl TransformInputsHarness {
             ..DatasetBaseUseCaseHarnessOpts::default()
         })
         .await;
-        let catalog = dill::CatalogBuilder::new_chained(base.intermediate_catalog())
-            .add::<DatasetOperationGuardImpl>()
-            .add::<TransformInputsAccessCheckerImpl>()
-            .build();
+        let catalog = base.intermediate_catalog();
 
         let mut datasets = Vec::new();
         for name in ["foo", "bar"] {
-            let created = base.create_root_dataset(&catalog, &Self::alias(name)).await;
-            datasets.push(created.dataset_handle);
+            datasets.push(base.create_root_dataset(catalog, &Self::alias(name)).await);
         }
-        let target = base
-            .create_derived_dataset(
-                &catalog,
-                &Self::alias("baz"),
-                vec![Self::alias("foo").as_local_ref()],
-            )
-            .await;
-        datasets.push(target.dataset_handle);
+        let foo_ref = datasets[0].dataset_handle.id.as_local_ref();
+        datasets.push(
+            base.create_derived_dataset(catalog, &Self::alias("baz"), vec![foo_ref])
+                .await,
+        );
 
         Self {
             checker: catalog.get_one().unwrap(),
@@ -172,10 +264,7 @@ impl TransformInputsHarness {
         set_transform.inputs = inputs
             .iter()
             .map(|(name, alias)| odf::metadata::TransformInput {
-                dataset_ref: self.find(name).map_or_else(
-                    || odf::DatasetID::new_seeded_ed25519(name.as_bytes()).as_local_ref(),
-                    |handle| handle.id.as_local_ref(),
-                ),
+                dataset_ref: self.input_ref(name),
                 alias: alias.map(ToString::to_string),
             })
             .collect();
@@ -189,10 +278,74 @@ impl TransformInputsHarness {
             .await
     }
 
+    async fn check_activated(
+        &self,
+        name: &str,
+        old_head: Option<&odf::Multihash>,
+        new_head: &odf::Multihash,
+    ) -> Result<(), CheckTransformInputsError> {
+        let dataset = ResolvedDataset::from_created(self.created(name).unwrap());
+        self.checker
+            .check_activated_transform(&Principal::new_test(), &dataset, old_head, new_head)
+            .await
+    }
+
+    /// Appends a transform of `baz` with the given inputs, leaving `HEAD`
+    async fn append_transform(&self, prev: &odf::Multihash, inputs: &[&str]) -> odf::Multihash {
+        let inputs = inputs.iter().map(|name| (self.input_ref(name), *name));
+        let chain = self.created("baz").unwrap().dataset.as_metadata_chain();
+        let prev_block = chain.get_block(prev).await.unwrap();
+        let block = MetadataFactory::metadata_block(
+            MetadataFactory::set_transform()
+                .inputs_from_refs_and_aliases(inputs)
+                .build(),
+        )
+        .prev(prev, prev_block.sequence_number)
+        .system_time(prev_block.system_time)
+        .build();
+        chain
+            .append(
+                block,
+                odf::dataset::AppendOpts {
+                    update_ref: None,
+                    ..odf::dataset::AppendOpts::default()
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    /// Appends another block to `baz`, leaving `HEAD`
+    async fn append_info(&self, prev: &odf::Multihash) -> odf::Multihash {
+        BaseRepoHarness::append_unreferenced_set_info(
+            self.created("baz").unwrap().dataset.as_metadata_chain(),
+            prev,
+            "info",
+            None,
+        )
+        .await
+    }
+
+    /// The head the dataset was created with
+    fn head(&self, name: &str) -> &odf::Multihash {
+        &self.created(name).unwrap().head
+    }
+
+    fn input_ref(&self, name: &str) -> odf::DatasetRef {
+        self.find(name).map_or_else(
+            || odf::DatasetID::new_seeded_ed25519(name.as_bytes()).into_local_ref(),
+            |handle| handle.id.as_local_ref(),
+        )
+    }
+
     fn find(&self, name: &str) -> Option<&odf::DatasetHandle> {
+        self.created(name).map(|created| &created.dataset_handle)
+    }
+
+    fn created(&self, name: &str) -> Option<&CreateDatasetResult> {
         self.datasets
             .iter()
-            .find(|handle| handle.alias.dataset_name.as_str() == name)
+            .find(|created| created.dataset_handle.alias.dataset_name.as_str() == name)
     }
 }
 

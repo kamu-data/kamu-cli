@@ -15,11 +15,7 @@ use chrono::{TimeZone, Utc};
 use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{CommitDatasetEventUseCase, DatasetPermission, MockDatasetPermissionChecker};
-use kamu_datasets_services::{
-    CommitDatasetEventUseCaseImpl,
-    DatasetOperationGuardImpl,
-    TransformInputsAccessCheckerImpl,
-};
+use kamu_datasets_services::CommitDatasetEventUseCaseImpl;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::{SystemTimeSourceProvider, SystemTimeSourceStub};
@@ -505,8 +501,6 @@ impl CommitDatasetEventUseCaseHarness {
         let catalog =
             dill::CatalogBuilder::new_chained(dataset_base_use_case_harness.intermediate_catalog())
                 .add::<CommitDatasetEventUseCaseImpl>()
-                .add::<DatasetOperationGuardImpl>()
-                .add::<TransformInputsAccessCheckerImpl>()
                 .build();
 
         Self {

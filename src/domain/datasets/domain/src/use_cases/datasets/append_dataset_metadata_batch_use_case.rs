@@ -10,7 +10,7 @@
 use internal_error::InternalError;
 use thiserror::Error;
 
-use crate::ResolvedDataset;
+use crate::{InaccessibleTransformInputsError, ResolvedDataset};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -21,7 +21,9 @@ pub trait AppendDatasetMetadataBatchUseCase: Send + Sync {
     /// `HEAD`, or `None` for an empty batch.
     ///
     /// Fails with `SetRefError(CASFailed)` when `HEAD` is not where
-    /// `options.set_ref_check_ref_mode` expects it.
+    /// `options.set_ref_check_ref_mode` expects it, and with
+    /// `InaccessibleTransformInputs` when the batch makes a transform active
+    /// that reads datasets of the node the principal may not read.
     async fn execute(
         &self,
         target: &ResolvedDataset,
@@ -68,6 +70,8 @@ pub enum AppendDatasetMetadataBatchUseCaseError {
     BlockAppendError(#[from] odf::dataset::AppendBatchError),
     #[error(transparent)]
     SetRefError(#[from] odf::dataset::SetChainRefError),
+    #[error(transparent)]
+    InaccessibleTransformInputs(#[from] InaccessibleTransformInputsError),
     #[error(transparent)]
     Internal(#[from] InternalError),
 }

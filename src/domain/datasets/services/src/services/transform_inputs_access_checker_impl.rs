@@ -11,7 +11,7 @@ use std::iter::once;
 use std::sync::Arc;
 
 use dill::*;
-use internal_error::ErrorIntoInternal;
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
 use kamu_datasets::{
     CheckTransformInputsError,
@@ -21,8 +21,10 @@ use kamu_datasets::{
     DatasetPermissionError,
     DatasetRegistry,
     InaccessibleTransformInputsError,
+    ResolvedDataset,
     TransformInputsAccessChecker,
 };
+use odf::dataset::MetadataChainExt as _;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -62,15 +64,40 @@ impl TransformInputsAccessCheckerImpl {
             })
             .collect()
     }
-}
 
-#[async_trait::async_trait]
-impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
-    async fn check(
+    /// The last `SetTransform` of a derivative dataset between `head` and
+    /// `maybe_tail`, exclusive, or the start of the chain.
+    ///
+    /// Follows the hashes of the blocks: the hints of a chain know the blocks
+    /// under `HEAD` only, and would skip those not under it yet
+    async fn find_set_transform(
+        dataset: &ResolvedDataset,
+        head: &odf::Multihash,
+        maybe_tail: Option<&odf::Multihash>,
+    ) -> Result<Option<odf::metadata::SetTransform>, InternalError> {
+        let mut visitor = odf::dataset::SearchSetTransformVisitor::new(dataset.get_kind());
+        dataset
+            .as_metadata_chain()
+            .accept_by_interval_ext(
+                &mut [&mut visitor],
+                Some(head),
+                maybe_tail,
+                odf::dataset::AcceptByIntervalOptions {
+                    ignore_hints_when_getting_preceding_block: true,
+                    ..odf::dataset::AcceptByIntervalOptions::default()
+                },
+            )
+            .await
+            .int_err()?;
+        Ok(visitor.into_inner().into_event())
+    }
+
+    async fn check_inputs(
         &self,
         principal: &Principal,
         target: &odf::DatasetHandle,
         set_transform: &odf::metadata::SetTransform,
+        on_missing_input: OnMissingInput,
     ) -> Result<(), CheckTransformInputsError> {
         let inputs = Self::distinct_inputs(set_transform);
 
@@ -136,7 +163,7 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
                     Err(DatasetPermissionError::Internal(e)) => return Err(e.into()),
                 }
             } else {
-                false
+                on_missing_input == OnMissingInput::Pass
             };
             if !is_accessible {
                 inaccessible_inputs.push(name);
@@ -152,6 +179,58 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
             .into())
         }
     }
+}
+
+#[async_trait::async_trait]
+impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
+    async fn check(
+        &self,
+        principal: &Principal,
+        target: &odf::DatasetHandle,
+        set_transform: &odf::metadata::SetTransform,
+    ) -> Result<(), CheckTransformInputsError> {
+        self.check_inputs(principal, target, set_transform, OnMissingInput::Refuse)
+            .await
+    }
+
+    async fn check_activated_transform(
+        &self,
+        principal: &Principal,
+        dataset: &ResolvedDataset,
+        old_head: Option<&odf::Multihash>,
+        new_head: &odf::Multihash,
+    ) -> Result<(), CheckTransformInputsError> {
+        // The search stops at the old head, so appending to it reads the new blocks
+        // only. A transform found may still be the active one when the new head is not
+        // on top of the old one
+        let Some(new_transform) = Self::find_set_transform(dataset, new_head, old_head).await?
+        else {
+            return Ok(());
+        };
+        if let Some(old_head) = old_head
+            && Self::find_set_transform(dataset, old_head, None).await?
+                == Some(new_transform.clone())
+        {
+            return Ok(());
+        }
+
+        self.check_inputs(
+            principal,
+            dataset.get_handle(),
+            &new_transform,
+            OnMissingInput::Pass,
+        )
+        .await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What happens to an input that the node does not have
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnMissingInput {
+    Refuse,
+    Pass,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

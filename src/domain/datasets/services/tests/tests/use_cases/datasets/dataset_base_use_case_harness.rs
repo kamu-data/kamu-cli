@@ -78,6 +78,8 @@ impl DatasetBaseUseCaseHarness {
                 .add::<DatasetBlockUpdateHandler>()
                 .add::<DependencyGraphImmediateListener>()
                 .add::<RebacDatasetRegistryFacadeImpl>()
+                .add::<DatasetOperationGuardImpl>()
+                .add::<TransformInputsAccessCheckerImpl>()
                 .add::<TestDatasetOutboxListener>();
 
             if let Some(mock_dataset_permission_checker) =

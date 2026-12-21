@@ -205,6 +205,25 @@ impl AxumServerPushProtocolInstance {
                   "Push rejected: the client did not upload every referenced file",
                 );
             }
+            Err(PushServerError::InaccessibleTransformInputs(err)) => {
+                axum_write_error_close(
+                    &mut self.socket,
+                    ErrorReplyClose::push_not_completed(
+                        DatasetPushCompleteError::InaccessibleTransformInputs(
+                            DatasetPushInaccessibleTransformInputsError {
+                                num_inputs: err.inputs.len(),
+                            },
+                        ),
+                    ),
+                )
+                .await;
+
+                tracing::warn!(
+                  error = ?err,
+                  error_msg = %err,
+                  "Push rejected: the pusher may not read every input of the pushed transform",
+                );
+            }
         }
 
         axum_await_client_close(&mut self.socket).await;
@@ -720,6 +739,9 @@ impl AxumServerPushProtocolInstance {
             AppendDatasetMetadataBatchUseCaseError::SetRefError(
                 odf::dataset::SetChainRefError::CASFailed(e),
             ) => PushServerError::UpdatedConcurrently(e),
+            AppendDatasetMetadataBatchUseCaseError::InaccessibleTransformInputs(e) => {
+                PushServerError::InaccessibleTransformInputs(e)
+            }
             e @ (AppendDatasetMetadataBatchUseCaseError::BlockAppendError(_)
             | AppendDatasetMetadataBatchUseCaseError::SetRefError(
                 odf::dataset::SetChainRefError::BlockNotFound(_)

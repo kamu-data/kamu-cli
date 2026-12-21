@@ -366,8 +366,9 @@ sequenceDiagram
 
 `DatasetPushCompleteResponse` is `Ok(DatasetPushCompleteConfirmed)`, or an error sent as the reason
 of a close with code 1013 ("try again later"): `Internal`, `UpdatedConcurrently` when the CAS on
-`HEAD` fails, or `ObjectsNotUploaded` when the client did not upload every file the blocks
-reference. The errors carry no heads or hashes, since a close frame reason holds at most 123 bytes;
+`HEAD` fails, `ObjectsNotUploaded` when the client did not upload every file the blocks
+reference, or `InaccessibleTransformInputs` when the blocks activate a transform whose inputs the
+pusher may not read ([§10](#activated-transforms)). The errors carry no heads or hashes, since a close frame reason holds at most 123 bytes;
 the server logs them. Progress requests carry `progress_requested: true`, so one still in flight is
 skipped rather than taken for the confirmation. Peers without these messages still interoperate:
 
@@ -509,6 +510,7 @@ How `kamu pull` uses pull aliases to decide that a dataset is synced belongs to
 | --- | --- |
 | Server, every `{dataset}/…` route | `DatasetAuthorizationLayer`: **Write** for `/push` and every unsafe method (anything but `GET`, `HEAD`, `OPTIONS` and `TRACE`), **Read** otherwise |
 | Server push to a new dataset | logged-in caller; the account in the path must be the caller's |
+| Server push that activates a transform | Read on its inputs, for the pusher ([below](#activated-transforms)) |
 | `kamu pull` sync jobs | `SyncFrom`: Write on an existing destination, for the whole plan and again in `SyncFromJob` on the destination it finds ([dataset-pull.md](dataset-pull.md#7-authorization)) |
 | `kamu push` | `SyncTo`: Read on each pushed dataset, for the whole push before planning and again in `SyncToJob`; the remote server decides about the destination |
 | Update task sync jobs | `SyncFrom` in `SyncFromJob`, which always passes for `Principal::Node`, as which the task runs ([dataset-pull.md](dataset-pull.md#8-server-use)) |
@@ -517,6 +519,29 @@ On the server, `DatasetResolverLayer` resolves the dataset from the path first (
 `/push`), and with `allowAnonymous=false` `AuthPolicyLayer` rejects anonymous callers before
 either. `SyncService` and `SyncRequestBuilder` resolve local datasets through the plain registry and check
 nothing themselves; the sync jobs own authorization.
+
+### Activated transforms
+
+Who may write to a derivative may not be allowed to read every dataset of the node, and later transforms run with
+other rights than those of the person who wrote the query. So whoever makes a `SetTransform` the active one must be
+allowed to run it: `TransformInputsAccessChecker::check_activated_transform` checks `Write` on the target and `Read` on
+each input for the principal that moves `HEAD`, in the transaction of the move.
+
+| Case | Result |
+| --- | --- |
+| The active transform stays the same, whatever blocks are added or dropped | not checked |
+| An input the principal may not read | refused, and `HEAD` stays |
+| An input the node does not have | allowed: datasets that are pushed or pulled may be derived from datasets of other nodes |
+
+- **The refusal says that a dataset with a known ID exists on the node.** That is accepted: refusing missing inputs as well
+  would break ordinary pushes and pulls.
+- **Not covered:** a transform that was active before the check existed, and an input that arrives on the node later.
+- **A refused first push** leaves the new dataset with its `Seed`, as any push that fails after the dataset is created.
+- **The search follows block hashes,** not the hints of the chain: hints know only the blocks under `HEAD` and would skip
+  a transform among the new ones.
+
+`AppendDatasetMetadataBatchUseCase` makes the check for a push. A block committed through the API is checked by
+`CommitDatasetEventUseCase`, which refuses missing inputs too.
 
 ---
 

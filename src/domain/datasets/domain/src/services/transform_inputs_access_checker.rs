@@ -9,7 +9,7 @@
 use internal_error::InternalError;
 use kamu_accounts::Principal;
 
-use crate::DatasetPermissionError;
+use crate::{DatasetPermissionError, ResolvedDataset};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -19,11 +19,28 @@ use crate::DatasetPermissionError;
 /// it reports every input that fails, not only the first.
 #[async_trait::async_trait]
 pub trait TransformInputsAccessChecker: Send + Sync {
+    /// Checks that the principal may write to `target` and read every input of
+    /// the transform. An input the node does not have is inaccessible
     async fn check(
         &self,
         principal: &Principal,
         target: &odf::DatasetHandle,
         set_transform: &odf::metadata::SetTransform,
+    ) -> Result<(), CheckTransformInputsError>;
+
+    /// Checks the transform that moving `HEAD` of `dataset` from `old_head` to
+    /// `new_head` makes active, for the principal moving it. Passes when the
+    /// active transform stays the same. Call it before `HEAD` moves, in the same
+    /// transaction, with the blocks of `new_head` appended.
+    ///
+    /// Passes an input the node does not have: a dataset pushed or pulled here
+    /// may be derived from datasets that live elsewhere
+    async fn check_activated_transform(
+        &self,
+        principal: &Principal,
+        dataset: &ResolvedDataset,
+        old_head: Option<&odf::Multihash>,
+        new_head: &odf::Multihash,
     ) -> Result<(), CheckTransformInputsError>;
 }
 
