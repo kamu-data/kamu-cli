@@ -159,6 +159,23 @@ fn test_rewritten_chain_documents_match() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
+fn test_reset_result_document_matches() {
+    let result = ResetResultPayload {
+        old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+        new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+    };
+
+    assert_payload_document_matches(
+        "ResetResult",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/ResetResult.json"),
+        &serde_json::to_value(result).unwrap(),
+        &[],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
 fn test_error_payload_documents_match() {
     assert_error_document_matches(
         &HeadMoved {
@@ -172,6 +189,15 @@ fn test_error_payload_documents_match() {
         &InputDatasetCompacted::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
         include_str!(
             "../../../../domain/task-system/schemas/tasks/v1alpha1/InputDatasetCompacted.json"
+        ),
+        &[],
+    );
+    assert_error_document_matches(
+        &ResetHeadNotFound {
+            new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+        },
+        include_str!(
+            "../../../../domain/task-system/schemas/tasks/v1alpha1/ResetHeadNotFound.json"
         ),
         &[],
     );

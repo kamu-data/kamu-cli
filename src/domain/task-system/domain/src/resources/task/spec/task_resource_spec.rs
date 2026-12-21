@@ -155,9 +155,14 @@ impl TaskResourceSpec {
             Self::Odf(Odf::GarbageCollection(s)) => Self::Odf(odf_canonical!(GarbageCollection, s)),
             Self::Odf(Odf::Verify(s)) => Self::Odf(odf_canonical!(Verify, s)),
             Self::Odf(Odf::Reset(mut s)) => {
-                s.r#ref.get_or_insert_with(|| {
+                let reference = s.r#ref.get_or_insert_with(|| {
                     odf::metadata::tasks::TaskSpecReset::default_ref().into()
                 });
+                if reference != odf::BlockRef::Head.as_str() {
+                    return Err(E::ResetReferenceNotSupported {
+                        reference: reference.clone(),
+                    });
+                }
                 Self::Odf(odf_canonical!(Reset, s))
             }
             Self::Odf(

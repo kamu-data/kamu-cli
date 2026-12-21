@@ -23,7 +23,12 @@ use kamu_datasets::{DatasetRegistry, DatasetRegistryExt};
 use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
 use kamu_resources::{DeclarativeResourceState, ResourceID};
 use kamu_task_system::TaskPayload;
-use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
+use kamu_task_system_services::testing::{
+    BaseTaskServiceHarness,
+    BaseTaskServiceHarnessOpts,
+    ScriptedTaskQueueRepository,
+    TaskQueueScript,
+};
 use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskWorker};
 use odf::metadata::tasks::TaskStatus;
 use odf::metadata::testing::MetadataFactory;
@@ -45,6 +50,10 @@ impl JobTaskWorkerHarness {
     /// [`Self::create_dataset`]. `register_job` registers the job the workers run
     pub async fn new(datasets: &[&str], register_job: fn(&mut CatalogBuilder)) -> Self {
         let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
+            register_task_queue: |b| {
+                b.add_value(TaskQueueScript::default());
+                b.add::<ScriptedTaskQueueRepository>();
+            },
             register_workers: Some(register_worker_dependencies),
             register_additional_dependencies: Some(register_job),
             transactional: true,
@@ -178,6 +187,14 @@ impl JobTaskWorkerHarness {
             .unwrap()
             .move_reference_before_next_update(self.catalog(), concurrent_head.clone());
         concurrent_head
+    }
+
+    /// The next commit is not allowed to move `HEAD`
+    pub fn deny_next_commit(&self) {
+        self.catalog()
+            .get_one::<DatasetReferenceRace>()
+            .unwrap()
+            .deny_next_update();
     }
 
     /// Applies a task and has it admitted

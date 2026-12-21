@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Another writer moved `HEAD` of the target during the task; nothing was
-/// committed
+/// `HEAD` of the target is not where the task needs it, as another writer moved
+/// it; nothing was committed
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HeadMoved {
-    /// The head the task was based on
+    /// The head the task was based on, or the one its spec expects
     pub expected_head: Option<odf::Multihash>,
     /// The head it found, when known
     pub actual_head: Option<odf::Multihash>,

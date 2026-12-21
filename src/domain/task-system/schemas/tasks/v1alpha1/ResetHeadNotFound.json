@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ResetHeadNotFound",
+  "title": "Reset head not found",
+  "description": "A TaskError: the dataset stores no block with the hash to reset to. Not recoverable.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "newBlockHash"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "ResetHeadNotFound"
+    },
+    "newBlockHash": {
+      "type": "string",
+      "description": "Hash of the block to reset to"
+    }
+  }
+}

@@ -438,6 +438,7 @@ class "RequestResourcesDeletionUseCaseImpl<VariableSetResource>"
 class "ResetExecutorImpl"
 class "ResetJobImpl"
 class "ResetPlannerImpl"
+class "ResetTaskWorker"
 class "ResetToMetadataTaskWorker"
 class "ResourceAccountAccessAdapter"
 class "ResourceAccountResolverImpl"
@@ -574,6 +575,7 @@ class "TaskSpecPreApply"
 class "TaskWorkerAgent<CompactionTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<PollingIngestTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<ResetTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetToMetadataTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<WebhookDeliveryTaskWorker>" <<singleton>>
@@ -1545,6 +1547,15 @@ class "WsSmartTransferProtocolClient"
 "TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkersConfig"
 "TaskWorkerAgent<PollingIngestTaskWorker>"  --> "TaskWorkerMetrics"
 "TaskWorkerAgent<PollingIngestTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<ResetTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<ResetTaskWorker>"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "ResetTaskWorker"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<ResetTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<ResetToMetadataTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<ResetToMetadataTaskWorker>"
 "TaskWorkerAgent<ResetToMetadataTaskWorker>"  --> "CatalogWeakRef"

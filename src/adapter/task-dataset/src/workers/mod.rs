@@ -12,6 +12,7 @@ mod compaction_task_worker;
 mod job_task_outcome;
 mod job_task_worker;
 mod polling_ingest_task_worker;
+mod reset_task_worker;
 mod reset_to_metadata_task_worker;
 mod transform_task_worker;
 
@@ -20,5 +21,6 @@ pub use compaction_task_worker::*;
 pub(crate) use job_task_outcome::*;
 pub(crate) use job_task_worker::*;
 pub use polling_ingest_task_worker::*;
+pub use reset_task_worker::*;
 pub use reset_to_metadata_task_worker::*;
 pub use transform_task_worker::*;

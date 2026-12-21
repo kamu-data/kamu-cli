@@ -20,6 +20,9 @@ pub enum TaskSpecCanonicalizationError {
     #[error("task kind '{kind}' is not supported yet")]
     KindNotSupported { kind: &'static str },
 
+    #[error("a reset of the reference '{reference}' is not supported, only of 'head'")]
+    ResetReferenceNotSupported { reference: String },
+
     #[error("a probe's duration must be at most {max}")]
     ProbeDurationTooLong { max: DurationString },
 

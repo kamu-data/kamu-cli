@@ -528,6 +528,24 @@ mod tests {
     }
 
     #[test]
+    fn test_a_reset_of_another_reference_than_the_head_is_refused() {
+        let reset = |reference: &str| {
+            parse(json!({"kind": "Reset", "target": "Dataset:foo", "ref": reference}))
+                .unwrap()
+                .into_unresolved()
+                .unwrap()
+                .canonicalized(Some(target()))
+        };
+
+        assert_matches!(reset("head"), Ok(_));
+        assert_matches!(
+            reset("main"),
+            Err(TaskSpecCanonicalizationError::ResetReferenceNotSupported { reference })
+                if reference == "main"
+        );
+    }
+
+    #[test]
     fn test_unknown_kinds_and_fields_are_rejected() {
         let cases = [
             json!({"kind": "Teleport"}),

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ResetResult",
+  "title": "Reset result",
+  "description": "The result of a successful Reset task: where the head of the dataset was moved.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "oldBlockHash",
+    "newBlockHash"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "ResetResult"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset before the reset"
+    },
+    "newBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset after the reset"
+    }
+  }
+}
