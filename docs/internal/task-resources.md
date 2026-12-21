@@ -201,8 +201,9 @@ task deleted. Each step reads the task anew; a step another writer interrupts is
 2. Decide and record, in one transaction:
    - **Admit**, when a worker serves the kind (`TaskWorkerRegistry`): the queue entry (kind and
      concurrency key from the spec), `TaskStatus: Queued` with `queuedAt` and `TaskExecutionIdentity`,
-     then `Ready`. The identity is the creator's principal from `CreationProvenance`, or the node for
-     an internal producer. The queue's own wakeup reaches the workers.
+     then `Ready`. The identity is the creator's principal from `CreationProvenance`. A task that the
+     node created, such as one of a flow, gets the account that owns it, or the node when the node
+     owns it. The queue's own wakeup reaches the workers.
    - **Reject** otherwise: a `ReconciliationError`, then `Finished` with an unrecoverable `Failed`
      outcome whose `error` is `UnsupportedTaskKind`, then a deletion request. The outcome is the
      lasting record: completing the deletion removes the `ReconciliationError`.

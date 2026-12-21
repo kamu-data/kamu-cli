@@ -13,13 +13,14 @@ use database_common::transaction;
 use event_sourcing::{EventStore, LoadError};
 use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::Principal;
+use kamu_accounts::{AccountHandle, Principal};
 use kamu_resources::{
     CreationOrigin,
     CreationProvenance,
     DeclarativeResourceState,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
+    NODE_RESOURCE_OWNER,
     ResourceController,
     ResourceID,
     ResourceLifecycleMessage,
@@ -282,13 +283,28 @@ impl TaskController {
                 InternalError::new(format!("Task {} has no creation provenance", task.id()))
             })?;
         let principal = match provenance.origin {
-            // Work of the node runs as the node
-            CreationOrigin::Internal { .. } => Principal::Node.handle().int_err()?,
+            CreationOrigin::Internal { .. } => Self::owner_principal(&task.headers().account)
+                .handle()
+                .int_err()?,
             CreationOrigin::Api { .. } | CreationOrigin::Cli => provenance.principal,
         };
         Ok(AdmissionDecision::Admit(TaskExecutionIdentity {
             principal,
         }))
+    }
+
+    /// The node creates tasks for others, such as those of a flow: each runs as
+    /// the account it was created in, and only the node's own as the node
+    fn owner_principal(owner: &odf::ResourceOwnerHandle) -> Principal {
+        if owner.did == NODE_RESOURCE_OWNER.did {
+            Principal::Node
+        } else {
+            Principal::User(AccountHandle {
+                id: owner.id,
+                did: owner.did.clone(),
+                name: owner.name.clone(),
+            })
+        }
     }
 }
 

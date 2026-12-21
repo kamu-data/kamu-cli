@@ -17,6 +17,7 @@ use kamu_resources::{
     CreationOrigin,
     CreationProvenance,
     DeclarativeResourceState,
+    NODE_RESOURCE_OWNER,
     ResourceController,
     ResourceID,
     ResourceLifecycleService,
@@ -69,17 +70,21 @@ async fn test_admission_queues_the_task_to_run_as_its_creator() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_a_task_created_by_the_node_runs_as_the_node() {
+async fn test_a_task_created_by_the_node_runs_as_its_owner() {
     let harness = TaskControllerHarness::serving(&["Probe"]).await;
 
-    let id = harness.apply_probe_by_node().await;
-    harness.settle().await;
+    let node = NODE_RESOURCE_OWNER.clone();
+    let alice = harness.ensure_test_account("alice").await;
+    for (owner, principal) in [
+        (node, Principal::Node.handle().unwrap()),
+        (alice, BaseTaskServiceHarness::principal("alice")),
+    ] {
+        let id = harness.apply_probe_by_node(owner).await;
+        harness.settle().await;
 
-    let task = harness.task(&id).await;
-    assert_eq!(
-        TaskControllerHarness::identity(&task),
-        Some(Principal::Node.handle().unwrap())
-    );
+        let task = harness.task(&id).await;
+        assert_eq!(TaskControllerHarness::identity(&task), Some(principal));
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -369,11 +374,12 @@ impl TaskControllerHarness {
             .id()
     }
 
-    /// Applied with the provenance of work of the node itself
-    async fn apply_probe_by_node(&self) -> ResourceID {
+    /// Applied by the node into the account of `owner`, as a flow does
+    async fn apply_probe_by_node(&self, owner: odf::ResourceOwnerHandle) -> ResourceID {
         let mut params = self
             .apply_params(BaseTaskServiceHarness::ADMIN, None, None, Self::probe(None))
             .await;
+        params.headers.account = Some(owner.into());
         params.provenance = CreationProvenance {
             principal: Principal::Node.handle().unwrap(),
             origin: CreationOrigin::Internal {
