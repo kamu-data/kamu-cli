@@ -1747,6 +1747,19 @@ pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerCl
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the dataset is reset the same, by a `Task`
+/// resource
+pub async fn test_trigger_flow_reset_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_reset(client.clone()).await;
+
+    ResourceCtx::login_as_admin(&client)
+        .await
+        .assert_dataset_tasks("player-scores", "Reset", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_trigger_flow_reset_metadata_only(
     mut kamu_api_server_client: KamuApiServerClient,
 ) {

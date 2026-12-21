@@ -491,6 +491,15 @@ A `Compaction` or `ResetToMetadata` becomes `TaskResultDatasetHardCompact` or
 `TaskResultDatasetResetToMetadata`: with `CompactionResult::Success` for a `Success`, and `NothingToDo` for a
 `NoOp`. `HeadMoved` becomes `TaskErrorDatasetCommit::RefMoved`, as above.
 
+A `Reset` becomes `TaskResultDatasetReset`. A `NoOp` has no heads, so the result repeats the new head of the
+configuration, or its old head for a reset to the `Seed`, as both heads. Of its failures:
+
+| Outcome of the `Reset` | Outcome on the flow |
+| --- | --- |
+| `Failed` with `HeadMoved`, not recoverable: the head was not the configured one | `TaskErrorDatasetReset::OldHeadMismatch` |
+| `Failed` with `HeadMoved`, recoverable: it moved during the task | `TaskErrorDatasetCommit::RefMoved`, as above |
+| `Failed` with `ResetHeadNotFound` | `TaskErrorDatasetReset::ResetHeadNotFound` |
+
 A `WebhookDelivery` follows the defaults, except that `Failed` with `WebhookDeliveryFailed` becomes
 `TaskErrorWebhookDelivery`. That error names the receiver's URL, which the task
 [leaves out](task-resources.md#webhookdelivery), so `FlowControllerWebhookDeliver` reads it from the
@@ -758,6 +767,8 @@ These controllers also build a `Task` resource; the others build none:
   `fetch_uncacheable` of the configuration.
 - **`FlowControllerCompact`**: a `Compaction` of the dataset, in the account of its owner, with the limits of
   the configuration, if any.
+- **`FlowControllerReset`**: a `Reset` of the dataset, in the account of its owner, with the heads of the
+  configuration.
 - **`FlowControllerResetToMetadata`**: a `ResetToMetadata` of the dataset, in the account of its owner.
 - **`FlowControllerWebhookDeliver`**: a `WebhookDelivery` to the subscription, in the account of the
   owner of its dataset. The flow of a subscription without a dataset, or of a deleted one, stays in the

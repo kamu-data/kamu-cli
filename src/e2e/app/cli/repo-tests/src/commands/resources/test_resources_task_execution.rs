@@ -318,3 +318,79 @@ pub async fn test_resources_compaction_tasks_rewrite_the_chain(mut client: KamuA
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A reset undoes a compaction, whose old blocks are still stored
+pub async fn test_resources_reset_tasks_move_the_head(mut client: KamuApiServerClient) {
+    client.auth().login_as_kamu().await;
+    let CreateDatasetResponse {
+        dataset_id,
+        dataset_alias,
+    } = client
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    client
+        .dataset()
+        .ingest_data(
+            &dataset_alias,
+            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
+        )
+        .await;
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    let records = client.dataset().tail_data(&dataset_id).await;
+    let old_head = client.odf_transfer().head(&dataset_alias).await;
+    ctx.apply_compaction("compact", "player-scores").await;
+    assert_eq!(ctx.wait_outcome("compact").await, "Success");
+    let compacted_head = client.odf_transfer().head(&dataset_alias).await;
+
+    ctx.apply_reset(
+        "undo",
+        "player-scores",
+        Some(&old_head),
+        Some(&compacted_head),
+    )
+    .await;
+    assert_eq!(
+        ctx.wait_full_outcome("undo").await,
+        json!({
+            "kind": "Success",
+            "result": {
+                "kind": "ResetResult",
+                "oldBlockHash": compacted_head,
+                "newBlockHash": old_head,
+            },
+        })
+    );
+    assert_eq!(client.odf_transfer().head(&dataset_alias).await, old_head);
+    assert_eq!(client.dataset().tail_data(&dataset_id).await, records);
+
+    ctx.apply_reset("undo-again", "player-scores", Some(&old_head), None)
+        .await;
+    assert_eq!(ctx.wait_outcome("undo-again").await, "NoOp");
+
+    ctx.apply_reset("stale", "player-scores", None, Some(&compacted_head))
+        .await;
+    let stale = ctx.wait_full_outcome("stale").await;
+    assert_eq!(stale["recoverable"], false, "{stale:#}");
+    assert_eq!(
+        stale["error"],
+        json!({
+            "kind": "HeadMoved",
+            "expectedHead": compacted_head,
+            "actualHead": old_head,
+        })
+    );
+
+    let unknown_head = odf::Multihash::from_digest_sha3_256(b"unknown");
+    ctx.apply_reset("unknown", "player-scores", Some(&unknown_head), None)
+        .await;
+    let unknown = ctx.wait_full_outcome("unknown").await;
+    assert_eq!(unknown["recoverable"], false, "{unknown:#}");
+    assert_eq!(
+        unknown["error"],
+        json!({"kind": "ResetHeadNotFound", "newBlockHash": unknown_head})
+    );
+    assert_eq!(client.odf_transfer().head(&dataset_alias).await, old_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

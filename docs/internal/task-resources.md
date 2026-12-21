@@ -465,8 +465,8 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `WebhookDelivery` and `Probe` are the kinds
-with a worker.
+`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `WebhookDelivery` and `Probe` are the
+kinds with a worker.
 
 ### Dataset operations
 
@@ -480,14 +480,15 @@ transactions the task joins (`JobTaskWorker`):
 | Moves `HEAD` | Finishes as `Success` with its result in the same transaction: both happen or neither |
 
 When another writer changed the task meanwhile, such as its labels, an interrupted commit is redone by the
-[job](dataset-operations.md#1-components), and a job interrupted while planning is run again by the worker, with
-at most 3 tries in all for each. Each run has an operation ID of its own, so it never uses the files of an earlier one.
+[job](dataset-operations.md#1-components), and a job interrupted while planning is run again by the worker, as is a
+[`Reset`](#reset), which has one transaction only. Each has at most 3 tries in all. Each run has an operation ID of
+its own, so it never uses the files of an earlier one.
 
 An operation with nothing to do ends as `NoOp`. Failures that all of them share:
 
 | Failure | `error` | Recoverable |
 | --- | --- | --- |
-| Another writer moved `HEAD` | `HeadMoved`, with the expected and the found head | yes |
+| Another writer moved `HEAD` during the task | `HeadMoved`, with the expected and the found head | yes |
 | The dataset, or an input, does not exist, or the task may not use it: one message for both | — | no |
 
 A message is a fixed sentence: the job's error may show what a reader of the task must not see, such as the
@@ -550,6 +551,25 @@ again at the current head, and merges again: it reuses no files of an earlier on
 
 The blocks and files of an attempt that did not commit stay in the dataset's storage,
 [unreferenced](dataset-hard-compaction.md#7-storage).
+
+### Reset
+
+`ResetTaskWorker` moves `HEAD` of a dataset of any kind [to another block](dataset-reset.md#5-reset-to-a-block)
+through `ResetJob`. The job plans and commits in one transaction, so there is no saved plan.
+
+| Field of the spec | Meaning | Default |
+| --- | --- | --- |
+| `newBlockHash` | The block to move `HEAD` to: any stored one, also outside the history of `HEAD` | the `Seed` |
+| `oldBlockHash` | The head that the dataset must be at | not checked |
+| `ref` | The reference to move. Apply refuses any other than `head` | `head` |
+
+The result is a `ResetResult` with the head before and after. The task ends as `NoOp` if `HEAD` is at the new block
+already.
+
+| Failure | `error` | Recoverable |
+| --- | --- | --- |
+| The dataset is not at `oldBlockHash` | `HeadMoved` | no: the spec names the head, so a retry fails the same way |
+| The dataset does not store the new block | `ResetHeadNotFound`, with its hash | no |
 
 ### WebhookDelivery
 
@@ -627,7 +647,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

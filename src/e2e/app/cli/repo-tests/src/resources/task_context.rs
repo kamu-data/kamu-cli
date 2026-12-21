@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use super::ResourceCtx;
@@ -62,8 +63,36 @@ impl ResourceCtx {
             .await;
     }
 
+    /// Without `new_head`, to the `Seed`
+    pub async fn apply_reset(
+        &self,
+        name: &str,
+        dataset: &str,
+        new_head: Option<&odf::Multihash>,
+        old_head: Option<&odf::Multihash>,
+    ) {
+        let heads = [("newBlockHash", new_head), ("oldBlockHash", old_head)];
+        let heads: Vec<_> = heads
+            .into_iter()
+            .filter_map(|(field, head)| Some((field, head?.to_string())))
+            .collect();
+        self.apply_dataset_task_with(name, "Reset", dataset, &heads)
+            .await;
+    }
+
     async fn apply_dataset_task(&self, name: &str, kind: &str, dataset: &str) {
-        let manifest = indoc::formatdoc!(
+        self.apply_dataset_task_with(name, kind, dataset, &[]).await;
+    }
+
+    /// `fields` are those of the spec besides its kind and target
+    async fn apply_dataset_task_with(
+        &self,
+        name: &str,
+        kind: &str,
+        dataset: &str,
+        fields: &[(&str, String)],
+    ) {
+        let mut manifest = indoc::formatdoc!(
             r#"
             $schema: {task_schema}
             headers:
@@ -74,6 +103,9 @@ impl ResourceCtx {
             "#,
             task_schema = Self::TASK_SCHEMA,
         );
+        for (field, value) in fields {
+            writeln!(manifest, "  {field}: {value}").unwrap();
+        }
         self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
             .await;
     }

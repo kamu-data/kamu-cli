@@ -77,12 +77,13 @@ flowchart LR
   each time (the shared steps are in
   [`job_target.rs`](../../src/infra/core/src/dataset_jobs/job_target.rs)). Jobs own these transactions; nothing above them opens one around an operation
   ([database-transactions.md](database-transactions.md#31-who-owns-a-transaction)).
-- **Job hooks** (`JobHooks`, taken by `TransformJob`, `PollingIngestJob` and `CompactionJob`) let a caller that records progress write
+- **Job hooks** (`JobHooks`, taken by `TransformJob`, `PollingIngestJob`, `CompactionJob` and `ResetJob`) let a caller that records progress write
   it in the job's own transactions: the plan in the first, the result in the one that moves `HEAD`.
   A hook that fails rolls its transaction back and ends the job. Only a commit that another writer interrupted is
   redone, alone and with at most 3 tries in all: it takes no second engine run, nor a second fetch, which could lose
   the data of a source that delivers it once, such as MQTT. A moved `HEAD` is no interruption: the work is based on
-  the old one, so the job fails. The workers of `Task` resources use them
+  the old one, so the job fails. `ResetJob` has a single transaction and no plan to report: interrupted, it ends, and
+  its caller may run it again. The workers of `Task` resources use them
   (`TaskJobHooks`); `kamu pull` and the task runners pass `JobAttempt::untracked()`, whose hooks do nothing.
 - **Use cases** that cover several operations (`PullDatasetUseCase`, `PushDatasetUseCase`) plan
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,

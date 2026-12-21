@@ -458,6 +458,8 @@ task was scheduled fails the task unrecoverably.
 `ResetPlanner::plan_reset` ([dataset-reset.md](dataset-reset.md#5-reset-to-a-block)) and
 `ResetExecutor::execute`, which moves `HEAD` by CAS on the planned `old_head`.
 
+With `flowSystem.taskSystem: New`, a [`Task` resource](task-resources.md#reset) does this instead.
+
 | Error | Becomes |
 | --- | --- |
 | `OldHeadMismatch` — `HEAD` is not at the expected old head | typed `TaskErrorDatasetReset::OldHeadMismatch` with the expected and actual heads, unrecoverable: the expected old head is part of the request, so a retry fails the same way |
