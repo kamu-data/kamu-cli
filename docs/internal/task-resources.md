@@ -101,6 +101,8 @@ added later does not make stored tasks unreadable.
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
   of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
   256 characters, since the queue indexes the key and an index entry has a size limit.
+- It keeps the `maxSliceSize` of a `Compaction` exact. The usual text of a size rounds it to a tenth of
+  its unit, so a size that would change is stored in bytes, as `300000000 B`.
 
 The spec is immutable: `validate_spec_change` refuses every change, so a changed spec is rejected in
 plan and apply, and an identical one is a no-op.
@@ -463,7 +465,8 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform`, `PollingIngest`, `WebhookDelivery` and `Probe` are the kinds with a worker.
+`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `WebhookDelivery` and `Probe` are the kinds
+with a worker.
 
 ### Dataset operations
 
@@ -473,7 +476,7 @@ transactions the task joins (`JobTaskWorker`):
 | The job | The task |
 | --- | --- |
 | Plans | Saves the plan as `TaskPlan` in the same transaction |
-| Executes: runs an engine, downloads | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the work. The agent aborts a run before its claim is given to another |
+| Executes: runs an engine, downloads, merges data | Nothing. A cancellation, a shutdown or an abort by the agent drops the run, which stops the work. The agent aborts a run before its claim is given to another |
 | Moves `HEAD` | Finishes as `Success` with its result in the same transaction: both happen or neither |
 
 When another writer changed the task meanwhile, such as its labels, an interrupted commit is redone by the
@@ -525,6 +528,28 @@ Limits:
   ([polling-ingest.md](polling-ingest.md#behaviour-by-design)).
 - The saved plan leaves out a source state over 8 KiB, which a container can write, to stay within the
   [limit](#2-task-resource) of `TaskPlan`. The fetch still uses it.
+
+### Compaction and ResetToMetadata
+
+`CompactionTaskWorker` and `ResetToMetadataTaskWorker` both run `CompactionJob`, with other options:
+
+| | `Compaction` | `ResetToMetadata` |
+| --- | --- | --- |
+| What it does | [Merges the data](dataset-hard-compaction.md) of a root dataset into fewer files | [Drops the data](dataset-reset.md#6-reset-to-metadata) of a dataset of any kind |
+| Options | `maxSliceSize` and `maxSliceRecords` of the spec, else the planner's defaults | none |
+| Result | `CompactionResult` | `ResetToMetadataResult` |
+
+Both results have the head and the number of blocks before and after. The saved plan of either, a
+`CompactionPlan`, shows the head the job started from and how far it shortens the chain. A later attempt plans
+again at the current head, and merges again: it reuses no files of an earlier one.
+
+| Failure | Recoverable |
+| --- | --- |
+| A `Compaction` of a derivative | no |
+| The merge failed | yes, as "Internal error"; the details are in the log |
+
+The blocks and files of an attempt that did not commit stay in the dataset's storage,
+[unreferenced](dataset-hard-compaction.md#7-storage).
 
 ### WebhookDelivery
 
@@ -602,7 +627,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

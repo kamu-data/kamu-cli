@@ -427,7 +427,8 @@ Both run the compaction services and differ only in `CompactionOptions::keep_met
 `false` for hard compaction (root datasets only), `true` for reset to metadata (any kind). What the
 planner and executor do is owned by
 [dataset-hard-compaction.md](dataset-hard-compaction.md#5-planning); what reset to metadata keeps,
-by [dataset-reset.md](dataset-reset.md#6-reset-to-metadata).
+by [dataset-reset.md](dataset-reset.md#6-reset-to-metadata). With `flowSystem.taskSystem: New`,
+[`Task` resources](task-resources.md#compaction-and-resettometadata) do this instead.
 
 **Planning** (`CompactionDatasetTaskPlanner`, one transaction): resolves the dataset's handle and
 stores it in the definition, with the limits from the logical plan (planner defaults when absent;

@@ -19,6 +19,8 @@ impl ResourceCtx {
     pub const PROBE_KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/Probe";
     const POLLING_INGEST_KIND: &'static str =
         "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest";
+    const RESET_TO_METADATA_KIND: &'static str =
+        "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata";
     const TASK_OUTCOME_CONDITION: &'static str =
         "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome";
 
@@ -48,6 +50,15 @@ impl ResourceCtx {
 
     pub async fn apply_polling_ingest(&self, name: &str, dataset: &str) {
         self.apply_dataset_task(name, Self::POLLING_INGEST_KIND, dataset)
+            .await;
+    }
+
+    pub async fn apply_compaction(&self, name: &str, dataset: &str) {
+        self.apply_dataset_task(name, "Compaction", dataset).await;
+    }
+
+    pub async fn apply_reset_to_metadata(&self, name: &str, dataset: &str) {
+        self.apply_dataset_task(name, Self::RESET_TO_METADATA_KIND, dataset)
             .await;
     }
 
@@ -111,19 +122,31 @@ impl ResourceCtx {
     /// Every task of the dataset is of `kind`, and they ended with `outcomes`, in
     /// any order
     pub async fn assert_dataset_tasks(&self, dataset: &str, kind: &str, outcomes: &[&str]) {
-        let tasks = self
+        let expected: Vec<_> = outcomes.iter().map(|outcome| (kind, *outcome)).collect();
+        self.assert_dataset_tasks_of_kinds(dataset, &expected).await;
+    }
+
+    /// The tasks of the dataset are of these kinds and ended with these outcomes,
+    /// in any order
+    pub async fn assert_dataset_tasks_of_kinds(&self, dataset: &str, tasks: &[(&str, &str)]) {
+        let listing = self
             .list_json(&["tasks", "--target", dataset, "--include-deleted"])
             .await;
-        let rows = tasks.as_array().unwrap();
-        let mut found: Vec<_> = rows
+        let mut found: Vec<_> = listing
+            .as_array()
+            .unwrap()
             .iter()
-            .map(|row| row["Outcome"].as_str().unwrap_or_default())
+            .map(|row| {
+                (
+                    row["Kind"].as_str().unwrap_or_default(),
+                    row["Outcome"].as_str().unwrap_or_default(),
+                )
+            })
             .collect();
         found.sort_unstable();
-        let mut expected = outcomes.to_vec();
+        let mut expected = tasks.to_vec();
         expected.sort_unstable();
-        pretty_assertions::assert_eq!(found, expected, "{tasks:#}");
-        assert!(rows.iter().all(|row| row["Kind"] == kind), "{tasks:#}");
+        pretty_assertions::assert_eq!(found, expected, "{listing:#}");
     }
 
     /// The kind of the task's outcome, once its deletion completed

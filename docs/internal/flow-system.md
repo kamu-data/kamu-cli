@@ -487,6 +487,10 @@ the flow records, so that flows store the same for both task systems:
 | Any other `Failed` | `Failed` with `TaskError::general`, which keeps the message | the default |
 | `Cancelled` | `Cancelled` | the default |
 
+A `Compaction` or `ResetToMetadata` becomes `TaskResultDatasetHardCompact` or
+`TaskResultDatasetResetToMetadata`: with `CompactionResult::Success` for a `Success`, and `NothingToDo` for a
+`NoOp`. `HeadMoved` becomes `TaskErrorDatasetCommit::RefMoved`, as above.
+
 A `WebhookDelivery` follows the defaults, except that `Failed` with `WebhookDeliveryFailed` becomes
 `TaskErrorWebhookDelivery`. That error names the receiver's URL, which the task
 [leaves out](task-resources.md#webhookdelivery), so `FlowControllerWebhookDeliver` reads it from the
@@ -752,13 +756,16 @@ These controllers also build a `Task` resource; the others build none:
 - **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner.
 - **`FlowControllerIngest`**: a `PollingIngest` of the dataset, in the account of its owner, with
   `fetch_uncacheable` of the configuration.
+- **`FlowControllerCompact`**: a `Compaction` of the dataset, in the account of its owner, with the limits of
+  the configuration, if any.
+- **`FlowControllerResetToMetadata`**: a `ResetToMetadata` of the dataset, in the account of its owner.
 - **`FlowControllerWebhookDeliver`**: a `WebhookDelivery` to the subscription, in the account of the
   owner of its dataset. The flow of a subscription without a dataset, or of a deleted one, stays in the
   legacy task system.
 
 A dataset with a pull alias is synced instead, which only the legacy task system does, so its transform or
-ingest flow stays there (`DatasetUpdateKindResolver`). So does the flow of a dataset that is deleted or has
-several pull aliases, whose legacy task reports the failure.
+ingest flow stays there (`DatasetUpdateKindResolver`), and so it does with several pull aliases. Any flow of
+a deleted dataset stays there too. The legacy task reports the failure.
 
 No API sets a trigger for the GC flow.
 

@@ -235,6 +235,17 @@ kamu_cli_run_api_server_e2e_test!(
 
 kamu_cli_run_api_server_e2e_test!(
     storage = postgres,
+    fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_hard_compaction_as_task_resource,
+    options = Options::default()
+        .with_frozen_system_time()
+        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+    extra_test_groups = "containerized, engine, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_reset,
     options = Options::default().with_frozen_system_time(),
     extra_test_groups = "containerized, engine, datafusion"
@@ -246,6 +257,17 @@ kamu_cli_run_api_server_e2e_test!(
     storage = postgres,
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_reset_metadata_only,
     options = Options::default().with_frozen_system_time(),
+    extra_test_groups = "containerized, engine, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_reset_metadata_only_as_task_resource,
+    options = Options::default()
+        .with_frozen_system_time()
+        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, datafusion"
 );
 
@@ -267,6 +289,17 @@ kamu_cli_run_api_server_e2e_test!(
     // No frozen time: the rebuild transform is throttled after the first one, and a frozen clock
     // never reaches the end of the throttling period
     options = Options::default().with_kamu_config(KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM),
+    extra_test_groups = "containerized, engine, transform, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture =
+        kamu_cli_e2e_repo_tests::test_transform_trigger_recovers_from_input_reset_with_new_data_as_task_resources,
+    // No frozen time, for the same reason as above
+    options = Options::default().with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, transform, datafusion"
 );
 

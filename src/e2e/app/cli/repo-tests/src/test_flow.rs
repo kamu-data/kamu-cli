@@ -1687,6 +1687,19 @@ pub async fn test_trigger_flow_hard_compaction(mut kamu_api_server_client: KamuA
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the chain is compacted the same, by a
+/// `Task` resource
+pub async fn test_trigger_flow_hard_compaction_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_hard_compaction(client.clone()).await;
+
+    ResourceCtx::login_as_admin(&client)
+        .await
+        .assert_dataset_tasks("player-scores", "Compaction", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerClient) {
     kamu_api_server_client.auth().login_as_kamu().await;
 
@@ -1835,6 +1848,19 @@ pub async fn test_trigger_flow_reset_metadata_only(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the data is dropped the same, by a `Task`
+/// resource
+pub async fn test_trigger_flow_reset_metadata_only_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_reset_metadata_only(client.clone()).await;
+
+    ResourceCtx::login_as_admin(&client)
+        .await
+        .assert_dataset_tasks("player-scores", "ResetToMetadata", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_transform_trigger_recovers_from_input_reset_to_metadata(
     mut kamu_api_server_client: KamuApiServerClient,
 ) {
@@ -1936,6 +1962,28 @@ pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data(
                 2000-01-02T00:00:00Z,2,2,Alice,70"#
             )
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the derivative recovers the same, and all
+/// its flows were `Task` resources
+pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_transform_trigger_recovers_from_input_reset_with_new_data(client.clone()).await;
+
+    ResourceCtx::login_as_admin(&client)
+        .await
+        .assert_dataset_tasks_of_kinds(
+            "leaderboard",
+            &[
+                ("Transform", "Success"),
+                ("ResetToMetadata", "Success"),
+                ("Transform", "Success"),
+            ],
+        )
+        .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

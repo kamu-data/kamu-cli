@@ -11,11 +11,14 @@ use std::fs::write;
 
 use kamu_cli_e2e_common::{
     CreateDatasetResponse,
+    DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2,
     KamuApiServerClient,
     KamuApiServerClientExt,
+    RequestBody,
     city_population_root_snapshot,
 };
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::resources::{ResourceCtx, WatchReader};
 
@@ -241,6 +244,77 @@ pub async fn test_resources_polling_ingest_task_commits_new_data(mut client: Kam
     ctx.apply_polling_ingest("second", "city-population").await;
     assert_eq!(ctx.wait_outcome("second").await, "NoOp");
     assert_eq!(client.odf_transfer().head(&dataset_alias).await, new_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An administrator compacts a root dataset, which keeps its records, and then
+/// resets it to metadata, which drops them. Each task tells how it changed the
+/// chain, and the next one of its kind finds nothing to do
+pub async fn test_resources_compaction_tasks_rewrite_the_chain(mut client: KamuApiServerClient) {
+    client.auth().login_as_kamu().await;
+    let CreateDatasetResponse {
+        dataset_id,
+        dataset_alias,
+    } = client
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    client
+        .dataset()
+        .ingest_data(
+            &dataset_alias,
+            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
+        )
+        .await;
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    let records = client.dataset().tail_data(&dataset_id).await;
+    assert_eq!(records.lines().skip(1).count(), 4, "{records}");
+
+    let old_head = client.odf_transfer().head(&dataset_alias).await;
+    ctx.apply_compaction("compact", "player-scores").await;
+    let compacted = ctx.wait_full_outcome("compact").await;
+    let compacted_head = client.odf_transfer().head(&dataset_alias).await;
+    assert_eq!(
+        compacted,
+        json!({
+            "kind": "Success",
+            "result": {
+                "kind": "CompactionResult",
+                "oldBlockHash": old_head,
+                "newBlockHash": compacted_head,
+                "oldNumBlocks": 6,
+                "newNumBlocks": 5,
+            },
+        })
+    );
+    assert_eq!(client.dataset().tail_data(&dataset_id).await, records);
+
+    ctx.apply_compaction("compact-again", "player-scores").await;
+    assert_eq!(ctx.wait_outcome("compact-again").await, "NoOp");
+
+    ctx.apply_reset_to_metadata("reset", "player-scores").await;
+    let reset = ctx.wait_full_outcome("reset").await;
+    let reset_head = client.odf_transfer().head(&dataset_alias).await;
+    assert_eq!(
+        reset,
+        json!({
+            "kind": "Success",
+            "result": {
+                "kind": "ResetToMetadataResult",
+                "oldBlockHash": compacted_head,
+                "newBlockHash": reset_head,
+                "oldNumBlocks": 5,
+                "newNumBlocks": 4,
+            },
+        })
+    );
+    assert_eq!(client.dataset().tail_data(&dataset_id).await, "");
+
+    ctx.apply_reset_to_metadata("reset-again", "player-scores")
+        .await;
+    assert_eq!(ctx.wait_outcome("reset-again").await, "NoOp");
+    assert_eq!(client.odf_transfer().head(&dataset_alias).await, reset_head);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
