@@ -10,7 +10,7 @@
 use std::fmt::Display;
 use std::sync::Arc;
 
-use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::AccountService;
 use kamu_configuration::{
     ConfigValueNotFoundError,
@@ -156,9 +156,7 @@ impl ConfigValueResolverImpl {
             return Ok(None);
         };
         let cryptor = self.secrets_encryption_config.new_secret_cryptor()?;
-        let plaintext = String::from_utf8(secret.decrypt_plaintext_bytes(&cryptor)?)
-            // The error itself holds the value
-            .map_err(|e| e.utf8_error().int_err())?;
+        let plaintext = secret.decrypt_plaintext(&cryptor)?;
         Ok(Some(plaintext.into()))
     }
 }

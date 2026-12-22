@@ -32,6 +32,8 @@ use kamu_adapter_task_dataset::{
     PollingIngestTaskWorker,
     ResetTaskWorker,
     ResetToMetadataTaskWorker,
+    SyncFromTaskWorker,
+    SyncToTaskWorker,
     TransformTaskWorker,
     VerifyTaskWorker,
 };
@@ -50,6 +52,26 @@ use kamu_task_system_services::{
 use kamu_webhooks::{WebhookDeliveryService, WebhookSender, WebhookSubscriptionQueryService};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The kind and the agent name of every task worker the application registers
+const TASK_WORKERS: [(&str, &str); 10] = [
+    worker::<ProbeTaskWorker>(),
+    worker::<TransformTaskWorker>(),
+    worker::<PollingIngestTaskWorker>(),
+    worker::<CompactionTaskWorker>(),
+    worker::<ResetToMetadataTaskWorker>(),
+    worker::<ResetTaskWorker>(),
+    worker::<VerifyTaskWorker>(),
+    worker::<SyncFromTaskWorker>(),
+    worker::<SyncToTaskWorker>(),
+    worker::<WebhookDeliveryTaskWorker>(),
+];
+
+const fn worker<T: TaskWorker>() -> (&'static str, &'static str) {
+    (T::KIND, T::AGENT_NAME)
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -133,16 +155,11 @@ fn test_di_cli_graph_validates(
         .build()
         .get_one::<TaskWorkerRegistry>()
         .unwrap();
-    for task_kind in [
-        ProbeTaskWorker::KIND,
-        TransformTaskWorker::KIND,
-        PollingIngestTaskWorker::KIND,
-        CompactionTaskWorker::KIND,
-        ResetToMetadataTaskWorker::KIND,
-        ResetTaskWorker::KIND,
-        VerifyTaskWorker::KIND,
-    ] {
-        assert!(registry.serves(&TaskKind::try_new(task_kind).unwrap()));
+    for (task_kind, _) in TASK_WORKERS {
+        assert!(
+            registry.serves(&TaskKind::try_new(task_kind).unwrap()),
+            "{task_kind}"
+        );
     }
 }
 
@@ -228,20 +245,12 @@ fn test_di_server_background_catalog_acts_as_node(
     let background_agents = background_catalog
         .get::<dill::AllOf<dyn BackgroundAgent>>()
         .unwrap();
-    for agent_name in [
-        ProbeTaskWorker::AGENT_NAME,
-        TransformTaskWorker::AGENT_NAME,
-        PollingIngestTaskWorker::AGENT_NAME,
-        CompactionTaskWorker::AGENT_NAME,
-        ResetToMetadataTaskWorker::AGENT_NAME,
-        ResetTaskWorker::AGENT_NAME,
-        VerifyTaskWorker::AGENT_NAME,
-        WebhookDeliveryTaskWorker::AGENT_NAME,
-    ] {
+    for (_, agent_name) in TASK_WORKERS {
         assert!(
             background_agents
                 .iter()
-                .any(|agent| agent.agent_name() == agent_name)
+                .any(|agent| agent.agent_name() == agent_name),
+            "{agent_name}"
         );
     }
 

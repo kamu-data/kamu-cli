@@ -771,8 +771,7 @@ impl DatasetEnvVarMutationAdapterImpl {
 
         let mut decrypted = BTreeMap::new();
         for (key, secret) in spec.secrets.entries {
-            let plaintext = secret.decrypt_plaintext_bytes(&cryptor)?;
-            let plaintext = String::from_utf8(plaintext).int_err()?;
+            let plaintext = secret.decrypt_plaintext(&cryptor)?;
             decrypted.insert(key, plaintext);
         }
         Ok(decrypted)

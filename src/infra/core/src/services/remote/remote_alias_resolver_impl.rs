@@ -196,15 +196,15 @@ impl RemoteAliasResolverApiHelper {
         Ok(res_url)
     }
 
-    fn build_headers_map(access_token_maybe: Option<&String>) -> http::HeaderMap {
-        let mut header_map = http::HeaderMap::new();
-        if let Some(access_token) = access_token_maybe {
-            header_map.append(
-                http::header::AUTHORIZATION,
-                http::HeaderValue::from_str(format!("Bearer {access_token}").as_str()).unwrap(),
-            );
+    fn build_headers_map(
+        access_token_maybe: Option<&String>,
+    ) -> Result<http::HeaderMap, InternalError> {
+        match access_token_maybe {
+            Some(access_token) => {
+                odf::dataset::RemoteAccess::bearer_headers(access_token).int_err()
+            }
+            None => Ok(http::HeaderMap::new()),
         }
-        header_map
     }
 
     // Return account name if remote workspace is in multi tenant mode
@@ -217,7 +217,7 @@ impl RemoteAliasResolverApiHelper {
         }
 
         let client = reqwest::Client::new();
-        let header_map = Self::build_headers_map(access_token_maybe);
+        let header_map = Self::build_headers_map(access_token_maybe)?;
 
         let workspace_info_response = client
             .get(server_backend_url.join("info").unwrap())
@@ -276,7 +276,7 @@ impl RemoteAliasResolverApiHelper {
         }
 
         let client = reqwest::Client::new();
-        let header_map = Self::build_headers_map(access_token_maybe);
+        let header_map = Self::build_headers_map(access_token_maybe)?;
 
         let response = client
             .get(

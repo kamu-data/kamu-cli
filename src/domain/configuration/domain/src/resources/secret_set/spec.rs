@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use crypto_utils::{SecretCryptor, jwe};
-use internal_error::InternalError;
+use internal_error::{ErrorIntoInternal, InternalError};
 use kamu_resources::{ResourceLinterSpec, ResourceValidateSpec, ResourceWarning};
 
 use crate::resources::spec_lints;
@@ -127,6 +127,11 @@ pub trait SecretExt {
     /// `jwe` → JWE-decrypt; `aes256gcm` → legacy hex form; absent → the value
     /// is already plaintext.
     fn decrypt_plaintext_bytes(&self, cryptor: &SecretCryptor) -> Result<Vec<u8>, InternalError>;
+
+    /// Decrypt to a plaintext string, as [`Self::decrypt_plaintext_bytes`].
+    /// A value that is not UTF-8 fails with an error that never holds the
+    /// value.
+    fn decrypt_plaintext(&self, cryptor: &SecretCryptor) -> Result<String, InternalError>;
 }
 
 impl SecretExt for Secret {
@@ -165,6 +170,11 @@ impl SecretExt for Secret {
                 None => InternalError::bail(format!("unknown secret contentEncoding '{other}'")),
             },
         }
+    }
+
+    fn decrypt_plaintext(&self, cryptor: &SecretCryptor) -> Result<String, InternalError> {
+        String::from_utf8(self.decrypt_plaintext_bytes(cryptor)?)
+            .map_err(|e| e.utf8_error().int_err())
     }
 }
 

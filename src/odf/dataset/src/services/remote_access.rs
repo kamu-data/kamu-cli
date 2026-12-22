@@ -39,7 +39,9 @@ impl RemoteAccess {
         Ok(Self::HttpHeaders(Self::bearer_headers(token)?))
     }
 
-    fn bearer_headers(token: &str) -> Result<HeaderMap, InvalidHeaderValue> {
+    /// The `Authorization` header carrying `token`, its value marked as
+    /// sensitive
+    pub fn bearer_headers(token: &str) -> Result<HeaderMap, InvalidHeaderValue> {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, sensitive(&format!("Bearer {token}"))?);
         Ok(headers)
