@@ -189,6 +189,9 @@ impl MoleculeDataRoomProjection<'_> {
         Ok(maybe_api_entry)
     }
 
+    /// Entry that links the file dataset in this data room version; null
+    /// once the file is removed. History of removed files is available via
+    /// `MoleculeProject.activity(filters: { byRefs })`
     async fn entry_by_ref(
         &self,
         ctx: &Context<'_>,
@@ -211,7 +214,10 @@ impl MoleculeDataRoomProjection<'_> {
         Ok(maybe_api_entry)
     }
 
-    async fn entries_by_ref(
+    /// Entries that link the file datasets in this data room version, in the
+    /// order of `refs`; removed files are left out. History of removed files
+    /// is available via `MoleculeProject.activity(filters: { byRefs })`
+    async fn entries_by_refs(
         &self,
         ctx: &Context<'_>,
         refs: Vec<DatasetDid<'static>>,

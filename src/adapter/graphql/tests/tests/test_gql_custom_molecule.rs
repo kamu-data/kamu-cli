@@ -467,7 +467,7 @@ const DATA_ROOM_ENTRY_BY_REF_QUERY: &str = indoc!(
     }
     "#
 );
-const DATA_ROOM_ENTRIES_BY_REF_QUERY: &str = indoc!(
+const DATA_ROOM_ENTRIES_BY_REFS_QUERY: &str = indoc!(
     r#"
     query ($oclId: String!, $refs: [DatasetID!]!) {
       molecule {
@@ -475,13 +475,44 @@ const DATA_ROOM_ENTRIES_BY_REF_QUERY: &str = indoc!(
           project(oclId: $oclId) {
             dataRoom {
               latest {
-                entriesByRef(refs: $refs) {
+                entriesByRefs(refs: $refs) {
                   path
                   ref
                 }
               }
             }
           }
+        }
+      }
+    }
+    "#
+);
+const PROJECT_FILE_ACTIVITY_BY_REFS_QUERY: &str = indoc!(
+    r#"
+    query ($oclId: String!, $refs: [DatasetID!]!, $perPage: Int) {
+      molecule {
+        v3 {
+          project(oclId: $oclId) {
+            activity(filters: { byRefs: $refs }, perPage: $perPage) {
+              nodes {
+                __typename
+                ... on MoleculeActivityFileAdded { entry { ...ActivityEntry } }
+                ... on MoleculeActivityFileUpdated { entry { ...ActivityEntry } }
+                ... on MoleculeActivityFileRemoved { entry { ...ActivityEntry } }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    fragment ActivityEntry on MoleculeDataRoomEntry {
+      path
+      ref
+      changeBy
+      asVersionedFile {
+        matching {
+          version
         }
       }
     }
@@ -5169,7 +5200,7 @@ async fn test_molecule_data_room_entry_by_ref(search_variant: GraphQLMoleculeHar
     // The batch lookup keeps the order of the refs and leaves out the ones not found
     pretty_assertions::assert_eq!(
         harness
-            .query_data_room_entries_by_ref(OCL_ID, &[&other_file_ref, &unknown_ref, &file_ref])
+            .query_data_room_entries_by_refs(OCL_ID, &[&other_file_ref, &unknown_ref, &file_ref])
             .await,
         json!([
             { "path": "/baz.txt", "ref": other_file_ref },
@@ -5237,11 +5268,59 @@ async fn test_molecule_data_room_entry_by_ref(search_variant: GraphQLMoleculeHar
     );
     pretty_assertions::assert_eq!(
         harness
-            .query_data_room_entries_by_ref(OCL_ID, &[&other_file_ref, &file_ref])
+            .query_data_room_entries_by_refs(OCL_ID, &[&other_file_ref, &file_ref])
             .await,
         json!([
             { "path": "/baz.txt", "ref": other_file_ref },
         ]),
+    );
+
+    // The history of the removed file stays available through project activity
+    harness.synchronize_agents().await;
+
+    let removed_event = json!({
+        "__typename": "MoleculeActivityFileRemoved",
+        "entry": {
+            "path": "/bar.txt",
+            "ref": file_ref,
+            "changeBy": USER_2,
+            "asVersionedFile": { "matching": { "version": 1 } },
+        }
+    });
+
+    pretty_assertions::assert_eq!(
+        harness
+            .query_project_file_activity_by_refs(OCL_ID, &[&file_ref], None)
+            .await,
+        json!([
+            removed_event,
+            {
+                "__typename": "MoleculeActivityFileUpdated",
+                "entry": {
+                    "path": "/bar.txt",
+                    "ref": file_ref,
+                    "changeBy": USER_2,
+                    "asVersionedFile": { "matching": { "version": 1 } },
+                }
+            },
+            {
+                "__typename": "MoleculeActivityFileAdded",
+                "entry": {
+                    "path": "/foo.txt",
+                    "ref": file_ref,
+                    "changeBy": USER_1,
+                    "asVersionedFile": { "matching": { "version": 1 } },
+                }
+            },
+        ]),
+    );
+
+    // The latest event tells that the file is removed and holds its last state
+    pretty_assertions::assert_eq!(
+        harness
+            .query_project_file_activity_by_refs(OCL_ID, &[&file_ref], Some(1))
+            .await,
+        json!([removed_event]),
     );
 
     // A dataset that was never linked is not found
@@ -13902,14 +13981,35 @@ impl GraphQLMoleculeHarness {
             .unwrap()
     }
 
-    /// Returns the `entriesByRef` list of the latest data room
-    async fn query_data_room_entries_by_ref(
+    /// Returns the project activity nodes of the files
+    async fn query_project_file_activity_by_refs(
+        &self,
+        ocl_id: &str,
+        file_refs: &[&str],
+        per_page: Option<usize>,
+    ) -> serde_json::Value {
+        GraphQLQueryRequest::new(
+            PROJECT_FILE_ACTIVITY_BY_REFS_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": ocl_id,
+                "refs": file_refs,
+                "perPage": per_page,
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["project"]["activity"]["nodes"]
+            .clone()
+    }
+
+    /// Returns the `entriesByRefs` list of the latest data room
+    async fn query_data_room_entries_by_refs(
         &self,
         ocl_id: &str,
         file_refs: &[&str],
     ) -> serde_json::Value {
         GraphQLQueryRequest::new(
-            DATA_ROOM_ENTRIES_BY_REF_QUERY,
+            DATA_ROOM_ENTRIES_BY_REFS_QUERY,
             async_graphql::Variables::from_json(json!({
                 "oclId": ocl_id,
                 "refs": file_refs,
@@ -13917,7 +14017,7 @@ impl GraphQLMoleculeHarness {
         )
         .execute(&self.schema, &self.catalog_authorized)
         .await
-        .into_json_data()["molecule"]["v3"]["project"]["dataRoom"]["latest"]["entriesByRef"]
+        .into_json_data()["molecule"]["v3"]["project"]["dataRoom"]["latest"]["entriesByRefs"]
             .clone()
     }
 

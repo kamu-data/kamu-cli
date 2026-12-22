@@ -6394,8 +6394,18 @@ type MoleculeDataRoomPathOccupied implements MoleculeDataRoomFinishUploadFileRes
 type MoleculeDataRoomProjection {
 	entries(pathPrefix: CollectionPathV2, maxDepth: Int, page: Int, perPage: Int, filters: MoleculeDataRoomEntriesFilters): MoleculeDataRoomEntryConnection!
 	entry(path: CollectionPathV2!): MoleculeDataRoomEntry
+	"""
+	Entry that links the file dataset in this data room version; null
+	once the file is removed. History of removed files is available via
+	`MoleculeProject.activity(filters: { byRefs })`
+	"""
 	entryByRef(ref: DatasetID!): MoleculeDataRoomEntry
-	entriesByRef(refs: [DatasetID!]!): [MoleculeDataRoomEntry!]!
+	"""
+	Entries that link the file datasets in this data room version, in the
+	order of `refs`; removed files are left out. History of removed files
+	is available via `MoleculeProject.activity(filters: { byRefs })`
+	"""
+	entriesByRefs(refs: [DatasetID!]!): [MoleculeDataRoomEntry!]!
 }
 
 interface MoleculeDataRoomRemoveEntryResult {
