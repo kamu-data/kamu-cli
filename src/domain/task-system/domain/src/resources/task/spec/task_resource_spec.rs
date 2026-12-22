@@ -44,6 +44,17 @@ impl TaskResourceSpec {
     /// has a size limit
     pub const MAX_PUSH_DESTINATION_BYTES: usize = 1024;
 
+    /// Refuses a destination URL of a push over
+    /// [`Self::MAX_PUSH_DESTINATION_BYTES`]
+    pub fn check_push_destination_length(url: &str) -> Result<(), TaskSpecCanonicalizationError> {
+        if Self::normalized_url(url).len() > Self::MAX_PUSH_DESTINATION_BYTES {
+            return Err(TaskSpecCanonicalizationError::PushDestinationTooLong {
+                max_bytes: Self::MAX_PUSH_DESTINATION_BYTES,
+            });
+        }
+        Ok(())
+    }
+
     /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
     pub fn kind(&self) -> &'static str {
         match self {
@@ -180,12 +191,7 @@ impl TaskResourceSpec {
             Self::Odf(Odf::Verify(s)) => Self::Odf(odf_canonical!(Verify, s)),
             Self::Odf(Odf::SyncFrom(s)) => Self::Odf(odf_canonical!(SyncFrom, s)),
             Self::Odf(Odf::SyncTo(s)) => {
-                if Self::normalized_url(&s.destination.url).len() > Self::MAX_PUSH_DESTINATION_BYTES
-                {
-                    return Err(E::PushDestinationTooLong {
-                        max_bytes: Self::MAX_PUSH_DESTINATION_BYTES,
-                    });
-                }
+                Self::check_push_destination_length(&s.destination.url)?;
                 Self::Odf(odf_canonical!(SyncTo, s))
             }
             Self::Odf(Odf::Reset(mut s)) => {

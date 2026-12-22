@@ -137,7 +137,7 @@ async fn test_sync_to_task_leaves_a_remote_that_moved_since_its_plan() {
 #[tokio::test]
 async fn test_sync_to_task_of_a_flow_may_not_use_what_the_node_has_access_to() {
     let harness = SyncToTaskWorkerHarness::new().await;
-    harness.grant_admin(JobTaskWorkerHarness::OWNER).await;
+    harness.make_admin(JobTaskWorkerHarness::OWNER).await;
     let id = harness
         .queue_as_flow(SyncToTaskWorkerHarness::spec(harness.remote_url.as_str()))
         .await;
@@ -146,9 +146,9 @@ async fn test_sync_to_task_of_a_flow_may_not_use_what_the_node_has_access_to() {
 
     let failed = harness.failure(&id).await;
     assert!(
-        failed
-            .message
-            .starts_with("The task may not sync: only an administrator may sync with a 'file' URL"),
+        failed.message.starts_with(
+            "The task may not sync: a 'file' URL may reach what only the node may use"
+        ),
         "{failed:?}"
     );
     assert_eq!(harness.remote_head().await, None);

@@ -1883,6 +1883,46 @@ pub async fn test_flow_activation_visibility_at_different_stages_through_success
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_flow_activation_visibility_when_aborted_before_activation(catalog: &Catalog) {
+    assert_flow_is_not_due_after_ending_before_activation(
+        catalog,
+        |event_time, flow_id, flow_binding| {
+            FlowEventAborted {
+                event_time,
+                flow_id,
+                flow_binding,
+            }
+            .into()
+        },
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_flow_activation_visibility_when_failed_before_activation(catalog: &Catalog) {
+    assert_flow_is_not_due_after_ending_before_activation(
+        catalog,
+        |event_time, flow_id, flow_binding| {
+            FlowEventCompleted {
+                event_time,
+                flow_id,
+                flow_binding,
+                outcome: FlowOutcome::Failed(TaskError::general("The task was refused", false)),
+                late_activation_causes: vec![],
+            }
+            .into()
+        },
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A flow scheduled for activation ends, through `end`, before the activation
+async fn assert_flow_is_not_due_after_ending_before_activation(
+    catalog: &Catalog,
+    end: impl FnOnce(DateTime<Utc>, FlowID, FlowBinding) -> FlowEvent,
+) {
     let event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
 
     let flow_id = event_store.new_flow_id().await.unwrap();
@@ -1950,14 +1990,7 @@ pub async fn test_flow_activation_visibility_when_aborted_before_activation(cata
         .save_events(
             &flow_id,
             Some(last_event_id),
-            vec![
-                FlowEventAborted {
-                    event_time: abortion_moment,
-                    flow_id,
-                    flow_binding,
-                }
-                .into(),
-            ],
+            vec![end(abortion_moment, flow_id, flow_binding)],
         )
         .await
         .unwrap();

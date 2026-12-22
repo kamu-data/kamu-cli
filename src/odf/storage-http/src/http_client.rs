@@ -11,14 +11,12 @@ use reqwest::redirect::Policy;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A client for requests with these headers. `reqwest` drops `Authorization`
-/// when a redirect leads to another server, but would send it any other header,
-/// which may hold a secret; so with such headers that redirect fails
+/// A client for requests with these headers. With any header, a redirect that
+/// leaves the origin fails: `reqwest` drops only `Authorization`, and only when
+/// the host or the port changes, so it would send a secret over plain HTTP, or
+/// any other header to another server
 pub fn http_client_for(header_map: &http::HeaderMap) -> reqwest::Client {
-    if header_map
-        .keys()
-        .all(|name| name == http::header::AUTHORIZATION)
-    {
+    if header_map.is_empty() {
         return reqwest::Client::new();
     }
 

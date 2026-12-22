@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
-use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt};
+use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt, SyncToJobError};
 use kamu_task_system::*;
 use kamu_task_system_services::TaskSpanOutcome;
 
@@ -18,8 +18,7 @@ use crate::{
     SyncResultPayload,
     SyncTaskEndpoint,
     SyncTaskError,
-    SyncToTaskError,
-    SyncToTaskWorker,
+    SyncTaskOutcome,
     TaskDefinitionDatasetPush,
     TaskResultDatasetPush,
 };
@@ -54,7 +53,7 @@ impl PushDatasetTaskRunner {
     async fn push(
         &self,
         task_push: &TaskDefinitionDatasetPush,
-    ) -> Result<SyncResult, SyncToTaskError> {
+    ) -> Result<SyncResult, SyncTaskError<SyncToJobError>> {
         let endpoint = SyncTaskEndpoint::resolve_for_legacy_flow(
             &self.catalog,
             &task_push.destination,
@@ -92,10 +91,10 @@ impl PushDatasetTaskRunner {
     /// Sorts the error as the worker of `SyncTo` tasks does
     fn failed_outcome(
         target: &odf::DatasetHandle,
-        error: SyncToTaskError,
+        error: SyncTaskError<SyncToJobError>,
     ) -> Result<TaskOutcome, InternalError> {
         let odf::metadata::tasks::TaskOutcome::Failed(failed) =
-            SyncToTaskWorker::failed_outcome(target, error)?
+            SyncTaskOutcome::failed(target, error)?
         else {
             return Err(InternalError::new("A failed push did not fail"));
         };

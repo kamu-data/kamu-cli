@@ -24,7 +24,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 use kamu_flow_system as fs;
-use kamu_task_system::{SyncDirection, SyncEndpointRules, resolve_sync_auth};
+use kamu_task_system::{SyncDirection, SyncEndpointRules, TaskResourceSpec, resolve_sync_auth};
 
 use super::FlowNotFound;
 use crate::prelude::*;
@@ -156,9 +156,9 @@ pub(crate) async fn ensure_flow_preconditions(
                 .await
                 .int_err()?;
             if source_res.is_none() {
-                return Ok(Some(FlowPreconditionsNotMet {
-                    preconditions: "No SetPollingSource event defined".to_string(),
-                }));
+                return Ok(Some(FlowPreconditionsNotMet::new(
+                    "No SetPollingSource event defined",
+                )));
             }
         }
 
@@ -186,9 +186,7 @@ pub(crate) async fn ensure_flow_preconditions(
                     {
                         Ok(()) => {}
                         Err(E::InaccessibleInputs(e)) => {
-                            return Ok(Some(FlowPreconditionsNotMet {
-                                preconditions: e.to_string(),
-                            }));
+                            return Ok(Some(FlowPreconditionsNotMet::new(e.to_string())));
                         }
                         // Flow mutations are reached with `Maintain` on the dataset only
                         Err(E::Target(e)) => return Err(e.int_err().into()),
@@ -196,9 +194,9 @@ pub(crate) async fn ensure_flow_preconditions(
                     }
                 }
                 None => {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "No SetTransform event defined".to_string(),
-                    }));
+                    return Ok(Some(FlowPreconditionsNotMet::new(
+                        "No SetTransform event defined",
+                    )));
                 }
             }
         }
@@ -218,9 +216,9 @@ pub(crate) async fn ensure_flow_preconditions(
                 .await
                 .int_err()?
             else {
-                return Ok(Some(FlowPreconditionsNotMet {
-                    preconditions: "Dataset does not contain any blocks".to_string(),
-                }));
+                return Ok(Some(FlowPreconditionsNotMet::new(
+                    "Dataset does not contain any blocks",
+                )));
             };
 
             if let Some(reset_configuration) = reset_configuration {
@@ -230,15 +228,15 @@ pub(crate) async fn ensure_flow_preconditions(
                         .await
                         .int_err()?
                     {
-                        return Ok(Some(FlowPreconditionsNotMet {
-                            preconditions: "New head hash not found".to_string(),
-                        }));
+                        return Ok(Some(FlowPreconditionsNotMet::new(
+                            "New head hash not found",
+                        )));
                     }
 
                     if **new_head_hash == current_head_hash {
-                        return Ok(Some(FlowPreconditionsNotMet {
-                            preconditions: "Provided head hash is already a head block".to_string(),
-                        }));
+                        return Ok(Some(FlowPreconditionsNotMet::new(
+                            "Provided head hash is already a head block",
+                        )));
                     }
                 }
 
@@ -247,9 +245,9 @@ pub(crate) async fn ensure_flow_preconditions(
                 if let Some(old_head_hash) = &reset_configuration.old_head_hash
                     && **old_head_hash != current_head_hash
                 {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "Expected old head hash is not the current head".to_string(),
-                    }));
+                    return Ok(Some(FlowPreconditionsNotMet::new(
+                        "Expected old head hash is not the current head",
+                    )));
                 }
             }
         }
@@ -334,9 +332,7 @@ fn inaccessible_replayed_inputs(inputs: Vec<odf::DatasetRef>) -> FlowPreconditio
             })
             .collect(),
     };
-    FlowPreconditionsNotMet {
-        preconditions: error.to_string(),
-    }
+    FlowPreconditionsNotMet::new(error.to_string())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -350,11 +346,9 @@ pub(crate) async fn resolve_push_destination(
     dataset_request_state: &DatasetRequestState,
     destination: SyncEndpointInput,
 ) -> Result<std::result::Result<odf::metadata::tasks::SyncEndpoint, FlowPreconditionsNotMet>> {
-    let not_met = |preconditions: String| Ok(Err(FlowPreconditionsNotMet { preconditions }));
-
     let destination = match destination.into_odf() {
         Ok(destination) => destination,
-        Err(e) => return not_met(e),
+        Err(e) => return Ok(Err(FlowPreconditionsNotMet::new(e))),
     };
     let maybe_auth = match destination.auth {
         Some(auth) => match resolve_push_auth(ctx, dataset_request_state, auth).await? {
@@ -369,7 +363,10 @@ pub(crate) async fn resolve_push_destination(
         false,
         SyncDirection::Push,
     ) {
-        return not_met(e.to_string());
+        return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
+    }
+    if let Err(e) = TaskResourceSpec::check_push_destination_length(&destination.url) {
+        return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
     }
 
     Ok(Ok(odf::metadata::tasks::SyncEndpoint {
@@ -406,11 +403,14 @@ async fn resolve_push_auth(
             .await
     })
     .await;
-    let not_met = |preconditions: String| Ok(Err(FlowPreconditionsNotMet { preconditions }));
     match resolved {
         Ok(auth) => Ok(Ok(auth)),
-        Err(ResolveValueHandleError::InvalidRef(e)) => not_met(e.to_string()),
-        Err(ResolveValueHandleError::NotFound(e)) => not_met(e.to_string()),
+        Err(ResolveValueHandleError::InvalidRef(e)) => {
+            Ok(Err(FlowPreconditionsNotMet::new(e.to_string())))
+        }
+        Err(ResolveValueHandleError::NotFound(e)) => {
+            Ok(Err(FlowPreconditionsNotMet::new(e.to_string())))
+        }
         Err(ResolveValueHandleError::Internal(e)) => Err(e.into()),
     }
 }
@@ -426,6 +426,12 @@ pub struct FlowPreconditionsNotMet {
 }
 
 impl FlowPreconditionsNotMet {
+    pub fn new(preconditions: impl Into<String>) -> Self {
+        Self {
+            preconditions: preconditions.into(),
+        }
+    }
+
     fn text(&self) -> String {
         format!("Flow didn't meet preconditions: '{}'", self.preconditions)
     }

@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use strum::IntoStaticStr;
+
 use crate::prelude::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -144,10 +146,7 @@ pub struct ConfigValueRefInput {
 
 impl ConfigValueRefInput {
     fn into_odf(self) -> Result<odf::metadata::config::ValueRef, String> {
-        let set_type = match self.set_type {
-            ConfigSetType::SecretSet => "SecretSet",
-            ConfigSetType::VariableSet => "VariableSet",
-        };
+        let set_type: &str = self.set_type.into();
         Ok(odf::metadata::config::ValueRef {
             account: None,
             id: None,
@@ -159,7 +158,7 @@ impl ConfigValueRefInput {
 }
 
 /// Type of a set of configuration values
-#[derive(Enum, Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Enum, Debug, Copy, Clone, PartialEq, Eq, IntoStaticStr)]
 pub enum ConfigSetType {
     /// Set of secret values
     SecretSet,

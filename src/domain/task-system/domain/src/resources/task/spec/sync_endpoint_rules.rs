@@ -25,11 +25,12 @@ impl SyncEndpointRules {
     const S3_SCHEMES: [&str; 3] = ["s3", "s3+http", "s3+https"];
     const IPFS_SCHEMES: [&str; 2] = ["ipfs", "ipns"];
 
-    /// The URL of an endpoint that its principal may use
+    /// The URL of an endpoint that its principal may use. `may_use_node_addresses`
+    /// allows the addresses that reach what only the node may use
     pub fn check(
         url: &str,
         maybe_auth: Option<&odf::metadata::tasks::SyncAuth>,
-        is_administrator: bool,
+        may_use_node_addresses: bool,
         direction: SyncDirection,
     ) -> Result<Url, SyncEndpointRejection> {
         let url = Url::parse(url).map_err(|_| {
@@ -54,9 +55,10 @@ impl SyncEndpointRules {
         }
         let is_http = Self::HTTP_SCHEMES.contains(&scheme);
         let is_s3 = Self::S3_SCHEMES.contains(&scheme);
-        if !is_administrator && !is_http && !is_s3 {
+        if !may_use_node_addresses && !is_http && !is_s3 {
             return Err(SyncEndpointRejection::new(format!(
-                "only an administrator may sync with a '{scheme}' URL; others may use {}",
+                "a '{scheme}' URL may reach what only the node may use, such as its disk; this \
+                 sync may use {}",
                 Self::HTTP_SCHEMES
                     .iter()
                     .chain(&Self::S3_SCHEMES)
@@ -197,17 +199,17 @@ mod tests {
         })
     }
 
-    fn reason(url: &str, auth: Option<&SyncAuth>, is_administrator: bool) -> Option<String> {
-        reason_in(SyncDirection::Pull, url, auth, is_administrator)
+    fn reason(url: &str, auth: Option<&SyncAuth>, may_use_node_addresses: bool) -> Option<String> {
+        reason_in(SyncDirection::Pull, url, auth, may_use_node_addresses)
     }
 
     fn reason_in(
         direction: SyncDirection,
         url: &str,
         auth: Option<&SyncAuth>,
-        is_administrator: bool,
+        may_use_node_addresses: bool,
     ) -> Option<String> {
-        SyncEndpointRules::check(url, auth, is_administrator, direction)
+        SyncEndpointRules::check(url, auth, may_use_node_addresses, direction)
             .err()
             .map(|e| e.reason)
     }
@@ -229,9 +231,9 @@ mod tests {
     }
 
     #[test]
-    fn test_addresses_of_this_node_are_for_administrators_only() {
+    fn test_addresses_of_this_node_need_the_right_to_reach_them() {
         for url in ["file:///var/lib/kamu/foo/", "ipfs://bafy/", "ipns://k51/"] {
-            assert_matches!(reason(url, None, false), Some(r) if r.starts_with("only an administrator"));
+            assert_matches!(reason(url, None, false), Some(r) if r.contains("URL may reach what only the node may use"));
             assert_eq!(reason(url, None, true), None, "{url}");
         }
     }

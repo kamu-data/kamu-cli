@@ -26,6 +26,7 @@ use crate::queries::{
     FlowProcessTypeFilterInput,
     FlowRunOrder,
     InitiatorFilterInput,
+    flow_types_visible_without_maintain,
     list_accessible_datasets_with_flows,
     prepare_flows_filter_by_initiator,
     prepare_flows_filter_by_types,
@@ -113,7 +114,7 @@ impl<'a> AccountFlowRuns<'a> {
                 afs::FlowScopeDataset::query_for_multiple_datasets(&dataset_id_refs)
             });
 
-        let dataset_flow_filters = filters
+        let mut dataset_flow_filters = filters
             .map(|filters| kamu_flow_system::FlowFilters {
                 by_flow_types: prepare_flows_filter_by_types(filters.by_process_type.as_ref()),
                 by_flow_statuses: filters
@@ -122,6 +123,12 @@ impl<'a> AccountFlowRuns<'a> {
                 by_initiator: prepare_flows_filter_by_initiator(filters.by_initiator),
             })
             .unwrap_or_default();
+        // The owner maintains every dataset of the account
+        if !utils::is_logged_account_id_match_or_admin(ctx, &self.account.id).await? {
+            dataset_flow_filters.by_flow_types = Some(flow_types_visible_without_maintain(
+                dataset_flow_filters.by_flow_types,
+            ));
+        }
 
         let flows_state_listing = flow_query_service
             .list_scoped_flows(

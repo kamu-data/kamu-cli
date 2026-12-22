@@ -69,6 +69,32 @@ async fn test_push_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_push_flow_without_its_rule_builds_no_task() {
+    for maybe_snapshot in [
+        None,
+        Some(
+            FlowConfigRuleIngest {
+                fetch_uncacheable: false,
+                fetch_next_iteration: false,
+            }
+            .into_flow_config(),
+        ),
+    ] {
+        let harness = FlowControllerPushHarness::new();
+        let dataset_id = harness.add_dataset("alice", "foo", odf::DatasetKind::Root);
+        let flow = harness
+            .make_push_flow_with(&dataset_id, maybe_snapshot)
+            .await;
+
+        for error in harness.build_errors(&flow).await {
+            assert!(error.contains("A push flow has no destination"), "{error}");
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_push_task_outcomes_are_recorded_as_those_of_legacy_tasks() {
     let sync_result = SyncResultPayload {
         old_block_hash: None,
@@ -145,9 +171,8 @@ impl FlowControllerPushHarness {
     /// A forced push that may not create the remote dataset, so that both
     /// options differ from their defaults
     async fn make_push_flow(&self, dataset_id: &odf::DatasetID) -> FlowState {
-        self.make_flow(
-            FlowID::new(1),
-            push_dataset_binding(dataset_id),
+        self.make_push_flow_with(
+            dataset_id,
             Some(
                 FlowConfigRulePush {
                     destination: Self::destination(),
@@ -158,6 +183,38 @@ impl FlowControllerPushHarness {
             ),
         )
         .await
+    }
+
+    async fn make_push_flow_with(
+        &self,
+        dataset_id: &odf::DatasetID,
+        maybe_config_snapshot: Option<FlowConfigurationRule>,
+    ) -> FlowState {
+        self.make_flow(
+            FlowID::new(1),
+            push_dataset_binding(dataset_id),
+            maybe_config_snapshot,
+        )
+        .await
+    }
+
+    /// The errors of building the flow's legacy task and its `Task` resource,
+    /// with their reasons
+    async fn build_errors(&self, flow: &FlowState) -> [String; 2] {
+        [
+            self.controller()
+                .build_task_logical_plan(flow)
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("{e:?}"))
+                .unwrap_err(),
+            self.controller()
+                .build_task_resource(flow)
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("{e:?}"))
+                .unwrap_err(),
+        ]
     }
 }
 

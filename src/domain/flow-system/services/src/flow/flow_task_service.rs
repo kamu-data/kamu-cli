@@ -10,12 +10,13 @@
 use std::sync::Arc;
 
 use dill::component;
-use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::{Principal, RequestOrigin};
 use kamu_flow_system::{FLOW_AGENT_NAME, FlowEventStore, FlowID, FlowTaskResource};
 use kamu_resources::{
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
+    ApplyResourceRejection,
     ApplyResourceUseCase,
     NonResourceOwner,
     ResourceHeadersInput,
@@ -23,6 +24,7 @@ use kamu_resources::{
 };
 use kamu_resources_services::request_creation_provenance;
 use kamu_task_system::{TaskEventStore, TaskID, TaskResource};
+use thiserror::Error;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -43,7 +45,7 @@ impl FlowTaskService {
         &self,
         flow_id: FlowID,
         task: FlowTaskResource,
-    ) -> Result<(TaskID, odf::ResourceID), InternalError> {
+    ) -> Result<(TaskID, odf::ResourceID), CreateFlowTaskError> {
         let flow_resource_id = self
             .flow_event_store
             .find_resource_id_of_flow(flow_id)
@@ -73,15 +75,26 @@ impl FlowTaskService {
         let task_resource_id = match self.apply_task_use_case.apply(params).await.int_err()? {
             ApplyResourceApplicationDecision::Applied(result) => result.id,
             ApplyResourceApplicationDecision::Rejected(rejection) => {
-                return Err(
-                    format!("Task of flow {flow_id} was rejected: {}", rejection.message).int_err(),
-                );
+                return Err(CreateFlowTaskError::Rejected(rejection));
             }
         };
         let task_id = self.task_event_store.new_task_id().await?;
 
         Ok((task_id, task_resource_id))
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Why the task of a flow was not created
+#[derive(Debug, Error)]
+pub(crate) enum CreateFlowTaskError {
+    /// Apply refused the task, which it will refuse again
+    #[error("{}", .0.message)]
+    Rejected(ApplyResourceRejection),
+
+    #[error(transparent)]
+    Internal(#[from] InternalError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

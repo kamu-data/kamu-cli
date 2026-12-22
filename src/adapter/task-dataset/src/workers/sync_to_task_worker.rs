@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use background_agent_host::CancellationToken;
-use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt, SyncToJobError};
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::{SyncDirection, TaskPayload, TaskResourceSpec};
@@ -110,7 +110,7 @@ impl JobTaskWorker for SyncToTaskWorker {
                 Ok(Some(TaskPayload::to_success(&payload).int_err()?))
             }
             Ok(SyncResult::UpToDate) => Ok(Some(JobTaskOutcome::no_op())),
-            Err(e) => Self::failed_outcome(target, e).map(Some),
+            Err(e) => SyncTaskOutcome::failed(target, e).map(Some),
         }
     }
 
@@ -124,33 +124,6 @@ impl JobTaskWorker for SyncToTaskWorker {
     }
 }
 
-impl SyncToTaskWorker {
-    /// The outcome of a failed push, which the runner of the legacy task
-    /// system records too
-    pub(crate) fn failed_outcome(
-        target: &odf::DatasetHandle,
-        error: SyncToTaskError,
-    ) -> Result<TaskOutcome, InternalError> {
-        let outcome = match &error {
-            SyncTaskError::Endpoint(e) => match SyncTaskOutcome::failed_by_endpoint(e) {
-                Some(outcome) => outcome,
-                None => return Err(error.int_err()),
-            },
-            SyncTaskError::Job(e) => match e {
-                SyncToJobError::SourceNotFound(e) => {
-                    JobTaskOutcome::failed_by_missing_dataset(e, target)?
-                }
-                SyncToJobError::Access(e) => JobTaskOutcome::failed_by_access(e, target)?,
-                SyncToJobError::Sync(e) => SyncTaskOutcome::failed_by_sync(e, SyncDirection::Push)?,
-                SyncToJobError::Hook(_) => return Err(error.int_err()),
-            },
-        };
-        Ok(outcome)
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub(crate) type SyncToTaskError = SyncTaskError<SyncToJobError>;
+type SyncToTaskError = SyncTaskError<SyncToJobError>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

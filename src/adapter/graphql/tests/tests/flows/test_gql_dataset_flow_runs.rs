@@ -13,7 +13,7 @@ use async_graphql::value;
 use chrono::{DateTime, Duration, Utc};
 use futures::TryStreamExt;
 use indoc::indoc;
-use kamu_accounts::DEFAULT_ACCOUNT_NAME_STR;
+use kamu_accounts::{CurrentAccountSubject, DEFAULT_ACCOUNT_NAME_STR};
 use kamu_adapter_flow_dataset::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
@@ -5043,7 +5043,7 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
         ),
         (
             None,
-            json!({ "__typename": "FlowDescriptionReorganizationNothingToDo" }),
+            json!({ "__typename": "FlowDescriptionPushResultUpToDate" }),
         ),
     ] {
         let flow_id = harness
@@ -5079,25 +5079,96 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
 /// The flow runs for the dataset's owner, so whoever starts it may push to
 /// network addresses only
 #[test_log::test(tokio::test)]
-async fn test_push_flow_to_a_local_address_is_refused() {
+async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let too_long_url = format!("https://example.com/{}/", "a".repeat(1024));
 
-    let response = harness
-        .trigger_push_flow(
-            &foo_id,
-            &value!({ "destination": { "url": "file:///var/lib/kamu/foo/" } }),
-            &harness.catalog_authorized,
-        )
+    for (url, expected_message) in [
+        (
+            "file:///var/lib/kamu/foo/",
+            "a 'file' URL may reach what only the node may use",
+        ),
+        (
+            too_long_url.as_str(),
+            "the destination URL of a push must be at most 1024 bytes",
+        ),
+    ] {
+        let response = harness
+            .trigger_push_flow(
+                &foo_id,
+                &value!({ "destination": { "url": url } }),
+                &harness.catalog_authorized,
+            )
+            .await;
+
+        assert_eq!(response["__typename"], "FlowPreconditionsNotMet");
+        assert!(
+            response["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected_message),
+            "{response:#}"
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The pending flow would take the second trigger in without its destination
+#[test_log::test(tokio::test)]
+async fn test_push_flow_is_refused_while_another_push_is_pending() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let input = value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } });
+
+    let first = harness
+        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
+        .await;
+    let second = harness
+        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
         .await;
 
-    assert_eq!(response["__typename"], "FlowPreconditionsNotMet");
-    assert!(
-        response["message"]
-            .as_str()
-            .unwrap()
-            .contains("only an administrator may sync with a 'file' URL"),
-        "{response:#}"
+    assert_eq!(first["__typename"], "TriggerFlowSuccess");
+    assert_eq!(
+        second,
+        json!({
+            "__typename": "FlowPreconditionsNotMet",
+            "message": "Flow didn't meet preconditions: 'a push of this dataset is already pending or running'",
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A push flow shows where the dataset is pushed, which only maintainers see
+#[test_log::test(tokio::test)]
+async fn test_push_flows_are_hidden_from_readers() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let flow_id = harness
+        .run_push_flow(
+            &foo_id,
+            &value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } }),
+            ts::TaskOutcome::Success(
+                TaskResultDatasetPush { sync_result: None }.into_task_result(),
+            ),
+        )
+        .await;
+    let reader_catalog = harness.reader_catalog(&foo_id).await;
+    let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
+
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &reader_catalog)
+            .await,
+        json!({ "flowIds": [], "totalCount": 0, "getFlow": "FlowNotFound" })
+    );
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &maintainer_catalog)
+            .await,
+        json!({ "flowIds": [flow_id], "totalCount": 1, "getFlow": "GetFlowSuccess" })
     );
 }
 
@@ -5121,11 +5192,12 @@ async fn test_push_flow_names_a_set_of_the_owner_that_the_caller_may_use() {
         },
     });
 
-    let by_owner = harness
-        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
-        .await;
+    // The maintainer first, as the owner's flow would stay pending
     let by_maintainer = harness
         .trigger_push_flow(&foo_id, &input, &maintainer_catalog)
+        .await;
+    let by_owner = harness
+        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
         .await;
 
     assert_eq!(by_owner["__typename"], "TriggerFlowSuccess", "{by_owner:#}");
@@ -5378,6 +5450,56 @@ impl FlowRunsHarness {
             .unwrap();
 
         response_json["datasets"]["byId"]["flows"]["runs"][trigger_method].clone()
+    }
+
+    /// The flows of the dataset that `catalog` lists, and how it gets `flow_id`
+    async fn flows_seen_by(
+        &self,
+        dataset_id: &odf::DatasetID,
+        flow_id: &str,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        let query_code = indoc!(
+            r#"
+            query($datasetId: DatasetID!, $flowId: String!) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                listFlows {
+                                    nodes { flowId }
+                                    totalCount
+                                }
+                                getFlow(flowId: $flowId) { __typename }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+        let response = GraphQLQueryRequest::new(
+            query_code,
+            async_graphql::Variables::from_value(value!({
+                "datasetId": dataset_id.to_string(),
+                "flowId": flow_id,
+            })),
+        )
+        .execute(&kamu_adapter_graphql::schema_quiet(), catalog)
+        .await;
+        assert!(response.is_ok(), "{:?}", response.errors);
+        let runs = &response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["runs"];
+        let flow_ids: Vec<_> = runs["listFlows"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["flowId"].clone())
+            .collect();
+        json!({
+            "flowIds": flow_ids,
+            "totalCount": runs["listFlows"]["totalCount"],
+            "getFlow": runs["getFlow"]["__typename"],
+        })
     }
 
     /// Returns the flow's `description`, `configSnapshot` and `outcome`
@@ -6098,8 +6220,8 @@ impl TaskTimes {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Secret sets of which only the default account, which owns the test's
-/// datasets, may use any
+/// Secret sets that exist in the account of the default user, which owns the
+/// test's datasets, and that only this user may use
 #[dill::component]
 #[dill::interface(dyn ConfigValueResolver)]
 struct OwnersSecretSets {}
@@ -6110,10 +6232,12 @@ impl ConfigValueResolver for OwnersSecretSets {
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
         value_ref: &odf::metadata::config::ValueRef,
-        _default_account_id: &odf::AccountID,
+        default_account_id: &odf::AccountID,
     ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
         let name = value_ref.name.clone().unwrap();
-        if principal.name.as_str() != DEFAULT_ACCOUNT_NAME_STR {
+        let is_owners_account =
+            default_account_id == CurrentAccountSubject::new_test().account_id();
+        if !is_owners_account || principal.name.as_str() != DEFAULT_ACCOUNT_NAME_STR {
             return Err(ConfigValueNotFoundError {
                 description: format!("SecretSet '{name}'"),
             }

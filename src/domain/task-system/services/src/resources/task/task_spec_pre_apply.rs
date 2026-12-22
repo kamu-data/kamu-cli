@@ -341,7 +341,7 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Why the credentials of a sync source could not be resolved
+/// Why the credentials of a sync endpoint could not be resolved
 enum SyncAuthResolutionError {
     Rejected(ApplyResourceRejection),
     Internal(InternalError),

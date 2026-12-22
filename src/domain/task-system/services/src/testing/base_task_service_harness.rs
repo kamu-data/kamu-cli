@@ -293,10 +293,6 @@ impl BaseTaskServiceHarness {
         self.set_admin(account_name, true).await;
     }
 
-    pub async fn grant_admin(&self, account_name: &str) {
-        self.set_admin(account_name, true).await;
-    }
-
     pub async fn revoke_admin(&self, account_name: &str) {
         self.set_admin(account_name, false).await;
     }

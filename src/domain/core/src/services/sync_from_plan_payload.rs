@@ -24,19 +24,3 @@ pub struct SyncFromPlanPayload {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Stored form of the plan of a push. A later attempt follows it, so that it
-/// pushes the same snapshot and recognizes a push that an earlier attempt
-/// completed
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename = "SyncToPlan", rename_all = "camelCase")]
-pub struct SyncToPlanPayload {
-    /// Head of the local dataset that is pushed
-    pub source_head: odf::Multihash,
-    /// Head of the remote dataset that the push replaces. None for a remote
-    /// without the dataset
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_remote_head: Option<odf::Multihash>,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

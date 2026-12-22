@@ -7,6 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use internal_error::InternalError;
+use kamu_flow_system::FlowState;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 kamu_flow_system::flow_config_struct! {
@@ -20,6 +23,20 @@ kamu_flow_system::flow_config_struct! {
         pub create_if_not_exists: bool,
     }
     => "PushRule"
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl FlowConfigRulePush {
+    /// The rule a push flow was started with, which its snapshot holds
+    pub fn of_flow(flow: &FlowState) -> Result<Self, InternalError> {
+        let snapshot = flow
+            .config_snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.rule_type == Self::TYPE_ID)
+            .ok_or_else(|| InternalError::new("A push flow has no destination"))?;
+        Self::from_flow_config(snapshot)
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

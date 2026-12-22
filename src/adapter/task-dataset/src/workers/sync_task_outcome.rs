@@ -7,12 +7,18 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use internal_error::InternalError;
+use internal_error::{ErrorIntoInternal, InternalError};
 use kamu_core::{SyncError, SyncRefMovedError};
 use kamu_task_system::SyncDirection;
 use odf::metadata::tasks::TaskOutcome;
 
-use crate::workers::{JobTaskOutcome, SyncTaskEndpointError};
+use crate::workers::{
+    JobTaskOutcome,
+    SyncJobError,
+    SyncJobFailure,
+    SyncTaskEndpointError,
+    SyncTaskError,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -21,8 +27,30 @@ use crate::workers::{JobTaskOutcome, SyncTaskEndpointError};
 pub(crate) struct SyncTaskOutcome;
 
 impl SyncTaskOutcome {
+    /// The outcome of a failed sync of `target`; an internal error stays one
+    pub(crate) fn failed<TJobError: SyncJobError>(
+        target: &odf::DatasetHandle,
+        error: SyncTaskError<TJobError>,
+    ) -> Result<TaskOutcome, InternalError> {
+        match &error {
+            SyncTaskError::Endpoint(e) => match Self::failed_by_endpoint(e) {
+                Some(outcome) => Ok(outcome),
+                None => Err(error.int_err()),
+            },
+            SyncTaskError::Job(e) => match e.failure() {
+                SyncJobFailure::LocalDatasetNotFound(e) => {
+                    JobTaskOutcome::failed_by_missing_dataset(e, target)
+                }
+                SyncJobFailure::LocalAccess(e) => JobTaskOutcome::failed_by_access(e, target),
+                SyncJobFailure::Sync(e) => Self::failed_by_sync(e, TJobError::DIRECTION),
+                SyncJobFailure::Hook => Err(error.int_err()),
+            },
+            SyncTaskError::Internal(_) => Err(error.int_err()),
+        }
+    }
+
     /// `None` for an internal error
-    pub(crate) fn failed_by_endpoint(error: &SyncTaskEndpointError) -> Option<TaskOutcome> {
+    fn failed_by_endpoint(error: &SyncTaskEndpointError) -> Option<TaskOutcome> {
         Some(match error {
             // The reason names the URL and the rule, which every reader of the task sees
             SyncTaskEndpointError::Rejected(e) => {
@@ -40,7 +68,7 @@ impl SyncTaskOutcome {
         })
     }
 
-    pub(crate) fn failed_by_sync(
+    fn failed_by_sync(
         error: &SyncError,
         direction: SyncDirection,
     ) -> Result<TaskOutcome, InternalError> {

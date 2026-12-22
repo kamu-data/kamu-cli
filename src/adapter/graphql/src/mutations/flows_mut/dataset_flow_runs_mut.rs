@@ -397,6 +397,22 @@ impl<'a> DatasetFlowRunsMut<'a> {
     ) -> Result<TriggerFlowResult> {
         // No constraints on dataset kind for push flows
 
+        let flow_binding = afs::push_dataset_binding(self.dataset_request_state.dataset_id());
+
+        // A pending flow would take the trigger in without its destination
+        let flow_query_service = from_catalog_n!(ctx, dyn fs::FlowQueryService);
+        if flow_query_service
+            .find_pending_flow(&flow_binding)
+            .await?
+            .is_some()
+        {
+            return Ok(TriggerFlowResult::PreconditionsNotMet(
+                FlowPreconditionsNotMet::new(
+                    "a push of this dataset is already pending or running",
+                ),
+            ));
+        }
+
         let destination = match resolve_push_destination(
             ctx,
             self.dataset_request_state,
@@ -410,8 +426,6 @@ impl<'a> DatasetFlowRunsMut<'a> {
 
         let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
         let logged_account = utils::get_logged_account(ctx);
-
-        let flow_binding = afs::push_dataset_binding(self.dataset_request_state.dataset_id());
 
         let flow_state = flow_run_service
             .run_flow_manually(

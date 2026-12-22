@@ -238,7 +238,7 @@ the events.
 | `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time. Also names the `Task` resource that runs the task, or none for a task of the legacy task system |
 | `TaskRunning` | Sets `running_since`, clears the start condition. Recorded once per task |
 | `TaskFinished` | Clears the start condition. Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed`. Rejected unless a task awaits or has an executor |
-| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes |
+| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes. Also ends a flow with a `Failed` outcome before it has a task, when its task is refused (`Flow::fail_before_task`); this clears the planned activation time, and the stores drop the flow from the due ones |
 | `Aborted` | Outcome `Aborted`; idempotent; rejected after success |
 
 `Flow::on_task_finished` computes `next_attempt_at` from the retry policy only for
@@ -457,8 +457,9 @@ rolls back the whole activation, including the task.
   node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. The task [runs with the
   permissions](task-resources.md#whom-a-task-runs-as) of that account, so a flow fails once the owner of its dataset
   loses access to an input. Its numeric task ID
-  comes from the sequence of the legacy tasks, so one history can hold both. A rejected apply fails the
-  activation.
+  comes from the sequence of the legacy tasks, so one history can hold both. Apply would refuse the same task
+  again, so a refusal fails the flow for good, with the refusal as an unrecoverable error, such as when a secret set
+  that a push names was deleted after the trigger.
 
 ### Progress of a task
 
@@ -913,12 +914,12 @@ verification any.
 | --- | --- | --- |
 | `Dataset.flows.configs.byType(datasetFlowType)` | `queries/datasets/dataset_flow_configs.rs` | `FlowConfigurationService::find_configuration` |
 | `Dataset.flows.triggers.byType(datasetFlowType)` | `queries/datasets/dataset_flow_triggers.rs` | `FlowTriggerService::find_trigger` |
-| `Dataset.flows.runs.getFlow(flowId)` | `queries/datasets/dataset_flow_runs.rs` | `FlowQueryService::get_flow`, after checking the flow's scope is this dataset; otherwise `FlowNotFound` |
-| `Dataset.flows.runs.listFlows(page, perPage, filters, order)` | same | `FlowQueryService::list_scoped_flows` |
+| `Dataset.flows.runs.getFlow(flowId)` | `queries/datasets/dataset_flow_runs.rs` | `FlowQueryService::get_flow`, after checking the flow's scope is this dataset; otherwise `FlowNotFound`. A push flow without `Maintain` is `FlowNotFound` too, as it shows where the dataset is pushed |
+| `Dataset.flows.runs.listFlows(page, perPage, filters, order)` | same | `FlowQueryService::list_scoped_flows`, without push flows for a caller without `Maintain` (`flow_types_visible_without_maintain`) |
 | `Dataset.flows.runs.listFlowInitiators` | same | `list_scoped_flow_initiators` + `AccountService` |
 | `Dataset.flows.processes.primary` | `queries/datasets/dataset_flow_processes.rs` | `FlowProcessStateQuery::try_get_process_state` for the ingest (root) or transform (derivative) binding; synthesizes an `Unconfigured` state if none |
 | `Dataset.flows.processes.webhooks { rollup, subprocesses }` | `queries/webhooks/webhook_flow_subprocess_group.rs` | `FlowProcessStateQuery::rollup` / `list_processes` over the dataset's subscription scopes |
-| `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets |
+| `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets; push flows only for the account itself or an administrator |
 | `Account.flows.runs.listDatasetsWithFlow` | same | `FlowQueryService::list_flow_scopes_matching_scope_query` with the scope query `listFlows` uses unfiltered |
 | `Account.flows.processes.{primaryRollup, webhookRollup, fullRollup}` | `queries/accounts/account_flow_processes.rs` | `FlowProcessStateQuery::rollup` |
 | `Account.flows.processes.{primaryCards, webhookCards, allCards}` | same | `FlowProcessStateQuery::list_processes`; `allCards` returns the union `AccountFlowProcessCard = Dataset \| Webhook` |
@@ -949,7 +950,7 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
 | `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the replayed transforms, also of transforms replaced since, readable by the caller. A root has nothing to replay |
-| `runs.triggerPushFlow(pushConfigInput)` | same | a network address of the destination; each set that `auth` names is in the account of the dataset's owner and usable by the caller, whose references become handles in the configuration (`resolve_push_destination`) |
+| `runs.triggerPushFlow(pushConfigInput)` | same | no push flow of the dataset pending, as it would take the trigger in without its destination; a network address of the destination, at most 1 KiB; each set that `auth` names is in the account of the dataset's owner and usable by the caller, whose references become handles in the configuration (`resolve_push_destination`) |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
 | `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |

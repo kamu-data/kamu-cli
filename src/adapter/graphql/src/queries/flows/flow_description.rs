@@ -444,8 +444,23 @@ impl FlowDescriptionVerifyResult {
 /// Result of a push flow
 #[derive(Union)]
 enum FlowDescriptionPushResult {
-    UpToDate(FlowDescriptionReorganizationNothingToDo),
+    UpToDate(FlowDescriptionPushResultUpToDate),
     Success(FlowDescriptionPushResultSuccess),
+}
+
+/// The remote dataset already had every block, so nothing was pushed
+#[derive(SimpleObject)]
+struct FlowDescriptionPushResultUpToDate {
+    /// Fixed status text
+    message: String,
+}
+
+impl Default for FlowDescriptionPushResultUpToDate {
+    fn default() -> Self {
+        Self {
+            message: "The remote dataset is up to date".to_string(),
+        }
+    }
 }
 
 /// Dataset was pushed to the remote one
@@ -479,7 +494,7 @@ impl FlowDescriptionPushResult {
                     num_blocks: sync_result.num_blocks,
                     num_records: sync_result.num_records,
                 }),
-                None => Self::UpToDate(FlowDescriptionReorganizationNothingToDo::default()),
+                None => Self::UpToDate(FlowDescriptionPushResultUpToDate::default()),
             },
         ))
     }
@@ -838,20 +853,20 @@ impl FlowDescriptionBuilder {
                 })
             }
 
-            FLOW_TYPE_DATASET_PUSH => {
-                let rule = flow_state
-                    .config_snapshot
-                    .as_ref()
-                    .map(FlowConfigRulePush::from_flow_config)
-                    .transpose()?
-                    .ok_or_else(|| InternalError::new("A push flow has no destination"))?;
-                FlowDescriptionDataset::Push(FlowDescriptionDatasetPush {
+            FLOW_TYPE_DATASET_PUSH => match FlowConfigRulePush::of_flow(flow_state) {
+                Ok(rule) => FlowDescriptionDataset::Push(FlowDescriptionDatasetPush {
                     destination_url: rule.destination.url,
                     push_result: FlowDescriptionPushResult::from_maybe_flow_outcome(
                         flow_state.outcome.as_ref(),
                     )?,
-                })
-            }
+                }),
+                Err(e) => {
+                    tracing::warn!(flow_id = %flow_state.flow_id, error = %e, "Push flow without its rule");
+                    FlowDescriptionDataset::Unknown(FlowDescriptionUnknown {
+                        message: e.to_string(),
+                    })
+                }
+            },
 
             _ => {
                 tracing::error!("Unexpected flow type: {flow_type} for flow state: {flow_state:?}",);

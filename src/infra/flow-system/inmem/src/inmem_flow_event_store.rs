@@ -213,7 +213,10 @@ impl InMemoryFlowEventStore {
             }
         }
         // and removals
-        else if let FlowEvent::Aborted(_) | FlowEvent::TaskScheduled(_) = &event {
+        else if let FlowEvent::Aborted(_)
+        | FlowEvent::TaskScheduled(_)
+        | FlowEvent::Completed(_) = &event
+        {
             let flow_id = event.flow_id();
             Self::remove_flow_scheduling_record(state, flow_id);
         }

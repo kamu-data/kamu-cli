@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use background_agent_host::CancellationToken;
-use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_core::{
     PullLocalTarget,
     SyncFromJob,
@@ -114,23 +114,7 @@ impl JobTaskWorker for SyncFromTaskWorker {
             Err(e) => e,
         };
 
-        let outcome = match &error {
-            SyncTaskError::Endpoint(e) => match SyncTaskOutcome::failed_by_endpoint(e) {
-                Some(outcome) => outcome,
-                None => return Err(error.int_err()),
-            },
-            SyncTaskError::Job(e) => match e {
-                SyncFromJobError::TargetDeleted(e) => {
-                    JobTaskOutcome::failed_by_missing_dataset(e, target)?
-                }
-                SyncFromJobError::Access(e) => JobTaskOutcome::failed_by_access(e, target)?,
-                SyncFromJobError::Sync(e) => {
-                    SyncTaskOutcome::failed_by_sync(e, SyncDirection::Pull)?
-                }
-                SyncFromJobError::Hook(_) => return Err(error.int_err()),
-            },
-        };
-        Ok(Some(outcome))
+        SyncTaskOutcome::failed(target, error).map(Some)
     }
 }
 

@@ -411,9 +411,13 @@ impl Projection for FlowState {
                         }
                     }
 
-                    E::Completed(FlowEventCompleted { event_time, .. }) => {
-                        if let Some(outcome) = &s.outcome {
-                            if let FlowOutcome::Aborted = outcome {
+                    E::Completed(FlowEventCompleted {
+                        event_time,
+                        ref outcome,
+                        ..
+                    }) => {
+                        if let Some(own_outcome) = &s.outcome {
+                            if let FlowOutcome::Aborted = own_outcome {
                                 Err(ProjectionError::new(Some(s), event))
                             } else {
                                 let timing = FlowTimingRecords {
@@ -422,6 +426,21 @@ impl Projection for FlowState {
                                 };
                                 Ok(FlowState { timing, ..s })
                             }
+                        } else if let FlowOutcome::Failed(_) = outcome
+                            && s.timing.awaiting_executor_since.is_none()
+                        {
+                            // Failed before it had a task to wait for
+                            Ok(FlowState {
+                                outcome: Some(outcome.clone()),
+                                timing: FlowTimingRecords {
+                                    scheduled_for_activation_at: None,
+                                    last_attempt_finished_at: Some(event_time),
+                                    completed_at: Some(event_time),
+                                    ..s.timing
+                                },
+                                start_condition: None,
+                                ..s
+                            })
                         } else {
                             Err(ProjectionError::new(Some(s), event))
                         }

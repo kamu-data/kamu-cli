@@ -29,6 +29,7 @@ use serde_json::json;
 use crate::private_datasets::{
     PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
     private_datasets_config_with_new_task_system,
+    with_fast_flows,
 };
 use crate::resources::ResourceCtx;
 use crate::resources::fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG;
@@ -44,9 +45,9 @@ pub fn sync_tasks_kamu_config() -> String {
 
 /// [`sync_tasks_kamu_config`] with flows in the legacy task system
 pub fn sync_tasks_kamu_config_with_legacy_task_system() -> String {
-    with_secrets_encryption(&format!(
-        "{PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG}  flowSystem: {{ awaitingStepSecs: 1, \
-         mandatoryThrottlingPeriodSecs: 1 }}\n  backgroundAgents: {{ maxListeningTimeout: 1s }}\n"
+    with_secrets_encryption(&with_fast_flows(
+        PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
+        None,
     ))
 }
 
@@ -59,7 +60,7 @@ fn with_secrets_encryption(config: &str) -> String {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Alice, a maintainer, pushes her dataset to another node and pulls its new
+/// Alice, the owner, pushes her dataset to another node and pulls its new
 /// data back, with a token from a secret set of her own. Without the token, the
 /// remote does not show her the dataset, and she may not use a local address
 pub async fn test_resources_sync_tasks_use_credentials_of_their_spec(
@@ -112,7 +113,7 @@ pub async fn test_resources_sync_tasks_use_credentials_of_their_spec(
         .assert_sync_to_refused(
             "player-scores",
             "file:///tmp/player-scores/",
-            "only an administrator may sync with a 'file' URL",
+            "a 'file' URL may reach what only the node may use",
         )
         .await;
 }
@@ -147,6 +148,8 @@ pub async fn test_resources_sync_from_task_serves_ingest_flow_of_pulled_dataset(
         .assert_dataset_tasks("city-population", "SyncFrom", &["Success"])
         .await;
 }
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// A push flow of alice's dataset pushes it with a `SyncTo` task
 pub async fn test_resources_push_flow_uses_a_secret_of_the_owner(anonymous: KamuApiServerClient) {
@@ -196,11 +199,7 @@ impl SyncTasksHarness {
     async fn new(anonymous: &KamuApiServerClient, dataset_name: &str) -> Self {
         let [alice] = make_logged_clients(anonymous, ["alice"]).await;
 
-        let remote_config = format!(
-            "{MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER}  flowSystem: {{ awaitingStepSecs: 1, \
-             mandatoryThrottlingPeriodSecs: 1 }}\n  backgroundAgents: {{ maxListeningTimeout: 1s \
-             }}\n"
-        );
+        let remote_config = with_fast_flows(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER, None);
         let remote_workspace = KamuCliPuppet::new_workspace_tmp_with(
             NewWorkspaceOptions::builder()
                 .is_multi_tenant(true)

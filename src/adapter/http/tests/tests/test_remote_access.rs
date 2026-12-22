@@ -120,25 +120,36 @@ async fn test_credentials_refused_where_they_do_not_fit() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// `reqwest` drops `Authorization` only when the host or the port changes, so a
+/// redirect that leaves the origin is not followed with any credentials
 #[test_log::test(tokio::test)]
-async fn test_custom_headers_never_follow_a_redirect_to_another_server() {
+async fn test_credentials_never_follow_a_redirect_to_another_origin() {
     let first = CapturingServer::start().await;
     let second = CapturingServer::start().await;
     first.redirect("/elsewhere/refs/head", second.url("http", "foo/refs/head"));
     first.redirect("/moved/refs/head", first.url("http", "foo/refs/head"));
-    let headers_access = RemoteAccess::http_headers([api_key("named-key")]).unwrap();
 
-    RemoteAccessHarness::read_head(&first.url("http", "elsewhere/"), &headers_access).await;
-    assert_eq!(second.credentials_of_requests(), vec![]);
+    for (access, credentials) in [
+        (
+            RemoteAccess::http_headers([api_key("named-key")]).unwrap(),
+            Credentials::api_key("named-key"),
+        ),
+        (
+            RemoteAccess::bearer("s3cret").unwrap(),
+            Credentials::authorization("Bearer s3cret"),
+        ),
+    ] {
+        first.clear();
+        RemoteAccessHarness::read_head(&first.url("http", "elsewhere/"), &access).await;
+        assert_eq!(second.credentials_of_requests(), vec![]);
 
-    // Followed on the same server, and without such headers
-    first.clear();
-    RemoteAccessHarness::read_head(&first.url("http", "moved/"), &headers_access).await;
-    assert_eq!(
-        first.credentials_of_requests(),
-        vec![Credentials::api_key("named-key"); 2]
-    );
+        // Followed on the same server
+        first.clear();
+        RemoteAccessHarness::read_head(&first.url("http", "moved/"), &access).await;
+        assert_eq!(first.credentials_of_requests(), vec![credentials; 2]);
+    }
 
+    // And without credentials
     RemoteAccessHarness::read_head(&first.url("http", "elsewhere/"), &RemoteAccess::Anonymous)
         .await;
     assert_eq!(

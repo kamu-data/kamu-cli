@@ -115,7 +115,7 @@ use uuid::Uuid;
 async fn test_new_task_system_runs_a_supported_flow_as_a_task_resource() {
     let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
 
-    let task_id = harness.activate(flow_id).await.unwrap();
+    let task_id = harness.activate(flow_id).await.unwrap().unwrap();
 
     let scheduled = harness.scheduled_task(flow_id).await.unwrap();
     assert_eq!(scheduled.task_id, task_id);
@@ -158,8 +158,8 @@ async fn test_new_task_system_runs_both_kinds_of_tasks_side_by_side() {
     let resource_flow_id = harness.create_flow(TestFlowTask::Resource).await;
     let legacy_flow_id = harness.create_flow(TestFlowTask::LegacyOnly).await;
 
-    let first_task_id = harness.activate(legacy_flow_id).await.unwrap();
-    let second_task_id = harness.activate(resource_flow_id).await.unwrap();
+    let first_task_id = harness.activate(legacy_flow_id).await.unwrap().unwrap();
+    let second_task_id = harness.activate(resource_flow_id).await.unwrap().unwrap();
 
     assert_ne!(first_task_id, second_task_id);
     assert!(harness.is_legacy_task(first_task_id).await);
@@ -179,7 +179,7 @@ async fn test_legacy_task_system_runs_a_supported_flow_as_a_legacy_task() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::Legacy).await;
     let flow_id = harness.create_flow(TestFlowTask::Resource).await;
 
-    let task_id = harness.activate(flow_id).await.unwrap();
+    let task_id = harness.activate(flow_id).await.unwrap().unwrap();
 
     assert!(harness.is_legacy_task(task_id).await);
     let scheduled = harness.scheduled_task(flow_id).await.unwrap();
@@ -190,17 +190,26 @@ async fn test_legacy_task_system_runs_a_supported_flow_as_a_legacy_task() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_rejected_task_resource_fails_the_activation() {
+async fn test_rejected_task_resource_fails_the_flow_for_good() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
-    let flow_id = harness.create_flow(TestFlowTask::RejectedResource).await;
+    let flow_id = harness
+        .create_flow_with_retries(TestFlowTask::RejectedResource, 3)
+        .await;
 
-    let err = harness.activate(flow_id).await.unwrap_err();
+    assert_matches!(harness.activate(flow_id).await, Ok(None));
 
-    let message = format!("{err:?}");
-    assert!(
-        message.contains(&format!("Task of flow {flow_id} was rejected")),
-        "{message}"
+    let flow = harness.flow(flow_id).await;
+    assert_eq!(flow.status(), FlowStatus::Finished);
+    assert_matches!(
+        &flow.outcome,
+        Some(FlowOutcome::Failed(error))
+            if !error.recoverable
+                && error.general_message().is_some_and(|message| {
+                    message.starts_with("The task of the flow was refused: ")
+                })
     );
+    assert_eq!(flow.timing.scheduled_for_activation_at, None);
+    assert_eq!(harness.flows_due_for_activation().await, Vec::new());
     assert_matches!(harness.scheduled_task(flow_id).await, None);
     assert_eq!(harness.count_task_resources().await, 0);
 }
@@ -779,7 +788,7 @@ async fn test_system_gc_flow_runs_as_a_legacy_task_of_the_same_duration() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::Legacy).await;
     let flow_id = harness.create_gc_flow(None).await;
 
-    let task_id = harness.activate(flow_id).await.unwrap();
+    let task_id = harness.activate(flow_id).await.unwrap().unwrap();
 
     assert_eq!(
         harness.legacy_task(task_id).await.unwrap().logical_plan,
@@ -1170,8 +1179,9 @@ impl FlowTaskResourcesHarness {
         flow_id
     }
 
-    /// Activates the flow in a transaction, as the flow agent does
-    async fn activate(&self, flow_id: FlowID) -> Result<TaskID, InternalError> {
+    /// Activates the flow in a transaction, as the flow agent does. `None` if
+    /// the flow failed, as its task was refused
+    async fn activate(&self, flow_id: FlowID) -> Result<Option<TaskID>, InternalError> {
         let flow_agent = self.catalog().get_one::<dyn FlowAgentTestDriver>().unwrap();
         let now = self.time_source().now();
         DatabaseTransactionRunner::from(self.catalog().clone())
@@ -1260,7 +1270,7 @@ impl FlowTaskResourcesHarness {
 
     /// Activates the flow, and reports its legacy task as run to the outcome
     async fn run_legacy_attempt(&self, flow_id: FlowID, outcome: TaskOutcome) -> TaskID {
-        let task_id = self.activate(flow_id).await.unwrap();
+        let task_id = self.activate(flow_id).await.unwrap().unwrap();
         let now = self.time_source().now();
         let metadata = TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, flow_id.to_string())]);
         for message in [
@@ -1518,6 +1528,14 @@ impl FlowTaskResourcesHarness {
             .collect()
     }
 
+    /// Flows due for activation at any time
+    async fn flows_due_for_activation(&self) -> Vec<DueFlowActivation> {
+        self.flow_event_store()
+            .get_flows_due_for_activation(DateTime::<Utc>::MAX_UTC, None, 100)
+            .await
+            .unwrap()
+    }
+
     async fn scheduled_task(&self, flow_id: FlowID) -> Option<FlowEventTaskScheduled> {
         self.flow_events(flow_id)
             .await
@@ -1758,11 +1776,13 @@ impl FlowEventStore for InterruptibleFlowEventStore {
 
     async fn get_flows_due_for_activation(
         &self,
-        _: DateTime<Utc>,
-        _: Option<DueFlowActivation>,
-        _: usize,
+        up_to: DateTime<Utc>,
+        after: Option<DueFlowActivation>,
+        limit: usize,
     ) -> Result<Vec<DueFlowActivation>, InternalError> {
-        unimplemented!()
+        self.inner
+            .get_flows_due_for_activation(up_to, after, limit)
+            .await
     }
 
     fn get_all_flow_ids_matching_scope_query(

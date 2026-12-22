@@ -527,12 +527,12 @@ as the [`SyncTo` task](task-resources.md#syncto) does with `flowSystem.taskSyste
 | | Push task | `SyncTo` task |
 | --- | --- | --- |
 | Runs as | the node | its identity |
-| Credentials without `auth` | none | the node's, for an administrator or a task the node created |
-| Addresses | network ones only, whoever asked for the push | any but IPFS for an administrator |
+| Credentials without `auth` | none | the node's, for a task an administrator applied; none for one a push flow created ([rules](task-resources.md#syncfrom)) |
+| Addresses | network ones only, whoever asked for the push | any but IPFS for a task an administrator applied; network ones otherwise |
 | Values that `auth` names | read as the node; the plan holds them as handles, resolved for the caller who asked for the push | read as the identity |
 | A later attempt | plans afresh | follows the stored `SyncToPlan` |
 
-The runner sorts errors through `SyncToTaskWorker::failed_outcome` into `TaskError::general` with the same
+The runner sorts errors through `SyncTaskOutcome::failed` into `TaskError::general` with the same
 message and recoverability; an internal error stays empty and recoverable. The success result is
 `TaskResultDatasetPush`, whose `sync_result` is the `SyncResult` of a `SyncTo` task, or none when the remote was at
 the head already.

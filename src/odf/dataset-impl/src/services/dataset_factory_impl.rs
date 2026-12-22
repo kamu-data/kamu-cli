@@ -370,7 +370,7 @@ impl DatasetFactory for DatasetFactoryImpl {
     ) -> Result<Arc<dyn Dataset>, BuildDatasetError> {
         match url.scheme() {
             "file" | "ipfs" | "ipns" | "ipfs+http" | "ipfs+https" | "ipns+http" | "ipns+https"
-                if !matches!(access, RemoteAccess::Node) =>
+                if !access.is_node() =>
             {
                 Err(RemoteAccess::unsupported(url).into())
             }

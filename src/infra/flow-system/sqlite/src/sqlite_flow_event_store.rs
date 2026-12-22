@@ -152,7 +152,7 @@ impl SqliteFlowEventStore {
                         maybe_scheduled_for_activation_at = Some(next_activation_time);
                     }
                 }
-                FlowEvent::Aborted(_) | FlowEvent::TaskScheduled(_) => {
+                FlowEvent::Aborted(_) | FlowEvent::TaskScheduled(_) | FlowEvent::Completed(_) => {
                     maybe_scheduled_for_activation_at = None;
                     reset_scheduled_for_activation_at = true;
                 }
@@ -161,8 +161,7 @@ impl SqliteFlowEventStore {
                 | FlowEvent::ConfigSnapshotModified(_)
                 | FlowEvent::RetryPolicyModified(_)
                 | FlowEvent::ActivationCauseAdded(_)
-                | FlowEvent::TaskRunning(_)
-                | FlowEvent::Completed(_) => {
+                | FlowEvent::TaskRunning(_) => {
                     reset_scheduled_for_activation_at = false;
                 }
             }

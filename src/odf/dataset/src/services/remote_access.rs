@@ -19,11 +19,10 @@ use crate::{BuildDatasetError, OdfServerAccessTokenResolver, UnsupportedProtocol
 
 /// The credentials a dataset behind a URL is opened with. Its `Debug` output
 /// shows no secrets
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub enum RemoteAccess {
     /// Whatever this node has access to: its stored access tokens, its cloud
     /// credentials, its disk and its IPFS gateway
-    #[default]
     Node,
 
     /// No credentials at all
@@ -37,9 +36,22 @@ pub enum RemoteAccess {
 
 impl RemoteAccess {
     pub fn bearer(token: &str) -> Result<Self, InvalidHeaderValue> {
+        Ok(Self::HttpHeaders(Self::bearer_headers(token)?))
+    }
+
+    fn bearer_headers(token: &str) -> Result<HeaderMap, InvalidHeaderValue> {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, sensitive(&format!("Bearer {token}"))?);
-        Ok(Self::HttpHeaders(headers))
+        Ok(headers)
+    }
+
+    /// Whether these are the node's own credentials, which alone reach its disk
+    /// and its IPFS gateway
+    pub fn is_node(&self) -> bool {
+        match self {
+            Self::Node => true,
+            Self::Anonymous | Self::HttpHeaders(_) | Self::S3(_) => false,
+        }
     }
 
     pub fn http_headers(
@@ -59,14 +71,10 @@ impl RemoteAccess {
         node_tokens: &dyn OdfServerAccessTokenResolver,
     ) -> Result<HeaderMap, BuildDatasetError> {
         match self {
-            Self::Node => {
-                let mut headers = HeaderMap::new();
-                if let Some(token) = node_tokens.resolve_odf_dataset_access_token(http_url) {
-                    let value = sensitive(&format!("Bearer {token}")).int_err()?;
-                    headers.insert(AUTHORIZATION, value);
-                }
-                Ok(headers)
-            }
+            Self::Node => match node_tokens.resolve_odf_dataset_access_token(http_url) {
+                Some(token) => Ok(Self::bearer_headers(&token).int_err()?),
+                None => Ok(HeaderMap::new()),
+            },
             Self::Anonymous => Ok(HeaderMap::new()),
             Self::HttpHeaders(headers) => Ok(headers.clone()),
             Self::S3(_) => Err(Self::unsupported(http_url).into()),

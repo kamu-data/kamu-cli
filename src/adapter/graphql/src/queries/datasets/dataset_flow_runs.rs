@@ -11,6 +11,7 @@ use database_common::PaginationOpts;
 use futures::TryStreamExt;
 use kamu_accounts::AccountService;
 use kamu_adapter_flow_dataset as afs;
+use kamu_datasets::DatasetPermission;
 use kamu_flow_system as fs;
 
 use crate::mutations::{FlowInDatasetError, FlowNotFound, check_if_flow_belongs_to_dataset};
@@ -20,6 +21,8 @@ use crate::queries::{
     DatasetRequestState,
     Flow,
     FlowRunOrder,
+    flow_types_visible_without_maintain,
+    is_flow_visible_without_maintain,
     prepare_flows_filter_by_initiator,
     prepare_flows_filter_by_types,
     prepare_flows_scope_query,
@@ -44,6 +47,15 @@ impl<'a> DatasetFlowRuns<'a> {
         }
     }
 
+    #[graphql(skip)]
+    async fn can_maintain(&self, ctx: &Context<'_>) -> Result<bool> {
+        Ok(self
+            .dataset_request_state
+            .granted_dataset_permissions(ctx)
+            .await?
+            .contains(&DatasetPermission::Maintain))
+    }
+
     /// Returns a flow of this dataset by its ID
     #[tracing::instrument(level = "info", name = DatasetFlowRuns_get_flow, skip_all, fields(%flow_id))]
     pub async fn get_flow(&self, ctx: &Context<'_>, flow_id: FlowID) -> Result<GetFlowResult> {
@@ -62,6 +74,9 @@ impl<'a> DatasetFlowRuns<'a> {
             .get_flow(flow_id.into())
             .await
             .int_err()?;
+        if !is_flow_visible_without_maintain(&flow_state) && !self.can_maintain(ctx).await? {
+            return Ok(GetFlowResult::NotFound(FlowNotFound { flow_id }));
+        }
 
         Ok(GetFlowResult::Success(GetFlowSuccess {
             flow: Flow::build_batch(vec![flow_state], ctx)
@@ -96,27 +111,32 @@ impl<'a> DatasetFlowRuns<'a> {
             &[dataset_id],
         );
 
-        let maybe_filters = match filters {
+        let mut flow_filters = match filters {
             Some(filters) => {
                 let by_initiator = prepare_flows_filter_by_initiator(filters.by_initiator);
 
                 let by_flow_types = prepare_flows_filter_by_types(filters.by_process_type.as_ref());
 
-                Some(kamu_flow_system::FlowFilters {
+                fs::FlowFilters {
                     by_flow_types,
                     by_flow_statuses: filters
                         .by_status
                         .map(|statuses| statuses.into_iter().map(Into::into).collect()),
                     by_initiator,
-                })
+                }
             }
-            None => None,
+            None => fs::FlowFilters::default(),
         };
+        if !self.can_maintain(ctx).await? {
+            flow_filters.by_flow_types = Some(flow_types_visible_without_maintain(
+                flow_filters.by_flow_types,
+            ));
+        }
 
         let flows_state_listing = flow_query_service
             .list_scoped_flows(
                 scope_query,
-                maybe_filters.unwrap_or_default(),
+                flow_filters,
                 order.map(FlowRunOrder::into_domain).unwrap_or_default(),
                 PaginationOpts::from_page(page, per_page),
             )

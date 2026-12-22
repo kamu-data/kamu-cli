@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use kamu_task_system::{TaskID, TaskOutcome};
+use kamu_task_system::{TaskError, TaskID, TaskOutcome};
 
 use crate::*;
 
@@ -231,6 +231,22 @@ impl Flow {
         }
 
         Ok(true)
+    }
+
+    /// Fails the flow before it has a task to wait for, as when the task the
+    /// flow needs cannot be created
+    pub fn fail_before_task(
+        &mut self,
+        now: DateTime<Utc>,
+        error: TaskError,
+    ) -> Result<(), ProjectionError<FlowState>> {
+        self.apply(FlowEventCompleted {
+            event_time: now,
+            flow_id: self.flow_id,
+            flow_binding: self.flow_binding.clone(),
+            outcome: FlowOutcome::Failed(error),
+            late_activation_causes: self.late_activation_causes.clone(),
+        })
     }
 
     /// Whether the flow has moved on from the task: it has its outcome, a newer

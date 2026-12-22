@@ -4403,7 +4403,7 @@ type FlowDescriptionDatasetVerify {
 """
 Result of a push flow
 """
-union FlowDescriptionPushResult = FlowDescriptionReorganizationNothingToDo | FlowDescriptionPushResultSuccess
+union FlowDescriptionPushResult = FlowDescriptionPushResultUpToDate | FlowDescriptionPushResultSuccess
 
 """
 Dataset was pushed to the remote one
@@ -4426,6 +4426,16 @@ type FlowDescriptionPushResultSuccess {
 	Number of data records pushed
 	"""
 	numRecords: Int!
+}
+
+"""
+The remote dataset already had every block, so nothing was pushed
+"""
+type FlowDescriptionPushResultUpToDate {
+	"""
+	Fixed status text
+	"""
+	message: String!
 }
 
 """

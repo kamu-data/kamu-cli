@@ -866,6 +866,7 @@ impl BaseGQLFlowRunsHarness {
             .mimic_flow_scheduled(&self.catalog_authorized, flow_id, schedule_time)
             .await
             .unwrap()
+            .unwrap()
     }
 
     pub async fn mimic_flow_secondary_activation_cause(

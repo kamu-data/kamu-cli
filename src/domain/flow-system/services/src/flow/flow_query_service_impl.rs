@@ -118,6 +118,16 @@ impl FlowQueryService for FlowQueryServiceImpl {
         Ok(flow.into())
     }
 
+    #[tracing::instrument(level = "debug", name = FlowQueryServiceImpl_find_pending_flow, skip_all, fields(?flow_binding))]
+    async fn find_pending_flow(
+        &self,
+        flow_binding: &FlowBinding,
+    ) -> Result<Option<FlowID>, InternalError> {
+        self.flow_event_store
+            .try_get_pending_flow(flow_binding)
+            .await
+    }
+
     #[tracing::instrument(level = "debug", name = FlowQueryServiceImpl_get_flows, skip_all, fields(?flow_ids))]
     async fn get_flows(&self, flow_ids: &[FlowID]) -> Result<Vec<FlowState>, InternalError> {
         let mut flow_states = Vec::with_capacity(flow_ids.len());

@@ -671,7 +671,7 @@ or of an input that the pulled blocks activate:
 | The remote refused access | no |
 | The remote dataset does not exist, the histories diverged, the local dataset is ahead, the remote is another dataset or is corrupted: each with a message of its own | no |
 | The URL is of a kind the node cannot pull from | no |
-| The network and any other failure, as "The sync with the remote failed" | yes |
+| The network and any other failure, as "The sync with the remote failed": recoverable unless the sync itself cannot succeed on a retry, such as a name taken by another dataset or a seed block it would overwrite (`SyncError::is_recoverable`) | mostly |
 
 ### SyncTo
 

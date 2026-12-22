@@ -290,6 +290,13 @@ database_transactional_test!(
     harness = SqliteFlowEventStoreHarness
 );
 
+database_transactional_test!(
+    storage = sqlite,
+    fixture =
+        kamu_flow_system_repo_tests::test_flow_event_store::test_flow_activation_visibility_when_failed_before_activation,
+    harness = SqliteFlowEventStoreHarness
+);
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 database_transactional_test!(

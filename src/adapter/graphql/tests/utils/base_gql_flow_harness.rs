@@ -89,18 +89,34 @@ impl BaseGQLFlowHarness {
 
     /// Catalog of another account, a maintainer of the given dataset only
     pub async fn maintainer_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
-        let maintainer = CurrentAccountSubject::new_test_with(&"maintainer");
+        self.catalog_with_role(
+            "maintainer",
+            AccountToDatasetRelation::Maintainer,
+            dataset_id,
+        )
+        .await
+    }
+
+    /// Catalog of another account, a reader of the given dataset only
+    pub async fn reader_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
+        self.catalog_with_role("reader", AccountToDatasetRelation::Reader, dataset_id)
+            .await
+    }
+
+    async fn catalog_with_role(
+        &self,
+        account_name: &str,
+        relation: AccountToDatasetRelation,
+        dataset_id: &odf::DatasetID,
+    ) -> dill::Catalog {
+        let subject = CurrentAccountSubject::new_test_with(&account_name);
         self.catalog_authorized
             .get_one::<dyn RebacService>()
             .unwrap()
-            .set_account_dataset_relation(
-                maintainer.account_id(),
-                AccountToDatasetRelation::Maintainer,
-                dataset_id,
-            )
+            .set_account_dataset_relation(subject.account_id(), relation, dataset_id)
             .await
             .unwrap();
-        self.catalog_for_subject(maintainer)
+        self.catalog_for_subject(subject)
     }
 
     pub fn logged_account_id(&self) -> odf::AccountID {

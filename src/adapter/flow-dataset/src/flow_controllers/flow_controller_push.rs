@@ -39,17 +39,6 @@ impl FlowControllerPush {
     }
 }
 
-impl FlowControllerPush {
-    fn rule(flow: &fs::FlowState) -> Result<FlowConfigRulePush, InternalError> {
-        let snapshot = flow
-            .config_snapshot
-            .as_ref()
-            .filter(|snapshot| snapshot.rule_type == FlowConfigRulePush::TYPE_ID)
-            .ok_or_else(|| InternalError::new("A push flow has no destination"))?;
-        FlowConfigRulePush::from_flow_config(snapshot)
-    }
-}
-
 #[async_trait::async_trait]
 impl fs::FlowController for FlowControllerPush {
     fn flow_type(&self) -> &'static str {
@@ -61,7 +50,7 @@ impl fs::FlowController for FlowControllerPush {
         &self,
         flow: &fs::FlowState,
     ) -> Result<ts::LogicalPlan, InternalError> {
-        let rule = Self::rule(flow)?;
+        let rule = FlowConfigRulePush::of_flow(flow)?;
         Ok(ats::LogicalPlanDatasetPush {
             dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
             destination: rule.destination,
@@ -79,7 +68,7 @@ impl fs::FlowController for FlowControllerPush {
         let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
             return Ok(None);
         };
-        let rule = Self::rule(flow)?;
+        let rule = FlowConfigRulePush::of_flow(flow)?;
 
         Ok(Some(fs::FlowTaskResource {
             account: target.account.clone(),

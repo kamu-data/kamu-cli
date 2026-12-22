@@ -2312,7 +2312,7 @@ serves both steps for a principal:
 
 | Method | Does |
 | --- | --- |
-| `resolve_value_handle` | turns the reference into a `ValueHandle`, looking a name up in the reference's account or the caller's default one; the key is not checked yet |
+| `resolve_value_handle` | turns the reference into a `ValueHandle`, looking a name up in the reference's account, or else in the account the caller passes; the key is not checked yet |
 | `get_value` | reads the current value of a handle as a `SecretString`, decrypting a secret |
 
 Both read the accepted **spec**, not the projection: a value can be used as soon as its set is

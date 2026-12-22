@@ -63,13 +63,15 @@ impl ConfigValueResolverImpl {
         }
 
         let Some(name) = &value_ref.name else {
-            return Err(invalid_ref("it has no ID or name"));
+            return Err(Self::invalid_ref("it has no ID or name"));
         };
         let Some(type_ref) = &value_ref.r#type else {
-            return Err(invalid_ref("it has a name, but no type"));
+            return Err(Self::invalid_ref("it has a name, but no type"));
         };
-        let Some(schema) = find_set_type(type_ref)? else {
-            return Err(invalid_ref("its type is neither VariableSet nor SecretSet"));
+        let Some(schema) = Self::find_set_type(type_ref)? else {
+            return Err(Self::invalid_ref(
+                "its type is neither VariableSet nor SecretSet",
+            ));
         };
         let Some(account_id) = self
             .find_account_id(value_ref.account.as_ref(), default_account_id)
@@ -98,7 +100,7 @@ impl ConfigValueResolverImpl {
             return Ok(Some(did.clone()));
         }
         let Some(name) = &account_ref.name else {
-            return Err(invalid_ref("its account has no DID or name"));
+            return Err(Self::invalid_ref("its account has no DID or name"));
         };
         let maybe_account_id = self.account_service.find_account_id_by_name(name).await?;
         Ok(maybe_account_id)
@@ -119,7 +121,7 @@ impl ConfigValueResolverImpl {
             return Ok(None);
         };
         if snapshot.headers.deletion_requested_at.is_some()
-            || !set_types().contains(&&snapshot.schema)
+            || !Self::set_types().contains(&&snapshot.schema)
         {
             return Ok(None);
         }
@@ -172,18 +174,18 @@ impl ConfigValueResolver for ConfigValueResolverImpl {
         default_account_id: &odf::AccountID,
     ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
         if value_ref.path.is_none() {
-            return Err(invalid_ref("it has no path to a value"));
+            return Err(Self::invalid_ref("it has no path to a value"));
         }
 
         let maybe_set = match self.find_set_id(value_ref, default_account_id).await? {
             Some(id) => self.find_usable_set(principal, &id).await?,
             None => None,
         };
-        let set = maybe_set.ok_or_else(|| set_not_found(value_ref))?;
+        let set = maybe_set.ok_or_else(|| Self::set_not_found(value_ref))?;
         if let Some(type_ref) = &value_ref.r#type
-            && find_set_type(type_ref)? != Some(&set.schema)
+            && Self::find_set_type(type_ref)? != Some(&set.schema)
         {
-            return Err(set_not_found(value_ref).into());
+            return Err(Self::set_not_found(value_ref).into());
         }
 
         Ok(odf::metadata::config::ValueHandle {
@@ -200,7 +202,7 @@ impl ConfigValueResolver for ConfigValueResolverImpl {
         principal: &odf::metadata::auth::PrincipalHandle,
         value_handle: &odf::metadata::config::ValueHandle,
     ) -> Result<SecretString, GetConfigValueError> {
-        let set_description = describe_set(
+        let set_description = Self::describe_set(
             resource_type_name(&value_handle.r#type)?.as_str(),
             &value_handle.name,
         );
@@ -224,58 +226,52 @@ impl ConfigValueResolver for ConfigValueResolverImpl {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn set_types() -> [&'static TypeUri; 2] {
-    [
-        VariableSetResource::type_uri(),
-        SecretSetResource::type_uri(),
-    ]
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// `None` when the reference names another type
-fn find_set_type(type_ref: &TypeRef) -> Result<Option<&'static TypeUri>, InternalError> {
-    for set_type in set_types() {
-        let matches = match type_ref {
-            TypeRef::Uri(uri) => uri == set_type,
-            TypeRef::Name(name) => *name == resource_type_name(set_type)?,
-        };
-        if matches {
-            return Ok(Some(set_type));
-        }
+impl ConfigValueResolverImpl {
+    fn set_types() -> [&'static TypeUri; 2] {
+        [
+            VariableSetResource::type_uri(),
+            SecretSetResource::type_uri(),
+        ]
     }
-    Ok(None)
-}
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn invalid_ref(reason: &'static str) -> ResolveValueHandleError {
-    InvalidValueRefError { reason }.into()
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Names the set the way the reference does, whether it exists or not
-fn set_not_found(value_ref: &odf::metadata::config::ValueRef) -> ConfigValueNotFoundError {
-    let type_name = match &value_ref.r#type {
-        Some(TypeRef::Uri(uri)) => {
-            resource_type_name(uri).map_or_else(|_| uri.to_string(), |name| name.to_string())
+    /// `None` when the reference names another type
+    fn find_set_type(type_ref: &TypeRef) -> Result<Option<&'static TypeUri>, InternalError> {
+        for set_type in Self::set_types() {
+            let matches = match type_ref {
+                TypeRef::Uri(uri) => uri == set_type,
+                TypeRef::Name(name) => *name == resource_type_name(set_type)?,
+            };
+            if matches {
+                return Ok(Some(set_type));
+            }
         }
-        Some(TypeRef::Name(name)) => name.to_string(),
-        None => "Set".to_string(),
-    };
-    let description = match (&value_ref.id, &value_ref.name) {
-        (Some(id), _) => describe_set(&type_name, id),
-        (None, Some(name)) => describe_set(&type_name, name),
-        (None, None) => type_name,
-    };
-    ConfigValueNotFoundError { description }
-}
+        Ok(None)
+    }
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+    fn invalid_ref(reason: &'static str) -> ResolveValueHandleError {
+        InvalidValueRefError { reason }.into()
+    }
 
-fn describe_set(type_name: &str, id_or_name: impl Display) -> String {
-    format!("{type_name} '{id_or_name}'")
+    /// Names the set the way the reference does, whether it exists or not
+    fn set_not_found(value_ref: &odf::metadata::config::ValueRef) -> ConfigValueNotFoundError {
+        let type_name = match &value_ref.r#type {
+            Some(TypeRef::Uri(uri)) => {
+                resource_type_name(uri).map_or_else(|_| uri.to_string(), |name| name.to_string())
+            }
+            Some(TypeRef::Name(name)) => name.to_string(),
+            None => "Set".to_string(),
+        };
+        let description = match (&value_ref.id, &value_ref.name) {
+            (Some(id), _) => Self::describe_set(&type_name, id),
+            (None, Some(name)) => Self::describe_set(&type_name, name),
+            (None, None) => type_name,
+        };
+        ConfigValueNotFoundError { description }
+    }
+
+    fn describe_set(type_name: &str, id_or_name: impl Display) -> String {
+        format!("{type_name} '{id_or_name}'")
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -21,6 +21,7 @@ use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::InternalError;
 use kamu_datasets::JOB_KAMU_DATASETS_DEPENDENCY_GRAPH_INDEXER;
 use kamu_flow_system::*;
+use kamu_resources::ApplyResourceRejection;
 use kamu_task_system::*;
 use messaging_outbox::*;
 use time_source::SystemTimeSource;
@@ -28,6 +29,7 @@ use tracing::Instrument as _;
 use wakeup_listener::{WakeHint, WakeupListener, WakeupListenerConfig};
 
 use crate::{
+    CreateFlowTaskError,
     FlowAbortHelper,
     FlowAgentMetrics,
     FlowCompletionMetrics,
@@ -442,7 +444,7 @@ impl FlowAgentImpl {
         target_catalog: Catalog,
         flow: &mut Flow,
         schedule_time: DateTime<Utc>,
-    ) -> Result<TaskID, ActivateFlowError> {
+    ) -> Result<Option<TaskID>, ActivateFlowError> {
         // Find a controller for this flow type
         let flow_controller =
             get_flow_controller_from_catalog(&target_catalog, &flow.flow_binding.flow_type)?;
@@ -454,10 +456,18 @@ impl FlowAgentImpl {
         let (task_id, maybe_task_resource_id) = match maybe_task_resource {
             Some(task_resource) => {
                 let flow_task_service = target_catalog.get_one::<FlowTaskService>().unwrap();
-                let (task_id, task_resource_id) = flow_task_service
+                match flow_task_service
                     .create_task(flow.flow_id, task_resource)
-                    .await?;
-                (task_id, Some(task_resource_id))
+                    .await
+                {
+                    Ok((task_id, task_resource_id)) => (task_id, Some(task_resource_id)),
+                    Err(CreateFlowTaskError::Rejected(rejection)) => {
+                        self.fail_flow_before_task(&target_catalog, flow, schedule_time, rejection)
+                            .await?;
+                        return Ok(None);
+                    }
+                    Err(CreateFlowTaskError::Internal(e)) => return Err(e.into()),
+                }
             }
             None => {
                 let task_id =
@@ -476,15 +486,44 @@ impl FlowAgentImpl {
         flow.on_task_scheduled(schedule_time, task_id, maybe_task_resource_id)
             .int_err()?;
 
+        Self::save_activated(&target_catalog, flow).await?;
+        Ok(Some(task_id))
+    }
+
+    /// A refused task would be refused again, so the flow fails for good
+    async fn fail_flow_before_task(
+        &self,
+        target_catalog: &Catalog,
+        flow: &mut Flow,
+        now: DateTime<Utc>,
+        rejection: ApplyResourceRejection,
+    ) -> Result<(), ActivateFlowError> {
+        tracing::warn!(
+            flow_id = %flow.flow_id,
+            reason = %rejection.message,
+            "Flow failed as its task was refused"
+        );
+        let error = TaskError::general(
+            format!("The task of the flow was refused: {}", rejection.message),
+            false,
+        );
+        flow.fail_before_task(now, error).int_err()?;
+        Self::save_activated(target_catalog, flow).await?;
+        self.completion_metrics.on_flow_finished(flow);
+        Ok(())
+    }
+
+    async fn save_activated(
+        target_catalog: &Catalog,
+        flow: &mut Flow,
+    ) -> Result<(), ActivateFlowError> {
         let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
         flow.save(flow_event_store.as_ref())
             .await
             .map_err(|e| match e {
                 SaveError::ConcurrentModification(_) => ActivateFlowError::ConcurrentModification,
                 e @ SaveError::Internal(_) => ActivateFlowError::Internal(e.int_err()),
-            })?;
-
-        Ok(task_id)
+            })
     }
 
     async fn create_legacy_task(
@@ -616,19 +655,16 @@ impl FlowAgentTestDriver for FlowAgentImpl {
         target_catalog: &Catalog,
         flow_id: FlowID,
         schedule_time: DateTime<Utc>,
-    ) -> Result<TaskID, InternalError> {
+    ) -> Result<Option<TaskID>, InternalError> {
         let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
 
         let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
             .await
             .int_err()?;
 
-        let task_id = self
-            .schedule_flow_task(target_catalog.clone(), &mut flow, schedule_time)
+        self.schedule_flow_task(target_catalog.clone(), &mut flow, schedule_time)
             .await
-            .int_err()?;
-
-        Ok(task_id)
+            .int_err()
     }
 }
 

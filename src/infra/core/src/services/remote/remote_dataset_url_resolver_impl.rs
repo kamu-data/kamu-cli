@@ -86,16 +86,6 @@ impl RemoteDatasetUrlResolverImpl {
     }
 }
 
-/// What the repository registry alone tells about the URL of a remote dataset
-enum LocalResolution {
-    Url(Url),
-    /// The server at the transfer URL has to say whether it has accounts
-    AccountUnknown {
-        odf_transfer_url: Url,
-        dataset_name: odf::DatasetName,
-    },
-}
-
 #[async_trait::async_trait]
 impl RemoteDatasetUrlResolver for RemoteDatasetUrlResolverImpl {
     #[tracing::instrument(level = "debug", skip_all, fields(%remote_ref))]
@@ -136,6 +126,18 @@ impl RemoteDatasetUrlResolver for RemoteDatasetUrlResolverImpl {
             LocalResolution::AccountUnknown { .. } => Ok(None),
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What the repository registry alone tells about the URL of a remote dataset
+enum LocalResolution {
+    Url(Url),
+    /// The server at the transfer URL has to say whether it has accounts
+    AccountUnknown {
+        odf_transfer_url: Url,
+        dataset_name: odf::DatasetName,
+    },
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

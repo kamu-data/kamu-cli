@@ -24,6 +24,7 @@ use kamu_task_system_services::{TaskExecutionEnd, TaskWorker};
 use odf::metadata::tasks::TaskOutcome;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
+use secrecy::ExposeSecret;
 use serde_json::json;
 
 use crate::tests::utils::JobTaskWorkerHarness;
@@ -202,6 +203,90 @@ async fn test_sync_from_task_whose_credential_is_gone_fails_for_good() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_sync_from_task_sends_each_kind_of_credentials() {
+    let harness = SyncFromTaskWorkerHarness::new().await;
+    harness.script(Transfer::UpToDate);
+    harness
+        .add_secret_set(
+            JobTaskWorkerHarness::OWNER,
+            "remotes",
+            [
+                ("ACCESS", "AK"),
+                ("SECRET", "SK"),
+                ("API_KEY", "k1"),
+                ("TENANT", "acme"),
+            ],
+        )
+        .await;
+    let value = |path: &str| json!({"type": "SecretSet", "name": "remotes", "path": path});
+
+    for (url, auth, expected) in [
+        (
+            "s3://bucket/foo/",
+            json!({"kind": "Aws", "region": "us-west-2", "accessKey": value("ACCESS"), "secretKey": value("SECRET")}),
+            "S3 region=Some(\"us-west-2\") keys=AK:SK",
+        ),
+        (
+            "s3://bucket/foo/",
+            json!({"kind": "Aws", "region": "us-west-2"}),
+            "S3 region=Some(\"us-west-2\") unsigned",
+        ),
+        (
+            SyncFromTaskWorkerHarness::REMOTE_URL,
+            json!({"kind": "Headers", "headers": [
+                {"name": "x-api-key", "value": value("API_KEY")},
+                {"name": "x-tenant", "value": value("TENANT")},
+            ]}),
+            "x-api-key=k1; x-tenant=acme",
+        ),
+    ] {
+        let id = harness
+            .queue_by_owner(SyncFromTaskWorkerHarness::spec(url, Some(auth)))
+            .await;
+        harness.run(&id).await;
+
+        let (_, access) = harness.transfers().pop().unwrap();
+        assert_eq!(SyncFromTaskWorkerHarness::describe(&access), expected);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_sync_from_task_whose_credential_is_no_header_value_fails_for_good() {
+    let harness = SyncFromTaskWorkerHarness::new().await;
+    harness
+        .add_secret_set(
+            JobTaskWorkerHarness::OWNER,
+            "remotes",
+            [("TOKEN", "line\nbreak")],
+        )
+        .await;
+    let bearer = json!({
+        "kind": "Bearer",
+        "token": {"type": "SecretSet", "name": "remotes", "path": "TOKEN"},
+    });
+    let id = harness
+        .queue_by_owner(SyncFromTaskWorkerHarness::spec(
+            SyncFromTaskWorkerHarness::REMOTE_URL,
+            Some(bearer),
+        ))
+        .await;
+
+    harness.run(&id).await;
+
+    let failed = harness.failure(&id).await;
+    assert_eq!(
+        failed.message,
+        "A credential is not a valid value of an HTTP header"
+    );
+    assert!(!failed.recoverable);
+    assert!(harness.transfers().is_empty());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Without `auth`, only the node's own tasks and administrators use what the
 /// node has access to
 #[tokio::test]
@@ -247,9 +332,9 @@ async fn test_sync_from_task_of_an_administrator_who_lost_the_role_is_refused() 
 
     let failed = harness.failure(&id).await;
     assert!(
-        failed
-            .message
-            .starts_with("The task may not sync: only an administrator may sync with a 'file' URL"),
+        failed.message.starts_with(
+            "The task may not sync: a 'file' URL may reach what only the node may use"
+        ),
         "{}",
         failed.message
     );
@@ -384,6 +469,30 @@ impl SyncFromTaskWorkerHarness {
         });
         self.queue_by_owner(Self::spec(Self::REMOTE_URL, Some(bearer)))
             .await
+    }
+
+    /// The credentials of a transfer, values shown
+    fn describe(access: &odf::dataset::RemoteAccess) -> String {
+        match access {
+            odf::dataset::RemoteAccess::Node => "node".to_string(),
+            odf::dataset::RemoteAccess::Anonymous => "anonymous".to_string(),
+            odf::dataset::RemoteAccess::HttpHeaders(headers) => headers
+                .iter()
+                .map(|(name, value)| format!("{name}={}", value.to_str().unwrap()))
+                .collect::<Vec<_>>()
+                .join("; "),
+            odf::dataset::RemoteAccess::S3(s3) => {
+                let keys = match &s3.keys {
+                    Some(keys) => format!(
+                        "keys={}:{}",
+                        keys.access_key.expose_secret(),
+                        keys.secret_key.expose_secret()
+                    ),
+                    None => "unsigned".to_string(),
+                };
+                format!("S3 region={:?} {keys}", s3.region)
+            }
+        }
     }
 
     /// Of [`Self::REMOTE_URL`], without credentials

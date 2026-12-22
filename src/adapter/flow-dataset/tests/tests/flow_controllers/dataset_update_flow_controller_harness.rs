@@ -27,7 +27,9 @@ use kamu_core::{
     MockDatasetUpdateKindResolver,
     MockRemoteDatasetUrlResolver,
     PullResultUpToDate,
+    RemoteDatasetByIdUnsupportedError,
     RemoteDatasetUrlResolver,
+    RepositoryNotFoundError,
     ResolveDatasetUpdateKindError,
 };
 use kamu_datasets::DatasetEntry;
@@ -98,18 +100,32 @@ impl DatasetUpdateFlowControllerHarness {
         }
     }
 
-    /// Resolves a URL reference as it is, and finds the account of no alias
+    /// Resolves a URL reference as it is, and finds the account of no alias.
+    /// Refuses a reference by ID, and knows no repository named
+    /// [`Self::UNKNOWN_REPO`]
     fn call_free_url_resolver() -> MockRemoteDatasetUrlResolver {
         let mut mock = MockRemoteDatasetUrlResolver::new();
         mock.expect_resolve_dataset_url_without_calls()
             .returning(|remote_ref| match remote_ref {
                 odf::DatasetRefRemote::Url(url) => Ok(Some(url.as_ref().clone())),
-                odf::DatasetRefRemote::ID(..)
-                | odf::DatasetRefRemote::Alias(_)
-                | odf::DatasetRefRemote::Handle(_) => Ok(None),
+                odf::DatasetRefRemote::ID(..) => Err(RemoteDatasetByIdUnsupportedError {
+                    remote_ref: remote_ref.clone(),
+                }
+                .into()),
+                odf::DatasetRefRemote::Alias(alias)
+                    if alias.repo_name.as_str() == Self::UNKNOWN_REPO =>
+                {
+                    Err(RepositoryNotFoundError {
+                        repo_name: alias.repo_name.clone(),
+                    }
+                    .into())
+                }
+                odf::DatasetRefRemote::Alias(_) | odf::DatasetRefRemote::Handle(_) => Ok(None),
             });
         mock
     }
+
+    const UNKNOWN_REPO: &str = "unknown";
 
     pub fn controller(&self) -> &dyn FlowController {
         self.controller.as_ref()
@@ -228,13 +244,27 @@ impl DatasetUpdateFlowControllerHarness {
     }
 
     /// Pull sources that a flow leaves to the legacy task system: an alias that
-    /// becomes a URL only by asking the remote, a URL that a task may not hold,
-    /// and several aliases
-    pub fn legacy_pull_sources() -> [ResolveUpdateKind; 3] {
+    /// becomes a URL only by asking the remote, one by ID, one of a repository
+    /// the node does not know, a URL that a task may not hold, and several
+    /// aliases
+    pub fn legacy_pull_sources() -> [ResolveUpdateKind; 5] {
         [
             || {
                 Ok(DatasetUpdateKind::SyncFrom {
                     remote_ref: "remote/foo".parse().unwrap(),
+                })
+            },
+            || {
+                Ok(DatasetUpdateKind::SyncFrom {
+                    remote_ref: odf::DatasetRefRemote::ID(
+                        None,
+                        odf::DatasetID::new_seeded_ed25519(b"remote"),
+                    ),
+                })
+            },
+            || {
+                Ok(DatasetUpdateKind::SyncFrom {
+                    remote_ref: format!("{}/foo", Self::UNKNOWN_REPO).parse().unwrap(),
                 })
             },
             || {

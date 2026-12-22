@@ -670,7 +670,7 @@ impl_try_from_str!(config::Variable);
 // ValueRef
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The string form has no syntax yet, so it is refused rather than guessed
+/// `ValueRef` has no string form: parsing one is refused rather than guessed
 impl std::str::FromStr for config::ValueRef {
     type Err = ::multiformats::ParseError<Self>;
 
