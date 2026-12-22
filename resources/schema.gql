@@ -6394,6 +6394,8 @@ type MoleculeDataRoomPathOccupied implements MoleculeDataRoomFinishUploadFileRes
 type MoleculeDataRoomProjection {
 	entries(pathPrefix: CollectionPathV2, maxDepth: Int, page: Int, perPage: Int, filters: MoleculeDataRoomEntriesFilters): MoleculeDataRoomEntryConnection!
 	entry(path: CollectionPathV2!): MoleculeDataRoomEntry
+	entryByRef(ref: DatasetID!): MoleculeDataRoomEntry
+	entriesByRef(refs: [DatasetID!]!): [MoleculeDataRoomEntry!]!
 }
 
 interface MoleculeDataRoomRemoveEntryResult {

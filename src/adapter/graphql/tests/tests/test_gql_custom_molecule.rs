@@ -424,6 +424,54 @@ const REMOVE_ENTRY_QUERY: &str = indoc!(
     }
     "#
 );
+const DATA_ROOM_ENTRY_BY_REF_QUERY: &str = indoc!(
+    r#"
+    query ($oclId: String!, $ref: DatasetID!, $dataRoomBlockHash: Multihash!) {
+      molecule {
+        v3 {
+          project(oclId: $oclId) {
+            dataRoom {
+              latest {
+                entryByRef(ref: $ref) {
+                  path
+                  ref
+                  changeBy
+                }
+              }
+              asOf(blockHash: $dataRoomBlockHash) {
+                entryByRef(ref: $ref) {
+                  path
+                  ref
+                  changeBy
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    "#
+);
+const DATA_ROOM_ENTRIES_BY_REF_QUERY: &str = indoc!(
+    r#"
+    query ($oclId: String!, $refs: [DatasetID!]!) {
+      molecule {
+        v3 {
+          project(oclId: $oclId) {
+            dataRoom {
+              latest {
+                entriesByRef(refs: $refs) {
+                  path
+                  ref
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    "#
+);
 const SEARCH_QUERY: &str = indoc!(
     r#"
     query ($prompt: String!, $filters: MoleculeSemanticSearchFilters) {
@@ -535,6 +583,10 @@ test_gql_custom_molecule!(test_molecule_data_room_as_of_block_hash);
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 test_gql_custom_molecule!(test_molecule_data_room_remove_entry_with_another_change_by);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+test_gql_custom_molecule!(test_molecule_data_room_entry_by_ref);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -4907,6 +4959,189 @@ async fn test_molecule_data_room_remove_entry_with_another_change_by(
         .await
         .into_json_data()["molecule"]["v3"]["activity"]["nodes"],
         expected_activity_nodes,
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn test_molecule_data_room_entry_by_ref(search_variant: GraphQLMoleculeHarnessSearchVariant) {
+    const OCL_ID: &str = OCL_ID_1;
+
+    let harness = GraphQLMoleculeHarness::builder()
+        .search_variant(search_variant)
+        .tenancy_config(TenancyConfig::MultiTenant)
+        .build()
+        .await;
+
+    let create_res = harness
+        .execute_authorized_query(async_graphql::Request::new(CREATE_PROJECT).variables(
+            async_graphql::Variables::from_json(json!({
+                "symbol": "vitafast",
+                "oclId": OCL_ID,
+            })),
+        ))
+        .await;
+    assert!(create_res.is_ok(), "{create_res:#?}");
+
+    let data_room_did = create_res.data.into_json().unwrap()["molecule"]["v3"]["createProject"]
+        ["project"]["dataRoom"]["dataset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let data_room_ref = odf::DatasetID::from_did_str(&data_room_did)
+        .unwrap()
+        .as_local_ref();
+
+    let upload_res = GraphQLQueryRequest::new(
+        CREATE_VERSIONED_FILE,
+        async_graphql::Variables::from_value(value!({
+            "oclId": OCL_ID,
+            "path": "/foo.txt",
+            "content": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"hello"),
+            "contentType": "text/plain",
+            "changeBy": USER_1,
+            "accessLevel": "public",
+        })),
+    )
+    .execute(&harness.schema, &harness.catalog_authorized)
+    .await
+    .into_json_data();
+    let upload_node = &upload_res["molecule"]["v3"]["project"]["dataRoom"]["uploadFile"];
+    pretty_assertions::assert_eq!(upload_node["isSuccess"], json!(true));
+    let file_ref = upload_node["entry"]["ref"].as_str().unwrap().to_string();
+
+    let data_room_head_after_upload = harness.dataset_head(&data_room_ref).await;
+
+    let other_upload_res = GraphQLQueryRequest::new(
+        CREATE_VERSIONED_FILE,
+        async_graphql::Variables::from_value(value!({
+            "oclId": OCL_ID,
+            "path": "/baz.txt",
+            "content": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"world"),
+            "contentType": "text/plain",
+            "changeBy": USER_1,
+            "accessLevel": "public",
+        })),
+    )
+    .execute(&harness.schema, &harness.catalog_authorized)
+    .await
+    .into_json_data();
+    let other_upload_node =
+        &other_upload_res["molecule"]["v3"]["project"]["dataRoom"]["uploadFile"];
+    pretty_assertions::assert_eq!(other_upload_node["isSuccess"], json!(true));
+    let other_file_ref = other_upload_node["entry"]["ref"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    harness.synchronize_agents().await;
+
+    let unknown_ref = odf::DatasetID::new_seeded_ed25519(b"unknown").to_string();
+
+    let entry_at_foo = json!({
+        "path": "/foo.txt",
+        "ref": file_ref,
+        "changeBy": USER_1,
+    });
+
+    pretty_assertions::assert_eq!(
+        harness
+            .query_data_room_entry_by_ref(OCL_ID, &file_ref, &data_room_head_after_upload)
+            .await,
+        json!({
+            "latest": { "entryByRef": entry_at_foo },
+            "asOf": { "entryByRef": entry_at_foo },
+        }),
+    );
+
+    // The batch lookup keeps the order of the refs and leaves out the ones not found
+    pretty_assertions::assert_eq!(
+        harness
+            .query_data_room_entries_by_ref(OCL_ID, &[&other_file_ref, &unknown_ref, &file_ref])
+            .await,
+        json!([
+            { "path": "/baz.txt", "ref": other_file_ref },
+            { "path": "/foo.txt", "ref": file_ref },
+        ]),
+    );
+
+    // The ref keeps identifying the file after a move
+    pretty_assertions::assert_eq!(
+        GraphQLQueryRequest::new(
+            MOVE_ENTRY_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": OCL_ID,
+                "fromPath": "/foo.txt",
+                "toPath": "/bar.txt",
+                "changeBy": USER_2,
+            })),
+        )
+        .execute(&harness.schema, &harness.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["project"]["dataRoom"]["moveEntry"]["isSuccess"],
+        json!(true),
+    );
+
+    pretty_assertions::assert_eq!(
+        harness
+            .query_data_room_entry_by_ref(OCL_ID, &file_ref, &data_room_head_after_upload)
+            .await,
+        json!({
+            "latest": {
+                "entryByRef": {
+                    "path": "/bar.txt",
+                    "ref": file_ref,
+                    "changeBy": USER_2,
+                }
+            },
+            "asOf": { "entryByRef": entry_at_foo },
+        }),
+    );
+
+    // A removed file is no longer in the latest data room
+    pretty_assertions::assert_eq!(
+        GraphQLQueryRequest::new(
+            REMOVE_ENTRY_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": OCL_ID,
+                "path": "/bar.txt",
+                "changeBy": USER_2,
+            })),
+        )
+        .execute(&harness.schema, &harness.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["project"]["dataRoom"]["removeEntry"]["isSuccess"],
+        json!(true),
+    );
+
+    pretty_assertions::assert_eq!(
+        harness
+            .query_data_room_entry_by_ref(OCL_ID, &file_ref, &data_room_head_after_upload)
+            .await,
+        json!({
+            "latest": { "entryByRef": null },
+            "asOf": { "entryByRef": entry_at_foo },
+        }),
+    );
+    pretty_assertions::assert_eq!(
+        harness
+            .query_data_room_entries_by_ref(OCL_ID, &[&other_file_ref, &file_ref])
+            .await,
+        json!([
+            { "path": "/baz.txt", "ref": other_file_ref },
+        ]),
+    );
+
+    // A dataset that was never linked is not found
+
+    pretty_assertions::assert_eq!(
+        harness
+            .query_data_room_entry_by_ref(OCL_ID, &unknown_ref, &data_room_head_after_upload)
+            .await,
+        json!({
+            "latest": { "entryByRef": null },
+            "asOf": { "entryByRef": null },
+        }),
     );
 }
 
@@ -13553,6 +13788,46 @@ impl GraphQLMoleculeHarness {
             .resolve_ref(&odf::BlockRef::Head)
             .await
             .unwrap()
+    }
+
+    /// Returns the `entriesByRef` list of the latest data room
+    async fn query_data_room_entries_by_ref(
+        &self,
+        ocl_id: &str,
+        file_refs: &[&str],
+    ) -> serde_json::Value {
+        GraphQLQueryRequest::new(
+            DATA_ROOM_ENTRIES_BY_REF_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": ocl_id,
+                "refs": file_refs,
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["project"]["dataRoom"]["latest"]["entriesByRef"]
+            .clone()
+    }
+
+    /// Returns the `dataRoom` node with `latest` and `asOf` lookups of the ref
+    async fn query_data_room_entry_by_ref(
+        &self,
+        ocl_id: &str,
+        file_ref: &str,
+        data_room_block_hash: &odf::Multihash,
+    ) -> serde_json::Value {
+        GraphQLQueryRequest::new(
+            DATA_ROOM_ENTRY_BY_REF_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": ocl_id,
+                "ref": file_ref,
+                "dataRoomBlockHash": data_room_block_hash.to_string(),
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["project"]["dataRoom"]
+            .clone()
     }
 
     async fn dataset_metadata_chain_len(&self, dataset_ref: &odf::DatasetRef) -> usize {

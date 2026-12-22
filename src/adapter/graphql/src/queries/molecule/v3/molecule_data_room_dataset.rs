@@ -188,6 +188,60 @@ impl MoleculeDataRoomProjection<'_> {
 
         Ok(maybe_api_entry)
     }
+
+    async fn entry_by_ref(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(name = "ref")] reference: DatasetDid<'static>,
+    ) -> Result<Option<MoleculeDataRoomEntry>> {
+        let find_data_room_entry_uc = from_catalog_n!(ctx, dyn MoleculeFindDataRoomEntryUseCase);
+
+        let maybe_entry = find_data_room_entry_uc
+            .execute_find_by_ref(&self.project.entity, self.as_of.clone(), reference.as_ref())
+            .await
+            .map_err(|e| match e {
+                MoleculeFindDataRoomEntryError::Access(e) => GqlError::Access(e),
+                MoleculeFindDataRoomEntryError::Internal(e) => e.int_err().into(),
+            })?;
+
+        let maybe_api_entry = maybe_entry.map(|e| {
+            MoleculeDataRoomEntry::new_from_data_room_entry(self.project, e, self.as_of.is_none())
+        });
+
+        Ok(maybe_api_entry)
+    }
+
+    async fn entries_by_ref(
+        &self,
+        ctx: &Context<'_>,
+        refs: Vec<DatasetDid<'static>>,
+    ) -> Result<Vec<MoleculeDataRoomEntry>> {
+        let find_data_room_entry_uc = from_catalog_n!(ctx, dyn MoleculeFindDataRoomEntryUseCase);
+
+        let odf_refs = refs.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+
+        let lookup = find_data_room_entry_uc
+            .execute_find_by_refs(&self.project.entity, self.as_of.clone(), &odf_refs, None)
+            .await
+            .map_err(|e| match e {
+                MoleculeFindDataRoomEntryError::Access(e) => GqlError::Access(e),
+                MoleculeFindDataRoomEntryError::Internal(e) => e.int_err().into(),
+            })?;
+
+        let api_entries = lookup
+            .found
+            .into_iter()
+            .map(|e| {
+                MoleculeDataRoomEntry::new_from_data_room_entry(
+                    self.project,
+                    e,
+                    self.as_of.is_none(),
+                )
+            })
+            .collect();
+
+        Ok(api_entries)
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
