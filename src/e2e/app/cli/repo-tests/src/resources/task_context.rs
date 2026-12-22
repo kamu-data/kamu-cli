@@ -134,8 +134,14 @@ impl ResourceCtx {
     }
 
     /// A push to `url`, as [`Self::apply_sync_from`]
-    pub async fn apply_sync_to(&self, name: &str, dataset: &str, url: &str, secret_set: &str) {
-        let manifest = Self::sync_manifest(name, Self::SYNC_TO, dataset, url, Some(secret_set));
+    pub async fn apply_sync_to(
+        &self,
+        name: &str,
+        dataset: &str,
+        url: &str,
+        secret_set: Option<&str>,
+    ) {
+        let manifest = Self::sync_manifest(name, Self::SYNC_TO, dataset, url, secret_set);
         self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
             .await;
     }

@@ -667,7 +667,9 @@ attempt finds it. The update task runner turns the flag into the recoverability 
 - CLI and node end-to-end scenarios: `src/e2e/app/cli/repo-tests/src/test_smart_transfer_protocol.rs`,
   `commands/test_pull_command.rs`, `commands/test_repo_command.rs`. `SyncFrom` and `SyncTo` tasks
   against a second node, applied with a secret, run for an ingest flow, and run for a push flow in both task
-  systems: `commands/resources/test_resources_sync_tasks.rs`.
+  systems; and, on a node with a stored token for the remote, applied without `auth` by an
+  administrator, who sends that token, and by a maintainer, who sends none:
+  `commands/resources/test_resources_sync_tasks.rs`.
 
 ### Behaviour by design
 

@@ -75,11 +75,16 @@ pub async fn test_resources_sync_tasks_use_credentials_of_their_spec(
         .await;
     let local_head = harness.local_head(&dataset_alias).await;
     alice
-        .apply_secret_set("remotes", &harness.remote_token, "unused")
+        .apply_secret_set("remotes", &harness.remote.token, "unused")
         .await;
 
     alice
-        .apply_sync_to("push", "player-scores", harness.remote_url(), "remotes")
+        .apply_sync_to(
+            "push",
+            "player-scores",
+            harness.remote_url(),
+            Some("remotes"),
+        )
         .await;
     let pushed = alice.wait_full_outcome("push").await;
 
@@ -174,70 +179,96 @@ pub async fn test_resources_push_flow_uses_a_secret_of_the_owner_in_legacy_task_
     harness.assert_push_flow_uses_owners_secret().await;
 }
 
+/// The node's own token for the remote, which `kamu login` stored, serves the
+/// syncs of an administrator. The syncs of a maintainer that name no `auth` send
+/// no token, so the remote refuses the push and hides its private dataset
+pub async fn test_resources_sync_tasks_of_maintainer_send_no_stored_token(kamu: KamuCliPuppet) {
+    let remote = RemoteNode::start("player-scores").await;
+    remote.store_token_in(&kamu).await;
+    let node = KamuApiServerProcess::start(&kamu).await;
+    let harness = SyncTasksHarness::with_remote(node.client(), remote).await;
+    let CreateDatasetResponse {
+        dataset_id,
+        dataset_alias,
+    } = harness
+        .alice
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    let local_head = harness.local_head(&dataset_alias).await;
+    let target = dataset_alias.to_string();
+    harness.maintainer_of(&dataset_id).await;
+    let maintainer = ResourceCtx::login(node.client(), "maintainer").await;
+    let admin = ResourceCtx::login(node.client(), "admin").await;
+    // Tasks land in the account of their target's owner
+    let alice = harness.login_as_alice().await;
+
+    maintainer
+        .apply_sync_to("maintainer-push", &target, harness.remote_url(), None)
+        .await;
+    let refused_push = alice.wait_full_outcome("maintainer-push").await;
+
+    assert_eq!(
+        refused_push["message"], "The remote refused access to the dataset",
+        "{refused_push:#}"
+    );
+
+    admin
+        .apply_sync_to("admin-push", &target, harness.remote_url(), None)
+        .await;
+    let pushed = alice.wait_full_outcome("admin-push").await;
+
+    SyncTasksHarness::assert_synced(&pushed, None, &local_head);
+    assert_eq!(harness.remote_head().await, local_head);
+
+    maintainer
+        .apply_sync_from("maintainer-pull", &target, harness.remote_url(), None)
+        .await;
+    let refused_pull = alice.wait_full_outcome("maintainer-pull").await;
+
+    assert_eq!(
+        refused_pull["message"], "The remote dataset does not exist",
+        "{refused_pull:#}"
+    );
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The node of the test server runs the tasks, and a second node, started in a
-/// workspace of its own, is their remote, where `e2e-user` owns the dataset
+/// Alice's node runs the tasks, and a [`RemoteNode`] is their remote
 struct SyncTasksHarness {
     anonymous: KamuApiServerClient,
     alice: KamuApiServerClient,
-    /// Logged in as `e2e-user`
-    remote: KamuApiServerClient,
-    remote_token: String,
-    remote_alias: odf::DatasetAlias,
-    remote_url: String,
-    /// Files that a polling source of the remote reads
-    remote_data_dir: tempfile::TempDir,
-    _remote_process: KamuApiServerProcess,
-    _remote_workspace: KamuCliPuppet,
+    remote: RemoteNode,
 }
 
 impl SyncTasksHarness {
     /// Of a remote dataset named `dataset_name`, which alice's has as well
     async fn new(anonymous: &KamuApiServerClient, dataset_name: &str) -> Self {
-        let [alice] = make_logged_clients(anonymous, ["alice"]).await;
+        Self::with_remote(anonymous, RemoteNode::start(dataset_name).await).await
+    }
 
-        let remote_config = with_fast_flows(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER, None);
-        let remote_workspace = KamuCliPuppet::new_workspace_tmp_with(
-            NewWorkspaceOptions::builder()
-                .is_multi_tenant(true)
-                .kamu_config(remote_config)
-                .build(),
-        )
-        .await;
-        let remote_process = KamuApiServerProcess::start(&remote_workspace).await;
-        let mut remote = remote_process.client().clone();
-        let remote_token = remote.auth().login_as_e2e_user().await;
-        let remote_alias = odf::DatasetAlias::new(
-            Some(odf::AccountName::new_unchecked("e2e-user")),
-            odf::DatasetName::new_unchecked(dataset_name),
-        );
-        let remote_url = remote.dataset().get_odf_endpoint(&remote_alias).to_string();
+    /// Alice's node is the one `anonymous` calls
+    async fn with_remote(anonymous: &KamuApiServerClient, remote: RemoteNode) -> Self {
+        let [alice] = make_logged_clients(anonymous, ["alice"]).await;
 
         Self {
             anonymous: anonymous.clone(),
             alice,
             remote,
-            remote_token,
-            remote_alias,
-            remote_url,
-            remote_data_dir: tempfile::tempdir().unwrap(),
-            _remote_process: remote_process,
-            _remote_workspace: remote_workspace,
         }
     }
 
     fn alice_alias(&self) -> odf::DatasetAlias {
         odf::DatasetAlias::new(
             Some(odf::AccountName::new_unchecked("alice")),
-            self.remote_alias.dataset_name.clone(),
+            self.remote.alias.dataset_name.clone(),
         )
     }
 
     fn remote_url(&self) -> &str {
-        &self.remote_url
+        &self.remote.url
     }
 
     /// Alice pushes her dataset with a push flow and a token from her own
@@ -253,7 +284,7 @@ impl SyncTasksHarness {
             .await;
         self.login_as_alice()
             .await
-            .apply_secret_set("remotes", &self.remote_token, "unused")
+            .apply_secret_set("remotes", &self.remote.token, "unused")
             .await;
 
         let flow = self
@@ -268,17 +299,7 @@ impl SyncTasksHarness {
             self.local_head(&dataset_alias).await
         );
 
-        let [mut maintainer] = make_logged_clients(&self.anonymous, ["maintainer"]).await;
-        self.alice
-            .dataset()
-            .collaboration()
-            .set_role(
-                &dataset_id,
-                &maintainer.auth().logged_account_id(),
-                AccountToDatasetRelation::Maintainer,
-            )
-            .await
-            .unwrap();
+        let maintainer = self.maintainer_of(&dataset_id).await;
         let refused = maintainer
             .flow()
             .trigger_push(&dataset_id, self.remote_url(), "remotes")
@@ -291,6 +312,22 @@ impl SyncTasksHarness {
 
     async fn login_as_alice(&self) -> ResourceCtx {
         ResourceCtx::login(&self.anonymous, "alice").await
+    }
+
+    /// The `maintainer` account, made a maintainer of alice's dataset
+    async fn maintainer_of(&self, dataset_id: &odf::DatasetID) -> KamuApiServerClient {
+        let [mut maintainer] = make_logged_clients(&self.anonymous, ["maintainer"]).await;
+        self.alice
+            .dataset()
+            .collaboration()
+            .set_role(
+                dataset_id,
+                &maintainer.auth().logged_account_id(),
+                AccountToDatasetRelation::Maintainer,
+            )
+            .await
+            .unwrap();
+        maintainer
     }
 
     /// Pulls the remote dataset into alice's account with `kamu pull` in the
@@ -311,16 +348,17 @@ impl SyncTasksHarness {
     }
 
     /// The remote dataset, with a polling source of the CSV files in
-    /// [`Self::remote_data_dir`]. A node starts ingest flows only of datasets
+    /// [`RemoteNode::data_dir`]. A node starts ingest flows only of datasets
     /// with a polling source
     async fn create_remote_city_population(&self) -> odf::DatasetID {
         let fetch = format!(
             r#"{{ kind: FilesGlob, path: "{}/*.csv" }}"#,
-            self.remote_data_dir.path().display()
+            self.remote.data_dir.path().display()
         );
         let snapshot =
-            city_population_root_snapshot(self.remote_alias.dataset_name.as_str(), &fetch);
+            city_population_root_snapshot(self.remote.alias.dataset_name.as_str(), &fetch);
         self.remote
+            .client
             .dataset()
             .create_dataset(&snapshot.escape_default().to_string())
             .await
@@ -331,18 +369,19 @@ impl SyncTasksHarness {
     async fn ingest_into_remote_city_population(&self, remote_id: &odf::DatasetID, row: &str) {
         let file_name = format!("{}.csv", row.replace(',', "-"));
         write(
-            self.remote_data_dir.path().join(file_name),
+            self.remote.data_dir.path().join(file_name),
             format!("city,population\n{row}\n"),
         )
         .unwrap();
-        self.remote.flow().run_ingest(remote_id).await;
+        self.remote.client.flow().run_ingest(remote_id).await;
     }
 
     async fn ingest_into_remote_player_scores(&self) {
         self.remote
+            .client
             .dataset()
             .ingest_data(
-                &self.remote_alias,
+                &self.remote.alias,
                 RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
             )
             .await;
@@ -353,7 +392,11 @@ impl SyncTasksHarness {
     }
 
     async fn remote_head(&self) -> odf::Multihash {
-        self.remote.odf_transfer().head(&self.remote_alias).await
+        self.remote
+            .client
+            .odf_transfer()
+            .head(&self.remote.alias)
+            .await
     }
 
     /// The task succeeded, and its result shows the heads before and after
@@ -371,6 +414,68 @@ impl SyncTasksHarness {
             "{outcome:#}"
         );
         assert_eq!(result["newBlockHash"], new_head.to_string(), "{outcome:#}");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A node started in a workspace of its own, where `e2e-user` owns the remote
+/// dataset
+struct RemoteNode {
+    /// Logged in as `e2e-user`
+    client: KamuApiServerClient,
+    token: String,
+    alias: odf::DatasetAlias,
+    url: String,
+    /// Files that a polling source of the remote reads
+    data_dir: tempfile::TempDir,
+    _process: KamuApiServerProcess,
+    _workspace: KamuCliPuppet,
+}
+
+impl RemoteNode {
+    /// Of a remote dataset named `dataset_name`
+    async fn start(dataset_name: &str) -> Self {
+        let config = with_fast_flows(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER, None);
+        let workspace = KamuCliPuppet::new_workspace_tmp_with(
+            NewWorkspaceOptions::builder()
+                .is_multi_tenant(true)
+                .kamu_config(config)
+                .build(),
+        )
+        .await;
+        let process = KamuApiServerProcess::start(&workspace).await;
+        let mut client = process.client().clone();
+        let token = client.auth().login_as_e2e_user().await;
+        let alias = odf::DatasetAlias::new(
+            Some(odf::AccountName::new_unchecked("e2e-user")),
+            odf::DatasetName::new_unchecked(dataset_name),
+        );
+        let url = client.dataset().get_odf_endpoint(&alias).to_string();
+
+        Self {
+            client,
+            token,
+            alias,
+            url,
+            data_dir: tempfile::tempdir().unwrap(),
+            _process: process,
+            _workspace: workspace,
+        }
+    }
+
+    /// Stores the token of `e2e-user` in the workspace of `kamu`, whose node
+    /// reads it when it starts
+    async fn store_token_in(&self, kamu: &KamuCliPuppet) {
+        kamu.execute([
+            "login",
+            self.client.get_base_url().as_str(),
+            "--access-token",
+            &self.token,
+            "--skip-add-repo",
+        ])
+        .await
+        .success();
     }
 }
 
