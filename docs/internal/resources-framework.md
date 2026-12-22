@@ -457,7 +457,7 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
   name is not checked. A reference by name is always resolved, since another resource may have taken
   the name.
 - **An owner may be something that is not stored as a resource,** such as a flow, if it has a
-  permanent resource ID. Only code can name one, in `ApplyResourceParams::non_resource_owners`: it is
+  permanent resource ID. Only code can name one, in `ApplyResourceParams::non_resource_owner`: it is
   added after the other owners without a lookup, in the account of the resource, and stored the same
   way. A manifest can neither add nor drop such an owner: naming a new one is rejected, and omitting
   a current one keeps it.

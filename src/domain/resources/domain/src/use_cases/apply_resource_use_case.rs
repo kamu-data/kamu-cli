@@ -83,10 +83,10 @@ pub struct ApplyResourceParams<R: DeclarativeResource> {
     /// Recorded when the apply creates the resource; ignored by an update.
     /// Its principal is the one whose access the apply is checked for
     pub provenance: CreationProvenance,
-    /// Owners that are not resources, added to the owner references of the
-    /// headers. Trusted: nothing looks them up, so never from a manifest. Once
-    /// added, they stay, also when a later apply omits them
-    pub non_resource_owners: Vec<NonResourceOwner>,
+    /// An owner that is not a resource, added to the owner references of the
+    /// headers. Trusted: nothing looks it up, so never from a manifest. Once
+    /// added, it stays, also when a later apply omits it
+    pub non_resource_owner: Option<NonResourceOwner>,
 }
 
 impl<R: DeclarativeResource> ApplyResourceParams<R> {
@@ -104,7 +104,7 @@ impl<R: DeclarativeResource> ApplyResourceParams<R> {
             access_check: ApplyResourceAccessCheck::ByGuard,
             spec,
             provenance,
-            non_resource_owners: Vec::new(),
+            non_resource_owner: None,
         }
     }
 }
@@ -121,7 +121,7 @@ where
             access_check: self.access_check,
             spec: self.spec.clone(),
             provenance: self.provenance.clone(),
-            non_resource_owners: self.non_resource_owners.clone(),
+            non_resource_owner: self.non_resource_owner.clone(),
         }
     }
 }

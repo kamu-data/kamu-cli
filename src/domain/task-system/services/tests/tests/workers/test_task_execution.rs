@@ -666,7 +666,7 @@ impl TaskExecutionHarness {
         let mut params = self
             .apply_params(BaseTaskServiceHarness::ADMIN, None, None, spec)
             .await;
-        params.non_resource_owners = vec![owner];
+        params.non_resource_owner = Some(owner);
         let decision = self.apply_use_case().apply(params).await.unwrap();
         self.settle().await;
         *decision.expect_applied().state.id()

@@ -54,12 +54,9 @@ impl PushDatasetTaskRunner {
         &self,
         task_push: &TaskDefinitionDatasetPush,
     ) -> Result<SyncResult, SyncTaskError<SyncToJobError>> {
-        let endpoint = SyncTaskEndpoint::resolve_for_legacy_flow(
-            &self.catalog,
-            &task_push.destination,
-            SyncDirection::Push,
-        )
-        .await?;
+        let endpoint =
+            SyncTaskEndpoint::resolve_for_legacy_flow(&self.catalog, &task_push.destination)
+                .await?;
         let options = SyncOptions {
             create_if_not_exists: task_push.create_if_not_exists,
             force: task_push.force,

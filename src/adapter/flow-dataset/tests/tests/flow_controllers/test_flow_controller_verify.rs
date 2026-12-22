@@ -40,13 +40,9 @@ async fn test_verify_tasks_replay_the_transform_only_when_the_rule_asks() {
     let harness = FlowControllerVerifyHarness::new();
     let dataset_id = harness.add_dataset("alice", "foo", odf::DatasetKind::Derivative);
 
-    for (flow_id, maybe_replay_transform, replay_transform) in [
-        (1, None, false),
-        (2, Some(false), false),
-        (3, Some(true), true),
-    ] {
+    for (flow_id, replay_transform) in [(1, false), (2, true)] {
         let flow = harness
-            .make_verify_flow(FlowID::new(flow_id), &dataset_id, maybe_replay_transform)
+            .make_verify_flow(FlowID::new(flow_id), &dataset_id, replay_transform)
             .await;
 
         assert_eq!(
@@ -80,7 +76,7 @@ async fn test_verify_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system()
     let harness = FlowControllerVerifyHarness::new();
     let dataset_id = odf::DatasetID::new_seeded_ed25519(b"deleted");
     let flow = harness
-        .make_verify_flow(FlowID::new(1), &dataset_id, None)
+        .make_verify_flow(FlowID::new(1), &dataset_id, false)
         .await;
 
     assert!(harness.build_task_resource(&flow).await.is_none());
@@ -105,7 +101,7 @@ async fn test_verify_task_outcomes_are_recorded_as_those_of_legacy_tasks() {
 
     let harness = FlowControllerVerifyHarness::new();
     let flow = harness
-        .make_verify_flow(FlowID::new(1), &dataset_id, None)
+        .make_verify_flow(FlowID::new(1), &dataset_id, false)
         .await;
     for (outcome, expected) in [
         (
@@ -165,14 +161,12 @@ impl FlowControllerVerifyHarness {
         &self,
         flow_id: FlowID,
         dataset_id: &odf::DatasetID,
-        maybe_replay_transform: Option<bool>,
+        replay_transform: bool,
     ) -> FlowState {
         self.make_flow(
             flow_id,
             verify_dataset_binding(dataset_id),
-            maybe_replay_transform.map(|replay_transform| {
-                FlowConfigRuleVerify { replay_transform }.into_flow_config()
-            }),
+            Some(FlowConfigRuleVerify { replay_transform }.into_flow_config()),
         )
         .await
     }

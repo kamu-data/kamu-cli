@@ -374,7 +374,7 @@ async fn test_message_interrupted_by_a_change_of_the_flow_is_processed_again() {
 #[test_log::test(tokio::test)]
 async fn test_task_without_a_flow_runs_on_its_own() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
-    let unowned = harness.apply_probe(Vec::new()).await;
+    let unowned = harness.apply_probe(None).await;
 
     harness
         .run_task_resource(&unowned, FlowTaskResourcesHarness::success())
@@ -390,11 +390,11 @@ async fn test_task_of_a_missing_flow_is_cancelled() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
 
     let task_resource_id = harness
-        .apply_probe(vec![NonResourceOwner {
+        .apply_probe(Some(NonResourceOwner {
             r#type: odf::metadata::flows::FlowRun::type_uri().clone(),
             id: odf::ResourceID::new(Uuid::new_v4()),
             name: ResourceName::new_unchecked("flow-missing"),
-        }])
+        }))
         .await;
 
     harness.assert_cancelled(&task_resource_id).await;
@@ -1312,10 +1312,10 @@ impl FlowTaskResourcesHarness {
     }
 
     /// Applies a probe without a flow of its own and has it admitted
-    async fn apply_probe(&self, non_resource_owners: Vec<NonResourceOwner>) -> odf::ResourceID {
+    async fn apply_probe(&self, non_resource_owner: Option<NonResourceOwner>) -> odf::ResourceID {
         let spec = BaseTaskServiceHarness::probe_spec(serde_json::json!({}));
         let params = ApplyResourceParams {
-            non_resource_owners,
+            non_resource_owner,
             ..self
                 .apply_params(BaseTaskServiceHarness::ADMIN, None, None, spec)
                 .await

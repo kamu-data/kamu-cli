@@ -5067,7 +5067,6 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
             flow["description"],
             json!({
                 "__typename": "FlowDescriptionDatasetPush",
-                "destinationUrl": FlowRunsHarness::PUSH_URL,
                 "pushResult": push_result,
             })
         );
@@ -5531,7 +5530,6 @@ impl FlowRunsHarness {
                                                     }
                                                 }
                                                 ... on FlowDescriptionDatasetPush {
-                                                    destinationUrl
                                                     pushResult {
                                                         __typename
                                                         ... on FlowDescriptionPushResultSuccess {

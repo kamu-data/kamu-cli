@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::mem;
-
 use chrono::{DateTime, Utc};
 use event_sourcing::ConcurrentModificationError;
 use internal_error::ResultIntoInternal;
@@ -309,16 +307,16 @@ where
             .and_then(|resource| resource.headers().owner_references.as_deref())
             .unwrap_or_default();
 
-        let new_non_resource_owners =
-            mem::take(&mut params.non_resource_owners)
-                .into_iter()
-                .map(|owner| ResourceHandle {
-                    account: account.clone(),
-                    r#type: owner.r#type,
-                    id: owner.id,
-                    did: None,
-                    name: owner.name,
-                });
+        let new_non_resource_owner = params
+            .non_resource_owner
+            .take()
+            .map(|owner| ResourceHandle {
+                account: account.clone(),
+                r#type: owner.r#type,
+                id: owner.id,
+                did: None,
+                name: owner.name,
+            });
         // A manifest can't add such an owner, so omitting one doesn't drop it
         let non_resource_owners = current_owners
             .iter()
@@ -328,7 +326,7 @@ where
                     .is_resource_type(&owner.r#type)
             })
             .cloned()
-            .chain(new_non_resource_owners)
+            .chain(new_non_resource_owner)
             .collect::<Vec<_>>();
         let owner_references = params.headers.owner_references.take().unwrap_or_default();
 

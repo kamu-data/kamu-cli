@@ -4338,10 +4338,6 @@ Flow that pushes a dataset to a remote one
 """
 type FlowDescriptionDatasetPush {
 	"""
-	URL of the remote dataset
-	"""
-	destinationUrl: String!
-	"""
 	Result of the push, null until the flow succeeds
 	"""
 	pushResult: FlowDescriptionPushResult

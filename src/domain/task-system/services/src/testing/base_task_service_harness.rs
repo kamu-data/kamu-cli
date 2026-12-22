@@ -511,7 +511,6 @@ impl BaseTaskServiceHarness {
             "subscription": subscription,
             "eventType": "DATASET.REF.UPDATED",
             "payload": {"key": "value"},
-            "watermark": {"position": 1},
         })
     }
 

@@ -26,7 +26,12 @@ use kamu_adapter_task_webhook::{
     register_worker_dependencies,
 };
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{TaskErrorPayload, TaskQueueRepository, WebhookDeliveryProgress};
+use kamu_task_system::{
+    KamuTaskKind,
+    TaskErrorPayload,
+    TaskQueueRepository,
+    WebhookDeliveryProgress,
+};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -195,7 +200,7 @@ async fn test_a_delivery_applied_directly_leaves_the_watermark() {
             WebhookDeliveryHarness::OWNER,
             None,
             None,
-            harness.spec("alice/foo", json!({})),
+            harness.spec(&harness.dataset, json!({})),
         )
         .await;
     let id = *task.unwrap().expect_applied().state.id();
@@ -213,10 +218,10 @@ async fn test_a_delivery_applied_directly_leaves_the_watermark() {
 #[test_log::test(tokio::test)]
 async fn test_nothing_is_sent_to_a_subscription_of_another_dataset() {
     let harness = WebhookDeliveryHarness::new([]).await;
-    harness
+    let bar = harness
         .add_dataset(WebhookDeliveryHarness::OWNER, "bar")
         .await;
-    let id = harness.queue_for("alice/bar", json!({})).await;
+    let id = harness.queue_for(&bar, json!({})).await;
 
     harness.run(&id).await;
 
@@ -432,6 +437,7 @@ type SubscriptionChange = fn(&mut WebhookSubscription);
 #[oop::extend(BaseTaskServiceHarness, base)]
 struct WebhookDeliveryHarness {
     base: BaseTaskServiceHarness,
+    dataset: odf::metadata::datasets::DatasetHandle,
     subscription_id: WebhookSubscriptionID,
 }
 
@@ -455,10 +461,13 @@ impl WebhookDeliveryHarness {
 
         let harness = Self {
             base,
+            dataset,
             subscription_id: WebhookSubscriptionID::new(Uuid::new_v4()),
         };
         harness.sender().answers.lock().unwrap().extend(answers);
-        harness.create_subscription(dataset.did).await;
+        harness
+            .create_subscription(harness.dataset.did.clone())
+            .await;
         harness
     }
 
@@ -530,20 +539,36 @@ impl WebhookDeliveryHarness {
 
     /// Applies a delivery with the retry policy and has it admitted
     async fn queue(&self, retry_policy: serde_json::Value) -> ResourceID {
-        self.queue_for("alice/foo", retry_policy).await
+        self.queue_for(&self.dataset, retry_policy).await
     }
 
     /// [`Self::queue`] with a target that need not be the subscription's dataset
-    async fn queue_for(&self, dataset: &str, retry_policy: serde_json::Value) -> ResourceID {
+    async fn queue_for(
+        &self,
+        dataset: &odf::metadata::datasets::DatasetHandle,
+        retry_policy: serde_json::Value,
+    ) -> ResourceID {
         let spec = self.spec(dataset, retry_policy);
         let task = self.apply_task_as_node(Self::OWNER, spec).await;
         self.settle().await;
         *task.id()
     }
 
-    fn spec(&self, dataset: &str, retry_policy: serde_json::Value) -> serde_json::Value {
-        let mut spec =
-            BaseTaskServiceHarness::webhook_delivery_spec(dataset, *self.subscription_id.as_ref());
+    /// A delivery in its stored form, as the deliver flow builds it, with the
+    /// watermark it reaches
+    fn spec(
+        &self,
+        dataset: &odf::metadata::datasets::DatasetHandle,
+        retry_policy: serde_json::Value,
+    ) -> serde_json::Value {
+        let mut spec = json!({
+            "kind": KamuTaskKind::WebhookDelivery.uri(),
+            "target": odf::metadata::serde::yaml::datasets::DatasetHandle::from(dataset.clone()),
+            "subscription": self.subscription_id.as_ref(),
+            "eventType": "DATASET.REF.UPDATED",
+            "payload": {"key": "value"},
+            "watermark": {"position": 1},
+        });
         spec["retryPolicy"] = retry_policy;
         spec
     }

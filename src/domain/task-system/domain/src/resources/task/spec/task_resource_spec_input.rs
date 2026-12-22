@@ -301,7 +301,6 @@ mod tests {
                     "subscription": subscription,
                     "eventType": "DATASET.REF.UPDATED",
                     "payload": {"a": 1},
-                    "watermark": {"head": "f1"},
                     "onFailure": "Continue",
                 }),
                 json!({
@@ -310,7 +309,6 @@ mod tests {
                     "subscription": subscription,
                     "eventType": "DATASET.REF.UPDATED",
                     "payload": {"a": 1},
-                    "watermark": {"head": "f1"},
                     "onNoOp": "Continue",
                     "onFailure": "Continue",
                 }),

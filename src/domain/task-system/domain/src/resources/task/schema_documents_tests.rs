@@ -154,7 +154,6 @@ fn full_manifest(kind: KamuTaskKind) -> Value {
             "subscription": Uuid::from_u128(1),
             "eventType": "DATASET.REF.UPDATED",
             "payload": {},
-            "watermark": {"head": "f1"},
             "retryPolicy": {"maxAttempts": 3},
         }),
         KamuTaskKind::Probe => json!({
@@ -173,6 +172,17 @@ fn full_manifest(kind: KamuTaskKind) -> Value {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Fields that only the node sets, in the stored form, so that no manifest has
+/// them
+fn stored_only_fields(kind: KamuTaskKind) -> &'static [&'static str] {
+    match kind {
+        KamuTaskKind::WebhookDelivery => &["watermark"],
+        KamuTaskKind::PollingIngest | KamuTaskKind::ResetToMetadata | KamuTaskKind::Probe => &[],
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 fn keys(object: &Value) -> BTreeSet<String> {
     object.as_object().unwrap().keys().cloned().collect()
 }
@@ -186,10 +196,16 @@ fn test_kind_documents_allow_what_the_specs_read() {
         let manifest = full_manifest(kind);
         let input = serde_json::from_value::<TaskResourceSpecInput>(manifest.clone()).unwrap();
 
-        for document in SchemaDocument::load_of_kind(kind) {
+        let [stored_document, input_document] = SchemaDocument::load_of_kind(kind);
+        for document in [&stored_document, &input_document] {
             assert_eq!(document.property("kind")["const"], json!(kind.uri()));
-            assert_eq!(document.allowed_fields(), keys(&manifest), "{name}");
         }
+        assert_eq!(input_document.allowed_fields(), keys(&manifest), "{name}");
+        let stored_fields = keys(&manifest)
+            .into_iter()
+            .chain(stored_only_fields(kind).iter().map(ToString::to_string))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(stored_document.allowed_fields(), stored_fields, "{name}");
         assert_eq!(
             SchemaDocument::load(&format!("{name}Input")).0["canonicalType"],
             json!(kind.uri())

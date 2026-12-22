@@ -135,7 +135,7 @@ pub async fn test_resources_sync_from_task_serves_ingest_flow_of_pulled_dataset(
     harness
         .ingest_into_remote_city_population(&remote_id, "A,1000")
         .await;
-    let dataset_id = harness.pull_as_alice(&anonymous).await;
+    let dataset_id = harness.pull_as_alice().await;
 
     harness
         .ingest_into_remote_city_population(&remote_id, "B,2000")
@@ -332,9 +332,9 @@ impl SyncTasksHarness {
 
     /// Pulls the remote dataset into alice's account with `kamu pull` in the
     /// workspace of the test server, which gives it the remote as a pull alias
-    async fn pull_as_alice(&self, anonymous: &KamuApiServerClient) -> odf::DatasetID {
+    async fn pull_as_alice(&self) -> odf::DatasetID {
         let alias = self.alice_alias();
-        let mut kamu = KamuCliPuppet::new(anonymous.get_workspace_path());
+        let mut kamu = KamuCliPuppet::new(self.anonymous.get_workspace_path());
         kamu.set_account(alias.account_name.clone());
         kamu.execute([
             "pull",

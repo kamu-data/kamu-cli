@@ -73,7 +73,6 @@ impl SyncTaskEndpoint {
     pub(crate) async fn resolve_for_legacy_flow(
         catalog: &dill::Catalog,
         endpoint: &odf::metadata::tasks::SyncEndpoint,
-        direction: SyncDirection,
     ) -> Result<Self, SyncTaskEndpointError> {
         transaction!(
             #[catalog(catalog)]
@@ -81,7 +80,7 @@ impl SyncTaskEndpoint {
              -> Result<_, SyncTaskEndpointError> {
                 Self::checked(
                     endpoint,
-                    direction,
+                    SyncDirection::Push,
                     false,
                     &Principal::Node,
                     config_value_resolver.as_ref(),

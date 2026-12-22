@@ -725,7 +725,8 @@ sequenceDiagram
   ends as `NoOp`. So does one whose target is not the subscription's dataset: otherwise the maintainer of any
   dataset could have an event signed for the subscriptions of another.
 - **Watermark.** Recorded only for a delivery that the node created: the deliver flow goes on from it, so a delivery that
-  someone applies does not move it.
+  someone applies does not move it. A manifest cannot name one; only the stored form, which the deliver flow builds, has
+  the field.
 - **Cancellation** does not interrupt a send, which takes at most `webhooks.deliveryTimeout`: the task records
   how it really ended. A shutdown does interrupt it, and the event is sent again.
 

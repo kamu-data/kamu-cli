@@ -64,11 +64,11 @@ impl FlowTaskService {
             ..Default::default()
         };
         let params = ApplyResourceParams {
-            non_resource_owners: vec![NonResourceOwner {
+            non_resource_owner: Some(NonResourceOwner {
                 r#type: odf::metadata::flows::FlowRun::type_uri().clone(),
                 id: flow_resource_id,
                 name: ResourceName::new_unchecked(&format!("flow-{flow_id}")),
-            }],
+            }),
             ..ApplyResourceParams::new(headers, task.spec, provenance)
         };
 

@@ -21,7 +21,6 @@ use kamu_adapter_flow_dataset::{
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
     FLOW_TYPE_DATASET_VERIFY,
-    FlowConfigRulePush,
     FlowScopeDataset,
 };
 use kamu_adapter_flow_webhook::{
@@ -167,8 +166,6 @@ pub(crate) struct FlowDescriptionDatasetVerify {
 /// Flow that pushes a dataset to a remote one
 #[derive(SimpleObject)]
 pub(crate) struct FlowDescriptionDatasetPush {
-    /// URL of the remote dataset
-    destination_url: String,
     /// Result of the push, null until the flow succeeds
     push_result: Option<FlowDescriptionPushResult>,
 }
@@ -853,20 +850,11 @@ impl FlowDescriptionBuilder {
                 })
             }
 
-            FLOW_TYPE_DATASET_PUSH => match FlowConfigRulePush::of_flow(flow_state) {
-                Ok(rule) => FlowDescriptionDataset::Push(FlowDescriptionDatasetPush {
-                    destination_url: rule.destination.url,
-                    push_result: FlowDescriptionPushResult::from_maybe_flow_outcome(
-                        flow_state.outcome.as_ref(),
-                    )?,
-                }),
-                Err(e) => {
-                    tracing::warn!(flow_id = %flow_state.flow_id, error = %e, "Push flow without its rule");
-                    FlowDescriptionDataset::Unknown(FlowDescriptionUnknown {
-                        message: e.to_string(),
-                    })
-                }
-            },
+            FLOW_TYPE_DATASET_PUSH => FlowDescriptionDataset::Push(FlowDescriptionDatasetPush {
+                push_result: FlowDescriptionPushResult::from_maybe_flow_outcome(
+                    flow_state.outcome.as_ref(),
+                )?,
+            }),
 
             _ => {
                 tracing::error!("Unexpected flow type: {flow_type} for flow state: {flow_state:?}",);

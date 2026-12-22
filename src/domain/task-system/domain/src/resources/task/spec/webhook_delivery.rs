@@ -61,8 +61,6 @@ pub struct WebhookDeliveryInputParams {
     pub subscription: Uuid,
     pub event_type: String,
     pub payload: serde_json::Map<String, serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub watermark: Option<serde_json::Value>,
     #[serde_as(as = "Option<odf::metadata::serde::yaml::flows::RetryPolicy>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_policy: Option<odf::metadata::flows::RetryPolicy>,
@@ -76,7 +74,7 @@ impl WebhookDeliveryInputParams {
             subscription: self.subscription,
             event_type: self.event_type,
             payload: self.payload,
-            watermark: self.watermark,
+            watermark: None,
             retry_policy: self.retry_policy,
         }
     }

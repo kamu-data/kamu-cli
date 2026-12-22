@@ -337,7 +337,7 @@ async fn test_non_resource_owner_is_added_without_a_lookup() {
     };
 
     let mut params = harness.make_params("owned", vec![by_id(stored.id)]);
-    params.non_resource_owners = vec![non_resource.clone()];
+    params.non_resource_owner = Some(non_resource.clone());
     let applied = harness.apply_svc.apply(params.clone()).await.unwrap();
     let owned = applied.expect_applied().state.headers.clone();
 

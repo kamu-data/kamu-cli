@@ -37,19 +37,6 @@ impl FlowControllerVerify {
     }
 }
 
-impl FlowControllerVerify {
-    /// A flow without a rule verifies without a replay
-    fn replay_transform(flow: &fs::FlowState) -> Result<bool, InternalError> {
-        let maybe_rule = flow
-            .config_snapshot
-            .as_ref()
-            .filter(|snapshot| snapshot.rule_type == FlowConfigRuleVerify::TYPE_ID)
-            .map(FlowConfigRuleVerify::from_flow_config)
-            .transpose()?;
-        Ok(maybe_rule.is_some_and(|rule| rule.replay_transform))
-    }
-}
-
 #[async_trait::async_trait]
 impl fs::FlowController for FlowControllerVerify {
     fn flow_type(&self) -> &'static str {
@@ -63,7 +50,7 @@ impl fs::FlowController for FlowControllerVerify {
     ) -> Result<ts::LogicalPlan, InternalError> {
         Ok(ats::LogicalPlanDatasetVerify {
             dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
-            replay_transform: Self::replay_transform(flow)?,
+            replay_transform: FlowConfigRuleVerify::of_flow(flow)?.replay_transform,
         }
         .into_logical_plan())
     }
@@ -82,7 +69,7 @@ impl fs::FlowController for FlowControllerVerify {
             spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
                 odf::metadata::tasks::TaskSpec::Verify(odf::metadata::tasks::TaskSpecVerify {
                     target: Some(target),
-                    replay_transform: Some(Self::replay_transform(flow)?),
+                    replay_transform: Some(FlowConfigRuleVerify::of_flow(flow)?.replay_transform),
                     ..odf::metadata::tasks::TaskSpecVerify::default()
                 }),
             )),
