@@ -46,6 +46,10 @@ impl KamuApiServerProcess {
         Self { child, client }
     }
 
+    pub fn client(&self) -> &KamuApiServerClient {
+        &self.client
+    }
+
     /// Opens a smart transfer protocol push session to the dataset as
     /// `e2e-user` and sends nothing on it, so the server's side waits for the
     /// client

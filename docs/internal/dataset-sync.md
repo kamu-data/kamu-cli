@@ -661,7 +661,9 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   `kamu_datasets_services::testing` move `HEAD` in a transaction of their own, as a concurrent
   writer does.
 - CLI and node end-to-end scenarios: `src/e2e/app/cli/repo-tests/src/test_smart_transfer_protocol.rs`,
-  `commands/test_pull_command.rs`, `commands/test_repo_command.rs`.
+  `commands/test_pull_command.rs`, `commands/test_repo_command.rs`. `SyncFrom` and `SyncTo` tasks
+  against a second node, applied with a secret and run for an ingest flow:
+  `commands/resources/test_resources_sync_tasks.rs`.
 
 ### Behaviour by design
 

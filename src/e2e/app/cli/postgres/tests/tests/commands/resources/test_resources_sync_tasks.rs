@@ -1,0 +1,35 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use kamu_cli_e2e_common::prelude::*;
+use kamu_cli_e2e_repo_tests::commands::sync_tasks_kamu_config;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// Secret sets and the tasks that read them are stored in the database of the node
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_sync_tasks_use_credentials_of_their_spec,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(&sync_tasks_kamu_config())
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_sync_from_task_serves_ingest_flow_of_pulled_dataset,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(&sync_tasks_kamu_config())
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

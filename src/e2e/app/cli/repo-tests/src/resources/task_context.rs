@@ -22,6 +22,9 @@ impl ResourceCtx {
         "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest";
     const RESET_TO_METADATA_KIND: &'static str =
         "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata";
+    /// The kind of a sync task, and the field of its remote endpoint
+    const SYNC_FROM: (&'static str, &'static str) = ("SyncFrom", "source");
+    const SYNC_TO: (&'static str, &'static str) = ("SyncTo", "destination");
     const TASK_OUTCOME_CONDITION: &'static str =
         "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome";
 
@@ -114,6 +117,65 @@ impl ResourceCtx {
         }
         self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
             .await;
+    }
+
+    /// A pull from `url`, with the bearer token at `API_TOKEN` of the secret set
+    /// `secret_set`, if any
+    pub async fn apply_sync_from(
+        &self,
+        name: &str,
+        dataset: &str,
+        url: &str,
+        secret_set: Option<&str>,
+    ) {
+        let manifest = Self::sync_manifest(name, Self::SYNC_FROM, dataset, url, secret_set);
+        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+            .await;
+    }
+
+    /// A push to `url`, as [`Self::apply_sync_from`]
+    pub async fn apply_sync_to(&self, name: &str, dataset: &str, url: &str, secret_set: &str) {
+        let manifest = Self::sync_manifest(name, Self::SYNC_TO, dataset, url, Some(secret_set));
+        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+            .await;
+    }
+
+    /// A push to `url` without credentials, which apply refuses with `error`
+    pub async fn assert_sync_to_refused(&self, dataset: &str, url: &str, error: &str) {
+        let manifest = Self::sync_manifest("refused", Self::SYNC_TO, dataset, url, None);
+        self.assert_failure_with_stdin(["apply", "--stdin"], &manifest, Some(&[error]))
+            .await;
+    }
+
+    fn sync_manifest(
+        name: &str,
+        (kind, endpoint_field): (&str, &str),
+        dataset: &str,
+        url: &str,
+        secret_set: Option<&str>,
+    ) -> String {
+        let mut manifest = indoc::formatdoc!(
+            r#"
+            $schema: {task_schema}
+            headers:
+              name: {name}
+            spec:
+              kind: {kind}
+              target: Dataset:{dataset}
+              {endpoint_field}:
+                url: {url}
+            "#,
+            task_schema = Self::TASK_SCHEMA,
+        );
+        if let Some(secret_set) = secret_set {
+            writeln!(
+                manifest,
+                "    auth: {{ kind: Bearer, token: {{ type: SecretSet, name: {secret_set}, path: \
+                 API_TOKEN }} }}"
+            )
+            .unwrap();
+        }
+        manifest
     }
 
     pub async fn apply_probe(&self, name: &str, duration: &str) {

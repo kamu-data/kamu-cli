@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
 use kamu_accounts_services::utils::AccountAuthorizationHelper;
@@ -39,29 +40,43 @@ impl SyncTaskEndpoint {
         endpoint: &odf::metadata::tasks::SyncEndpoint,
         direction: SyncDirection,
     ) -> Result<Self, SyncTaskEndpointError> {
-        let catalog = execution.catalog();
-        let principal = catalog.get_one::<Principal>().int_err()?;
-        let may_use_node = Self::may_use_node(execution, &principal).await?;
+        let principal = execution.catalog().get_one::<Principal>().int_err()?;
+        transaction!(
+            #[catalog(execution.catalog())]
+            |account_authorization_helper: Arc<dyn AccountAuthorizationHelper>,
+             config_value_resolver: Arc<dyn ConfigValueResolver>|
+             -> Result<_, SyncTaskEndpointError> {
+                let may_use_node = Self::may_use_node(
+                    execution,
+                    account_authorization_helper.as_ref(),
+                    &principal,
+                )
+                .await?;
 
-        let url = SyncEndpointRules::check(
-            &endpoint.url,
-            endpoint.auth.as_ref(),
-            may_use_node,
-            direction,
-        )?;
-        let access = match &endpoint.auth {
-            Some(auth) => Self::named_access(catalog, &principal, auth).await?,
-            None if may_use_node => RemoteAccess::Node,
-            None => RemoteAccess::Anonymous,
-        };
-        Ok(Self {
-            remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
-            access,
-        })
+                let url = SyncEndpointRules::check(
+                    &endpoint.url,
+                    endpoint.auth.as_ref(),
+                    may_use_node,
+                    direction,
+                )?;
+                let access = match &endpoint.auth {
+                    Some(auth) => {
+                        Self::named_access(config_value_resolver.as_ref(), &principal, auth).await?
+                    }
+                    None if may_use_node => RemoteAccess::Node,
+                    None => RemoteAccess::Anonymous,
+                };
+                Ok(Self {
+                    remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
+                    access,
+                })
+            }
+        )
     }
 
     async fn may_use_node(
         execution: &TaskExecution,
+        account_authorization_helper: &dyn AccountAuthorizationHelper,
         principal: &Principal,
     ) -> Result<bool, InternalError> {
         let provenance =
@@ -69,23 +84,17 @@ impl SyncTaskEndpoint {
         if provenance.is_some_and(|provenance| provenance.is_internal()) {
             return Ok(true);
         }
-        execution
-            .catalog()
-            .get_one::<dyn AccountAuthorizationHelper>()
-            .int_err()?
-            .is_admin(principal)
-            .await
+        account_authorization_helper.is_admin(principal).await
     }
 
     /// The credentials `auth` names, each value read as `principal`
     async fn named_access(
-        catalog: &dill::Catalog,
+        config_value_resolver: &dyn ConfigValueResolver,
         principal: &Principal,
         auth: &odf::metadata::tasks::SyncAuth,
     ) -> Result<RemoteAccess, SyncTaskEndpointError> {
         use odf::metadata::tasks::SyncAuth;
 
-        let config_value_resolver = catalog.get_one::<dyn ConfigValueResolver>().int_err()?;
         let principal = principal.handle().int_err()?;
         let value = async |value_handle| -> Result<SecretString, SyncTaskEndpointError> {
             Ok(config_value_resolver
