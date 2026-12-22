@@ -343,8 +343,10 @@ async fn test_message_interrupted_by_a_change_of_the_flow_is_processed_again() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The in-memory flow store keeps writes of a rolled-back transaction, so this
+/// shows that the consumer goes on, not that the retry propagates again
 #[test_log::test(tokio::test)]
-async fn test_change_of_a_downstream_flow_during_propagation_does_not_stop_the_consumer() {
+async fn test_upstream_flow_and_the_consumer_survive_a_change_of_a_downstream_flow() {
     let (harness, flow_id, downstream_binding) =
         FlowTaskResourcesHarness::with_transform_flows(FlowTaskSystem::New).await;
     let downstream_flow_id = harness.create_flow_of(downstream_binding, None).await;

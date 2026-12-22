@@ -298,21 +298,27 @@ async fn test_listing_another_account_is_for_administrators() {
 async fn test_listing_tasks_of_a_dataset_is_for_its_maintainers() {
     let harness = TaskAccessHarness::new().await;
     let dataset = &harness.dataset;
-    let targets = |all_readable| ResourceListTargets {
-        dataset_ids: vec![dataset.did.clone()],
-        all_readable,
-    };
-    // Whoever calls the facade has checked that the principal reads the dataset
-    let readable = targets(true);
-    let unreadable = targets(false);
+    let other = harness.add_dataset("alice", "bar").await;
+    harness.grant("maintainer", &other, DatasetPermission::Read);
+    let targets =
+        |datasets: &[&odf::metadata::datasets::DatasetHandle], all_readable| ResourceListTargets {
+            dataset_ids: datasets.iter().map(|d| d.did.clone()).collect(),
+            all_readable,
+        };
+    // Whoever calls the facade has checked that the principal reads the datasets
+    let readable = targets(&[dataset], true);
+    let unreadable = targets(&[dataset], false);
+    let both = targets(&[dataset, &other], true);
 
     // A search may return syncs, which readers do not see
     for (actor, targets, expected) in [
         ("maintainer", &readable, Outcome::Allowed),
         ("maintainer", &unreadable, Outcome::Denied),
+        ("maintainer", &both, Outcome::Denied),
         ("editor", &readable, Outcome::Denied),
         ("reader", &readable, Outcome::Denied),
         ("alice", &unreadable, Outcome::Allowed),
+        ("alice", &both, Outcome::Allowed),
         (ADMIN, &unreadable, Outcome::Allowed),
     ] {
         let request = ResourceOperationRequest {

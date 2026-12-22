@@ -19,6 +19,7 @@ use kamu_adapter_flow_dataset::{
     DatasetResourceUpdateDetails,
     DatasetUpdateSource,
     FLOW_TYPE_DATASET_INGEST,
+    FlowConfigRulePush,
 };
 use kamu_adapter_graphql::schema_quiet;
 use kamu_adapter_task_dataset::*;
@@ -5131,6 +5132,34 @@ async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// An administrator may push to any network address, and the flow records
+/// who started it so that its task may too
+#[test_log::test(tokio::test)]
+async fn test_push_flow_started_by_administrator_may_reach_a_private_address() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let admin_catalog = harness.admin_catalog().await;
+
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(
+                &foo_id,
+                &value!({ "destination": { "url": "odf+http://10.0.0.5/foo" } }),
+            ),
+            "triggerPushFlow",
+            &admin_catalog,
+        )
+        .await;
+
+    assert_eq!(response["__typename"], "TriggerFlowSuccess", "{response:#}");
+    let push_rule = harness
+        .push_rule_of_flow(response["flow"]["flowId"].as_str().unwrap())
+        .await;
+    assert!(push_rule.started_by_administrator);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// The pending flow would take the second trigger in without its destination
 #[test_log::test(tokio::test)]
 async fn test_push_flow_is_refused_while_another_push_is_pending() {
@@ -5748,6 +5777,18 @@ impl FlowRunsHarness {
         .unwrap();
 
         response_json["datasets"]["byId"]["flows"]["runs"]["getFlow"]["flow"].clone()
+    }
+
+    /// The push rule in the snapshot of the flow
+    async fn push_rule_of_flow(&self, flow_id: &str) -> FlowConfigRulePush {
+        let flow_state = self
+            .catalog_authorized
+            .get_one::<dyn FlowQueryService>()
+            .unwrap()
+            .get_flow(FlowID::new(flow_id.parse::<u64>().unwrap()))
+            .await
+            .unwrap();
+        FlowConfigRulePush::of_flow(&flow_state).unwrap().unwrap()
     }
 
     fn extract_flow_id_from_trigger_response<'a>(

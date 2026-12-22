@@ -197,6 +197,44 @@ async fn test_list_datasets_with_flow_includes_datasets_with_only_webhook_flows(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Push and webhook delivery flows show where data goes: the owner and
+/// administrators list them, another account may not list the owner's flows
+/// even when it reads the dataset
+#[test_log::test(tokio::test)]
+async fn test_push_and_webhook_flows_are_listed_to_owner_and_admin_only() {
+    let harness = AccountFlowRunsHarness::new().await;
+    let foo_id = harness.create_owned_root_dataset("foo").await;
+    let subscription_id = harness
+        .create_webhook_for_dataset_updates(&foo_id, "foo-hook")
+        .await;
+    let webhook_flow_id = harness
+        .trigger_webhook_flow(&foo_id, subscription_id)
+        .await
+        .to_string();
+    let push_flow_id = harness.trigger_push_flow(&foo_id).await;
+    let reader_catalog = harness.reader_catalog(&foo_id).await;
+    let admin_catalog = harness.admin_catalog().await;
+
+    let mut both_flow_ids = vec![webhook_flow_id, push_flow_id];
+    both_flow_ids.sort();
+    assert_eq!(
+        harness
+            .flow_ids_listed_by(&harness.catalog_authorized)
+            .await,
+        both_flow_ids
+    );
+    assert_eq!(
+        harness.flow_ids_listed_by(&admin_catalog).await,
+        both_flow_ids
+    );
+    assert_eq!(
+        harness.flow_listing_error_of(&reader_catalog).await,
+        "Account access error"
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseGQLFlowRunsHarness, base_gql_flow_runs_harness)]
 struct AccountFlowRunsHarness {
     base_gql_flow_runs_harness: BaseGQLFlowRunsHarness,
@@ -221,6 +259,83 @@ impl AccountFlowRunsHarness {
         .await
         .handle
         .did
+    }
+
+    /// Triggers a push of the dataset to a public address and returns the
+    /// flow ID
+    async fn trigger_push_flow(&self, dataset_id: &odf::DatasetID) -> String {
+        let response = self
+            .trigger_push_flow_mutation(
+                dataset_id,
+                &value!({ "destination": { "url": "odf+https://remote.example/foo" } }),
+            )
+            .execute(&self.schema, &self.catalog_authorized)
+            .await;
+        assert!(response.is_ok(), "{:?}", response.errors);
+
+        let json = response.data.into_json().unwrap();
+        json["datasets"]["byId"]["flows"]["runs"]["triggerPushFlow"]["flow"]["flowId"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// Sorted IDs of flows that `catalog` lists by `listFlows` of the default
+    /// account
+    async fn flow_ids_listed_by(&self, catalog: &dill::Catalog) -> Vec<String> {
+        let response = Self::list_flows_request()
+            .execute(&self.schema, catalog)
+            .await;
+
+        let json = response.data.into_json().unwrap();
+        let mut flow_ids: Vec<_> = json["accounts"]["byName"]["flows"]["runs"]["listFlows"]
+            ["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["flowId"].as_str().unwrap().to_string())
+            .collect();
+        flow_ids.sort();
+        flow_ids
+    }
+
+    /// The error messages, joined, that `catalog` gets for `listFlows` of the
+    /// default account
+    async fn flow_listing_error_of(&self, catalog: &dill::Catalog) -> String {
+        Self::list_flows_request()
+            .expect_error()
+            .execute(&self.schema, catalog)
+            .await
+            .errors
+            .into_iter()
+            .map(|e| e.message)
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    fn list_flows_request() -> GraphQLQueryRequest {
+        GraphQLQueryRequest::new(
+            indoc!(
+                r#"
+                query($accountName: AccountName!) {
+                    accounts {
+                        byName (name: $accountName) {
+                            flows {
+                                runs {
+                                    listFlows {
+                                        nodes { flowId }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "#
+            ),
+            async_graphql::Variables::from_json(serde_json::json!({
+                "accountName": DEFAULT_ACCOUNT_NAME_STR,
+            })),
+        )
     }
 
     /// IDs of datasets listed by `listDatasetsWithFlow` of the default account

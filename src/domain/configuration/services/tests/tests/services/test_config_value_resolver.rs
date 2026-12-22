@@ -9,9 +9,17 @@
 
 use std::sync::Arc;
 
+use chrono::Utc;
 use dill::CatalogBuilder;
 use kamu_accounts::{AccountHandle, Principal};
-use kamu_accounts_services::AccountServiceImpl;
+use kamu_accounts_services::{AccountServiceImpl, ResourceAccountAccessAdapter};
+use kamu_auth_rebac::{AccountPropertyName, RebacService};
+use kamu_auth_rebac_inmem::InMemoryRebacRepository;
+use kamu_auth_rebac_services::{
+    DefaultAccountProperties,
+    DefaultDatasetProperties,
+    RebacServiceImpl,
+};
 use kamu_configuration::{
     ConfigValueResolver,
     GetConfigValueError,
@@ -19,10 +27,23 @@ use kamu_configuration::{
     SecretSetResource,
     VariableSetResource,
 };
+use kamu_configuration_services::ConfigValueResolverImpl;
 use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
-use kamu_resources::ResourceSchemaProvider;
+use kamu_resources::{
+    ResourceHeaders,
+    ResourceHeadersExt,
+    ResourceID,
+    ResourceSchemaProvider,
+    ResourceSnapshot,
+    TypeUri,
+};
+use kamu_resources_services::testing::TestResource;
 use pretty_assertions::{assert_eq, assert_matches};
 use secrecy::ExposeSecret;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+const ADMIN: &str = ConfigValueResolverHarness::ADMIN;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -136,6 +157,13 @@ async fn test_set_of_another_account_is_missing() {
     harness
         .assert_value_missing("bob", &handle, "SecretSet 'remotes' not found")
         .await;
+
+    // Administrators use the sets of every account
+    for value_ref in [&by_name, &by_id] {
+        let handle = harness.resolve(ADMIN, value_ref).await.unwrap();
+        assert_eq!(handle.account, harness.alice);
+        assert_eq!(harness.get(ADMIN, &handle).await.unwrap(), "s3cr3t");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -177,7 +205,12 @@ async fn test_references_that_name_no_set() {
     let variables_id = harness
         .apply_variable_set(&harness.alice, "vars", [("REGION", "us-west-2")])
         .await;
+    let other_resource_id = harness
+        .seed_resource(&harness.alice, TestResource::type_uri(), "other")
+        .await;
     let valid = ConfigValueResolverHarness::named("VariableSet", "vars", "REGION");
+    let unknown_account =
+        odf::metadata::auth::ResourceOwnerRef::from(odf::ResourceOwnerHandle::new_test("nobody"));
 
     for invalid in [
         odf::metadata::config::ValueRef {
@@ -207,6 +240,27 @@ async fn test_references_that_name_no_set() {
             id: Some(variables_id),
             ..ConfigValueResolverHarness::named("SecretSet", "vars", "REGION")
         },
+        // A resource that is not a set
+        odf::metadata::config::ValueRef {
+            id: Some(other_resource_id),
+            path: Some("REGION".to_string()),
+            ..odf::metadata::config::ValueRef::default()
+        },
+        // An account that does not exist
+        odf::metadata::config::ValueRef {
+            account: Some(odf::metadata::auth::ResourceOwnerRef {
+                did: None,
+                ..unknown_account.clone()
+            }),
+            ..valid.clone()
+        },
+        odf::metadata::config::ValueRef {
+            account: Some(odf::metadata::auth::ResourceOwnerRef {
+                name: None,
+                ..unknown_account
+            }),
+            ..valid.clone()
+        },
     ] {
         assert_matches!(
             harness.resolve("alice", &missing).await,
@@ -219,7 +273,9 @@ async fn test_references_that_name_no_set() {
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// References without an account are looked up in the one of `alice`
+/// References without an account are looked up in the one of `alice`. The
+/// accounts a principal may use follow the rule of the node, under which
+/// [`Self::ADMIN`] is an administrator
 #[oop::extend(BaseConfigurationServiceHarness, base)]
 struct ConfigValueResolverHarness {
     base: BaseConfigurationServiceHarness,
@@ -229,18 +285,60 @@ struct ConfigValueResolverHarness {
 }
 
 impl ConfigValueResolverHarness {
+    const ADMIN: &str = "admin";
+
     async fn new() -> Self {
         let base = BaseConfigurationServiceHarness::new();
         let catalog = CatalogBuilder::new_chained(base.catalog())
             .add::<AccountServiceImpl>()
+            .add::<RebacServiceImpl>()
+            .add::<InMemoryRebacRepository>()
+            .add_value(DefaultAccountProperties::default())
+            .add_value(DefaultDatasetProperties::default())
             .build();
+        let rebac_service: Arc<dyn RebacService> = catalog.get_one().unwrap();
+        let resolver = ConfigValueResolverImpl::new(
+            catalog.get_one().unwrap(),
+            catalog.get_one().unwrap(),
+            Arc::new(ResourceAccountAccessAdapter::new(rebac_service.clone())),
+            catalog.get_one().unwrap(),
+        );
+
+        let admin = base.ensure_test_account(Self::ADMIN).await;
+        let (name, value) = AccountPropertyName::is_admin(true);
+        rebac_service
+            .set_account_property(&admin.did, name, &value)
+            .await
+            .unwrap();
 
         Self {
-            resolver: catalog.get_one().unwrap(),
+            resolver: Arc::new(resolver),
             alice: base.ensure_test_account("alice").await,
             bob: base.ensure_test_account("bob").await,
             base,
         }
+    }
+
+    /// A resource of `schema` with an empty spec
+    async fn seed_resource(
+        &self,
+        account: &odf::ResourceOwnerHandle,
+        schema: &TypeUri,
+        name: &str,
+    ) -> ResourceID {
+        let repo = self.resource_repo();
+        let id = repo.new_resource_id().await.unwrap();
+        repo.create_resource(&ResourceSnapshot {
+            id,
+            schema: schema.clone(),
+            headers: ResourceHeaders::simple(Utc::now(), id, account.clone(), name),
+            spec: serde_json::json!({}),
+            status: None,
+            last_event_id: None,
+        })
+        .await
+        .unwrap();
+        id
     }
 
     /// A reference to the value at `path` of the set of type `type_ref` named

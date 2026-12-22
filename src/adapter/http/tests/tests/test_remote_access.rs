@@ -23,11 +23,17 @@ use kamu_adapter_http::smart_protocol::messages::{
     TransferUrl,
 };
 use kamu_adapter_http::smart_protocol::protocol_dataset_helper::dataset_import_object_file;
-use kamu_core::{SyncError, SyncFromTarget};
+use kamu_core::{SyncError, SyncFromTarget, SyncResult, TenancyConfig};
+use kamu_datasets::DatasetRegistryExt;
 use pretty_assertions::assert_eq;
 use url::Url;
 
-use crate::harness::ScriptedServerListener;
+use crate::harness::{
+    ClientSideHarness,
+    ClientSideHarnessOptions,
+    ScriptedPushServer,
+    ScriptedServerListener,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -77,15 +83,7 @@ async fn test_s3_requests_are_signed_only_with_the_given_keys() {
     let server = CapturingServer::start().await;
     let url = server.url("s3+http", "bucket/foo/");
 
-    let keys = odf::dataset::RemoteAccess::s3(odf::dataset::S3Access {
-        endpoint: None,
-        region: Some("us-west-2".to_string()),
-        keys: Some(odf::dataset::S3AccessKeys {
-            access_key: "NAMEDKEY".to_string().into(),
-            secret_key: "named-secret".to_string().into(),
-        }),
-    });
-    RemoteAccessHarness::read_head(&url, &keys).await;
+    RemoteAccessHarness::read_head(&url, &RemoteAccessHarness::signed_s3(None)).await;
     let authorization = server.credentials_of_requests()[0].authorization.clone();
     assert_matches!(authorization, Some(signature) if signature.contains("Credential=NAMEDKEY/"));
 
@@ -97,6 +95,51 @@ async fn test_s3_requests_are_signed_only_with_the_given_keys() {
         RemoteAccessHarness::read_head(&url, &access).await;
         assert_eq!(server.credentials_of_requests()[0], Credentials::default());
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The endpoint of an S3 access replaces the store an `s3://` URL names
+#[test_log::test(tokio::test)]
+async fn test_s3_requests_go_to_the_endpoint_of_the_access() {
+    let server = CapturingServer::start().await;
+    let url = Url::parse("s3://bucket/foo/").unwrap();
+
+    RemoteAccessHarness::read_head(
+        &url,
+        &RemoteAccessHarness::signed_s3(Some(server.endpoint())),
+    )
+    .await;
+    let authorization = server.credentials_of_requests()[0].authorization.clone();
+    assert_matches!(authorization, Some(signature) if signature.contains("Credential=NAMEDKEY/"));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An S3-compatible store is refused outside the addresses of an access,
+/// whether the URL or the endpoint of the access names it
+#[test_log::test(tokio::test)]
+async fn test_restricted_access_refuses_an_s3_store_outside_its_addresses() {
+    let server = CapturingServer::start().await;
+
+    for (url, access) in [
+        (
+            server.url("s3+http", "bucket/foo/"),
+            RemoteAccessHarness::unsigned_s3(),
+        ),
+        (
+            Url::parse("s3://bucket/foo/").unwrap(),
+            RemoteAccessHarness::signed_s3(Some(server.endpoint())),
+        ),
+    ] {
+        assert_matches!(
+            RemoteAccessHarness::open(&url, &access.within(odf::dataset::RemoteAddresses::Public))
+                .await
+                .map(|_| ()),
+            Err(odf::dataset::BuildDatasetError::UnsupportedProtocol(_))
+        );
+    }
+    assert_eq!(server.credentials_of_requests(), vec![]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -147,6 +190,14 @@ async fn test_credentials_never_follow_a_redirect_to_another_server() {
             odf::dataset::RemoteAccess::bearer("s3cret").unwrap(),
             Credentials::authorization("Bearer s3cret"),
         ),
+        // Restricted addresses replace the redirect policy, which still keeps
+        // the credentials on their server
+        (
+            odf::dataset::RemoteAccess::bearer("s3cret")
+                .unwrap()
+                .within(odf::dataset::RemoteAddresses::Loopback),
+            Credentials::authorization("Bearer s3cret"),
+        ),
     ] {
         first.clear();
         RemoteAccessHarness::read_head(&first.url("http", "elsewhere/"), &access).await;
@@ -182,6 +233,7 @@ async fn test_restricted_access_reaches_only_its_addresses() {
     let other = CapturingServer::start().await;
     let public = odf::dataset::RemoteAccess::anonymous().within(Public);
     let loopback = odf::dataset::RemoteAccess::anonymous().within(Loopback);
+    let unrestricted = odf::dataset::RemoteAccess::anonymous();
 
     assert_matches!(
         RemoteAccessHarness::open(&server.url("http", "foo/"), &public)
@@ -190,11 +242,20 @@ async fn test_restricted_access_reaches_only_its_addresses() {
         Err(odf::dataset::BuildDatasetError::UnsupportedProtocol(_))
     );
 
-    RemoteAccessHarness::read_head(&server.url_at("localhost", "http", "foo/"), &public).await;
-    RemoteAccessHarness::smart_pull(&server.url_at("localhost", "http", "foo/"), &public).await;
+    let by_name = server.url_at("localhost", "http", "foo/");
+    RemoteAccessHarness::read_head(&by_name, &public).await;
+    RemoteAccessHarness::smart_pull(&by_name, &public).await;
     assert_eq!(server.credentials_of_requests(), vec![]);
 
+    // The name reaches the server when nothing restricts the access
+    RemoteAccessHarness::read_head(&by_name, &unrestricted).await;
+    assert_eq!(
+        server.credentials_of_requests(),
+        vec![Credentials::default()]
+    );
+
     // Connecting to `0.0.0.0` reaches this host, but it is not a loopback address
+    server.clear();
     server.redirect(
         "/elsewhere/refs/head",
         other.url_at("0.0.0.0", "http", "foo/refs/head"),
@@ -205,6 +266,12 @@ async fn test_restricted_access_reaches_only_its_addresses() {
         vec![Credentials::default()]
     );
     assert_eq!(other.credentials_of_requests(), vec![]);
+
+    RemoteAccessHarness::read_head(&server.url("http", "elsewhere/"), &unrestricted).await;
+    assert_eq!(
+        other.credentials_of_requests(),
+        vec![Credentials::default()]
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -234,6 +301,42 @@ async fn test_restricted_access_refuses_a_server_supplied_url_outside_its_addres
         Err(_)
     );
     assert_eq!(server.credentials_of_requests(), vec![]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// In a smart push the server chooses where each object is uploaded to, which
+/// a restricted access checks as any other address
+#[test_log::test(tokio::test)]
+async fn test_restricted_access_refuses_a_server_supplied_upload_url_outside_its_addresses() {
+    let upload_target = CapturingServer::start().await;
+    // Connecting to `0.0.0.0` reaches this host, but it is not a loopback address
+    let server =
+        ScriptedPushServer::uploads_to(upload_target.url_at("0.0.0.0", "http", "uploads/")).await;
+    let dataset_url = server.http_dataset_url("foo");
+    tokio::spawn(server.run());
+    let source = PushSource::with_data().await;
+
+    assert_matches!(
+        source
+            .smart_push(
+                &dataset_url,
+                &odf::dataset::RemoteAccess::anonymous()
+                    .within(odf::dataset::RemoteAddresses::Loopback),
+            )
+            .await,
+        Err(SyncError::UnsupportedProtocol(_))
+    );
+    assert_eq!(upload_target.credentials_of_requests(), vec![]);
+
+    // The upload reaches the target when nothing restricts the access
+    assert_matches!(
+        source
+            .smart_push(&dataset_url, &odf::dataset::RemoteAccess::anonymous())
+            .await,
+        Err(_)
+    );
+    assert_ne!(upload_target.credentials_of_requests(), vec![]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -335,6 +438,11 @@ impl CapturingServer {
         Url::parse(&url.as_str().replacen("http", scheme, 1)).unwrap()
     }
 
+    /// The server as the endpoint of an S3-compatible store
+    fn endpoint(&self) -> String {
+        self.base.as_str().trim_end_matches('/').to_string()
+    }
+
     fn credentials_of_requests(&self) -> Vec<Credentials> {
         self.requests.lock().unwrap().clone()
     }
@@ -362,6 +470,18 @@ impl odf::dataset::OdfServerAccessTokenResolver for NodeTokens {
 struct RemoteAccessHarness;
 
 impl RemoteAccessHarness {
+    /// Signs with the `NAMEDKEY` key
+    fn signed_s3(endpoint: Option<String>) -> odf::dataset::RemoteAccess {
+        odf::dataset::RemoteAccess::s3(odf::dataset::S3Access {
+            endpoint,
+            region: Some("us-west-2".to_string()),
+            keys: Some(odf::dataset::S3AccessKeys {
+                access_key: "NAMEDKEY".to_string().into(),
+                secret_key: "named-secret".to_string().into(),
+            }),
+        })
+    }
+
     fn unsigned_s3() -> odf::dataset::RemoteAccess {
         odf::dataset::RemoteAccess::s3(odf::dataset::S3Access {
             endpoint: None,
@@ -439,6 +559,63 @@ impl RemoteAccessHarness {
             )
             .await;
         assert!(result.is_err());
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A dataset with one data slice on a node, pushed with the smart protocol
+/// client of [`RemoteAccessHarness`]
+struct PushSource {
+    dataset: Arc<dyn odf::Dataset>,
+    head: odf::Multihash,
+    _node: ClientSideHarness,
+}
+
+impl PushSource {
+    async fn with_data() -> Self {
+        let node = ClientSideHarness::new(ClientSideHarnessOptions {
+            tenancy_config: TenancyConfig::SingleTenant,
+            authenticated_remotely: false,
+        })
+        .await;
+        let dataset_ref = node.create_root_dataset_with_data("foo").await;
+        let resolved = node
+            .dataset_registry()
+            .get_dataset_by_ref(&dataset_ref)
+            .await
+            .unwrap();
+        let dataset = (*resolved).clone();
+        let head = dataset
+            .as_metadata_chain()
+            .resolve_ref(&odf::BlockRef::Head)
+            .await
+            .unwrap();
+        Self {
+            dataset,
+            head,
+            _node: node,
+        }
+    }
+
+    /// Pushes the whole chain as a new dataset
+    async fn smart_push(
+        &self,
+        http_url: &Url,
+        access: &odf::dataset::RemoteAccess,
+    ) -> Result<SyncResult, SyncError> {
+        RemoteAccessHarness::catalog()
+            .get_one::<dyn SmartTransferProtocolClient>()
+            .unwrap()
+            .push_protocol_client_flow(
+                self.dataset.clone(),
+                &self.head,
+                http_url,
+                access,
+                None,
+                TransferOptions::default(),
+            )
+            .await
     }
 }
 

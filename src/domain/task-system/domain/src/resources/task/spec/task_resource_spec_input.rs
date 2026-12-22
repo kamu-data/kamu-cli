@@ -399,6 +399,31 @@ mod tests {
                 None,
             ),
             (
+                json!({"kind": "SyncFrom", "target": "Dataset:foo", "source": {"url": "odf+https://a/b"}}),
+                "SyncFrom",
+                Some(target_key.clone()),
+            ),
+            (
+                json!({"kind": "Compaction", "target": "Dataset:foo", "maxSliceRecords": 10}),
+                "Compaction",
+                Some(target_key.clone()),
+            ),
+            (
+                json!({"kind": "Reset", "target": "Dataset:foo"}),
+                "Reset",
+                Some(target_key.clone()),
+            ),
+            (
+                json!({"kind": format!("{kamu}ResetToMetadata"), "target": "Dataset:foo"}),
+                "ResetToMetadata",
+                Some(target_key.clone()),
+            ),
+            (
+                json!({"kind": "GarbageCollection", "target": "Dataset:foo", "name": "gc"}),
+                "GarbageCollection",
+                Some(target_key.clone()),
+            ),
+            (
                 json!({"kind": format!("{kamu}PollingIngest"), "target": "Dataset:foo"}),
                 "PollingIngest",
                 Some(target_key),

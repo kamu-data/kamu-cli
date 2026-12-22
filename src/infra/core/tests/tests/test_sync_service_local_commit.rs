@@ -362,6 +362,22 @@ async fn test_pull_of_remote_by_id_fails_unrecoverably() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_pull_from_local_fs_without_node_access_is_refused() {
+    let harness = LocalPullHarness::local_fs();
+    harness.create_source_dataset().await;
+    harness.push_source().await;
+
+    let result = harness
+        .pull_with_access(odf::dataset::RemoteAccess::anonymous())
+        .await;
+
+    assert_matches!(result, Err(SyncError::UnsupportedProtocol(_)));
+    assert!(!harness.destination_alias_resolves().await);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_first_pull_into_alias_taken_before_commit_fails_unrecoverably() {
     let harness = LocalPullHarness::with_destination_alias_taken();
 
@@ -857,6 +873,21 @@ impl LocalPullHarness {
         LocalSyncHelper::new(&self.destination_catalog)
             .pull(
                 remote_ref,
+                self.dataset_alias.as_local_ref(),
+                SyncOptions::default(),
+            )
+            .await
+    }
+
+    /// Pulls with `access` to the repository instead of the node's
+    async fn pull_with_access(
+        &self,
+        access: odf::dataset::RemoteAccess,
+    ) -> Result<SyncResult, SyncError> {
+        LocalSyncHelper::new(&self.destination_catalog)
+            .with_src_access(access)
+            .pull(
+                self.remote_ref(),
                 self.dataset_alias.as_local_ref(),
                 SyncOptions::default(),
             )

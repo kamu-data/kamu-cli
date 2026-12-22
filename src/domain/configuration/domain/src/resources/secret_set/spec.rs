@@ -852,6 +852,27 @@ mod tests {
     }
 
     #[test]
+    fn decrypting_a_value_that_is_not_utf8_fails_without_revealing_it() {
+        let cryptor = SecretCryptor::try_new(TEST_KEY).unwrap();
+        let plaintext = b"s3cr3t\xff";
+        let secret = Secret {
+            value: cryptor.encrypt_to_jwe(plaintext).unwrap(),
+            content_encoding: Some(CONTENT_ENCODING_JWE.to_string()),
+        };
+
+        let err = secret.decrypt_plaintext(&cryptor).unwrap_err();
+
+        let lossy = String::from_utf8_lossy(plaintext);
+        let bytes = format!("{plaintext:?}");
+        let byte_list = bytes.trim_start_matches('[').trim_end_matches(']');
+        for rendered in [format!("{err:?}"), err.to_string()] {
+            assert!(!rendered.contains("s3cr3t"), "{rendered}");
+            assert!(!rendered.contains(lossy.as_ref()), "{rendered}");
+            assert!(!rendered.contains(byte_list), "{rendered}");
+        }
+    }
+
+    #[test]
     fn lint_skips_value_length_for_encrypted() {
         use kamu_resources::ResourceLinterSpec;
 

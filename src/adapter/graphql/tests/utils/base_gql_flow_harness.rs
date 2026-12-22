@@ -10,7 +10,12 @@
 use async_graphql::value;
 use kamu::MetadataQueryServiceImpl;
 use kamu_accounts::CurrentAccountSubject;
-use kamu_auth_rebac::{AccountToDatasetRelation, RebacService};
+use kamu_auth_rebac::{
+    AccountPropertyName,
+    AccountToDatasetRelation,
+    RebacService,
+    boolean_property_value,
+};
 use kamu_datasets::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_flow_system_inmem::*;
@@ -101,6 +106,22 @@ impl BaseGQLFlowHarness {
     pub async fn reader_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
         self.catalog_with_role("reader", AccountToDatasetRelation::Reader, dataset_id)
             .await
+    }
+
+    /// Catalog of another account, an administrator
+    pub async fn admin_catalog(&self) -> dill::Catalog {
+        let subject = CurrentAccountSubject::new_test_with(&"admin");
+        self.catalog_authorized
+            .get_one::<dyn RebacService>()
+            .unwrap()
+            .set_account_property(
+                subject.account_id(),
+                AccountPropertyName::IsAdmin,
+                &boolean_property_value(true),
+            )
+            .await
+            .unwrap();
+        self.catalog_for_subject(subject)
     }
 
     async fn catalog_with_role(

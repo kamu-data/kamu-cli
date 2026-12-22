@@ -188,7 +188,9 @@ async fn test_nothing_is_sent_when_the_subscription_does_not_take_the_event() {
 #[test_log::test(tokio::test)]
 async fn test_a_delivery_applied_directly_leaves_the_watermark() {
     let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
-    let id = harness.queue_as(WebhookDeliveryHarness::OWNER).await;
+    let id = harness
+        .queue_as(WebhookDeliveryHarness::OWNER, json!({}))
+        .await;
 
     harness.run(&id).await;
 
@@ -205,7 +207,7 @@ async fn test_a_delivery_applied_by_whom_no_longer_maintains_the_dataset_is_deni
     let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
     let dataset_id = harness.dataset.did.clone();
     harness.grant("maintainer", &harness.dataset, DatasetPermission::Maintain);
-    let by_user = harness.queue_as("maintainer").await;
+    let by_user = harness.queue_as("maintainer", json!({})).await;
     let by_node = harness.queue(json!({})).await;
     for account in ["maintainer", WebhookDeliveryHarness::OWNER] {
         harness.revoke(account, &dataset_id);
@@ -221,6 +223,45 @@ async fn test_a_delivery_applied_by_whom_no_longer_maintains_the_dataset_is_deni
     );
     harness.assert_accepted(&by_node, 1, 202).await;
     assert_eq!(harness.sent(), [SentWebhook::new(&by_node, 1)]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_a_delivery_applied_by_a_maintainer_is_delivered() {
+    let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
+    harness.grant("maintainer", &harness.dataset, DatasetPermission::Maintain);
+    let id = harness.queue_as("maintainer", json!({})).await;
+    harness.revoke(WebhookDeliveryHarness::OWNER, &harness.dataset.did);
+
+    harness.run(&id).await;
+
+    harness.assert_accepted(&id, 1, 202).await;
+    assert_eq!(harness.sent(), [SentWebhook::new(&id, 1)]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_a_retry_is_denied_once_its_applier_no_longer_maintains_the_dataset() {
+    let harness = WebhookDeliveryHarness::new([Answer::Status(500)]).await;
+    let dataset_id = harness.dataset.did.clone();
+    harness.grant("maintainer", &harness.dataset, DatasetPermission::Maintain);
+    let id = harness
+        .queue_as("maintainer", json!({"maxAttempts": 2, "minDelay": "10s"}))
+        .await;
+    harness.revoke(WebhookDeliveryHarness::OWNER, &dataset_id);
+
+    harness
+        .run_changing_before_retry(&id, || harness.revoke("maintainer", &dataset_id))
+        .await;
+
+    assert!(!harness.failure(&id).await.recoverable);
+    assert_eq!(
+        harness.failure_payload::<ExecutionDenied>(&id).await,
+        ExecutionDenied::new(dataset_id)
+    );
+    assert_eq!(harness.sent(), [SentWebhook::new(&id, 1)]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -554,9 +595,9 @@ impl WebhookDeliveryHarness {
         self.queue_for(&self.dataset, retry_policy).await
     }
 
-    /// Has `actor` apply a delivery without a retry policy, and has it admitted
-    async fn queue_as(&self, actor: &str) -> ResourceID {
-        let spec = self.spec(&self.dataset, json!({}));
+    /// Has `actor` apply a delivery with the retry policy, and has it admitted
+    async fn queue_as(&self, actor: &str, retry_policy: serde_json::Value) -> ResourceID {
+        let spec = self.spec(&self.dataset, retry_policy);
         let task = self.apply_task(actor, None, None, spec).await;
         let id = *task.unwrap().expect_applied().state.id();
         self.settle().await;
@@ -613,6 +654,18 @@ impl WebhookDeliveryHarness {
             self.run(id),
             self.advance_clock_until_finished(id, TimeDelta::seconds(10)),
         );
+    }
+
+    /// Runs the delivery, calls `change` once an attempt has failed, then moves
+    /// the clock on through the wait for the retry
+    async fn run_changing_before_retry(&self, id: &ResourceID, change: impl FnOnce()) {
+        let mut execution = self.claim_task(id).await;
+        tokio::join!(self.execute(&mut execution), async {
+            self.wait_failed_attempt(id).await;
+            change();
+            self.advance_clock_until_finished(id, TimeDelta::seconds(10))
+                .await;
+        });
     }
 
     async fn advance_clock_until_finished(&self, id: &ResourceID, step: TimeDelta) {

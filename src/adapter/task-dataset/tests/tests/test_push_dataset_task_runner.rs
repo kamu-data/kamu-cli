@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::assert_matches;
 use std::sync::{Arc, Mutex};
 
 use database_common::transaction;
@@ -130,17 +131,24 @@ async fn test_push_failures_are_recorded_as_by_push_tasks() {
 async fn test_push_to_local_address_fails_without_a_transfer() {
     let harness = PushDatasetTaskRunnerHarness::new().await;
 
-    let outcome = harness.run_push("file:///var/lib/kamu/foo/", None).await;
+    // Even an administrator's push may not use the node's disk
+    for started_by_administrator in [false, true] {
+        let outcome = harness
+            .run_push_started_by("file:///var/lib/kamu/foo/", started_by_administrator)
+            .await;
 
-    assert_eq!(
-        TaskOutcome::Failed(TaskError::general(
-            "The task may not sync: a 'file' URL may reach what only the node may use, such as \
-             its disk; this sync may use 'odf+http', 'odf+https', 's3', 's3+http', 's3+https'",
-            false
-        )),
-        outcome
-    );
-    assert_eq!(None, harness.last_transfer());
+        assert_eq!(
+            TaskOutcome::Failed(TaskError::general(
+                "The task may not sync: a 'file' URL may reach what only the node may use, such \
+                 as its disk; this sync may use 'odf+http', 'odf+https', 's3', 's3+http', \
+                 's3+https'",
+                false
+            )),
+            outcome,
+            "started_by_administrator={started_by_administrator}"
+        );
+        assert_eq!(None, harness.last_transfer());
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -159,14 +167,18 @@ async fn test_push_to_a_private_address_needs_an_administrator_to_start_it() {
         )),
         outcome
     );
-    assert_eq!(None, harness.last_transfer_addresses());
+    assert_matches!(harness.last_transfer_access(), None);
 
     harness.script(Ok(SyncResult::UpToDate));
     harness.run_push_started_by(url, true).await;
 
-    assert_eq!(
-        Some(odf::dataset::RemoteAddresses::Any),
-        harness.last_transfer_addresses()
+    // Any address, but not the node's credentials
+    assert_matches!(
+        harness.last_transfer_access(),
+        Some(odf::dataset::RemoteAccess {
+            credentials: odf::dataset::RemoteCredentials::Anonymous,
+            addresses: odf::dataset::RemoteAddresses::Any,
+        })
     );
 }
 
@@ -244,10 +256,10 @@ impl PushDatasetTaskRunnerHarness {
         Some((url, authorization))
     }
 
-    /// The addresses the last transfer could reach
-    fn last_transfer_addresses(&self) -> Option<odf::dataset::RemoteAddresses> {
+    /// The credentials of the last transfer and the addresses it could reach
+    fn last_transfer_access(&self) -> Option<odf::dataset::RemoteAccess> {
         let (_, access) = self.push_script().last_request.lock().unwrap().take()?;
-        Some(access.addresses)
+        Some(access)
     }
 
     /// A bearer token from the owner's secret set, as a flow holds it

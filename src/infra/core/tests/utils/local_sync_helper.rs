@@ -18,9 +18,11 @@ use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessChe
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Pulls into a local dataset with `SyncFromJob`, allowing the catalog's
-/// acting principal every dataset operation
+/// acting principal every dataset operation. The source is opened with the
+/// node's access unless given another
 pub struct LocalSyncHelper {
     catalog: dill::Catalog,
+    src_access: odf::dataset::RemoteAccess,
 }
 
 impl LocalSyncHelper {
@@ -32,7 +34,12 @@ impl LocalSyncHelper {
                 .add::<TransformInputsAccessCheckerImpl>()
                 .add::<AlwaysHappyDatasetPermissionChecker>()
                 .build(),
+            src_access: odf::dataset::RemoteAccess::node(),
         }
+    }
+
+    pub fn with_src_access(self, src_access: odf::dataset::RemoteAccess) -> Self {
+        Self { src_access, ..self }
     }
 
     /// Pulls into a destination that must not be deleted before the commit
@@ -84,7 +91,7 @@ impl LocalSyncHelper {
             .run(
                 &target,
                 &src_ref,
-                &odf::dataset::RemoteAccess::node(),
+                &self.src_access,
                 options,
                 maybe_listener,
                 SyncFromJobAttempt::untracked(),
@@ -114,7 +121,7 @@ impl LocalSyncHelper {
 
         Ok(SyncFromRequest {
             src: src_ref,
-            src_access: odf::dataset::RemoteAccess::node(),
+            src_access: self.src_access.clone(),
             dst,
         })
     }

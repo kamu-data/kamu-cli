@@ -87,6 +87,13 @@ impl TaskQueueRepository for ScriptedTaskQueueRepository {
     }
 
     async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError> {
+        if self
+            .script
+            .fail_next_claim_verification
+            .swap(false, Ordering::SeqCst)
+        {
+            return Err(VerifyClaimError::ConcurrentWrite);
+        }
         self.inner.verify_claim(claim_token).await
     }
 
@@ -156,6 +163,7 @@ pub struct TaskQueueScript {
     claims: Mutex<HashMap<ClaimToken, odf::ResourceID>>,
     lose_next_claim: AtomicBool,
     panic_next_claim: AtomicBool,
+    fail_next_claim_verification: AtomicBool,
     fail_next_completion: AtomicBool,
     interruption: Mutex<Option<BoxFuture<'static, ()>>>,
     claims_paused: watch::Sender<bool>,
@@ -169,6 +177,7 @@ impl Default for TaskQueueScript {
             claims: Mutex::default(),
             lose_next_claim: AtomicBool::default(),
             panic_next_claim: AtomicBool::default(),
+            fail_next_claim_verification: AtomicBool::default(),
             fail_next_completion: AtomicBool::default(),
             interruption: Mutex::default(),
             claims_paused: watch::Sender::new(false),
@@ -186,6 +195,13 @@ impl TaskQueueScript {
     /// The next claim that finds a candidate panics, once
     pub fn panic_next_claim(&self) {
         self.panic_next_claim.store(true, Ordering::SeqCst);
+    }
+
+    /// The next check that a claim is still held meets a concurrent write,
+    /// once
+    pub fn fail_next_claim_verification(&self) {
+        self.fail_next_claim_verification
+            .store(true, Ordering::SeqCst);
     }
 
     /// The next completion of a claim fails, once

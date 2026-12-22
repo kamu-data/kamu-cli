@@ -522,6 +522,26 @@ async fn test_a_finish_interrupted_by_another_writer_is_redone() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_a_finish_meeting_a_concurrent_write_to_its_claim_is_redone() {
+    let harness = TaskExecutionHarness::with_scripted_worker(1).await;
+    let id = harness.apply(json!({})).await;
+    let execution = harness.claim_task(&id).await;
+
+    harness.fail_next_claim_verification();
+    execution
+        .finish(TaskExecutionHarness::no_op(), OnCancellation::Finish)
+        .await
+        .unwrap();
+
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_a_finish_gives_way_to_a_cancellation_requested_before_it() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let id = harness.apply(json!({})).await;
@@ -769,6 +789,14 @@ impl TaskExecutionHarness {
 
     fn script(&self) -> Arc<ExecutionScript> {
         self.catalog().get_one().unwrap()
+    }
+
+    /// The next check that a claim is still held meets a concurrent write
+    fn fail_next_claim_verification(&self) {
+        self.catalog()
+            .get_one::<TaskQueueScript>()
+            .unwrap()
+            .fail_next_claim_verification();
     }
 
     /// Applies a probe with the spec fields and has it admitted

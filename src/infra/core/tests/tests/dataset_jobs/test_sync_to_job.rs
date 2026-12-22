@@ -135,6 +135,25 @@ async fn test_push_leaves_a_stored_plan_the_source_was_reset_from() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_push_completed_by_an_earlier_attempt_reports_the_planned_update() {
+    let harness = SyncToJobHarness::new().await;
+    let pushed_head = harness.foo.head.clone();
+    harness.push_by_earlier_attempt().await;
+
+    let result = harness
+        .push_following(SyncToJobHarness::plan(&pushed_head, None))
+        .await;
+
+    assert_matches!(
+        result,
+        Ok(SyncResult::Updated { old_head: None, new_head, .. }) if new_head == pushed_head
+    );
+    assert_eq!(harness.remote_head().await, Some(pushed_head));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_push_completed_by_an_earlier_attempt_needs_access() {
     let harness = SyncToJobHarness::denying_access().await;
     let pushed_head = harness.foo.head.clone();
@@ -265,6 +284,28 @@ async fn test_push_to_a_missing_remote_dataset_needs_leave_to_create_it() {
     }
 }
 
+#[tokio::test]
+async fn test_push_to_local_fs_without_node_access_is_refused() {
+    let harness = SyncToJobHarness::new().await;
+
+    let hooks = RecordingHooks::default();
+    let result = harness
+        .push_with_access(
+            None,
+            SyncOptions::default(),
+            &odf::dataset::RemoteAccess::anonymous(),
+            &hooks,
+        )
+        .await;
+
+    assert_matches!(
+        result,
+        Err(SyncToJobError::Sync(SyncError::UnsupportedProtocol(_)))
+    );
+    assert_eq!(hooks.planned(), vec![]);
+    assert_eq!(harness.remote_head().await, None);
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -338,6 +379,22 @@ impl SyncToJobHarness {
         options: SyncOptions,
         hooks: &RecordingHooks<SyncToPlanPayload>,
     ) -> Result<SyncResult, SyncToJobError> {
+        self.push_with_access(
+            maybe_stored_plan,
+            options,
+            &odf::dataset::RemoteAccess::node(),
+            hooks,
+        )
+        .await
+    }
+
+    async fn push_with_access(
+        &self,
+        maybe_stored_plan: Option<SyncToPlanPayload>,
+        options: SyncOptions,
+        dst_access: &odf::dataset::RemoteAccess,
+        hooks: &RecordingHooks<SyncToPlanPayload>,
+    ) -> Result<SyncResult, SyncToJobError> {
         let attempt = SyncToJobAttempt {
             operation_id: "attempt".to_string(),
             maybe_stored_plan,
@@ -349,7 +406,7 @@ impl SyncToJobHarness {
             .run(
                 &self.foo.dataset_handle,
                 (&self.remote_url).into(),
-                &odf::dataset::RemoteAccess::node(),
+                dst_access,
                 options,
                 None,
                 attempt,

@@ -10,7 +10,7 @@
 use std::assert_matches;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, TimeZone, Utc};
 use container_runtime::{ContainerRuntime, ContainerRuntimeConfig};
@@ -532,6 +532,27 @@ async fn test_sync_expects_head_read_when_it_runs() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_sync_pulls_with_the_nodes_access() {
+    let alias_foo = BaseRepoHarness::alias("foo");
+
+    let harness = UpdateDatasetTaskRunnerHarness::new_syncing_recording_access(&alias_foo);
+    let foo = harness.create_root_dataset(&alias_foo).await;
+
+    let outcome = harness.run_sync_update(&foo).await;
+
+    assert_matches!(outcome, TaskOutcome::Success(_));
+    assert_matches!(
+        harness.sync_accesses().as_slice(),
+        [odf::dataset::RemoteAccess {
+            credentials: odf::dataset::RemoteCredentials::Node,
+            addresses: odf::dataset::RemoteAddresses::Any,
+        }]
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[test]
 fn test_sync_into_missing_dataset_is_not_an_update_task_job() {
     let alias_bar = BaseRepoHarness::alias("bar");
@@ -669,6 +690,7 @@ struct UpdateDatasetTaskRunnerHarness {
     catalog: dill::Catalog,
     runner: Arc<dyn TaskRunner>,
     reference_race: Arc<DatasetReferenceRace>,
+    sync_accesses: Arc<Mutex<Vec<odf::dataset::RemoteAccess>>>,
 }
 
 impl UpdateDatasetTaskRunnerHarness {
@@ -772,6 +794,7 @@ impl UpdateDatasetTaskRunnerHarness {
             runner: catalog.get_one::<UpdateDatasetTaskRunner>().unwrap(),
             reference_race: catalog.get_one().unwrap(),
             catalog,
+            sync_accesses: Arc::default(),
         }
     }
 
@@ -787,6 +810,41 @@ impl UpdateDatasetTaskRunnerHarness {
                 ),
             ..UpdateDatasetTaskRunnerMocks::default()
         })
+    }
+
+    /// Expects one sync of `alias`, up to date, and records the access it is
+    /// given, which [`Self::sync_accesses`] returns
+    fn new_syncing_recording_access(alias: &odf::DatasetAlias) -> Self {
+        let sync_accesses: Arc<Mutex<Vec<odf::dataset::RemoteAccess>>> = Arc::default();
+        let recorded = sync_accesses.clone();
+        let alias = alias.clone();
+        let mut mock_sync_service = MockSyncService::new();
+        mock_sync_service
+            .expect_sync_from()
+            .withf(move |request, _, _| {
+                matches!(
+                    &request.dst,
+                    SyncFromTarget::Existing { dataset, .. } if dataset.get_alias() == &alias
+                )
+            })
+            .times(1)
+            .returning(move |request, _, _| {
+                recorded.lock().unwrap().push(request.src_access);
+                Ok(SyncFromTransfer::UpToDate)
+            });
+        let harness = Self::new(UpdateDatasetTaskRunnerMocks {
+            mock_sync_service,
+            ..UpdateDatasetTaskRunnerMocks::default()
+        });
+        Self {
+            sync_accesses,
+            ..harness
+        }
+    }
+
+    /// The access of each sync so far, when the harness records them
+    fn sync_accesses(&self) -> Vec<odf::dataset::RemoteAccess> {
+        self.sync_accesses.lock().unwrap().clone()
     }
 
     fn sync_remote_ref(alias: &odf::DatasetAlias) -> odf::DatasetRefRemote {

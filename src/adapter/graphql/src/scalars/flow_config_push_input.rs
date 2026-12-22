@@ -169,3 +169,101 @@ pub enum ConfigSetType {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use odf::metadata::tasks as t;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn test_headers_keep_every_header_with_its_name_and_value() {
+        let input = SyncAuthInput::Headers(SyncAuthHeadersInput {
+            headers: vec![
+                SyncAuthHeaderInput {
+                    name: "Authorization".to_string(),
+                    value: Refs::input(ConfigSetType::SecretSet, "tokens", "auth"),
+                },
+                SyncAuthHeaderInput {
+                    name: "X-Org".to_string(),
+                    value: Refs::input(ConfigSetType::VariableSet, "org", "id"),
+                },
+            ],
+        });
+
+        assert_eq!(
+            input.into_odf(),
+            Ok(t::SyncAuthInput::Headers(t::SyncAuthInputHeaders {
+                headers: vec![
+                    t::SyncAuthHeaderInput {
+                        name: "Authorization".to_string(),
+                        value: Refs::expected("SecretSet", "tokens", "auth"),
+                    },
+                    t::SyncAuthHeaderInput {
+                        name: "X-Org".to_string(),
+                        value: Refs::expected("VariableSet", "org", "id"),
+                    },
+                ],
+            }))
+        );
+    }
+
+    #[test]
+    fn test_aws_keys_land_in_their_own_fields() {
+        let input = SyncAuthInput::Aws(SyncAuthAwsInput {
+            endpoint: Some("https://s3.example.com".to_string()),
+            region: Some("eu-west-1".to_string()),
+            access_key: Some(Refs::input(ConfigSetType::SecretSet, "aws", "access")),
+            secret_key: Some(Refs::input(ConfigSetType::SecretSet, "aws", "secret")),
+        });
+
+        assert_eq!(
+            input.into_odf(),
+            Ok(t::SyncAuthInput::Aws(t::SyncAuthInputAws {
+                endpoint: Some("https://s3.example.com".to_string()),
+                region: Some("eu-west-1".to_string()),
+                access_key: Some(Refs::expected("SecretSet", "aws", "access")),
+                secret_key: Some(Refs::expected("SecretSet", "aws", "secret")),
+            }))
+        );
+    }
+
+    #[test]
+    fn test_invalid_set_name_is_refused() {
+        let input = SyncAuthInput::Bearer(SyncAuthBearerInput {
+            token: Refs::input(ConfigSetType::SecretSet, "bad name", "token"),
+        });
+
+        let error = input.into_odf().unwrap_err();
+
+        assert!(error.contains("'bad name'"), "{error}");
+    }
+
+    /// References to values of sets, as given and as converted
+    struct Refs;
+
+    impl Refs {
+        fn input(set_type: ConfigSetType, name: &str, path: &str) -> ConfigValueRefInput {
+            ConfigValueRefInput {
+                set_type,
+                name: name.to_string(),
+                path: path.to_string(),
+            }
+        }
+
+        fn expected(type_name: &str, name: &str, path: &str) -> odf::metadata::config::ValueRef {
+            odf::metadata::config::ValueRef {
+                account: None,
+                id: None,
+                r#type: Some(odf::metadata::resources::TypeRef::Name(
+                    odf::metadata::resources::TypeName::new_unchecked(type_name),
+                )),
+                name: Some(odf::metadata::resources::ResourceName::new_unchecked(name)),
+                path: Some(path.to_string()),
+            }
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

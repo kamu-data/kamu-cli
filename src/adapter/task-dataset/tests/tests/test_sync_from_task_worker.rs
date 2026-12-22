@@ -101,6 +101,8 @@ async fn test_sync_from_task_tells_each_sync_failure_by_its_message() {
     };
     let refused = || odf::AccessError::Unauthorized("refused by the remote".into()).into();
     let unreachable = || InternalError::new("connection reset").into();
+    let unreported_move =
+        || SyncError::RefMoved(SyncRefMovedError::unreported(odf::BlockRef::Head));
 
     for (error, message, recoverable) in [
         (
@@ -110,6 +112,11 @@ async fn test_sync_from_task_tells_each_sync_failure_by_its_message() {
         ),
         (refused, "The remote refused access to the dataset", false),
         (unreachable, "The sync with the remote failed", true),
+        (
+            unreported_move,
+            "The dataset was changed by another writer during the pull",
+            true,
+        ),
     ] {
         let harness = SyncFromTaskWorkerHarness::new().await;
         let head = harness.head("foo").await;
@@ -119,8 +126,10 @@ async fn test_sync_from_task_tells_each_sync_failure_by_its_message() {
 
         let failed = harness.failure(&id).await;
         assert_eq!(failed.message, message);
-        assert_eq!(failed.recoverable, recoverable);
-        assert_eq!(harness.head("foo").await, head);
+        assert_eq!(failed.recoverable, recoverable, "{message}");
+        // None of them names the heads, so none records a `HeadMoved`
+        assert!(failed.error.is_none(), "{message}");
+        assert_eq!(harness.head("foo").await, head, "{message}");
     }
 }
 
