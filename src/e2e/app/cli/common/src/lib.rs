@@ -15,6 +15,7 @@ mod kamu_api_server_client;
 mod kamu_api_server_client_ext;
 mod kamu_api_server_process;
 mod kamu_cli_puppet_fixtures;
+mod kamu_config_builder;
 
 pub use e2e_harness::*;
 pub use e2e_test::*;
@@ -22,5 +23,6 @@ pub use kamu_api_server_client::*;
 pub use kamu_api_server_client_ext::*;
 pub use kamu_api_server_process::*;
 pub use kamu_cli_puppet_fixtures::*;
+pub use kamu_config_builder::*;
 
 pub mod prelude;

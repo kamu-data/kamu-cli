@@ -74,6 +74,13 @@ impl TaskError {
     }
 }
 
+/// A failure in the task's own words; its type-specific details are not kept
+impl From<odf::metadata::tasks::TaskOutcomeFailed> for TaskError {
+    fn from(failed: odf::metadata::tasks::TaskOutcomeFailed) -> Self {
+        Self::general(failed.message, failed.recoverable)
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Serialize for TaskError {

@@ -24,10 +24,8 @@ use kamu_task_system as ts;
 use kamu_task_system::TaskErrorPayload;
 
 use crate::{
-    DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetTaskHelper,
-    DatasetUpdateSource,
     DatasetUpdateTaskHelper,
     DerivedDatasetFlowSensor,
     FLOW_TYPE_DATASET_TRANSFORM,
@@ -68,20 +66,6 @@ impl FlowControllerTransform {
 }
 
 impl FlowControllerTransform {
-    fn map_result(result: ats::TransformResultPayload) -> ts::TaskResult {
-        ats::TaskResultDatasetUpdate::Updated {
-            old_head: Some(result.old_block_hash),
-            new_head: result.new_block_hash,
-            has_more: false,
-            increment: odf::dataset::MetadataChainIncrementInterval {
-                num_blocks: result.num_blocks,
-                num_records: result.num_records,
-                updated_watermark: result.new_watermark,
-            },
-        }
-        .into_task_result()
-    }
-
     fn map_failure(
         flow: &fs::FlowState,
         failed: odf::metadata::tasks::TaskOutcomeFailed,
@@ -193,10 +177,9 @@ impl fs::FlowController for FlowControllerTransform {
 
         Ok(match outcome {
             Outcome::Success(success) => {
-                ts::TaskOutcome::Success(match DatasetUpdateTaskHelper::sync_result(&success)? {
-                    Some(result) => result,
-                    None => Self::map_result(ts::TaskPayload::from_success(success).int_err()?),
-                })
+                ts::TaskOutcome::Success(DatasetUpdateTaskHelper::updated_result::<
+                    ats::TransformResultPayload,
+                >(success)?)
             }
             Outcome::NoOp(_) => ts::TaskOutcome::Success(
                 match self
@@ -245,30 +228,17 @@ impl fs::FlowController for FlowControllerTransform {
 
                 tracing::debug!(flow_id = %success_flow_state.flow_id, %dataset_id, "Transformed new data, propagating changes");
 
-                let activation_cause = fs::FlowActivationCause::ResourceUpdate(
-                    fs::FlowActivationCauseResourceUpdate {
-                        activation_time: finish_time,
-                        changes: fs::ResourceChanges::NewData(fs::ResourceDataChanges {
-                            blocks_added: dataset_increment.num_blocks,
-                            records_added: dataset_increment.num_records,
-                            new_watermark: dataset_increment.updated_watermark,
-                        }),
-                        resource_type: DATASET_RESOURCE_TYPE.to_string(),
-                        details: serde_json::to_value(DatasetResourceUpdateDetails {
-                            dataset_id,
-                            source: DatasetUpdateSource::UpstreamFlow {
-                                flow_id: success_flow_state.flow_id,
-                                flow_type: success_flow_state.flow_binding.flow_type.clone(),
-                                maybe_flow_config_snapshot: success_flow_state
-                                    .config_snapshot
-                                    .clone(),
-                            },
-                            new_head,
-                            old_head_maybe: old_head,
-                        })
-                        .int_err()?,
-                    },
-                );
+                let activation_cause = DatasetResourceUpdateDetails::upstream_flow_cause(
+                    success_flow_state,
+                    fs::ResourceChanges::NewData(fs::ResourceDataChanges {
+                        blocks_added: dataset_increment.num_blocks,
+                        records_added: dataset_increment.num_records,
+                        new_watermark: dataset_increment.updated_watermark,
+                    }),
+                    old_head,
+                    new_head,
+                    finish_time,
+                )?;
 
                 self.flow_sensor_dispatcher
                     .dispatch_input_flow_success(

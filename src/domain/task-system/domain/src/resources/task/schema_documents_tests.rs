@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use strum::IntoEnumIterator;
 use uuid::Uuid;
 
+use crate::testing::assert_error_document_matches;
 use crate::{
     ExecutionAttemptsExhausted,
     KamuTaskKind,
@@ -26,7 +27,6 @@ use crate::{
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
     TASK_CONDITION_TIMING_SCHEMA_DOC,
     TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC,
-    TaskErrorPayload,
     TaskResourceSpecInput,
     TaskTiming,
     UnsupportedTaskKind,
@@ -77,12 +77,6 @@ impl SchemaDocument {
             "TaskTiming" => TASK_CONDITION_TIMING_SCHEMA_DOC,
             "TaskExecutionIdentity" => TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
             "WebhookDeliveryProgress" => TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC,
-            "UnsupportedTaskKind" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/UnsupportedTaskKind.json")
-            }
-            "ExecutionAttemptsExhausted" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/ExecutionAttemptsExhausted.json")
-            }
             _ => panic!("no schema document '{name}'"),
         };
         let document: Value = serde_json::from_str(text).unwrap();
@@ -312,24 +306,21 @@ fn test_condition_documents_match() {
 
 #[test]
 fn test_error_payload_documents_match() {
-    fn check<P: TaskErrorPayload>(payload: &P) {
-        let document = SchemaDocument::load(P::KIND);
-        let error = payload.to_task_error().unwrap();
-        let fields: BTreeSet<String> = error.entries.keys().cloned().collect();
-
-        assert_eq!(document.property("kind")["const"], json!(P::KIND));
-        assert_eq!(document.properties(), fields);
-        assert_eq!(document.required_fields(), fields);
-        assert!(P::from_task_error(&error).unwrap().is_ok());
-    }
-
-    check(&UnsupportedTaskKind {
-        task_kind: "Ingest".to_string(),
-    });
-    check(&ExecutionAttemptsExhausted {
-        attempts: 3,
-        last_error: "panicked".to_string(),
-    });
+    assert_error_document_matches(
+        &UnsupportedTaskKind {
+            task_kind: "Ingest".to_string(),
+        },
+        include_str!("../../../../schemas/tasks/v1alpha1/UnsupportedTaskKind.json"),
+        &[],
+    );
+    assert_error_document_matches(
+        &ExecutionAttemptsExhausted {
+            attempts: 3,
+            last_error: "panicked".to_string(),
+        },
+        include_str!("../../../../schemas/tasks/v1alpha1/ExecutionAttemptsExhausted.json"),
+        &[],
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

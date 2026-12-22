@@ -10,6 +10,8 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
+use kamu_cli_e2e_common::KamuApiServerClient;
+
 use super::ResourceCtx;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -30,21 +32,14 @@ impl ResourceCtx {
 
     /// A kind that no worker serves: its task is rejected right after it is applied
     pub fn garbage_collection_manifest(dataset: &str) -> String {
-        indoc::formatdoc!(
-            r#"
-            $schema: {task_schema}
-            headers: {{}}
-            spec:
-              kind: GarbageCollection
-              target: Dataset:{dataset}
-            "#,
-            task_schema = Self::TASK_SCHEMA,
+        Self::task_manifest(
+            None,
+            &format!("kind: GarbageCollection\ntarget: Dataset:{dataset}\n"),
         )
     }
 
     pub async fn apply_garbage_collection(&self, dataset: &str) {
-        let manifest = Self::garbage_collection_manifest(dataset);
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+        self.apply_manifest(&Self::garbage_collection_manifest(dataset))
             .await;
     }
 
@@ -101,21 +96,11 @@ impl ResourceCtx {
         dataset: &str,
         fields: &[(&str, String)],
     ) {
-        let mut manifest = indoc::formatdoc!(
-            r#"
-            $schema: {task_schema}
-            headers:
-              name: {name}
-            spec:
-              kind: {kind}
-              target: Dataset:{dataset}
-            "#,
-            task_schema = Self::TASK_SCHEMA,
-        );
+        let mut spec = format!("kind: {kind}\ntarget: Dataset:{dataset}\n");
         for (field, value) in fields {
-            writeln!(manifest, "  {field}: {value}").unwrap();
+            writeln!(spec, "{field}: {value}").unwrap();
         }
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+        self.apply_manifest(&Self::task_manifest(Some(name), &spec))
             .await;
     }
 
@@ -128,9 +113,14 @@ impl ResourceCtx {
         url: &str,
         secret_set: Option<&str>,
     ) {
-        let manifest = Self::sync_manifest(name, Self::SYNC_FROM, dataset, url, secret_set);
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
-            .await;
+        self.apply_manifest(&Self::sync_manifest(
+            name,
+            Self::SYNC_FROM,
+            dataset,
+            url,
+            secret_set,
+        ))
+        .await;
     }
 
     /// A push to `url`, as [`Self::apply_sync_from`]
@@ -141,9 +131,14 @@ impl ResourceCtx {
         url: &str,
         secret_set: Option<&str>,
     ) {
-        let manifest = Self::sync_manifest(name, Self::SYNC_TO, dataset, url, secret_set);
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
-            .await;
+        self.apply_manifest(&Self::sync_manifest(
+            name,
+            Self::SYNC_TO,
+            dataset,
+            url,
+            secret_set,
+        ))
+        .await;
     }
 
     /// A push to `url` without credentials, which apply refuses with `error`
@@ -160,28 +155,23 @@ impl ResourceCtx {
         url: &str,
         secret_set: Option<&str>,
     ) -> String {
-        let mut manifest = indoc::formatdoc!(
+        let mut spec = indoc::formatdoc!(
             r#"
-            $schema: {task_schema}
-            headers:
-              name: {name}
-            spec:
-              kind: {kind}
-              target: Dataset:{dataset}
-              {endpoint_field}:
-                url: {url}
-            "#,
-            task_schema = Self::TASK_SCHEMA,
+            kind: {kind}
+            target: Dataset:{dataset}
+            {endpoint_field}:
+              url: {url}
+            "#
         );
         if let Some(secret_set) = secret_set {
             writeln!(
-                manifest,
-                "    auth: {{ kind: Bearer, token: {{ type: SecretSet, name: {secret_set}, path: \
+                spec,
+                "  auth: {{ kind: Bearer, token: {{ type: SecretSet, name: {secret_set}, path: \
                  API_TOKEN }} }}"
             )
             .unwrap();
         }
-        manifest
+        Self::task_manifest(Some(name), &spec)
     }
 
     pub async fn apply_probe(&self, name: &str, duration: &str) {
@@ -190,21 +180,35 @@ impl ResourceCtx {
 
     /// Tasks with one concurrency key run one at a time, whatever their kinds
     pub async fn apply_probe_with_key(&self, name: &str, duration: &str, concurrency_key: &str) {
-        let manifest = indoc::formatdoc!(
+        let spec = indoc::formatdoc!(
             r#"
-            $schema: {task_schema}
-            headers:
-              name: {name}
-            spec:
-              kind: {probe_kind}
-              duration: {duration}
-              concurrencyKey: {concurrency_key}
+            kind: {probe_kind}
+            duration: {duration}
+            concurrencyKey: {concurrency_key}
             "#,
-            task_schema = Self::TASK_SCHEMA,
             probe_kind = Self::PROBE_KIND,
         );
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+        self.apply_manifest(&Self::task_manifest(Some(name), &spec))
             .await;
+    }
+
+    /// A `Task` manifest, named unless `name` is `None`, whose spec is the
+    /// given YAML mapping
+    fn task_manifest(name: Option<&str>, spec: &str) -> String {
+        let headers = match name {
+            Some(name) => format!("\n  name: {name}"),
+            None => " {}".to_string(),
+        };
+        let mut manifest = format!(
+            "$schema: {task_schema}\nheaders:{headers}\nspec:\n",
+            task_schema = Self::TASK_SCHEMA,
+        );
+        for line in spec.lines() {
+            manifest.push_str("  ");
+            manifest.push_str(line);
+            manifest.push('\n');
+        }
+        manifest
     }
 
     /// The row in `kamu list tasks` of the first task found running
@@ -223,6 +227,31 @@ impl ResourceCtx {
             assert!(Instant::now() < deadline, "no task is running: {rows:#}");
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    /// As [`Self::assert_dataset_tasks`], listed by an administrator
+    pub async fn assert_admin_sees_dataset_tasks(
+        client: &KamuApiServerClient,
+        dataset: &str,
+        kind: &str,
+        outcomes: &[&str],
+    ) {
+        Self::login_as_admin(client)
+            .await
+            .assert_dataset_tasks(dataset, kind, outcomes)
+            .await;
+    }
+
+    /// As [`Self::assert_dataset_tasks_of_kinds`], listed by an administrator
+    pub async fn assert_admin_sees_dataset_tasks_of_kinds(
+        client: &KamuApiServerClient,
+        dataset: &str,
+        tasks: &[(&str, &str)],
+    ) {
+        Self::login_as_admin(client)
+            .await
+            .assert_dataset_tasks_of_kinds(dataset, tasks)
+            .await;
     }
 
     /// Every task of the dataset is of `kind`, and they ended with `outcomes`, in

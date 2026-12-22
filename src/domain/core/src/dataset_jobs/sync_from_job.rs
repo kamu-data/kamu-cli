@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use internal_error::{ErrorIntoInternal, InternalError};
+use internal_error::InternalError;
 use job_hooks::{JobAttempt, JobError, JobHookError};
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
@@ -60,7 +60,7 @@ pub enum SyncFromJobError {
     /// input of the transform that the pulled blocks activate. A refusal by
     /// the remote is a [`SyncError::Access`]
     #[error(transparent)]
-    Access(odf::AccessError),
+    Access(#[from] odf::AccessError),
 
     #[error(transparent)]
     Sync(
@@ -90,13 +90,7 @@ impl JobError for SyncFromJobError {
 
 impl From<DatasetPermissionError> for SyncFromJobError {
     fn from(v: DatasetPermissionError) -> Self {
-        use DatasetPermissionError as E;
-
-        match v {
-            E::NotFound(e) => Self::TargetDeleted(e),
-            E::Access(e) => Self::Access(e),
-            e @ E::Internal(_) => Self::Sync(SyncError::Internal(e.int_err())),
-        }
+        v.into_error()
     }
 }
 

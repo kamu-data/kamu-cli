@@ -216,7 +216,7 @@ impl FlowControllerWebhookDeliver {
             };
             return Ok(error.into_task_error());
         }
-        Ok(ts::TaskError::general(failed.message, failed.recoverable))
+        Ok(failed.into())
     }
 
     /// `None` also when the lookup fails: the URL only adds detail to an error,

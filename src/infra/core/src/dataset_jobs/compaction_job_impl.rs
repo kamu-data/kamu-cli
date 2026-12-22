@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
-use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     CompactionError,
@@ -31,7 +30,7 @@ use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 use super::job_target::{
     authorize_and_resolve_job_target,
     commit_job_head,
-    too_many_interrupted_commits,
+    retry_interrupted_commit,
 };
 use crate::utils::span_outcome::SpanOutcome;
 
@@ -97,13 +96,15 @@ impl CompactionJobImpl {
         // 3: Commit the new chain. Redone only when the hook was interrupted, such as
         // by an edit of the task's labels: the merged chain is still good. A moved
         // `HEAD` makes it useless and ends the job
-        for _ in 0..MAX_INTERRUPTED_TRIES {
-            let committed = transaction!(|transaction_catalog,
-                                          dataset_registry: Arc<dyn DatasetRegistry>|
+        let attempt = &attempt;
+        let committing = &result;
+        retry_interrupted_commit(move || async move {
+            transaction!(|transaction_catalog,
+                          dataset_registry: Arc<dyn DatasetRegistry>|
              -> Result<_, CompactionError> {
                 attempt
                     .hooks
-                    .on_commit(&transaction_catalog, &result)
+                    .on_commit(&transaction_catalog, committing)
                     .await?;
                 commit_job_head::<CompactionError>(
                     dataset_registry.as_ref(),
@@ -112,14 +113,11 @@ impl CompactionJobImpl {
                     new_head,
                 )
                 .await
-            });
-            if let Err(CompactionError::Hook(JobHookError::Interrupted)) = committed {
-                continue;
-            }
-            return committed.map(|()| result);
-        }
+            })
+        })
+        .await?;
 
-        Err(too_many_interrupted_commits().into())
+        Ok(result)
     }
 
     /// Compacting to metadata only drops all data, so it needs the right to

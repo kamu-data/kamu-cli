@@ -35,9 +35,11 @@ testing = [
     "dep:kamu-wakeup-listener-inmem",
     "dep:oop",
     "dep:serde_json",
+    "kamu-configuration-services/testing",
     "kamu-datasets-services/testing",
     "kamu-datasets/testing",
     "kamu-resources-services/testing",
+    "kamu-task-system/testing",
     "odf/testing",
 ]
 

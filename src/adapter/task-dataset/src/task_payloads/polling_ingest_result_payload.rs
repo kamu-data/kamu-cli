@@ -12,6 +12,8 @@ use internal_error::InternalError;
 use kamu_core::PollingIngestResult;
 use serde::{Deserialize, Serialize};
 
+use crate::TaskResultDatasetUpdate;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What a `PollingIngest` task committed, as its outcome records it
@@ -53,6 +55,21 @@ impl TryFrom<&PollingIngestResult> for PollingIngestResultPayload {
             PollingIngestResult::UpToDate { .. } => Err(InternalError::new(
                 "An ingest without changes has no result",
             )),
+        }
+    }
+}
+
+impl From<PollingIngestResultPayload> for TaskResultDatasetUpdate {
+    fn from(payload: PollingIngestResultPayload) -> Self {
+        Self::Updated {
+            old_head: Some(payload.old_block_hash),
+            new_head: payload.new_block_hash,
+            has_more: payload.has_more,
+            increment: odf::dataset::MetadataChainIncrementInterval {
+                num_blocks: payload.num_blocks,
+                num_records: payload.num_records,
+                updated_watermark: payload.new_watermark,
+            },
         }
     }
 }

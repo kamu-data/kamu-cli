@@ -24,7 +24,6 @@ use kamu_task_system::{
     ResolveSyncEndpointError,
     SyncDirection,
     SyncEndpointResolver,
-    TaskManifestSpec,
     TaskResource,
     TaskResourceSpec,
     TaskResourceSpecInput,
@@ -144,37 +143,6 @@ impl TaskSpecPreApply {
         }
     }
 
-    /// The remote endpoint of a sync spec, with its credentials as references.
-    /// A stored spec refers to them by their sets' IDs, which are resolved again
-    /// for the one who applies it
-    fn sync_endpoint(
-        new_spec: &TaskResourceSpecInput,
-    ) -> Option<(odf::metadata::tasks::SyncEndpointInput, SyncDirection)> {
-        use odf::metadata::tasks::{TaskSpec as Odf, TaskSpecInput as OdfInput};
-
-        let stored = |endpoint: &odf::metadata::tasks::SyncEndpoint| {
-            odf::metadata::tasks::SyncEndpointInput {
-                url: endpoint.url.clone(),
-                auth: endpoint.auth.clone().map(Into::into),
-            }
-        };
-        match new_spec {
-            TaskResourceSpecInput::Manifest(TaskManifestSpec::Odf(OdfInput::SyncFrom(spec))) => {
-                Some((spec.source.clone(), SyncDirection::Pull))
-            }
-            TaskResourceSpecInput::Manifest(TaskManifestSpec::Odf(OdfInput::SyncTo(spec))) => {
-                Some((spec.destination.clone(), SyncDirection::Push))
-            }
-            TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(Odf::SyncFrom(spec))) => {
-                Some((stored(&spec.source), SyncDirection::Pull))
-            }
-            TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(Odf::SyncTo(spec))) => {
-                Some((stored(&spec.destination), SyncDirection::Push))
-            }
-            TaskResourceSpecInput::Manifest(_) | TaskResourceSpecInput::Canonical(_) => None,
-        }
-    }
-
     /// The credentials of a sync endpoint, each value resolved to a handle as
     /// the applying principal sees it, and checked with the endpoint's URL. A
     /// value the principal may not use is reported missing, the same as one
@@ -252,7 +220,7 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
         use ApplyResourceRejectionCategory as C;
 
         let target_ref = new_spec.target_ref();
-        let maybe_sync_endpoint = Self::sync_endpoint(&new_spec);
+        let maybe_sync_endpoint = new_spec.sync_endpoint();
         let spec = match new_spec.into_unresolved() {
             Ok(spec) => spec,
             Err(err) => return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
@@ -288,27 +256,8 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
 
         match spec.canonicalized(target) {
             Ok(mut spec) => {
-                use odf::metadata::tasks::TaskSpec as Odf;
-                match &mut spec {
-                    TaskResourceSpec::Odf(Odf::SyncFrom(sync)) => {
-                        sync.source.auth = maybe_sync_auth;
-                    }
-                    TaskResourceSpec::Odf(Odf::SyncTo(sync)) => {
-                        sync.destination.auth = maybe_sync_auth;
-                    }
-                    TaskResourceSpec::Odf(
-                        Odf::Ingest(_)
-                        | Odf::Transform(_)
-                        | Odf::Compaction(_)
-                        | Odf::Reset(_)
-                        | Odf::GarbageCollection(_)
-                        | Odf::Verify(_)
-                        | Odf::WebhookCall(_),
-                    )
-                    | TaskResourceSpec::PollingIngest(_)
-                    | TaskResourceSpec::ResetToMetadata(_)
-                    | TaskResourceSpec::WebhookDelivery(_)
-                    | TaskResourceSpec::Probe(_) => {}
+                if let Some((endpoint, _)) = spec.sync_endpoint_mut() {
+                    endpoint.auth = maybe_sync_auth;
                 }
                 Ok(ResourceSpecPreApplyOutcome::Prepared(
                     TaskResourceSpecInput::Canonical(spec),

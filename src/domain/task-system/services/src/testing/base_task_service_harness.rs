@@ -25,7 +25,8 @@ use kamu_auth_rebac_services::{
     DefaultDatasetProperties,
     RebacServiceImpl,
 };
-use kamu_configuration::{SecretSetResource, SecretSetSpecInput};
+use kamu_configuration::SecretSetResource;
+use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
 use kamu_datasets::{
     ClassifyByAllowanceDatasetPermissionError,
     DatasetEntry,
@@ -62,6 +63,7 @@ use kamu_resources_services::testing::{
 };
 use kamu_task_system::{
     KamuTaskKind,
+    TaskErrorPayload,
     TaskExecutionIdentityMode,
     TaskKind,
     TaskLifecycleConditions,
@@ -87,6 +89,7 @@ use crate::testing::{FakeTaskWorkerDescriptor, TaskQueueScript};
 use crate::{
     TaskExecution,
     TaskExecutionEnd,
+    TaskExecutionError,
     TaskExecutionParentCatalog,
     TaskQueueService,
     TaskWorker,
@@ -316,14 +319,7 @@ impl BaseTaskServiceHarness {
         secrets: impl IntoIterator<Item = (&str, &str)>,
     ) -> ResourceID {
         let account = self.ensure_test_account(owner).await;
-        let spec = SecretSetSpecInput::new(odf::metadata::config::SecretSetSpecInput {
-            secrets: odf::metadata::config::Secrets {
-                entries: secrets
-                    .into_iter()
-                    .map(|(key, value)| (key.to_string(), value.parse().unwrap()))
-                    .collect(),
-            },
-        });
+        let spec = BaseConfigurationServiceHarness::secret_set_spec(secrets);
         let use_case: Arc<dyn ApplyResourceUseCase<SecretSetResource>> =
             self.catalog.get_one().unwrap();
         use_case
@@ -521,6 +517,40 @@ impl BaseTaskServiceHarness {
         spec
     }
 
+    /// A `SyncFrom` spec of `target` from `url`, with credentials when given
+    pub fn sync_from_spec(
+        target: impl Into<serde_json::Value>,
+        url: &str,
+        maybe_auth: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        Self::sync_spec("SyncFrom", "source", &target.into(), url, maybe_auth)
+    }
+
+    /// A `SyncTo` spec of `target` to `url`, with credentials when given
+    pub fn sync_to_spec(
+        target: impl Into<serde_json::Value>,
+        url: &str,
+        maybe_auth: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        Self::sync_spec("SyncTo", "destination", &target.into(), url, maybe_auth)
+    }
+
+    fn sync_spec(
+        kind: &str,
+        endpoint_field: &str,
+        target: &serde_json::Value,
+        url: &str,
+        maybe_auth: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        let mut endpoint = serde_json::json!({"url": url});
+        if let Some(auth) = maybe_auth {
+            endpoint["auth"] = auth;
+        }
+        let mut spec = serde_json::json!({"kind": kind, "target": target});
+        spec[endpoint_field] = endpoint;
+        spec
+    }
+
     /// Applies the task's manifest again with a label, which changes its
     /// generation and nothing else
     pub async fn relabel_probe(&self, task: &TaskResourceState) {
@@ -671,26 +701,18 @@ impl BaseTaskServiceHarness {
         })
         .await;
         assert_eq!(entry.entry().task_id, *id);
-        let work_catalog = self
-            .catalog
-            .get_one::<TaskExecutionParentCatalog>()
-            .unwrap()
-            .execution_catalog(
-                &state,
-                self.catalog
-                    .get_one::<TaskWorkersConfig>()
-                    .unwrap()
-                    .execution_identity,
-                self.catalog.get_one::<TaskWorkerMetrics>().unwrap(),
-            )
-            .unwrap();
-        TaskExecution::new(
+        TaskExecution::start(
             self.catalog.clone(),
-            work_catalog,
             self.catalog.get_one().unwrap(),
             entry,
             state,
+            self.catalog
+                .get_one::<TaskWorkersConfig>()
+                .unwrap()
+                .execution_identity,
+            self.catalog.get_one::<TaskWorkerMetrics>().unwrap(),
         )
+        .unwrap()
     }
 
     /// Operations denied to the identities of tasks of the kind
@@ -711,6 +733,33 @@ impl BaseTaskServiceHarness {
             .await;
         assert_matches!(end, Ok(TaskExecutionEnd::Finished));
         self.settle().await;
+    }
+
+    /// Runs the queued task to an internal error, and checks that the worker
+    /// leaves the claim for its agent to end: the task stays `Running`
+    pub async fn assert_left_to_agent(&self, worker: &impl TaskWorker, id: &ResourceID) {
+        let mut execution = self.claim_task(id).await;
+        let end = worker
+            .execute(&mut execution, CancellationToken::new())
+            .await;
+        assert_matches!(end, Err(TaskExecutionError::Internal(_)));
+        assert_eq!(
+            self.status(id).await,
+            odf::metadata::tasks::TaskStatus::Running
+        );
+    }
+
+    /// Runs the queued task with a claim taken from it before the start, and
+    /// checks that the worker stops on the lost claim: the task is queued again
+    pub async fn execute_with_lost_claim(&self, worker: &impl TaskWorker, id: &ResourceID) {
+        let mut stale = self.claim_task(id).await;
+        Self::abandon_claim(&stale).await;
+        let end = worker.execute(&mut stale, CancellationToken::new()).await;
+        assert_matches!(end, Err(TaskExecutionError::ClaimLost));
+        assert_eq!(
+            self.status(id).await,
+            odf::metadata::tasks::TaskStatus::Queued
+        );
     }
 
     /// Cuts the execution off once `started` completes
@@ -786,6 +835,13 @@ impl BaseTaskServiceHarness {
             panic!("The task did not fail: {outcome:?}");
         };
         failed
+    }
+
+    /// The typed error of the failed task
+    pub async fn failure_payload<P: TaskErrorPayload>(&self, id: &ResourceID) -> P {
+        P::from_task_error(&self.failure(id).await.error.unwrap())
+            .unwrap()
+            .unwrap()
     }
 
     /// Takes the claim from its execution, as if it had crashed: the task is

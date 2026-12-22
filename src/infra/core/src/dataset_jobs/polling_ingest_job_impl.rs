@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
-use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     DataWriterMetadataState,
@@ -32,7 +31,7 @@ use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 use super::job_target::{
     authorize_and_resolve_job_target,
     commit_job_head,
-    too_many_interrupted_commits,
+    retry_interrupted_commit,
 };
 use crate::IngestEnvVarsResolver;
 use crate::utils::span_outcome::SpanOutcome;
@@ -113,13 +112,15 @@ impl PollingIngestJobImpl {
 
         // 3: Commit the appended blocks. An interrupted commit is redone alone: some
         // sources, such as MQTT, do not deliver the same data to another fetch
-        for _ in 0..MAX_INTERRUPTED_TRIES {
-            let committed = transaction!(|transaction_catalog,
-                                          dataset_registry: Arc<dyn DatasetRegistry>|
+        let attempt = &attempt;
+        let committing = &result;
+        retry_interrupted_commit(move || async move {
+            transaction!(|transaction_catalog,
+                          dataset_registry: Arc<dyn DatasetRegistry>|
              -> Result<_, PollingIngestJobError> {
                 attempt
                     .hooks
-                    .on_commit(&transaction_catalog, &result)
+                    .on_commit(&transaction_catalog, committing)
                     .await?;
                 commit_job_head::<PollingIngestJobError>(
                     dataset_registry.as_ref(),
@@ -128,14 +129,11 @@ impl PollingIngestJobImpl {
                     new_head,
                 )
                 .await
-            });
-            if let Err(PollingIngestJobError::Hook(JobHookError::Interrupted)) = committed {
-                continue;
-            }
-            return committed.map(|()| result);
-        }
+            })
+        })
+        .await?;
 
-        Err(too_many_interrupted_commits().into())
+        Ok(result)
     }
 
     fn span_outcome(result: &Result<PollingIngestResult, PollingIngestJobError>) -> SpanOutcome {

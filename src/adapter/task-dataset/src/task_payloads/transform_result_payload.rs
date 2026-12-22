@@ -13,6 +13,8 @@ use kamu_core::TransformResult;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
+use crate::TaskResultDatasetUpdate;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What a `Transform` task committed, as its outcome records it
@@ -56,6 +58,21 @@ impl TryFrom<&TransformResult> for TransformResultPayload {
             TransformResult::UpToDate => Err(InternalError::new(
                 "A transform without changes has no result",
             )),
+        }
+    }
+}
+
+impl From<TransformResultPayload> for TaskResultDatasetUpdate {
+    fn from(payload: TransformResultPayload) -> Self {
+        Self::Updated {
+            old_head: Some(payload.old_block_hash),
+            new_head: payload.new_block_hash,
+            has_more: false,
+            increment: odf::dataset::MetadataChainIncrementInterval {
+                num_blocks: payload.num_blocks,
+                num_records: payload.num_records,
+                updated_watermark: payload.new_watermark,
+            },
         }
     }
 }

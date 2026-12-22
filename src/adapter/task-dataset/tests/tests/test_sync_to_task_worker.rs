@@ -10,7 +10,6 @@
 use std::assert_matches;
 use std::sync::Arc;
 
-use background_agent_host::CancellationToken;
 use kamu::testing::DummySmartTransferProtocolClient;
 use kamu::utils::ipfs_wrapper::IpfsClient;
 use kamu::utils::simple_transfer_protocol::SimpleTransferProtocol;
@@ -20,12 +19,10 @@ use kamu_adapter_task_dataset::*;
 use kamu_core::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::{ResourceConditionsPatch, ResourceID};
-use kamu_task_system::{TaskErrorPayload, TaskPayload};
-use kamu_task_system_services::{TaskExecutionEnd, TaskWorker};
+use kamu_task_system::TaskPayload;
+use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use odf::metadata::tasks::{TaskOutcome, TaskStatus};
-use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
-use serde_json::json;
 use url::Url;
 
 use crate::tests::utils::JobTaskWorkerHarness;
@@ -116,16 +113,9 @@ async fn test_sync_to_task_leaves_a_remote_that_moved_since_its_plan() {
         failed.message,
         "The remote dataset was changed by another writer during the push"
     );
-    assert!(failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: None,
-            actual_head: Some(remote_head.clone()),
-        }
-    );
+    harness
+        .assert_head_moved(&id, true, None, remote_head.clone())
+        .await;
     assert_eq!(harness.remote_head().await, Some(remote_head));
 }
 
@@ -180,17 +170,10 @@ async fn test_sync_to_task_of_a_source_it_may_not_read_is_denied() {
 async fn test_sync_to_task_cancelled_before_its_push_pushes_nothing() {
     let harness = SyncToTaskWorkerHarness::new().await;
     let id = harness.queue_task().await;
-    let mut execution = harness.claim_task(&id).await;
-    harness.request_deletion(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .cancel_before_start(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Ok(TaskExecutionEnd::Finished));
-    harness.settle().await;
-    harness.assert_cancelled(&id).await;
     assert_eq!(harness.remote_head().await, None);
 }
 
@@ -249,14 +232,7 @@ impl SyncToTaskWorkerHarness {
                 .add::<TransformInputsAccessCheckerImpl>();
         })
         .await;
-        base.create_dataset(
-            MetadataFactory::dataset_snapshot()
-                .name("foo")
-                .kind(odf::DatasetKind::Root)
-                .push_event(MetadataFactory::set_data_schema().build())
-                .build(),
-        )
-        .await;
+        base.create_root("foo").await;
         let remote_dir = tempfile::tempdir().unwrap();
         Self {
             base,
@@ -270,7 +246,7 @@ impl SyncToTaskWorkerHarness {
     }
 
     fn spec(url: &str) -> serde_json::Value {
-        json!({"kind": "SyncTo", "target": "Dataset:alice/foo", "destination": {"url": url}})
+        BaseTaskServiceHarness::sync_to_spec("Dataset:alice/foo", url, None)
     }
 
     /// A push to the remote directory, applied by an administrator

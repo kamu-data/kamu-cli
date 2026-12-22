@@ -10,16 +10,11 @@
 use std::assert_matches;
 use std::sync::Arc;
 
-use background_agent_host::CancellationToken;
 use kamu::*;
 use kamu_adapter_task_dataset::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::ResourceID;
-use kamu_task_system::TaskErrorPayload;
-use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use kamu_task_system_services::{TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
-use odf::metadata::testing::MetadataFactory;
+use odf::metadata::tasks::TaskOutcome;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
 
@@ -92,17 +87,9 @@ async fn test_reset_task_fails_for_good_when_the_head_is_not_the_expected_one() 
         .run_new_task(json!({"oldBlockHash": blocks.previous}))
         .await;
 
-    let failed = harness.failure(&id).await;
-    assert!(!failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: Some(blocks.previous),
-            actual_head: Some(blocks.head.clone()),
-        }
-    );
+    harness
+        .assert_head_moved(&id, false, Some(blocks.previous), blocks.head.clone())
+        .await;
     assert_eq!(harness.head("foo").await, blocks.head);
 }
 
@@ -116,17 +103,9 @@ async fn test_reset_task_fails_when_another_writer_commits_first() {
     let id = harness.run_new_task(json!({})).await;
 
     // The success recorded in the same transaction was rolled back
-    let failed = harness.failure(&id).await;
-    assert!(failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: Some(blocks.head),
-            actual_head: Some(concurrent_head.clone()),
-        }
-    );
+    harness
+        .assert_head_moved(&id, true, Some(blocks.head), concurrent_head.clone())
+        .await;
     assert_eq!(harness.head("foo").await, concurrent_head);
     assert!(harness.queue_is_empty().await);
 }
@@ -143,9 +122,7 @@ async fn test_reset_task_to_an_unknown_block_fails() {
     let failed = harness.failure(&id).await;
     assert!(!failed.recoverable);
     assert_eq!(
-        ResetHeadNotFound::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
+        harness.failure_payload::<ResetHeadNotFound>(&id).await,
         ResetHeadNotFound {
             new_block_hash: unknown,
         }
@@ -189,17 +166,10 @@ async fn test_reset_task_whose_commit_was_interrupted_runs_again() {
 async fn test_reset_task_cancelled_before_its_commit_leaves_the_head() {
     let (harness, blocks) = ResetTaskWorkerHarness::with_blocks().await;
     let id = harness.queue_task(json!({})).await;
-    let mut execution = harness.claim_task(&id).await;
-    harness.request_deletion(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .cancel_before_start(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Ok(TaskExecutionEnd::Finished));
-    harness.settle().await;
-    harness.assert_cancelled(&id).await;
     assert_eq!(harness.head("foo").await, blocks.head);
 }
 
@@ -209,17 +179,12 @@ async fn test_reset_task_cancelled_before_its_commit_leaves_the_head() {
 async fn test_reset_task_that_lost_its_claim_commits_nothing() {
     let (harness, blocks) = ResetTaskWorkerHarness::with_blocks().await;
     let id = harness.queue_task(json!({})).await;
-    let mut stale = harness.claim_task(&id).await;
-    BaseTaskServiceHarness::abandon_claim(&stale).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut stale, CancellationToken::new())
+    harness
+        .execute_with_lost_claim(harness.worker().as_ref(), &id)
         .await;
 
-    assert_matches!(end, Err(TaskExecutionError::ClaimLost));
     assert_eq!(harness.head("foo").await, blocks.head);
-    assert_eq!(harness.status(&id).await, TaskStatus::Queued);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -256,15 +221,7 @@ impl ResetTaskWorkerHarness {
     /// `foo` has a `Seed` and two more blocks
     async fn with_blocks() -> (Self, Blocks) {
         let harness = Self::without_blocks().await;
-        harness
-            .create_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .push_event(MetadataFactory::set_data_schema().build())
-                    .build(),
-            )
-            .await;
+        harness.create_root("foo").await;
         let previous = harness.head("foo").await;
         let head = harness.append_info("foo").await;
         (harness, Blocks { previous, head })

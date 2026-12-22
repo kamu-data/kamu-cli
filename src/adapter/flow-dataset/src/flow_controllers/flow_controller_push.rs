@@ -39,6 +39,14 @@ impl FlowControllerPush {
     }
 }
 
+impl FlowControllerPush {
+    /// The rule a push flow was started with, which its snapshot holds
+    fn push_rule(flow: &fs::FlowState) -> Result<FlowConfigRulePush, InternalError> {
+        FlowConfigRulePush::of_flow(flow)?
+            .ok_or_else(|| InternalError::new("A push flow has no destination"))
+    }
+}
+
 #[async_trait::async_trait]
 impl fs::FlowController for FlowControllerPush {
     fn flow_type(&self) -> &'static str {
@@ -50,7 +58,7 @@ impl fs::FlowController for FlowControllerPush {
         &self,
         flow: &fs::FlowState,
     ) -> Result<ts::LogicalPlan, InternalError> {
-        let rule = FlowConfigRulePush::of_flow(flow)?;
+        let rule = Self::push_rule(flow)?;
         Ok(ats::LogicalPlanDatasetPush {
             dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
             destination: rule.destination,
@@ -68,7 +76,7 @@ impl fs::FlowController for FlowControllerPush {
         let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
             return Ok(None);
         };
-        let rule = FlowConfigRulePush::of_flow(flow)?;
+        let rule = Self::push_rule(flow)?;
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
@@ -102,9 +110,7 @@ impl fs::FlowController for FlowControllerPush {
                 ts::TaskPayload::from_success::<ats::SyncResultPayload>(success).int_err()?,
             )),
             Outcome::NoOp(_) => pushed(None),
-            Outcome::Failed(failed) => {
-                ts::TaskOutcome::Failed(ts::TaskError::general(failed.message, failed.recoverable))
-            }
+            Outcome::Failed(failed) => ts::TaskOutcome::Failed(failed.into()),
             Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
         })
     }

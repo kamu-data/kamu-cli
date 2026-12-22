@@ -14,6 +14,7 @@ pub use kamu_cli_e2e_common_macros::{
     kamu_cli_run_api_server_e2e_test,
 };
 
+pub use crate::KamuConfigBuilder;
 pub use crate::e2e_harness::{
     KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM,
     KAMU_CONFIG_WITH_NEW_TASK_SYSTEM,

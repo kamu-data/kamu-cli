@@ -79,10 +79,7 @@ impl<'a> DatasetFlowRuns<'a> {
         }
 
         Ok(GetFlowResult::Success(GetFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
+            flow: Flow::build_one(flow_state, ctx).await?,
         }))
     }
 

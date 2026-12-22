@@ -18,10 +18,8 @@ use kamu_flow_system as fs;
 use kamu_task_system as ts;
 
 use crate::{
-    DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetTaskHelper,
-    DatasetUpdateSource,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FlowScopeDataset,
 };
@@ -153,26 +151,13 @@ impl fs::FlowController for FlowControllerResetToMetadata {
 
                 tracing::debug!(flow_id = %success_flow_state.flow_id, %dataset_id, "Reset to metadata successful, propagating changes");
 
-                let activation_cause = fs::FlowActivationCause::ResourceUpdate(
-                    fs::FlowActivationCauseResourceUpdate {
-                        activation_time: finish_time,
-                        changes: fs::ResourceChanges::Breaking,
-                        resource_type: DATASET_RESOURCE_TYPE.to_string(),
-                        details: serde_json::to_value(DatasetResourceUpdateDetails {
-                            dataset_id: dataset_id.clone(),
-                            source: DatasetUpdateSource::UpstreamFlow {
-                                flow_type: success_flow_state.flow_binding.flow_type.clone(),
-                                flow_id: success_flow_state.flow_id,
-                                maybe_flow_config_snapshot: success_flow_state
-                                    .config_snapshot
-                                    .clone(),
-                            },
-                            new_head,
-                            old_head_maybe: Some(old_head),
-                        })
-                        .int_err()?,
-                    },
-                );
+                let activation_cause = DatasetResourceUpdateDetails::upstream_flow_cause(
+                    success_flow_state,
+                    fs::ResourceChanges::Breaking,
+                    Some(old_head),
+                    new_head,
+                    finish_time,
+                )?;
 
                 self.flow_sensor_dispatcher
                     .dispatch_input_flow_success(

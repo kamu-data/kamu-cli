@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use chrono::TimeDelta;
+use retry_backoff::{RetryBackoff, RetryBackoffType};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -18,8 +19,7 @@ use chrono::TimeDelta;
 #[derive(Debug, Clone)]
 pub struct WebhookRetrySchedule {
     max_attempts: u32,
-    min_delay: Duration,
-    maybe_backoff: Option<odf::metadata::flows::RetryBackoff>,
+    backoff: RetryBackoff,
 }
 
 impl WebhookRetrySchedule {
@@ -36,11 +36,20 @@ impl WebhookRetrySchedule {
             max_attempts: maybe_policy
                 .and_then(|policy| policy.max_attempts)
                 .unwrap_or(Self::DEFAULT_MAX_ATTEMPTS),
-            min_delay: maybe_policy
-                .and_then(|policy| policy.min_delay)
-                .map(Into::into)
-                .unwrap_or_default(),
-            maybe_backoff: maybe_policy.and_then(|policy| policy.backoff),
+            backoff: RetryBackoff {
+                backoff_type: match maybe_policy.and_then(|policy| policy.backoff) {
+                    None => RetryBackoffType::Fixed,
+                    Some(odf::metadata::flows::RetryBackoff::Linear) => RetryBackoffType::Linear,
+                    Some(odf::metadata::flows::RetryBackoff::Exponential) => {
+                        RetryBackoffType::Exponential
+                    }
+                },
+                min_delay: maybe_policy
+                    .and_then(|policy| policy.min_delay)
+                    .map(Into::into)
+                    .unwrap_or_default(),
+                max_delay: None,
+            },
         }
     }
 
@@ -50,7 +59,7 @@ impl WebhookRetrySchedule {
         if failed_attempts >= self.max_attempts {
             return None;
         }
-        Some(TimeDelta::from_std(self.delay(failed_attempts)).unwrap_or(TimeDelta::MAX))
+        Some(TimeDelta::from_std(self.backoff.delay(failed_attempts)).unwrap_or(TimeDelta::MAX))
     }
 
     /// Whether the policy keeps to [`Self::MAX_ATTEMPTS`], and to
@@ -58,22 +67,9 @@ impl WebhookRetrySchedule {
     pub(crate) fn is_within_limits(&self) -> bool {
         self.max_attempts <= Self::MAX_ATTEMPTS
             && (1..self.max_attempts)
-                .map(|failed_attempts| self.delay(failed_attempts))
+                .map(|failed_attempts| self.backoff.delay(failed_attempts))
                 .fold(Duration::ZERO, Duration::saturating_add)
                 <= Self::MAX_TOTAL_DELAY
-    }
-
-    fn delay(&self, failed_attempts: u32) -> Duration {
-        use odf::metadata::flows::RetryBackoff;
-
-        let factor = match self.maybe_backoff {
-            None => 1,
-            Some(RetryBackoff::Linear) => failed_attempts,
-            Some(RetryBackoff::Exponential) => {
-                2_u32.saturating_pow(failed_attempts.saturating_sub(1))
-            }
-        };
-        self.min_delay.saturating_mul(factor)
     }
 }
 

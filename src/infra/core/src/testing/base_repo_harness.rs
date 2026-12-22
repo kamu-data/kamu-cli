@@ -22,6 +22,7 @@ use kamu_accounts::{
 };
 use kamu_accounts_inmem::InMemoryAccountRepository;
 use kamu_accounts_services::AccountServiceImpl;
+use kamu_core::testing::ReportedHeads;
 use kamu_core::{
     DidGenerator,
     DidGeneratorDefault,
@@ -332,6 +333,23 @@ impl BaseRepoHarness {
         let head = self.get_head(created).await;
         self.append_unreferenced_block_after(created, &head, description)
             .await
+    }
+
+    /// Appends a block as [`Self::append_unreferenced_block`] and has
+    /// `reported_heads` report the move from the current `HEAD` to it; returns
+    /// the heads before and after
+    pub async fn append_reported_head(
+        &self,
+        created: &CreateDatasetResult,
+        description: &str,
+        reported_heads: &ReportedHeads,
+    ) -> (odf::Multihash, odf::Multihash) {
+        let old_head = self.get_head(created).await;
+        let new_head = self
+            .append_unreferenced_block_after(created, &old_head, description)
+            .await;
+        reported_heads.set(&old_head, &new_head);
+        (old_head, new_head)
     }
 
     /// Appends a `SetInfo` block after `prev` without moving any reference

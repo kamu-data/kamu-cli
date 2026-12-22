@@ -12,7 +12,6 @@ use std::sync::Arc;
 use database_common::transaction;
 use dill::{component, interface};
 use internal_error::InternalError;
-use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     TransformElaborateError,
@@ -35,7 +34,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::job_target::{commit_job_head, resolve_job_target, too_many_interrupted_commits};
+use super::job_target::{commit_job_head, resolve_job_target, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -137,13 +136,15 @@ impl TransformJobImpl {
 
         // 3: Commit the appended blocks. An interrupted commit is redone alone, without
         // another run of the engine
-        for _ in 0..MAX_INTERRUPTED_TRIES {
-            let committed = transaction!(|transaction_catalog,
-                                          dataset_registry: Arc<dyn DatasetRegistry>|
+        let attempt = &attempt;
+        let committing = &result;
+        retry_interrupted_commit(move || async move {
+            transaction!(|transaction_catalog,
+                          dataset_registry: Arc<dyn DatasetRegistry>|
              -> Result<_, TransformJobError> {
                 attempt
                     .hooks
-                    .on_commit(&transaction_catalog, &result)
+                    .on_commit(&transaction_catalog, committing)
                     .await?;
                 commit_job_head::<TransformJobError>(
                     dataset_registry.as_ref(),
@@ -152,14 +153,11 @@ impl TransformJobImpl {
                     new_head,
                 )
                 .await
-            });
-            if let Err(TransformJobError::Hook(JobHookError::Interrupted)) = committed {
-                continue;
-            }
-            return committed.map(|()| result);
-        }
+            })
+        })
+        .await?;
 
-        Err(too_many_interrupted_commits().into())
+        Ok(result)
     }
 
     /// `None` when the stored plan no longer holds and a fresh one is needed

@@ -14,6 +14,7 @@ use crate::{
     ConcurrencyKey,
     KamuTaskKind,
     KamuTaskSpec,
+    SyncDirection,
     TaskKind,
     TaskSpecCanonicalizationError,
     TaskSpecCommon,
@@ -122,6 +123,54 @@ impl TaskResourceSpec {
             Self::ResetToMetadata(s) => s.params.target.as_ref(),
             Self::WebhookDelivery(s) => s.params.target.as_ref(),
             Self::Odf(Odf::WebhookCall(_)) | Self::Probe(_) => None,
+        }
+    }
+
+    /// The remote endpoint of a sync, and whether it is pulled from or pushed to
+    pub fn sync_endpoint(&self) -> Option<(&odf::metadata::tasks::SyncEndpoint, SyncDirection)> {
+        use odf::metadata::tasks::TaskSpec as Odf;
+
+        match self {
+            Self::Odf(Odf::SyncFrom(s)) => Some((&s.source, SyncDirection::Pull)),
+            Self::Odf(Odf::SyncTo(s)) => Some((&s.destination, SyncDirection::Push)),
+            Self::Odf(
+                Odf::Ingest(_)
+                | Odf::Transform(_)
+                | Odf::Compaction(_)
+                | Odf::Reset(_)
+                | Odf::GarbageCollection(_)
+                | Odf::Verify(_)
+                | Odf::WebhookCall(_),
+            )
+            | Self::PollingIngest(_)
+            | Self::ResetToMetadata(_)
+            | Self::WebhookDelivery(_)
+            | Self::Probe(_) => None,
+        }
+    }
+
+    /// [`Self::sync_endpoint`], to change
+    pub fn sync_endpoint_mut(
+        &mut self,
+    ) -> Option<(&mut odf::metadata::tasks::SyncEndpoint, SyncDirection)> {
+        use odf::metadata::tasks::TaskSpec as Odf;
+
+        match self {
+            Self::Odf(Odf::SyncFrom(s)) => Some((&mut s.source, SyncDirection::Pull)),
+            Self::Odf(Odf::SyncTo(s)) => Some((&mut s.destination, SyncDirection::Push)),
+            Self::Odf(
+                Odf::Ingest(_)
+                | Odf::Transform(_)
+                | Odf::Compaction(_)
+                | Odf::Reset(_)
+                | Odf::GarbageCollection(_)
+                | Odf::Verify(_)
+                | Odf::WebhookCall(_),
+            )
+            | Self::PollingIngest(_)
+            | Self::ResetToMetadata(_)
+            | Self::WebhookDelivery(_)
+            | Self::Probe(_) => None,
         }
     }
 

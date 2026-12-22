@@ -10,9 +10,11 @@
 mod base_task_service_harness;
 mod fake_task_worker_descriptor;
 mod scripted_task_queue_repository;
-mod task_payload_documents;
 
 pub use base_task_service_harness::*;
 pub use fake_task_worker_descriptor::*;
+pub use kamu_task_system::testing::{
+    assert_error_document_matches,
+    assert_payload_document_matches,
+};
 pub use scripted_task_queue_repository::*;
-pub use task_payload_documents::*;

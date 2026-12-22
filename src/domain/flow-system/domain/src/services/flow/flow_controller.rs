@@ -62,9 +62,7 @@ pub trait FlowController: Send + Sync {
             Outcome::Success(_) | Outcome::NoOp(_) => {
                 ts::TaskOutcome::Success(ts::TaskResult::empty())
             }
-            Outcome::Failed(failed) => {
-                ts::TaskOutcome::Failed(ts::TaskError::general(failed.message, failed.recoverable))
-            }
+            Outcome::Failed(failed) => ts::TaskOutcome::Failed(failed.into()),
             Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
         })
     }

@@ -16,10 +16,8 @@ use kamu_adapter_task_dataset::*;
 use kamu_core::engine::*;
 use kamu_core::*;
 use kamu_resources::ResourceID;
-use kamu_task_system::{TaskErrorPayload, TaskExecutionIdentityMode};
-use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use kamu_task_system_services::{TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::TaskStatus;
+use kamu_task_system::TaskExecutionIdentityMode;
+use kamu_task_system_services::{TaskExecutionEnd, TaskWorker};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -99,9 +97,7 @@ async fn test_verify_task_fails_for_good_when_an_input_lacks_a_consumed_block() 
     let failed = harness.failure(&id).await;
     assert!(!failed.recoverable);
     assert_eq!(
-        InputDatasetCompacted::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
+        harness.failure_payload::<InputDatasetCompacted>(&id).await,
         InputDatasetCompacted::new(foo_id)
     );
 }
@@ -224,16 +220,10 @@ async fn test_verify_task_stops_its_engine_when_cancelled_or_shut_down() {
 async fn test_verify_task_that_lost_its_claim_records_nothing() {
     let harness = VerifyTaskWorkerHarness::with_transformed_data().await;
     let id = harness.queue_task("bar", None).await;
-    let mut stale = harness.claim_task(&id).await;
-    BaseTaskServiceHarness::abandon_claim(&stale).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut stale, CancellationToken::new())
+    harness
+        .execute_with_lost_claim(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::ClaimLost));
-    assert_eq!(harness.status(&id).await, TaskStatus::Queued);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -392,15 +382,10 @@ async fn test_verify_task_leaves_an_internal_error_to_the_agent() {
     let harness =
         VerifyTaskWorkerHarness::with_job_ending(InternalError::new("broken").into()).await;
     let id = harness.queue_task("bar", None).await;
-    let mut execution = harness.claim_task(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
-    assert_eq!(harness.status(&id).await, TaskStatus::Running);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -481,9 +466,7 @@ impl VerifyTaskWorkerHarness {
         let failed = self.failure(id).await;
         assert!(!failed.recoverable);
         assert_eq!(
-            VerificationFailed::from_task_error(&failed.error.unwrap())
-                .unwrap()
-                .unwrap(),
+            self.failure_payload::<VerificationFailed>(id).await,
             VerificationFailed {
                 problem,
                 block_hash: block_hash.clone(),

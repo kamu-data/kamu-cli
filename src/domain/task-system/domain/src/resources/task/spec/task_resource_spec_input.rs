@@ -17,6 +17,7 @@ use kamu_resources::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
+    SyncDirection,
     TaskManifestSpec,
     TaskResourceSpec,
     TaskSpecCanonicalizationError,
@@ -56,6 +57,25 @@ impl TaskResourceSpecInput {
         match self {
             Self::Manifest(_) => None,
             Self::Canonical(spec) => spec.target(),
+        }
+    }
+
+    /// The remote endpoint of a sync, with its credentials as references. A
+    /// stored spec refers to them by their sets' IDs
+    pub fn sync_endpoint(
+        &self,
+    ) -> Option<(odf::metadata::tasks::SyncEndpointInput, SyncDirection)> {
+        match self {
+            Self::Manifest(spec) => spec
+                .sync_endpoint()
+                .map(|(endpoint, direction)| (endpoint.clone(), direction)),
+            Self::Canonical(spec) => spec.sync_endpoint().map(|(endpoint, direction)| {
+                let endpoint = odf::metadata::tasks::SyncEndpointInput {
+                    url: endpoint.url.clone(),
+                    auth: endpoint.auth.clone().map(Into::into),
+                };
+                (endpoint, direction)
+            }),
         }
     }
 

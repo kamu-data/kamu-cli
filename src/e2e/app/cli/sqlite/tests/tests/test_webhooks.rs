@@ -8,11 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use kamu_cli_e2e_common::prelude::*;
-use kamu_cli_e2e_repo_tests::{
-    WEBHOOKS_E2E_CONFIG,
-    WEBHOOKS_WITH_RETRY_E2E_CONFIG,
-    webhooks_e2e_config_with_new_task_system,
-};
+use kamu_cli_e2e_repo_tests::{WEBHOOKS_E2E_CONFIG, WEBHOOKS_WITH_RETRY_E2E_CONFIG};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -91,9 +87,11 @@ kamu_cli_run_api_server_e2e_test!(
 kamu_cli_run_api_server_e2e_test!(
     storage = sqlite,
     fixture = kamu_cli_e2e_repo_tests::test_webhook_delivered_signed_as_task_resource,
-    options = Options::default().with_kamu_config(&webhooks_e2e_config_with_new_task_system(
-        WEBHOOKS_E2E_CONFIG
-    )),
+    options = Options::default().with_kamu_config(
+        &KamuConfigBuilder::new(WEBHOOKS_E2E_CONFIG)
+            .with_new_task_system()
+            .build()
+    ),
     extra_test_groups = "engine, ingest, datafusion"
 );
 
@@ -102,8 +100,11 @@ kamu_cli_run_api_server_e2e_test!(
 kamu_cli_run_api_server_e2e_test!(
     storage = sqlite,
     fixture = kamu_cli_e2e_repo_tests::test_webhook_delivery_failed_on_unsuccessful_response_as_task_resource,
-    options = Options::default()
-        .with_kamu_config(&webhooks_e2e_config_with_new_task_system(WEBHOOKS_E2E_CONFIG)),
+    options = Options::default().with_kamu_config(
+        &KamuConfigBuilder::new(WEBHOOKS_E2E_CONFIG)
+            .with_new_task_system()
+            .build()
+    ),
     extra_test_groups = "engine, ingest, datafusion"
 );
 
@@ -112,9 +113,11 @@ kamu_cli_run_api_server_e2e_test!(
 kamu_cli_run_api_server_e2e_test!(
     storage = sqlite,
     fixture = kamu_cli_e2e_repo_tests::test_webhook_delivery_retried_until_success_as_task_resource,
-    options = Options::default().with_kamu_config(&webhooks_e2e_config_with_new_task_system(
-        WEBHOOKS_WITH_RETRY_E2E_CONFIG
-    )),
+    options = Options::default().with_kamu_config(
+        &KamuConfigBuilder::new(WEBHOOKS_WITH_RETRY_E2E_CONFIG)
+            .with_new_task_system()
+            .build()
+    ),
     extra_test_groups = "engine, ingest, datafusion"
 );
 
@@ -123,8 +126,11 @@ kamu_cli_run_api_server_e2e_test!(
 kamu_cli_run_api_server_e2e_test!(
     storage = sqlite,
     fixture = kamu_cli_e2e_repo_tests::test_webhook_subscription_unreachable_until_reactivated_as_task_resource,
-    options = Options::default()
-        .with_kamu_config(&webhooks_e2e_config_with_new_task_system(WEBHOOKS_E2E_CONFIG)),
+    options = Options::default().with_kamu_config(
+        &KamuConfigBuilder::new(WEBHOOKS_E2E_CONFIG)
+            .with_new_task_system()
+            .build()
+    ),
     extra_test_groups = "engine, ingest, datafusion"
 );
 

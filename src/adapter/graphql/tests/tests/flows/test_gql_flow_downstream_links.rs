@@ -9,10 +9,8 @@
 
 use async_graphql::value;
 use indoc::indoc;
-use kamu_accounts::CurrentAccountSubject;
 use kamu_adapter_flow_dataset::transform_dataset_binding;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
-use kamu_auth_rebac::{AccountToDatasetRelation, RebacService};
 use kamu_core::TenancyConfig;
 use kamu_flow_system::FlowID;
 use kamu_task_system::{TaskOutcome, TaskResult};
@@ -229,7 +227,7 @@ async fn test_downstream_flows_follow_caller_access() {
 
     // A reader of the upstream: the private downstream dataset stays hidden, and
     // so does the webhook delivery, which needs Maintain
-    let reader_catalog = harness.reader_catalog(&foo).await;
+    let reader_catalog = harness.reader_catalog(&foo.id).await;
     harness
         .assert_downstream_flows(
             &reader_catalog,
@@ -275,7 +273,7 @@ async fn test_activation_cause_hides_unreadable_upstream_dataset() {
         )
         .await;
 
-    let reader_catalog = harness.reader_catalog(&bar).await;
+    let reader_catalog = harness.reader_catalog(&bar.id).await;
     harness
         .assert_primary_activation_cause(
             &reader_catalog,
@@ -364,24 +362,6 @@ impl DownstreamLinksHarness {
             upstream_flow_id,
         )
         .await
-    }
-
-    /// Catalog of another account, with the Reader role on the given dataset
-    async fn reader_catalog(&self, dataset_handle: &odf::DatasetHandle) -> dill::Catalog {
-        let reader_subject = CurrentAccountSubject::new_test_with(&"reader");
-
-        self.catalog_authorized
-            .get_one::<dyn RebacService>()
-            .unwrap()
-            .set_account_dataset_relation(
-                reader_subject.account_id(),
-                AccountToDatasetRelation::Reader,
-                &dataset_handle.did,
-            )
-            .await
-            .unwrap();
-
-        self.catalog_for_subject(reader_subject)
     }
 
     fn accessible_link(

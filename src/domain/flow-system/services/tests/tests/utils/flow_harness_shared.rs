@@ -142,12 +142,6 @@ impl FlowHarness {
             ))
             .bind::<dyn Outbox, OutboxImmediateImpl>()
             .add::<FlowSystemTestListener>()
-            .add_value(FlowAgentConfig {
-                awaiting_step,
-                mandatory_throttling_period,
-                default_retry_policy_by_flow_type: overrides.default_retry_policy_by_flow_type,
-                task_system: FlowTaskSystem::Legacy,
-            })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(overrides.activation_batch_size.unwrap_or(20))
                     .unwrap(),
@@ -164,28 +158,14 @@ impl FlowHarness {
                 max_listening_timeout: std::time::Duration::from_hours(1),
             })
             .add::<InMemoryFlowEventStore>()
-            .add::<InMemoryFlowConfigurationEventStore>()
-            .add::<InMemoryFlowTriggerEventStore>()
-            .add::<InMemoryFlowSystemEventBridge>()
-            .add::<InMemoryFlowActivationWakeupSource>()
             .add::<InMemoryWakeupHub>()
             .add::<WakeupListenerMetrics>()
-            .add::<InMemoryFlowProcessState>()
-            .add::<InMemoryFlowActivationLinkRepository>()
             .add_value(fake_system_time_source.clone())
             .bind::<dyn SystemTimeSource, FakeSystemTimeSource>()
             .add_value(mock_dataset_changes)
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
-            .add_value(mock_transform_flow_evaluator)
-            .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
             .add_value(MockIngestFlowEvaluator::new())
             .bind::<dyn IngestFlowEvaluator, MockIngestFlowEvaluator>()
-            .add_value(MockDatasetUpdateKindResolver::new())
-            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
-            .add::<DependencyGraphServiceImpl>()
-            .add::<TaskSchedulerImpl>()
-            .add::<InMemoryTaskEventStore>()
-            .add::<InMemoryTaskQueueWakeupSource>()
             .add::<DatabaseTransactionRunner>()
             .add::<FakeDatasetEntryService>()
             .add::<FakeDatasetReferenceService>()
@@ -196,26 +176,19 @@ impl FlowHarness {
             .add::<WebhookSubscriptionQueryServiceImpl>()
             .add_value(WebhooksConfig::default());
 
-            b.add_value(MockRemoteDatasetUrlResolver::new())
-                .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>();
-
             NoOpDatabasePlugin::init_database_components(&mut b);
 
-            kamu_flow_system_services::register_dependencies(&mut b);
-            kamu_adapter_flow_dataset::register_dependencies(
+            Self::register_inmem_flow_system(
                 &mut b,
-                kamu_adapter_flow_dataset::FlowDatasetAdapterDependencyOpts {
-                    with_default_flow_evaluators: false,
+                FlowAgentConfig {
+                    awaiting_step,
+                    mandatory_throttling_period,
+                    default_retry_policy_by_flow_type: overrides.default_retry_policy_by_flow_type,
+                    task_system: FlowTaskSystem::Legacy,
                 },
+                MockDatasetUpdateKindResolver::new(),
+                mock_transform_flow_evaluator,
             );
-
-            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
-            b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
-            b.add::<MessageDispatcherT<TaskProgressMessage>>();
-            b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
-            b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
-            b.add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
-            b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
             b.build()
         };
@@ -236,6 +209,49 @@ impl FlowHarness {
             fake_system_time_source,
             catalog,
         }
+    }
+
+    /// The flow system over in-memory stores, with the dataset flows and the
+    /// mocks they ask about datasets. The flow event store and the agents'
+    /// batch sizes are left to the caller
+    pub fn register_inmem_flow_system(
+        b: &mut CatalogBuilder,
+        config: FlowAgentConfig,
+        dataset_update_kind_resolver: MockDatasetUpdateKindResolver,
+        transform_flow_evaluator: MockTransformFlowEvaluator,
+    ) {
+        b.add_value(config)
+            .add::<InMemoryFlowSystemEventBridge>()
+            .add::<InMemoryFlowActivationLinkRepository>()
+            .add::<InMemoryFlowActivationWakeupSource>()
+            .add::<InMemoryFlowConfigurationEventStore>()
+            .add::<InMemoryFlowProcessState>()
+            .add::<InMemoryFlowTriggerEventStore>()
+            .add::<InMemoryTaskEventStore>()
+            .add::<InMemoryTaskQueueWakeupSource>()
+            .add::<TaskSchedulerImpl>()
+            .add::<DependencyGraphServiceImpl>()
+            .add_value(dataset_update_kind_resolver)
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
+            .add_value(MockRemoteDatasetUrlResolver::new())
+            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
+            .add_value(transform_flow_evaluator)
+            .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
+            .add::<MessageDispatcherT<TaskProgressMessage>>()
+            .add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>()
+            .add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>()
+            .add::<MessageDispatcherT<FlowProcessLifecycleMessage>>()
+            .add::<MessageDispatcherT<DatasetLifecycleMessage>>()
+            .add::<MessageDispatcherT<DatasetDependenciesMessage>>()
+            .add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
+
+        kamu_flow_system_services::register_dependencies(b);
+        kamu_adapter_flow_dataset::register_dependencies(
+            b,
+            FlowDatasetAdapterDependencyOpts {
+                with_default_flow_evaluators: false,
+            },
+        );
     }
 
     pub async fn create_root_dataset(&self, dataset_alias: odf::DatasetAlias) -> odf::DatasetID {

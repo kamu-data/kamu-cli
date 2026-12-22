@@ -10112,6 +10112,7 @@ dependencies = [
  "nutype",
  "opendatafabric",
  "pretty_assertions",
+ "retry-backoff",
  "serde",
  "serde_json",
  "serde_with",

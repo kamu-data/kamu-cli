@@ -310,10 +310,9 @@ impl CompactionJobHarness {
             ),
         )
         .await;
-        let compacted_head = harness
-            .append_unreferenced_block(&created, "compacted")
+        let (_, compacted_head) = harness
+            .append_reported_head(&created, "compacted", &reported_heads)
             .await;
-        reported_heads.set(&created.head, &compacted_head);
         (harness, created, compacted_head)
     }
 

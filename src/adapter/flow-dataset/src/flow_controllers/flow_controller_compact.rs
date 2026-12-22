@@ -18,10 +18,8 @@ use kamu_flow_system as fs;
 use kamu_task_system as ts;
 
 use crate::{
-    DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetTaskHelper,
-    DatasetUpdateSource,
     FLOW_TYPE_DATASET_COMPACT,
     FlowConfigRuleCompact,
     FlowScopeDataset,
@@ -54,18 +52,6 @@ impl FlowControllerCompact {
     }
 }
 
-impl FlowControllerCompact {
-    fn compaction_rule(
-        flow: &fs::FlowState,
-    ) -> Result<Option<FlowConfigRuleCompact>, InternalError> {
-        flow.config_snapshot
-            .as_ref()
-            .filter(|snapshot| snapshot.rule_type == FlowConfigRuleCompact::TYPE_ID)
-            .map(FlowConfigRuleCompact::from_flow_config)
-            .transpose()
-    }
-}
-
 #[async_trait::async_trait]
 impl fs::FlowController for FlowControllerCompact {
     fn flow_type(&self) -> &'static str {
@@ -79,7 +65,7 @@ impl fs::FlowController for FlowControllerCompact {
     ) -> Result<ts::LogicalPlan, InternalError> {
         let dataset_id = FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id();
 
-        let maybe_rule = Self::compaction_rule(flow)?;
+        let maybe_rule = FlowConfigRuleCompact::of_flow(flow)?;
 
         Ok(ats::LogicalPlanDatasetHardCompact {
             dataset_id,
@@ -101,7 +87,7 @@ impl fs::FlowController for FlowControllerCompact {
         let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
             return Ok(None);
         };
-        let maybe_rule = Self::compaction_rule(flow)?;
+        let maybe_rule = FlowConfigRuleCompact::of_flow(flow)?;
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
@@ -181,26 +167,13 @@ impl fs::FlowController for FlowControllerCompact {
 
                 tracing::debug!(flow_id=%success_flow_state.flow_id, %dataset_id, "Compaction successful, propagating changes");
 
-                let activation_cause = fs::FlowActivationCause::ResourceUpdate(
-                    fs::FlowActivationCauseResourceUpdate {
-                        activation_time: finish_time,
-                        changes: fs::ResourceChanges::Breaking,
-                        resource_type: DATASET_RESOURCE_TYPE.to_string(),
-                        details: serde_json::to_value(DatasetResourceUpdateDetails {
-                            dataset_id: dataset_id.clone(),
-                            source: DatasetUpdateSource::UpstreamFlow {
-                                flow_id: success_flow_state.flow_id,
-                                flow_type: success_flow_state.flow_binding.flow_type.clone(),
-                                maybe_flow_config_snapshot: success_flow_state
-                                    .config_snapshot
-                                    .clone(),
-                            },
-                            new_head,
-                            old_head_maybe: Some(old_head),
-                        })
-                        .int_err()?,
-                    },
-                );
+                let activation_cause = DatasetResourceUpdateDetails::upstream_flow_cause(
+                    success_flow_state,
+                    fs::ResourceChanges::Breaking,
+                    Some(old_head),
+                    new_head,
+                    finish_time,
+                )?;
 
                 // Trigger transform flows via sensors
                 self.flow_sensor_dispatcher

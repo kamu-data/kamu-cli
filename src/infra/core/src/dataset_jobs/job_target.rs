@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::InternalError;
-use job_hooks::MAX_INTERRUPTED_TRIES;
+use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_datasets::{
     DatasetOperation,
@@ -64,12 +64,29 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Why a job failed after [`MAX_INTERRUPTED_TRIES`]. Not an interruption, after
-/// which the caller would run the whole job again
-pub(crate) fn too_many_interrupted_commits() -> InternalError {
-    InternalError::new(format!(
+/// Runs a job's commit, each call of `commit` in a transaction of its own,
+/// again while its hook reports [`JobHookError::Interrupted`]. After
+/// [`MAX_INTERRUPTED_TRIES`] interrupted commits the job fails with an internal
+/// error, not an interruption, after which the caller would run the whole job
+/// again
+pub(crate) async fn retry_interrupted_commit<E, F, Fut>(mut commit: F) -> Result<(), E>
+where
+    E: JobError + From<InternalError>,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(), E>>,
+{
+    for _ in 0..MAX_INTERRUPTED_TRIES {
+        let committed = commit().await;
+        if let Some(JobHookError::Interrupted) = committed.as_ref().err().and_then(E::hook_error) {
+            continue;
+        }
+        return committed;
+    }
+
+    Err(InternalError::new(format!(
         "Each of {MAX_INTERRUPTED_TRIES} attempts to commit was interrupted by another writer"
     ))
+    .into())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

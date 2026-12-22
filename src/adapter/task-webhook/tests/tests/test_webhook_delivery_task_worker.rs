@@ -26,12 +26,7 @@ use kamu_adapter_task_webhook::{
     register_worker_dependencies,
 };
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{
-    KamuTaskKind,
-    TaskErrorPayload,
-    TaskQueueRepository,
-    WebhookDeliveryProgress,
-};
+use kamu_task_system::{KamuTaskKind, TaskQueueRepository, WebhookDeliveryProgress};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -122,9 +117,7 @@ async fn test_a_delivery_the_receiver_does_not_accept() {
         assert_eq!(failed.message, message);
         assert!(failed.recoverable);
         assert_eq!(
-            WebhookDeliveryFailed::from_task_error(&failed.error.unwrap())
-                .unwrap()
-                .unwrap(),
+            harness.failure_payload::<WebhookDeliveryFailed>(&id).await,
             WebhookDeliveryFailed {
                 reason,
                 response_status,
@@ -145,15 +138,10 @@ async fn test_a_delivery_the_receiver_does_not_accept() {
 async fn test_an_unexpected_send_error_is_left_to_the_agent() {
     let error = InternalError::new("broken").into();
     let (harness, id) = WebhookDeliveryHarness::with_delivery([Answer::Fails(error)]).await;
-    let mut execution = harness.claim_task(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
-    assert_eq!(harness.status(&id).await, TaskStatus::Running);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

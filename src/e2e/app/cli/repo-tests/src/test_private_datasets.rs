@@ -26,6 +26,7 @@ use kamu_cli_e2e_common::{
     GetDatasetVisibilityError,
     KamuApiServerClient,
     KamuApiServerClientExt,
+    KamuConfigBuilder,
     QueryError,
     QueryExecutionError,
     RequestBody,
@@ -85,30 +86,15 @@ pub const PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG: &str = indoc::indoc!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// [`PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG`] with flows running as `Task`
-/// resources, and with the given `executionIdentity` of their workers
+/// [`PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG`] with flows that finish within
+/// seconds, running as `Task` resources whose workers have the given
+/// `executionIdentity`
 pub fn private_datasets_config_with_new_task_system(execution_identity: &str) -> String {
-    with_fast_flows(
-        PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
-        Some(execution_identity),
-    )
-}
-
-/// `config`, a config whose `content:` ends it, with flows that finish within
-/// seconds. They run as `Task` resources whose workers have the given
-/// `executionIdentity`, or in the legacy task system for `None`
-pub(crate) fn with_fast_flows(config: &str, maybe_execution_identity: Option<&str>) -> String {
-    match maybe_execution_identity {
-        Some(execution_identity) => format!(
-            "{config}  flowSystem: {{ taskSystem: New, awaitingStepSecs: 1, \
-             mandatoryThrottlingPeriodSecs: 1 }}\n  backgroundAgents: {{ maxListeningTimeout: 1s, \
-             taskWorkers: {{ executionIdentity: {execution_identity} }} }}\n"
-        ),
-        None => format!(
-            "{config}  flowSystem: {{ awaitingStepSecs: 1, mandatoryThrottlingPeriodSecs: 1 }}\n  \
-             backgroundAgents: {{ maxListeningTimeout: 1s }}\n"
-        ),
-    }
+    KamuConfigBuilder::new(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+        .with_fast_flows(1)
+        .with_new_task_system()
+        .with_task_workers_execution_identity(execution_identity)
+        .build()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

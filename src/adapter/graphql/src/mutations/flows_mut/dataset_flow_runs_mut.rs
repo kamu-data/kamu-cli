@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use kamu_adapter_flow_dataset as afs;
+use kamu_datasets::DatasetRegistry;
 use kamu_flow_system as fs;
 
 use super::{
@@ -71,8 +72,6 @@ impl<'a> DatasetFlowRunsMut<'a> {
         // TODO: for some datasets launching manually might not be an option:
         //   i.e., root datasets with push sources require input data to arrive
 
-        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
-        let logged_account = utils::get_logged_account(ctx);
         let dataset_handle = self.dataset_request_state.dataset_handle();
 
         let maybe_ingest_config_rule: Option<afs::FlowConfigRuleIngest> =
@@ -82,22 +81,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
 
         let flow_binding = afs::ingest_dataset_binding(&dataset_handle.did);
 
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                maybe_forced_configuration_rule,
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(ctx, &flow_binding, maybe_forced_configuration_rule).await
     }
 
     /// Manually triggers a transform flow of a derivative dataset
@@ -123,28 +107,11 @@ impl<'a> DatasetFlowRunsMut<'a> {
             return Ok(TriggerFlowResult::PreconditionsNotMet(e));
         }
 
-        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
-        let logged_account = utils::get_logged_account(ctx);
         let dataset_id = self.dataset_request_state.dataset_id();
 
         let flow_binding = afs::transform_dataset_binding(dataset_id);
 
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                None,
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(ctx, &flow_binding, None).await
     }
 
     /// Manually triggers a compaction flow of a root dataset
@@ -173,8 +140,6 @@ impl<'a> DatasetFlowRunsMut<'a> {
             return Ok(TriggerFlowResult::PreconditionsNotMet(e));
         }
 
-        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
-        let logged_account = utils::get_logged_account(ctx);
         let dataset_handle = self.dataset_request_state.dataset_handle();
 
         let maybe_compact_config_rule =
@@ -196,22 +161,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
 
         let flow_binding = afs::compaction_dataset_binding(&dataset_handle.did);
 
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                maybe_forced_configuration_rule,
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(ctx, &flow_binding, maybe_forced_configuration_rule).await
     }
 
     /// Manually triggers a flow that resets the dataset head to an earlier block
@@ -238,13 +188,8 @@ impl<'a> DatasetFlowRunsMut<'a> {
         // TODO: for some datasets launching manually might not be an option:
         //   i.e., root datasets with push sources require input data to arrive
 
-        let (flow_run_service, dataset_registry) = from_catalog_n!(
-            ctx,
-            dyn fs::FlowRunService,
-            dyn kamu_datasets::DatasetRegistry
-        );
+        let dataset_registry = from_catalog_n!(ctx, dyn DatasetRegistry);
 
-        let logged_account = utils::get_logged_account(ctx);
         let dataset_handle = self.dataset_request_state.dataset_handle();
         let resolved_dataset = dataset_registry.get_dataset_by_handle(dataset_handle).await;
 
@@ -282,22 +227,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
 
         let flow_binding = afs::reset_dataset_binding(&dataset_handle.did);
 
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                maybe_forced_flow_config_rule,
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(ctx, &flow_binding, maybe_forced_flow_config_rule).await
     }
 
     /// Manually triggers a flow that removes data and keeps only metadata
@@ -320,28 +250,10 @@ impl<'a> DatasetFlowRunsMut<'a> {
             return Ok(TriggerFlowResult::PreconditionsNotMet(e));
         }
 
-        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
-        let logged_account = utils::get_logged_account(ctx);
-
         let flow_binding =
             afs::reset_to_metadata_dataset_binding(self.dataset_request_state.dataset_id());
 
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                None,
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(ctx, &flow_binding, None).await
     }
 
     /// Manually triggers a flow that checks the integrity of the dataset,
@@ -363,27 +275,14 @@ impl<'a> DatasetFlowRunsMut<'a> {
             return Ok(TriggerFlowResult::PreconditionsNotMet(e));
         }
 
-        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
-        let logged_account = utils::get_logged_account(ctx);
-
         let flow_binding = afs::verify_dataset_binding(self.dataset_request_state.dataset_id());
 
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                Some(afs::FlowConfigRuleVerify { replay_transform }.into_flow_config()),
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(
+            ctx,
+            &flow_binding,
+            Some(afs::FlowConfigRuleVerify { replay_transform }.into_flow_config()),
+        )
+        .await
     }
 
     /// Manually triggers a flow that pushes the dataset to a remote one, with
@@ -424,32 +323,19 @@ impl<'a> DatasetFlowRunsMut<'a> {
             Err(e) => return Ok(TriggerFlowResult::PreconditionsNotMet(e)),
         };
 
-        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
-        let logged_account = utils::get_logged_account(ctx);
-
-        let flow_state = flow_run_service
-            .run_flow_manually(
-                utils::system_time_now(ctx),
-                &flow_binding,
-                logged_account.did,
-                Some(
-                    afs::FlowConfigRulePush {
-                        destination,
-                        force: push_config_input.force,
-                        create_if_not_exists: push_config_input.create_if_not_exists,
-                    }
-                    .into_flow_config(),
-                ),
-            )
-            .await
-            .int_err()?;
-
-        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
-        }))
+        Self::run_manually(
+            ctx,
+            &flow_binding,
+            Some(
+                afs::FlowConfigRulePush {
+                    destination,
+                    force: push_config_input.force,
+                    create_if_not_exists: push_config_input.create_if_not_exists,
+                }
+                .into_flow_config(),
+            ),
+        )
+        .await
     }
 
     /// Cancels a scheduled or running flow of this dataset
@@ -483,10 +369,32 @@ impl<'a> DatasetFlowRunsMut<'a> {
             })?;
 
         Ok(CancelFlowRunResult::Success(CancelFlowRunSuccess {
-            flow: Flow::build_batch(vec![flow_state], ctx)
-                .await?
-                .pop()
-                .unwrap(),
+            flow: Flow::build_one(flow_state, ctx).await?,
+        }))
+    }
+}
+
+impl DatasetFlowRunsMut<'_> {
+    async fn run_manually(
+        ctx: &Context<'_>,
+        flow_binding: &fs::FlowBinding,
+        maybe_forced_flow_config_rule: Option<fs::FlowConfigurationRule>,
+    ) -> Result<TriggerFlowResult> {
+        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
+        let logged_account = utils::get_logged_account(ctx);
+
+        let flow_state = flow_run_service
+            .run_flow_manually(
+                utils::system_time_now(ctx),
+                flow_binding,
+                logged_account.did,
+                maybe_forced_flow_config_rule,
+            )
+            .await
+            .int_err()?;
+
+        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
+            flow: Flow::build_one(flow_state, ctx).await?,
         }))
     }
 }

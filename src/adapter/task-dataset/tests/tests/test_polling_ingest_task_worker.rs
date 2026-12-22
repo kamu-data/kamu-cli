@@ -12,7 +12,6 @@ use std::fs::write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use background_agent_host::CancellationToken;
 use container_runtime::{ContainerRuntime, ContainerRuntimeConfig};
 use dill::CatalogBuilder;
 use internal_error::InternalError;
@@ -22,10 +21,8 @@ use kamu_core::engine::*;
 use kamu_core::*;
 use kamu_datasets_services::{DatasetKeyValueServiceSysEnv, DatasetOperationGuardImpl};
 use kamu_resources::ResourceID;
-use kamu_task_system::TaskErrorPayload;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use kamu_task_system_services::{TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
+use odf::metadata::tasks::TaskOutcome;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
@@ -176,17 +173,9 @@ async fn test_polling_ingest_task_fails_when_another_writer_commits_first() {
 
     let id = harness.run_new_task(json!({})).await;
 
-    let failed = harness.failure(&id).await;
-    assert!(failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: Some(expected_head),
-            actual_head: Some(concurrent_head.clone()),
-        }
-    );
+    harness
+        .assert_head_moved(&id, true, Some(expected_head), concurrent_head.clone())
+        .await;
     assert_eq!(harness.head("foo").await, concurrent_head);
 
     // The next task ingests what this one downloaded
@@ -233,18 +222,13 @@ async fn test_polling_ingest_task_that_lost_its_claim_fetches_nothing() {
     let harness = PollingIngestTaskWorkerHarness::polling_url().await;
     let head = harness.head("foo").await;
     let id = harness.queue_task(json!({})).await;
-    let mut stale = harness.claim_task(&id).await;
-    BaseTaskServiceHarness::abandon_claim(&stale).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut stale, CancellationToken::new())
+    harness
+        .execute_with_lost_claim(harness.worker().as_ref(), &id)
         .await;
 
-    assert_matches!(end, Err(TaskExecutionError::ClaimLost));
     assert_eq!(harness.source.downloads(), 0);
     assert_eq!(harness.head("foo").await, head);
-    assert_eq!(harness.status(&id).await, TaskStatus::Queued);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -385,15 +369,10 @@ async fn test_polling_ingest_task_leaves_an_internal_error_to_the_agent() {
     .into()))
     .await;
     let id = harness.queue_task(json!({})).await;
-    let mut execution = harness.claim_task(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
-    assert_eq!(harness.status(&id).await, TaskStatus::Running);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -234,8 +234,14 @@ async fn test_sync_credentials_are_stored_as_handles_and_reapplied_unchanged() {
     let url = "odf+https://node.example.com/acme/foo";
 
     for (name, spec) in [
-        ("pull", SyncSpec::pull(url, SyncSpec::bearer("remotes"))),
-        ("push", SyncSpec::push(url, SyncSpec::bearer("remotes"))),
+        (
+            "pull",
+            SyncSpec::pull(url, Some(SyncSpec::bearer("remotes"))),
+        ),
+        (
+            "push",
+            SyncSpec::push(url, Some(SyncSpec::bearer("remotes"))),
+        ),
     ] {
         let state = harness
             .apply_task("alice", None, Some(name), spec)
@@ -284,7 +290,10 @@ async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
             "bob",
             None,
             None,
-            SyncSpec::pull("https://example.com/foo/", SyncSpec::bearer("remotes")),
+            SyncSpec::pull(
+                "https://example.com/foo/",
+                Some(SyncSpec::bearer("remotes")),
+            ),
         )
         .await
         .unwrap()
@@ -295,29 +304,31 @@ async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
 
     for (spec, category, expected_message) in [
         (
-            SyncSpec::pull("file:///var/lib/kamu/foo/", json!(null)),
+            SyncSpec::pull("file:///var/lib/kamu/foo/", None),
             C::BusinessValidationFailed,
             "a 'file' URL may reach what only the node may use",
         ),
         (
-            SyncSpec::push("file:///var/lib/kamu/foo/", json!(null)),
+            SyncSpec::push("file:///var/lib/kamu/foo/", None),
             C::BusinessValidationFailed,
             "a 'file' URL may reach what only the node may use",
         ),
         (
-            SyncSpec::pull("https://user:pass@example.com/foo/", json!(null)),
+            SyncSpec::pull("https://user:pass@example.com/foo/", None),
             C::BusinessValidationFailed,
             "the URL of a remote dataset must not hold",
         ),
         (
-            SyncSpec::pull("s3://bucket/foo/", SyncSpec::bearer("remotes")),
+            SyncSpec::pull("s3://bucket/foo/", Some(SyncSpec::bearer("remotes"))),
             C::BusinessValidationFailed,
             "credentials of kind 'Bearer' cannot be used with a 's3' URL",
         ),
         (
             SyncSpec::pull(
                 "https://example.com/foo/",
-                json!({"kind": "Bearer", "token": {"type": "SecretSet", "name": "remotes", "path": "TOKEN", "account": {"name": "bob"}}}),
+                Some(
+                    json!({"kind": "Bearer", "token": {"type": "SecretSet", "name": "remotes", "path": "TOKEN", "account": {"name": "bob"}}}),
+                ),
             ),
             C::ReferencedObjectMissing,
             "SecretSet 'remotes' not found",
@@ -348,8 +359,8 @@ async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
     harness.add_dataset("alice", "foo").await;
 
     for mut spec in [
-        SyncSpec::pull("file:///var/lib/kamu/foo/", json!(null)),
-        SyncSpec::push("file:///var/lib/kamu/foo/", json!(null)),
+        SyncSpec::pull("file:///var/lib/kamu/foo/", None),
+        SyncSpec::push("file:///var/lib/kamu/foo/", None),
     ] {
         spec["target"] = json!("Dataset:alice/foo");
         let state = harness.apply_task_as_admin(spec).await;
@@ -361,7 +372,7 @@ async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
     }
 
     // An IPNS push publishes under a key of the node
-    let mut spec = SyncSpec::push("ipns://k51/", json!(null));
+    let mut spec = SyncSpec::push("ipns://k51/", None);
     spec["target"] = json!("Dataset:alice/foo");
     let decision = harness.apply_task(ADMIN, None, None, spec).await.unwrap();
     assert_eq!(
@@ -379,29 +390,12 @@ async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
 struct SyncSpec;
 
 impl SyncSpec {
-    /// A `SyncFrom`, without credentials for `auth: null`
-    fn pull(url: &str, auth: serde_json::Value) -> serde_json::Value {
-        Self::of("SyncFrom", "source", url, auth)
+    fn pull(url: &str, maybe_auth: Option<serde_json::Value>) -> serde_json::Value {
+        BaseTaskServiceHarness::sync_from_spec(json!({"name": "foo"}), url, maybe_auth)
     }
 
-    /// A `SyncTo`, as [`Self::pull`]
-    fn push(url: &str, auth: serde_json::Value) -> serde_json::Value {
-        Self::of("SyncTo", "destination", url, auth)
-    }
-
-    fn of(
-        kind: &str,
-        endpoint_field: &str,
-        url: &str,
-        auth: serde_json::Value,
-    ) -> serde_json::Value {
-        let mut endpoint = json!({"url": url});
-        if !auth.is_null() {
-            endpoint["auth"] = auth;
-        }
-        let mut spec = json!({"kind": kind, "target": {"name": "foo"}});
-        spec[endpoint_field] = endpoint;
-        spec
+    fn push(url: &str, maybe_auth: Option<serde_json::Value>) -> serde_json::Value {
+        BaseTaskServiceHarness::sync_to_spec(json!({"name": "foo"}), url, maybe_auth)
     }
 
     fn bearer(secret_set: &str) -> serde_json::Value {
@@ -415,13 +409,10 @@ impl SyncSpec {
         Option<&odf::metadata::datasets::DatasetHandle>,
         &odf::metadata::tasks::SyncEndpoint,
     ) {
-        if let TaskResourceSpec::Odf(TaskSpec::SyncFrom(stored)) = spec {
-            return (stored.target.as_ref(), &stored.source);
-        }
-        let TaskResourceSpec::Odf(TaskSpec::SyncTo(stored)) = spec else {
-            panic!("Not a sync task: {spec:?}");
-        };
-        (stored.target.as_ref(), &stored.destination)
+        let (endpoint, _) = spec
+            .sync_endpoint()
+            .unwrap_or_else(|| panic!("Not a sync task: {spec:?}"));
+        (spec.target(), endpoint)
     }
 }
 

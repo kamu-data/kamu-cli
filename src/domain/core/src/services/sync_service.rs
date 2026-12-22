@@ -597,13 +597,7 @@ pub struct CorruptedSourceError {
 
 impl From<DatasetPermissionError> for SyncError {
     fn from(v: DatasetPermissionError) -> Self {
-        use DatasetPermissionError as E;
-
-        match v {
-            E::NotFound(e) => Self::DatasetNotFound(e.into()),
-            E::Access(e) => Self::Access(e),
-            E::Internal(e) => Self::Internal(e),
-        }
+        v.into_error()
     }
 }
 

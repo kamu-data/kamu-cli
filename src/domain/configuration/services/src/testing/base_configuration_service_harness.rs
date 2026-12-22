@@ -291,22 +291,7 @@ impl BaseConfigurationServiceHarness {
         headers: ResourceHeadersInput,
         secrets: impl IntoIterator<Item = (&'static str, &'static str)>,
     ) -> ResourceID {
-        let spec = SecretSetSpecInput::new(odf::metadata::config::SecretSetSpecInput {
-            secrets: odf::metadata::config::Secrets {
-                entries: secrets
-                    .into_iter()
-                    .map(|(name, value)| {
-                        (
-                            name.to_string(),
-                            odf::metadata::config::Secret {
-                                value: value.to_string(),
-                                content_encoding: None,
-                            },
-                        )
-                    })
-                    .collect(),
-            },
-        });
+        let spec = Self::secret_set_spec(secrets);
 
         let decision = self
             .apply_secret_use_case()
@@ -318,6 +303,28 @@ impl BaseConfigurationServiceHarness {
         self.settle().await;
 
         decision.expect_applied().id
+    }
+
+    /// The spec of a `SecretSet` with the given plaintext values
+    pub fn secret_set_spec(
+        secrets: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
+    ) -> SecretSetSpecInput {
+        SecretSetSpecInput::new(odf::metadata::config::SecretSetSpecInput {
+            secrets: odf::metadata::config::Secrets {
+                entries: secrets
+                    .into_iter()
+                    .map(|(name, value)| {
+                        (
+                            name.into(),
+                            odf::metadata::config::Secret {
+                                value: value.into(),
+                                content_encoding: None,
+                            },
+                        )
+                    })
+                    .collect(),
+            },
+        })
     }
 
     /// Requests deletion of `account_id`'s `VariableSet`s, and lets the

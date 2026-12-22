@@ -40,6 +40,7 @@ messaging-outbox = { workspace = true }
 mockall = { optional = true, version = "0.15", default-features = false }
 nutype = { version = "0.8", default-features = false }
 odf = { workspace = true }
+retry-backoff = { workspace = true }
 serde = { version = "1", features = [
     "derive",
 ] }

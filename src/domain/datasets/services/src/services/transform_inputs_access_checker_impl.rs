@@ -150,27 +150,47 @@ impl TransformInputsAccessCheckerImpl {
             .ok_or_else(|| "No verdict on the target".int_err())?
             .context_int_err("The caller authorizes writing to the target first")?;
 
-        let mut inaccessible_inputs = Vec::new();
+        let mut input_verdicts = Vec::new();
         for (dataset_ref, name) in inputs {
-            let is_accessible = if handles.contains_key(dataset_ref) {
-                match verdicts
+            let verdict = if handles.contains_key(dataset_ref) {
+                verdicts
                     .next()
                     .ok_or_else(|| "No verdict on an input".int_err())?
-                {
-                    Ok(()) => true,
-                    Err(
-                        DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_),
-                    ) => false,
-                    Err(DatasetPermissionError::Internal(e)) => return Err(e.into()),
-                }
             } else {
-                on_missing_input == OnMissingInput::Pass
+                match on_missing_input {
+                    OnMissingInput::Pass => Ok(()),
+                    OnMissingInput::Refuse => {
+                        Err(odf::DatasetNotFoundError::new(dataset_ref.clone()).into())
+                    }
+                }
             };
-            if !is_accessible {
-                inaccessible_inputs.push(InaccessibleTransformInput {
-                    dataset_ref: dataset_ref.clone(),
-                    name,
-                });
+            let input = InaccessibleTransformInput {
+                dataset_ref: dataset_ref.clone(),
+                name,
+            };
+            input_verdicts.push((input, verdict));
+        }
+
+        Self::refuse_inaccessible(input_verdicts)
+    }
+
+    /// Refuses the transform when the verdict on any input is that it is not
+    /// found or not accessible, naming every such input. A verdict that failed
+    /// for an internal reason fails the check
+    fn refuse_inaccessible(
+        input_verdicts: Vec<(
+            InaccessibleTransformInput,
+            Result<(), DatasetPermissionError>,
+        )>,
+    ) -> Result<(), CheckTransformInputsError> {
+        let mut inaccessible_inputs = Vec::new();
+        for (input, verdict) in input_verdicts {
+            match verdict {
+                Ok(()) => {}
+                Err(DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_)) => {
+                    inaccessible_inputs.push(input);
+                }
+                Err(DatasetPermissionError::Internal(e)) => return Err(e.into()),
             }
         }
 
@@ -252,36 +272,27 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
             .check_operations(principal, &requests)
             .await?;
 
-        let mut inaccessible_inputs = Vec::new();
-        for (input, verdict) in replayed_inputs.iter().zip(verdicts) {
-            match verdict {
-                Ok(()) => {}
-                Err(DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_)) => {
-                    let dataset_ref = input.id.as_local_ref();
-                    inaccessible_inputs.push(InaccessibleTransformInput {
-                        name: dataset_ref.to_string(),
-                        dataset_ref,
-                    });
-                }
-                Err(DatasetPermissionError::Internal(e)) => return Err(e.into()),
-            }
-        }
+        let input_verdicts = replayed_inputs
+            .iter()
+            .zip(verdicts)
+            .map(|(input, verdict)| {
+                let dataset_ref = input.id.as_local_ref();
+                let input = InaccessibleTransformInput {
+                    name: dataset_ref.to_string(),
+                    dataset_ref,
+                };
+                (input, verdict)
+            })
+            .collect();
 
-        if inaccessible_inputs.is_empty() {
-            Ok(())
-        } else {
-            Err(InaccessibleTransformInputsError {
-                inputs: inaccessible_inputs,
-            }
-            .into())
-        }
+        Self::refuse_inaccessible(input_verdicts)
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What happens to an input that the node does not have
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 enum OnMissingInput {
     Refuse,
     Pass,

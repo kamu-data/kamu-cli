@@ -70,7 +70,7 @@ pub(crate) fn prepare_flows_filter_by_types(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The flow types of `by_flow_types`, all when `None`, that a caller without
-/// `Maintain` sees: a push flow shows where the dataset is pushed
+/// `Maintain` sees
 pub(crate) fn flow_types_visible_without_maintain(
     by_flow_types: Option<Vec<String>>,
 ) -> Vec<String> {
@@ -81,14 +81,20 @@ pub(crate) fn flow_types_visible_without_maintain(
             flow_types
         })
         .into_iter()
-        .filter(|flow_type| flow_type != FLOW_TYPE_DATASET_PUSH)
+        .filter(|flow_type| is_flow_type_visible_without_maintain(flow_type))
         .collect()
 }
 
 /// Whether a caller without `Maintain` may see the flow, as
 /// [`flow_types_visible_without_maintain`] decides
 pub(crate) fn is_flow_visible_without_maintain(flow_state: &fs::FlowState) -> bool {
-    flow_state.flow_binding.flow_type != FLOW_TYPE_DATASET_PUSH
+    is_flow_type_visible_without_maintain(&flow_state.flow_binding.flow_type)
+}
+
+/// Whether a caller without `Maintain` may see flows of this type: a push flow
+/// shows where the dataset is pushed
+fn is_flow_type_visible_without_maintain(flow_type: &str) -> bool {
+    flow_type != FLOW_TYPE_DATASET_PUSH
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -76,13 +76,6 @@ pub const WEBHOOKS_WITH_RETRY_E2E_CONFIG: &str = indoc::indoc!(
     "#
 );
 
-/// A config with deliveries running as `Task` resources
-pub fn webhooks_e2e_config_with_new_task_system(config: &str) -> String {
-    let flow_system = "flowSystem:\n";
-    assert!(config.contains(flow_system));
-    config.replace(flow_system, "flowSystem:\n    taskSystem: New\n")
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_webhook_delivered_signed(kamu_api_server_client: KamuApiServerClient) {
@@ -310,7 +303,13 @@ pub async fn test_webhook_subscription_unreachable_until_reactivated(
 /// With `flowSystem.taskSystem: New`: the receiver gets the same request
 pub async fn test_webhook_delivered_signed_as_task_resource(client: KamuApiServerClient) {
     test_webhook_delivered_signed(client.clone()).await;
-    assert_delivery_tasks(&client, &["Success"]).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -320,7 +319,13 @@ pub async fn test_webhook_delivery_failed_on_unsuccessful_response_as_task_resou
     client: KamuApiServerClient,
 ) {
     test_webhook_delivery_failed_on_unsuccessful_response(client.clone()).await;
-    assert_delivery_tasks(&client, &["Failed"]).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Failed"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -330,7 +335,13 @@ pub async fn test_webhook_delivery_retried_until_success_as_task_resource(
     client: KamuApiServerClient,
 ) {
     test_webhook_delivery_retried_until_success(client.clone()).await;
-    assert_delivery_tasks(&client, &["Failed", "Success"]).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Failed", "Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -340,16 +351,13 @@ pub async fn test_webhook_subscription_unreachable_until_reactivated_as_task_res
     client: KamuApiServerClient,
 ) {
     test_webhook_subscription_unreachable_until_reactivated(client.clone()).await;
-    assert_delivery_tasks(&client, &["Failed", "Failed", "Success", "Success"]).await;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-async fn assert_delivery_tasks(client: &KamuApiServerClient, outcomes: &[&str]) {
-    ResourceCtx::login_as_admin(client)
-        .await
-        .assert_dataset_tasks("player-scores", "WebhookDelivery", outcomes)
-        .await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Failed", "Failed", "Success", "Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

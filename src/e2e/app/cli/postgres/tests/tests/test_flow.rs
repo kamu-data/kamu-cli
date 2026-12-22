@@ -89,7 +89,7 @@ kamu_cli_run_api_server_e2e_test!(
     storage = postgres,
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_ingest_with_env_var_from_variable_set,
     options = Options::default().with_multi_tenant().with_kamu_config(
-        kamu_cli_e2e_repo_tests::resources::fixtures::SECRETS_ENCRYPTION_WITH_FAST_FLOW_SYSTEM_KAMU_CONFIG
+        &kamu_cli_e2e_repo_tests::resources::fixtures::SECRETS_ENCRYPTION_WITH_FAST_FLOW_SYSTEM_KAMU_CONFIG
     ),
     extra_test_groups = "engine, ingest, datafusion"
 );
@@ -125,7 +125,7 @@ kamu_cli_run_api_server_e2e_test!(
         kamu_cli_e2e_repo_tests::test_trigger_flow_ingest_from_unreachable_source_retries_as_task_resources,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "engine, ingest, datafusion"
 );
 
@@ -148,7 +148,7 @@ kamu_cli_run_api_server_e2e_test!(
         kamu_cli_e2e_repo_tests::test_trigger_flow_ingest_fetches_next_iterations_as_task_resources,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "engine, ingest, datafusion"
 );
 
@@ -171,7 +171,7 @@ kamu_cli_run_api_server_e2e_test!(
         kamu_cli_e2e_repo_tests::test_trigger_flow_ingest_fetching_uncacheable_as_task_resources,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "engine, ingest, datafusion"
 );
 
@@ -191,7 +191,7 @@ kamu_cli_run_api_server_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_execute_transform_as_task_resource,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, transform, datafusion"
 );
 
@@ -238,7 +238,7 @@ kamu_cli_run_api_server_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_hard_compaction_as_task_resource,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, datafusion"
 );
 
@@ -258,7 +258,7 @@ kamu_cli_run_api_server_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_reset_as_task_resource,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, datafusion"
 );
 
@@ -278,7 +278,7 @@ kamu_cli_run_api_server_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_reset_metadata_only_as_task_resource,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, datafusion"
 );
 
@@ -298,7 +298,7 @@ kamu_cli_run_api_server_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::test_trigger_flow_verify_as_task_resources,
     options = Options::default()
         .with_frozen_system_time()
-        .with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+        .with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, transform, datafusion"
 );
 
@@ -330,7 +330,7 @@ kamu_cli_run_api_server_e2e_test!(
     fixture =
         kamu_cli_e2e_repo_tests::test_transform_trigger_recovers_from_input_reset_with_new_data_as_task_resources,
     // No frozen time, for the same reason as above
-    options = Options::default().with_kamu_config(KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
+    options = Options::default().with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, transform, datafusion"
 );
 

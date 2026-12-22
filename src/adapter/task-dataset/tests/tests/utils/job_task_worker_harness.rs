@@ -16,12 +16,12 @@ use std::time::Duration;
 use background_agent_host::CancellationToken;
 use dill::CatalogBuilder;
 use kamu::*;
-use kamu_adapter_task_dataset::{ExecutionDenied, register_worker_dependencies};
+use kamu_adapter_task_dataset::{ExecutionDenied, HeadMoved, register_worker_dependencies};
 use kamu_core::*;
 use kamu_datasets::{DatasetRegistry, DatasetRegistryExt};
 use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{TaskErrorPayload, TaskPayload, TaskWorkersConfig};
+use kamu_task_system::{TaskPayload, TaskWorkersConfig};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -115,6 +115,18 @@ impl JobTaskWorkerHarness {
         )
         .await
         .unwrap();
+    }
+
+    /// A root dataset with a schema and no data
+    pub async fn create_root(&self, name: &str) {
+        self.create_dataset(
+            MetadataFactory::dataset_snapshot()
+                .name(name)
+                .kind(odf::DatasetKind::Root)
+                .push_event(MetadataFactory::set_data_schema().build())
+                .build(),
+        )
+        .await;
     }
 
     fn dataset_registry(&self) -> Arc<dyn DatasetRegistry> {
@@ -253,6 +265,19 @@ impl JobTaskWorkerHarness {
         self.assert_cancelled(id).await;
     }
 
+    /// Requests the deletion of a claimed task before its worker starts, and
+    /// checks that the worker cancels it
+    pub async fn cancel_before_start(&self, worker: &impl TaskWorker, id: &ResourceID) {
+        let mut execution = self.claim_task(id).await;
+        self.request_deletion(id).await;
+        let end = worker
+            .execute(&mut execution, CancellationToken::new())
+            .await;
+        assert_matches!(end, Ok(TaskExecutionEnd::Finished));
+        self.settle().await;
+        self.assert_cancelled(id).await;
+    }
+
     async fn advance_until(&self, condition: impl AsyncFn() -> bool) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !condition().await {
@@ -273,10 +298,27 @@ impl JobTaskWorkerHarness {
         );
         assert!(!failed.recoverable);
         assert_eq!(
-            ExecutionDenied::from_task_error(&failed.error.unwrap())
-                .unwrap()
-                .unwrap(),
+            self.failure_payload::<ExecutionDenied>(id).await,
             ExecutionDenied::new(Self::dataset_id(dataset))
+        );
+    }
+
+    /// The task failed as it found `actual_head` where it expected
+    /// `expected_head`, or a head it did not know of
+    pub async fn assert_head_moved(
+        &self,
+        id: &ResourceID,
+        recoverable: bool,
+        expected_head: Option<odf::Multihash>,
+        actual_head: odf::Multihash,
+    ) {
+        assert_eq!(self.failure(id).await.recoverable, recoverable);
+        assert_eq!(
+            self.failure_payload::<HeadMoved>(id).await,
+            HeadMoved {
+                expected_head,
+                actual_head: Some(actual_head),
+            }
         );
     }
 

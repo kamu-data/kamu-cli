@@ -798,10 +798,8 @@ impl TaskExecutionHarness {
     where
         P: TaskErrorPayload + Debug + PartialEq,
     {
-        let failed = self.failure(id).await;
-        assert!(failed.recoverable);
-        let error = P::from_task_error(&failed.error.unwrap()).unwrap().unwrap();
-        assert_eq!(error, *expected);
+        assert!(self.failure(id).await.recoverable);
+        assert_eq!(self.failure_payload::<P>(id).await, *expected);
     }
 
     /// Moves the clock in steps, as the worker starts each wait only after the

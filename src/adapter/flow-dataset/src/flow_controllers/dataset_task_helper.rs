@@ -67,7 +67,7 @@ impl DatasetTaskHelper {
                 .into_task_error(),
             );
         }
-        Ok(ts::TaskError::general(failed.message, failed.recoverable))
+        Ok(failed.into())
     }
 }
 

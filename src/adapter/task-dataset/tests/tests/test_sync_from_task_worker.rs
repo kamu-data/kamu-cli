@@ -10,7 +10,6 @@
 use std::assert_matches;
 use std::sync::{Arc, Mutex};
 
-use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use kamu::*;
 use kamu_accounts_services::utils::AccountAuthorizationHelperImpl;
@@ -18,11 +17,8 @@ use kamu_adapter_task_dataset::*;
 use kamu_core::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::ResourceID;
-use kamu_task_system::TaskErrorPayload;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use kamu_task_system_services::{TaskExecutionEnd, TaskWorker};
 use odf::metadata::tasks::TaskOutcome;
-use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use secrecy::ExposeSecret;
 use serde_json::json;
@@ -83,17 +79,9 @@ async fn test_sync_from_task_fails_when_another_writer_commits_first() {
 
     let id = harness.run_new_task().await;
 
-    let failed = harness.failure(&id).await;
-    assert!(failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: Some(head),
-            actual_head: Some(concurrent_head.clone()),
-        }
-    );
+    harness
+        .assert_head_moved(&id, true, Some(head), concurrent_head.clone())
+        .await;
     assert_eq!(harness.head("foo").await, concurrent_head);
 }
 
@@ -367,17 +355,10 @@ async fn test_sync_from_task_cancelled_before_its_transfer_transfers_nothing() {
     let head = harness.head("foo").await;
     harness.transfer_next().await;
     let id = harness.queue_task().await;
-    let mut execution = harness.claim_task(&id).await;
-    harness.request_deletion(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .cancel_before_start(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Ok(TaskExecutionEnd::Finished));
-    harness.settle().await;
-    harness.assert_cancelled(&id).await;
     assert!(harness.transfers().is_empty());
     assert_eq!(harness.head("foo").await, head);
 }
@@ -409,15 +390,7 @@ impl SyncFromTaskWorkerHarness {
         })
         .await;
         let harness = Self { base };
-        harness
-            .create_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .push_event(MetadataFactory::set_data_schema().build())
-                    .build(),
-            )
-            .await;
+        harness.create_root("foo").await;
         harness
     }
 
@@ -447,11 +420,7 @@ impl SyncFromTaskWorkerHarness {
     }
 
     fn spec(url: &str, maybe_auth: Option<serde_json::Value>) -> serde_json::Value {
-        let mut source = json!({"url": url});
-        if let Some(auth) = maybe_auth {
-            source["auth"] = auth;
-        }
-        json!({"kind": "SyncFrom", "target": "Dataset:alice/foo", "source": source})
+        BaseTaskServiceHarness::sync_from_spec("Dataset:alice/foo", url, maybe_auth)
     }
 
     /// A task of [`JobTaskWorkerHarness::OWNER`] with a bearer token from the

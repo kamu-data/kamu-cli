@@ -13,6 +13,7 @@ use crate::{
     KamuTaskKind,
     KamuTaskSpec,
     ResetToMetadataParams,
+    SyncDirection,
     TaskResourceSpec,
     TaskSpecCanonicalizationError,
     TaskSpecCommon,
@@ -64,6 +65,31 @@ impl TaskManifestSpec {
             Self::ResetToMetadata(s) => s.params.target.as_ref(),
             Self::WebhookDelivery(s) => s.params.target.as_ref(),
             Self::Odf(OdfInput::WebhookCall(_)) | Self::Probe(_) => None,
+        }
+    }
+
+    /// The remote endpoint of a sync, and whether it is pulled from or pushed to
+    pub(crate) fn sync_endpoint(
+        &self,
+    ) -> Option<(&odf::metadata::tasks::SyncEndpointInput, SyncDirection)> {
+        use odf::metadata::tasks::TaskSpecInput as OdfInput;
+
+        match self {
+            Self::Odf(OdfInput::SyncFrom(s)) => Some((&s.source, SyncDirection::Pull)),
+            Self::Odf(OdfInput::SyncTo(s)) => Some((&s.destination, SyncDirection::Push)),
+            Self::Odf(
+                OdfInput::Ingest(_)
+                | OdfInput::Transform(_)
+                | OdfInput::Compaction(_)
+                | OdfInput::Reset(_)
+                | OdfInput::GarbageCollection(_)
+                | OdfInput::Verify(_)
+                | OdfInput::WebhookCall(_),
+            )
+            | Self::PollingIngest(_)
+            | Self::ResetToMetadata(_)
+            | Self::WebhookDelivery(_)
+            | Self::Probe(_) => None,
         }
     }
 

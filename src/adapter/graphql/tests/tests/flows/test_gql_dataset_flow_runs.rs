@@ -4846,9 +4846,9 @@ async fn test_history_shows_what_a_verify_flow_was_asked_for_and_found() {
         (value!({ "replayTransform": true }), true),
     ] {
         let flow_id = harness
-            .run_verify_flow(
-                &bar_id,
-                &input,
+            .run_triggered_flow(
+                harness.trigger_verify_flow_mutation(&bar_id, &input),
+                "triggerVerifyFlow",
                 ts::TaskOutcome::Success(
                     TaskResultDatasetVerify {
                         verify_result: VerifyResultPayload {
@@ -4888,9 +4888,9 @@ async fn test_verify_flow_of_inconsistent_dataset_shows_the_problem() {
     let block_hash = odf::Multihash::from_digest_sha3_256(b"block");
 
     let flow_id = harness
-        .run_verify_flow(
-            &foo_id,
-            &value!(null),
+        .run_triggered_flow(
+            harness.trigger_verify_flow_mutation(&foo_id, &value!(null)),
+            "triggerVerifyFlow",
             ts::TaskOutcome::Failed(
                 TaskErrorDatasetVerify::Inconsistent(DatasetInconsistency {
                     message: "A data file is missing".to_string(),
@@ -4938,7 +4938,11 @@ async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
 
     // The transform never ran, so a replay reads nothing
     let response = harness
-        .trigger_verify_flow(&bar_id, &replay, &maintainer_catalog)
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &replay),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
         .await;
     assert_eq!(response["__typename"], "TriggerFlowSuccess");
 
@@ -4961,7 +4965,11 @@ async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
         .await;
 
     let response = harness
-        .trigger_verify_flow(&bar_id, &replay, &maintainer_catalog)
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &replay),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
         .await;
     let unreadable = json!({
         "__typename": "FlowPreconditionsNotMet",
@@ -4973,14 +4981,22 @@ async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
     assert_eq!(response, unreadable);
 
     let response = harness
-        .trigger_verify_flow(&bar_id, &value!(null), &maintainer_catalog)
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &value!(null)),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
         .await;
     assert_eq!(response["__typename"], "TriggerFlowSuccess");
 
     // A missing input is not told apart from an unreadable one
     harness.delete_dataset(&foo).await;
     let response = harness
-        .trigger_verify_flow(&bar_id, &replay, &maintainer_catalog)
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &replay),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
         .await;
     assert_eq!(response, unreadable);
 }
@@ -4993,9 +5009,9 @@ async fn test_verify_flow_of_a_root_accepts_a_replay() {
     let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
 
     let response = harness
-        .trigger_verify_flow(
-            &foo_id,
-            &value!({ "replayTransform": true }),
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&foo_id, &value!({ "replayTransform": true })),
+            "triggerVerifyFlow",
             &harness.catalog_authorized,
         )
         .await;
@@ -5038,9 +5054,9 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
         ),
     ] {
         let flow_id = harness
-            .run_push_flow(
-                &foo_id,
-                &input,
+            .run_triggered_flow(
+                harness.trigger_push_flow_mutation(&foo_id, &input),
+                "triggerPushFlow",
                 ts::TaskOutcome::Success(TaskResultDatasetPush { sync_result }.into_task_result()),
             )
             .await;
@@ -5085,9 +5101,12 @@ async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
         ),
     ] {
         let response = harness
-            .trigger_push_flow(
-                &foo_id,
-                &value!({ "destination": { "url": url } }),
+            .execute_flow_trigger(
+                harness.trigger_push_flow_mutation(
+                    &foo_id,
+                    &value!({ "destination": { "url": url } }),
+                ),
+                "triggerPushFlow",
                 &harness.catalog_authorized,
             )
             .await;
@@ -5113,10 +5132,18 @@ async fn test_push_flow_is_refused_while_another_push_is_pending() {
     let input = value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } });
 
     let first = harness
-        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &harness.catalog_authorized,
+        )
         .await;
     let second = harness
-        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &harness.catalog_authorized,
+        )
         .await;
 
     assert_eq!(first["__typename"], "TriggerFlowSuccess");
@@ -5137,9 +5164,12 @@ async fn test_push_flows_are_hidden_from_readers() {
     let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
     let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
     let flow_id = harness
-        .run_push_flow(
-            &foo_id,
-            &value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } }),
+        .run_triggered_flow(
+            harness.trigger_push_flow_mutation(
+                &foo_id,
+                &value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } }),
+            ),
+            "triggerPushFlow",
             ts::TaskOutcome::Success(
                 TaskResultDatasetPush { sync_result: None }.into_task_result(),
             ),
@@ -5184,10 +5214,18 @@ async fn test_push_flow_names_a_set_of_the_owner_that_the_caller_may_use() {
 
     // The maintainer first, as the owner's flow would stay pending
     let by_maintainer = harness
-        .trigger_push_flow(&foo_id, &input, &maintainer_catalog)
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &maintainer_catalog,
+        )
         .await;
     let by_owner = harness
-        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &harness.catalog_authorized,
+        )
         .await;
 
     assert_eq!(by_owner["__typename"], "TriggerFlowSuccess", "{by_owner:#}");
@@ -5358,68 +5396,7 @@ impl FlowRunsHarness {
         self.catalog_authorized.get_one().unwrap()
     }
 
-    /// Triggers a verify flow with `input`, finishes its task with
-    /// `task_outcome` and returns the flow ID
-    async fn run_verify_flow(
-        &self,
-        dataset_id: &odf::DatasetID,
-        input: &async_graphql::Value,
-        task_outcome: ts::TaskOutcome,
-    ) -> String {
-        self.run_triggered_flow(
-            self.trigger_verify_flow_mutation(dataset_id, input),
-            "triggerVerifyFlow",
-            task_outcome,
-        )
-        .await
-    }
-
     const PUSH_URL: &str = "odf+https://remote.example/foo";
-
-    async fn run_push_flow(
-        &self,
-        dataset_id: &odf::DatasetID,
-        input: &async_graphql::Value,
-        task_outcome: ts::TaskOutcome,
-    ) -> String {
-        self.run_triggered_flow(
-            self.trigger_push_flow_mutation(dataset_id, input),
-            "triggerPushFlow",
-            task_outcome,
-        )
-        .await
-    }
-
-    /// Returns the `triggerPushFlow` result, run with `catalog` and secret
-    /// sets that only the owner of the dataset may use
-    async fn trigger_push_flow(
-        &self,
-        dataset_id: &odf::DatasetID,
-        input: &async_graphql::Value,
-        catalog: &dill::Catalog,
-    ) -> serde_json::Value {
-        self.execute_flow_trigger(
-            self.trigger_push_flow_mutation(dataset_id, input),
-            "triggerPushFlow",
-            catalog,
-        )
-        .await
-    }
-
-    /// Returns the `triggerVerifyFlow` result, run with `catalog`
-    async fn trigger_verify_flow(
-        &self,
-        dataset_id: &odf::DatasetID,
-        input: &async_graphql::Value,
-        catalog: &dill::Catalog,
-    ) -> serde_json::Value {
-        self.execute_flow_trigger(
-            self.trigger_verify_flow_mutation(dataset_id, input),
-            "triggerVerifyFlow",
-            catalog,
-        )
-        .await
-    }
 
     /// Returns the result of the trigger, run with `catalog`
     async fn execute_flow_trigger(

@@ -63,6 +63,14 @@ impl Flow {
     }
 
     #[graphql(skip)]
+    pub async fn build_one(flow_state: fs::FlowState, ctx: &Context<'_>) -> Result<Self> {
+        Ok(Self::build_batch(vec![flow_state], ctx)
+            .await?
+            .pop()
+            .unwrap())
+    }
+
+    #[graphql(skip)]
     async fn load_flow_related_triggers(
         flow_states: &[fs::FlowState],
         ctx: &Context<'_>,

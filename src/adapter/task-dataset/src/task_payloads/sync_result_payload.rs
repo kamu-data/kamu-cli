@@ -12,6 +12,8 @@ use internal_error::InternalError;
 use kamu_core::SyncResult;
 use serde::{Deserialize, Serialize};
 
+use crate::TaskResultDatasetUpdate;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What a sync task committed, as its outcome records it
@@ -56,6 +58,21 @@ impl TryFrom<&SyncResult> for SyncResultPayload {
                 new_watermark: increment.updated_watermark,
             }),
             SyncResult::UpToDate => Err(InternalError::new("A sync without changes has no result")),
+        }
+    }
+}
+
+impl From<SyncResultPayload> for TaskResultDatasetUpdate {
+    fn from(payload: SyncResultPayload) -> Self {
+        Self::Updated {
+            old_head: payload.old_block_hash,
+            new_head: payload.new_block_hash,
+            has_more: false,
+            increment: odf::dataset::MetadataChainIncrementInterval {
+                num_blocks: payload.num_blocks,
+                num_records: payload.num_records,
+                updated_watermark: payload.new_watermark,
+            },
         }
     }
 }

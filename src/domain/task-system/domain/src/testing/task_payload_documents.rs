@@ -9,13 +9,15 @@
 
 use std::collections::BTreeSet;
 
-use kamu_task_system::TaskErrorPayload;
 use serde_json::{Value, json};
+
+use crate::TaskErrorPayload;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Checks a published schema document against a payload that gives every
-/// field, of which `optional` may be left out
+/// field, of which `optional` may be left out; with none, every field is
+/// required
 pub fn assert_payload_document_matches(
     name: &str,
     document: &str,
@@ -39,6 +41,7 @@ pub fn assert_payload_document_matches(
         .iter()
         .map(|field| field.as_str().unwrap().to_string())
         .collect();
+    assert!(required.is_subset(&fields), "{name}");
     let optional = optional.iter().map(ToString::to_string).collect();
     assert_eq!(&fields - &required, optional, "{name}");
 }

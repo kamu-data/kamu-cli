@@ -19,10 +19,8 @@ use kamu_task_system as ts;
 use kamu_task_system::TaskErrorPayload;
 
 use crate::{
-    DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetTaskHelper,
-    DatasetUpdateSource,
     FLOW_TYPE_DATASET_RESET,
     FlowConfigRuleReset,
     FlowScopeDataset,
@@ -57,11 +55,7 @@ impl FlowControllerReset {
 
 impl FlowControllerReset {
     fn reset_rule(flow: &fs::FlowState) -> Result<FlowConfigRuleReset, InternalError> {
-        flow.config_snapshot
-            .as_ref()
-            .filter(|snapshot| snapshot.rule_type == FlowConfigRuleReset::TYPE_ID)
-            .map(FlowConfigRuleReset::from_flow_config)
-            .transpose()?
+        FlowConfigRuleReset::of_flow(flow)?
             .ok_or_else(|| InternalError::new("Reset flow cannot be called without configuration"))
     }
 
@@ -201,23 +195,13 @@ impl fs::FlowController for FlowControllerReset {
 
         tracing::debug!(flow_id=%success_flow_state.flow_id, %dataset_id, "Reset successful, propagating changes");
 
-        let activation_cause =
-            fs::FlowActivationCause::ResourceUpdate(fs::FlowActivationCauseResourceUpdate {
-                activation_time: finish_time,
-                changes: fs::ResourceChanges::Breaking,
-                resource_type: DATASET_RESOURCE_TYPE.to_string(),
-                details: serde_json::to_value(DatasetResourceUpdateDetails {
-                    dataset_id: dataset_id.clone(),
-                    source: DatasetUpdateSource::UpstreamFlow {
-                        flow_type: success_flow_state.flow_binding.flow_type.clone(),
-                        flow_id: success_flow_state.flow_id,
-                        maybe_flow_config_snapshot: success_flow_state.config_snapshot.clone(),
-                    },
-                    new_head: reset_result.new_head,
-                    old_head_maybe: reset_result.old_head,
-                })
-                .int_err()?,
-            });
+        let activation_cause = DatasetResourceUpdateDetails::upstream_flow_cause(
+            success_flow_state,
+            fs::ResourceChanges::Breaking,
+            reset_result.old_head,
+            reset_result.new_head,
+            finish_time,
+        )?;
 
         self.flow_sensor_dispatcher
             .dispatch_input_flow_success(

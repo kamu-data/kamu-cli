@@ -15,7 +15,7 @@ use kamu_cli_puppet::extensions::KamuCliPuppetExt;
 use kamu_cli_puppet::{KamuCliPuppet, NewWorkspaceOptions};
 use sqlx::PgPool;
 
-use crate::{KamuApiServerClient, api_server_e2e_test};
+use crate::{KamuApiServerClient, KamuConfigBuilder, api_server_e2e_test};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -79,19 +79,11 @@ pub const KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM: &str = indoc::indoc!(
 
 /// Like [`KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM`], with flows running as `Task`
 /// resources
-pub const KAMU_CONFIG_WITH_NEW_TASK_SYSTEM: &str = indoc::indoc!(
-    r#"
-    kind: CLIConfig
-    version: 1
-    content:
-      flowSystem:
-        taskSystem: New
-        awaitingStepSecs: 1
-        mandatoryThrottlingPeriodSecs: 5
-      backgroundAgents:
-        maxListeningTimeout: 1s
-    "#
-);
+pub static KAMU_CONFIG_WITH_NEW_TASK_SYSTEM: LazyLock<String> = LazyLock::new(|| {
+    KamuConfigBuilder::new(KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM)
+        .with_new_task_system()
+        .build()
+});
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -296,7 +288,7 @@ fn merge_yaml(
 
 /// Merges mappings recursively, so that a source `content.flowSystem` keeps the
 /// target `content.database`. Any other source value replaces the target one
-fn merge_yaml_values(target: &mut serde_yaml::Value, source: serde_yaml::Value) {
+pub(crate) fn merge_yaml_values(target: &mut serde_yaml::Value, source: serde_yaml::Value) {
     match (target, source) {
         (
             serde_yaml::Value::Mapping(target_mapping),

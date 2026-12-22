@@ -459,10 +459,7 @@ pub async fn test_smart_pull_mt_ignores_other_accounts_pull_alias(
 
     kamu_api_server_client
         .dataset()
-        .ingest_data(
-            &dataset_alias,
-            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
-        )
+        .ingest_player_scores_chunk_2(&dataset_alias)
         .await;
 
     kamu_in_pull_workspace.set_account(Some(alice.clone()));

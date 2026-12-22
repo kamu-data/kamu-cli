@@ -12,13 +12,12 @@ use std::fs::write;
 use kamu_auth_rebac::AccountToDatasetRelation;
 use kamu_cli_e2e_common::{
     CreateDatasetResponse,
-    DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2,
     FlowTriggerResponse,
     KamuApiServerClient,
     KamuApiServerClientExt,
     KamuApiServerProcess,
+    KamuConfigBuilder,
     MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER,
-    RequestBody,
     city_population_root_snapshot,
 };
 use kamu_cli_puppet::extensions::KamuCliPuppetExt;
@@ -29,7 +28,6 @@ use serde_json::json;
 use crate::private_datasets::{
     PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
     private_datasets_config_with_new_task_system,
-    with_fast_flows,
 };
 use crate::resources::ResourceCtx;
 use crate::resources::fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG;
@@ -40,22 +38,17 @@ use crate::utils::make_logged_clients;
 /// A node with alice and the other accounts of the private datasets scenarios,
 /// whose flows run as `Task` resources and which encrypts secrets
 pub fn sync_tasks_kamu_config() -> String {
-    with_secrets_encryption(&private_datasets_config_with_new_task_system("Enforce"))
+    KamuConfigBuilder::new(&private_datasets_config_with_new_task_system("Enforce"))
+        .with(SECRETS_ENCRYPTION_KAMU_CONFIG)
+        .build()
 }
 
 /// [`sync_tasks_kamu_config`] with flows in the legacy task system
 pub fn sync_tasks_kamu_config_with_legacy_task_system() -> String {
-    with_secrets_encryption(&with_fast_flows(
-        PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
-        None,
-    ))
-}
-
-fn with_secrets_encryption(config: &str) -> String {
-    let (_, secrets_encryption) = SECRETS_ENCRYPTION_KAMU_CONFIG
-        .split_once("content:\n")
-        .unwrap();
-    format!("{config}{secrets_encryption}")
+    KamuConfigBuilder::new(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+        .with_fast_flows(1)
+        .with(SECRETS_ENCRYPTION_KAMU_CONFIG)
+        .build()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -380,10 +373,7 @@ impl SyncTasksHarness {
         self.remote
             .client
             .dataset()
-            .ingest_data(
-                &self.remote.alias,
-                RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
-            )
+            .ingest_player_scores_chunk_2(&self.remote.alias)
             .await;
     }
 
@@ -436,7 +426,9 @@ struct RemoteNode {
 impl RemoteNode {
     /// Of a remote dataset named `dataset_name`
     async fn start(dataset_name: &str) -> Self {
-        let config = with_fast_flows(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER, None);
+        let config = KamuConfigBuilder::new(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER)
+            .with_fast_flows(1)
+            .build();
         let workspace = KamuCliPuppet::new_workspace_tmp_with(
             NewWorkspaceOptions::builder()
                 .is_multi_tenant(true)

@@ -12,17 +12,16 @@ use std::collections::VecDeque;
 use std::iter::repeat_with;
 use std::sync::{Arc, Mutex};
 
-use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_adapter_task_dataset::*;
 use kamu_core::engine::*;
 use kamu_core::*;
 use kamu_resources::ResourceID;
-use kamu_task_system::{TaskErrorPayload, TaskExecutionIdentityMode};
+use kamu_task_system::TaskExecutionIdentityMode;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use kamu_task_system_services::{TaskExecution, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
+use kamu_task_system_services::{TaskExecution, TaskWorker as _};
+use odf::metadata::tasks::TaskOutcome;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
 
@@ -204,17 +203,9 @@ async fn test_transform_task_fails_when_another_writer_commits_first() {
     let id = harness.run_new_task().await;
 
     // The success recorded in the same transaction was rolled back
-    let failed = harness.failure(&id).await;
-    assert!(failed.recoverable);
-    assert_eq!(
-        HeadMoved::from_task_error(&failed.error.unwrap())
-            .unwrap()
-            .unwrap(),
-        HeadMoved {
-            expected_head: Some(expected_head),
-            actual_head: Some(concurrent_head.clone()),
-        }
-    );
+    harness
+        .assert_head_moved(&id, true, Some(expected_head), concurrent_head.clone())
+        .await;
     assert_eq!(harness.head("bar").await, concurrent_head);
     assert!(harness.queue_is_empty().await);
 }
@@ -266,17 +257,12 @@ async fn test_transform_task_that_lost_its_claim_commits_nothing() {
     let harness = TransformTaskWorkerHarness::with_input_data().await;
     let head = harness.head("bar").await;
     let id = harness.queue_task().await;
-    let mut stale = harness.claim_task(&id).await;
-    BaseTaskServiceHarness::abandon_claim(&stale).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut stale, CancellationToken::new())
+    harness
+        .execute_with_lost_claim(harness.worker().as_ref(), &id)
         .await;
 
-    assert_matches!(end, Err(TaskExecutionError::ClaimLost));
     assert_eq!(harness.head("bar").await, head);
-    assert_eq!(harness.status(&id).await, TaskStatus::Queued);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -421,14 +407,10 @@ async fn test_transform_job_interrupted_every_time_ends_with_an_error() {
     )
     .await;
     let id = harness.queue_task().await;
-    let mut execution = harness.claim_task(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
     assert_eq!(
         harness.job_script().operation_ids().len(),
         MAX_INTERRUPTED_TRIES
@@ -443,15 +425,10 @@ async fn test_transform_task_leaves_an_internal_error_to_the_agent() {
         TransformTaskWorkerHarness::with_job_ending([Err(InternalError::new("broken").into())])
             .await;
     let id = harness.queue_task().await;
-    let mut execution = harness.claim_task(&id).await;
 
-    let end = harness
-        .worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
-    assert_eq!(harness.status(&id).await, TaskStatus::Running);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

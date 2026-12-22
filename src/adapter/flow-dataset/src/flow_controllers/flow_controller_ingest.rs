@@ -24,10 +24,8 @@ use kamu_flow_system as fs;
 use kamu_task_system as ts;
 
 use crate::{
-    DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
     DatasetTaskHelper,
-    DatasetUpdateSource,
     DatasetUpdateTaskHelper,
     FLOW_TYPE_DATASET_INGEST,
     FlowConfigRuleIngest,
@@ -76,27 +74,7 @@ impl FlowControllerIngest {
 
 impl FlowControllerIngest {
     fn fetch_uncacheable(flow: &fs::FlowState) -> Result<bool, InternalError> {
-        if let Some(config_snapshot) = flow.config_snapshot.as_ref()
-            && config_snapshot.rule_type == FlowConfigRuleIngest::TYPE_ID
-        {
-            Ok(FlowConfigRuleIngest::from_flow_config(config_snapshot)?.fetch_uncacheable)
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn map_result(result: ats::PollingIngestResultPayload) -> ts::TaskResult {
-        ats::TaskResultDatasetUpdate::Updated {
-            old_head: Some(result.old_block_hash),
-            new_head: result.new_block_hash,
-            has_more: result.has_more,
-            increment: odf::dataset::MetadataChainIncrementInterval {
-                num_blocks: result.num_blocks,
-                num_records: result.num_records,
-                updated_watermark: result.new_watermark,
-            },
-        }
-        .into_task_result()
+        Ok(FlowConfigRuleIngest::of_flow(flow)?.is_some_and(|rule| rule.fetch_uncacheable))
     }
 
     /// The outcome of the task does not say why there was nothing to ingest, so
@@ -222,10 +200,9 @@ impl fs::FlowController for FlowControllerIngest {
 
         Ok(match outcome {
             Outcome::Success(success) => {
-                ts::TaskOutcome::Success(match DatasetUpdateTaskHelper::sync_result(&success)? {
-                    Some(result) => result,
-                    None => Self::map_result(ts::TaskPayload::from_success(success).int_err()?),
-                })
+                ts::TaskOutcome::Success(DatasetUpdateTaskHelper::updated_result::<
+                    ats::PollingIngestResultPayload,
+                >(success)?)
             }
             Outcome::NoOp(_) => ts::TaskOutcome::Success(self.up_to_date_result(flow).await?),
             Outcome::Failed(failed) => {
@@ -261,34 +238,21 @@ impl fs::FlowController for FlowControllerIngest {
 
                 tracing::debug!(flow_id = %success_flow_state.flow_id, %dataset_id, "Ingested new data, propagating changes");
 
-                let activation_cause = fs::FlowActivationCause::ResourceUpdate(
-                    fs::FlowActivationCauseResourceUpdate {
-                        activation_time: finish_time,
-                        changes: fs::ResourceChanges::NewData(fs::ResourceDataChanges {
-                            blocks_added: dataset_increment.num_blocks,
-                            records_added: dataset_increment.num_records,
-                            new_watermark: dataset_increment.updated_watermark,
-                        }),
-                        resource_type: DATASET_RESOURCE_TYPE.to_string(),
-                        details: serde_json::to_value(DatasetResourceUpdateDetails {
-                            dataset_id,
-                            source: DatasetUpdateSource::UpstreamFlow {
-                                flow_id: success_flow_state.flow_id,
-                                flow_type: success_flow_state.flow_binding.flow_type.clone(),
-                                maybe_flow_config_snapshot: success_flow_state
-                                    .config_snapshot
-                                    .clone(),
-                            },
-                            new_head,
-                            old_head_maybe: old_head,
-                        })
-                        .int_err()?,
-                    },
-                );
+                let activation_cause = DatasetResourceUpdateDetails::upstream_flow_cause(
+                    success_flow_state,
+                    fs::ResourceChanges::NewData(fs::ResourceDataChanges {
+                        blocks_added: dataset_increment.num_blocks,
+                        records_added: dataset_increment.num_records,
+                        new_watermark: dataset_increment.updated_watermark,
+                    }),
+                    old_head,
+                    new_head,
+                    finish_time,
+                )?;
 
                 if has_more
-                    && let Some(config_snapshot) = success_flow_state.config_snapshot.as_ref()
-                    && FlowConfigRuleIngest::from_flow_config(config_snapshot)?.fetch_next_iteration
+                    && FlowConfigRuleIngest::of_flow(success_flow_state)?
+                        .is_some_and(|rule| rule.fetch_next_iteration)
                 {
                     self.run_next_iteration_ingest(success_flow_state, finish_time)
                         .await?;

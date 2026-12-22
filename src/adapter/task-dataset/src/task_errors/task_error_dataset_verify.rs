@@ -37,7 +37,7 @@ impl TaskErrorDatasetVerify {
             })
             .into_task_error());
         }
-        Ok(TaskError::general(failed.message, failed.recoverable))
+        Ok(failed.into())
     }
 }
 

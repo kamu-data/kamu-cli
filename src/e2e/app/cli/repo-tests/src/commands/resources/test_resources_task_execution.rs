@@ -11,10 +11,8 @@ use std::fs::write;
 
 use kamu_cli_e2e_common::{
     CreateDatasetResponse,
-    DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2,
     KamuApiServerClient,
     KamuApiServerClientExt,
-    RequestBody,
     city_population_root_snapshot,
 };
 use pretty_assertions::assert_eq;
@@ -262,10 +260,7 @@ pub async fn test_resources_compaction_tasks_rewrite_the_chain(mut client: KamuA
         .await;
     client
         .dataset()
-        .ingest_data(
-            &dataset_alias,
-            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
-        )
+        .ingest_player_scores_chunk_2(&dataset_alias)
         .await;
     let ctx = ResourceCtx::login_as_admin(&client).await;
     let records = client.dataset().tail_data(&dataset_id).await;
@@ -331,10 +326,7 @@ pub async fn test_resources_reset_tasks_move_the_head(mut client: KamuApiServerC
         .await;
     client
         .dataset()
-        .ingest_data(
-            &dataset_alias,
-            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
-        )
+        .ingest_player_scores_chunk_2(&dataset_alias)
         .await;
     let ctx = ResourceCtx::login_as_admin(&client).await;
     let records = client.dataset().tail_data(&dataset_id).await;

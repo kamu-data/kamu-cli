@@ -12,6 +12,38 @@
 /// Macro to generate flow config structs with serialization helpers
 #[macro_export]
 macro_rules! flow_config_struct {
+    (@impl $name:ident => $type_id:expr) => {
+        impl $name {
+            pub const TYPE_ID: &'static str = $type_id;
+
+            pub fn into_flow_config(self) -> $crate::FlowConfigurationRule {
+                $crate::FlowConfigurationRule {
+                    rule_type: Self::TYPE_ID.to_string(),
+                    payload: serde_json::to_value(self)
+                        .expect(concat!("Failed to serialize ", stringify!($name), " into JSON")),
+                }
+            }
+
+            pub fn from_flow_config(
+                flow_config: &$crate::FlowConfigurationRule,
+            ) -> Result<Self, internal_error::InternalError> {
+                use internal_error::ResultIntoInternal;
+                serde_json::from_value(flow_config.payload.clone()).int_err()
+            }
+
+            /// The rule the snapshot of the flow holds. `None` when the flow
+            /// has no snapshot or holds a rule of another type
+            pub fn of_flow(
+                flow: &$crate::FlowState,
+            ) -> Result<Option<Self>, internal_error::InternalError> {
+                flow.config_snapshot
+                    .as_ref()
+                    .filter(|snapshot| snapshot.rule_type == Self::TYPE_ID)
+                    .map(Self::from_flow_config)
+                    .transpose()
+            }
+        }
+    };
     (
         $(#[$meta:meta])*
         $vis:vis struct $name:ident {
@@ -31,24 +63,7 @@ macro_rules! flow_config_struct {
             ),*
         }
 
-        impl $name {
-            pub const TYPE_ID: &'static str = $type_id;
-
-            pub fn into_flow_config(self) -> $crate::FlowConfigurationRule {
-                $crate::FlowConfigurationRule {
-                    rule_type: Self::TYPE_ID.to_string(),
-                    payload: serde_json::to_value(self)
-                        .expect(concat!("Failed to serialize ", stringify!($name), " into JSON")),
-                }
-            }
-
-            pub fn from_flow_config(
-                flow_config: &$crate::FlowConfigurationRule,
-            ) -> Result<Self, internal_error::InternalError> {
-                use internal_error::ResultIntoInternal;
-                serde_json::from_value(flow_config.payload.clone()).int_err()
-            }
-        }
+        $crate::flow_config_struct! { @impl $name => $type_id }
     };
 }
 
@@ -70,24 +85,7 @@ macro_rules! flow_config_enum {
             $($variant)*
         }
 
-        impl $name {
-            pub const TYPE_ID: &'static str = $type_id;
-
-            pub fn into_flow_config(self) -> $crate::FlowConfigurationRule {
-                $crate::FlowConfigurationRule {
-                    rule_type: Self::TYPE_ID.to_string(),
-                    payload: serde_json::to_value(self)
-                        .expect(concat!("Failed to serialize ", stringify!($name), " into JSON")),
-                }
-            }
-
-            pub fn from_flow_config(
-                flow_config: &$crate::FlowConfigurationRule,
-            ) -> Result<Self, internal_error::InternalError> {
-                use internal_error::ResultIntoInternal;
-                serde_json::from_value(flow_config.payload.clone()).int_err()
-            }
-        }
+        $crate::flow_config_struct! { @impl $name => $type_id }
     };
 }
 

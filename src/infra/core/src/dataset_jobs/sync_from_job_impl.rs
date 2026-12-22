@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
-use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_accounts::Principal;
 use kamu_core::{
     PullLocalTarget,
@@ -42,7 +41,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 
-use super::job_target::{commit_job_head, resolve_job_target, too_many_interrupted_commits};
+use super::job_target::{commit_job_head, resolve_job_target, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -153,8 +152,11 @@ impl SyncFromJobImpl {
             increment,
         };
 
-        for _ in 0..MAX_INTERRUPTED_TRIES {
-            let committed = match &target {
+        let target = &target;
+        let new_head = &new_head;
+        let committing = &result;
+        retry_interrupted_commit(move || async move {
+            match target {
                 SyncFromTransferredTarget::Existing {
                     dataset,
                     expected_head,
@@ -162,8 +164,8 @@ impl SyncFromJobImpl {
                     self.commit_into_existing(
                         dataset.get_handle(),
                         expected_head.as_ref(),
-                        &new_head,
-                        &result,
+                        new_head,
+                        committing,
                         attempt,
                     )
                     .await
@@ -179,17 +181,14 @@ impl SyncFromJobImpl {
                         seed_block_bytes: Some(seed_block_bytes.clone()),
                         initial_head: Some(new_head.clone()),
                     };
-                    self.commit_into_new(alias, seed_block.clone(), options, &result, attempt)
+                    self.commit_into_new(alias, seed_block.clone(), options, committing, attempt)
                         .await
                 }
-            };
-            if let Err(SyncFromJobError::Hook(JobHookError::Interrupted)) = committed {
-                continue;
             }
-            return committed.map(|()| result);
-        }
+        })
+        .await?;
 
-        Err(too_many_interrupted_commits().into())
+        Ok(result)
     }
 
     /// Moves `HEAD` from the head the transfer started from. The transfer

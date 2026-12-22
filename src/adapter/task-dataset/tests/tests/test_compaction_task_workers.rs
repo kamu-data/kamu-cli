@@ -20,7 +20,6 @@ use kamu_core::*;
 use kamu_datasets::ResolvedDataset;
 use kamu_datasets_services::DatasetOperationGuardImpl;
 use kamu_resources::ResourceID;
-use kamu_task_system::TaskErrorPayload;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use kamu_task_system_services::{TaskExecutionEnd, TaskExecutionError, TaskWorker};
 use odf::metadata::tasks::{TaskOutcome, TaskStatus};
@@ -133,18 +132,9 @@ async fn test_compaction_tasks_fail_when_another_writer_commits_first() {
         harness.run(kind, &id).await;
 
         // The success recorded in the same transaction was rolled back
-        let failed = harness.failure(&id).await;
-        assert!(failed.recoverable, "{kind:?}");
-        assert_eq!(
-            HeadMoved::from_task_error(&failed.error.unwrap())
-                .unwrap()
-                .unwrap(),
-            HeadMoved {
-                expected_head: Some(expected_head),
-                actual_head: Some(concurrent_head.clone()),
-            },
-            "{kind:?}"
-        );
+        harness
+            .assert_head_moved(&id, true, Some(expected_head), concurrent_head.clone())
+            .await;
         assert_eq!(harness.head("foo").await, concurrent_head, "{kind:?}");
         assert!(harness.queue_is_empty().await, "{kind:?}");
     }
@@ -300,15 +290,10 @@ async fn test_compaction_task_leaves_a_failed_merge_to_the_agent() {
     })
     .await;
     let id = harness.queue_compaction(json!({})).await;
-    let mut execution = harness.claim_task(&id).await;
 
-    let end = harness
-        .compaction_worker()
-        .execute(&mut execution, CancellationToken::new())
+    harness
+        .assert_left_to_agent(harness.compaction_worker().as_ref(), &id)
         .await;
-
-    assert_matches!(end, Err(TaskExecutionError::Internal(_)));
-    assert_eq!(harness.status(&id).await, TaskStatus::Running);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -332,15 +317,7 @@ impl CompactionTaskWorkersHarness {
                 .add::<ScriptedCompactionExecutor>();
         })
         .await;
-        harness
-            .create_dataset(
-                MetadataFactory::dataset_snapshot()
-                    .name("foo")
-                    .kind(odf::DatasetKind::Root)
-                    .push_event(MetadataFactory::set_data_schema().build())
-                    .build(),
-            )
-            .await;
+        harness.create_root("foo").await;
         harness
     }
 

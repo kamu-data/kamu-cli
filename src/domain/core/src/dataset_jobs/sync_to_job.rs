@@ -57,7 +57,7 @@ pub enum SyncToJobError {
     /// The principal may not push the source. A refusal by the remote is a
     /// [`SyncError::Access`]
     #[error(transparent)]
-    Access(odf::AccessError),
+    Access(#[from] odf::AccessError),
 
     #[error(transparent)]
     Sync(
@@ -87,13 +87,7 @@ impl JobError for SyncToJobError {
 
 impl From<DatasetPermissionError> for SyncToJobError {
     fn from(v: DatasetPermissionError) -> Self {
-        use DatasetPermissionError as E;
-
-        match v {
-            E::NotFound(e) => Self::SourceNotFound(e),
-            E::Access(e) => Self::Access(e),
-            E::Internal(e) => Self::Sync(SyncError::Internal(e)),
-        }
+        v.into_error()
     }
 }
 

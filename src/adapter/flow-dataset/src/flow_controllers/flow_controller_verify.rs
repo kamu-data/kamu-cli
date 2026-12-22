@@ -37,6 +37,14 @@ impl FlowControllerVerify {
     }
 }
 
+impl FlowControllerVerify {
+    /// The rule a verify flow was started with, which its snapshot holds
+    fn verify_rule(flow: &fs::FlowState) -> Result<FlowConfigRuleVerify, InternalError> {
+        FlowConfigRuleVerify::of_flow(flow)?
+            .ok_or_else(|| InternalError::new("A verify flow has no rule"))
+    }
+}
+
 #[async_trait::async_trait]
 impl fs::FlowController for FlowControllerVerify {
     fn flow_type(&self) -> &'static str {
@@ -50,7 +58,7 @@ impl fs::FlowController for FlowControllerVerify {
     ) -> Result<ts::LogicalPlan, InternalError> {
         Ok(ats::LogicalPlanDatasetVerify {
             dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
-            replay_transform: FlowConfigRuleVerify::of_flow(flow)?.replay_transform,
+            replay_transform: Self::verify_rule(flow)?.replay_transform,
         }
         .into_logical_plan())
     }
@@ -69,7 +77,7 @@ impl fs::FlowController for FlowControllerVerify {
             spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
                 odf::metadata::tasks::TaskSpec::Verify(odf::metadata::tasks::TaskSpecVerify {
                     target: Some(target),
-                    replay_transform: Some(FlowConfigRuleVerify::of_flow(flow)?.replay_transform),
+                    replay_transform: Some(Self::verify_rule(flow)?.replay_transform),
                     ..odf::metadata::tasks::TaskSpecVerify::default()
                 }),
             )),

@@ -24,6 +24,7 @@ use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
 use kamu_task_system::{SyncDirection, SyncEndpointRules};
+use serde::de::DeserializeOwned;
 
 use crate::DatasetTaskHelper;
 
@@ -116,29 +117,26 @@ impl DatasetUpdateTaskHelper {
         }))
     }
 
-    /// The result of a successful `SyncFrom` task, as the legacy task system
-    /// records it. `None` for a result of another kind
-    pub(crate) fn sync_result(
-        success: &odf::metadata::tasks::TaskOutcomeSuccess,
-    ) -> Result<Option<ts::TaskResult>, InternalError> {
-        if ts::TaskPayload::success_kind(success) != Some(ats::SyncResultPayload::KIND) {
-            return Ok(None);
-        }
-        let result: ats::SyncResultPayload =
-            ts::TaskPayload::from_success(success.clone()).int_err()?;
-        Ok(Some(
-            ats::TaskResultDatasetUpdate::Updated {
-                old_head: result.old_block_hash,
-                new_head: result.new_block_hash,
-                has_more: false,
-                increment: odf::dataset::MetadataChainIncrementInterval {
-                    num_blocks: result.num_blocks,
-                    num_records: result.num_records,
-                    updated_watermark: result.new_watermark,
-                },
-            }
-            .into_task_result(),
-        ))
+    /// The result of a successful task that updated the dataset: a `SyncFrom`
+    /// task, as the legacy task system records it, or a task whose payload is
+    /// `P`
+    pub(crate) fn updated_result<P>(
+        success: odf::metadata::tasks::TaskOutcomeSuccess,
+    ) -> Result<ts::TaskResult, InternalError>
+    where
+        P: DeserializeOwned + Into<ats::TaskResultDatasetUpdate>,
+    {
+        let update: ats::TaskResultDatasetUpdate =
+            if ts::TaskPayload::success_kind(&success) == Some(ats::SyncResultPayload::KIND) {
+                ts::TaskPayload::from_success::<ats::SyncResultPayload>(success)
+                    .int_err()?
+                    .into()
+            } else {
+                ts::TaskPayload::from_success::<P>(success)
+                    .int_err()?
+                    .into()
+            };
+        Ok(update.into_task_result())
     }
 
     /// The result of a `NoOp` task when the dataset of the flow is synced from

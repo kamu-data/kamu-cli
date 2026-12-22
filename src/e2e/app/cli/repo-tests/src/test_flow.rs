@@ -1323,7 +1323,13 @@ pub async fn test_trigger_flow_ingest_from_unreachable_source_retries_as_task_re
     client: KamuApiServerClient,
 ) {
     test_trigger_flow_ingest_from_unreachable_source_retries(client.clone()).await;
-    assert_city_population_tasks(&client, &["Failed"]).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "city-population",
+        "PollingIngest",
+        &["Failed"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1333,7 +1339,13 @@ pub async fn test_trigger_flow_ingest_fetches_next_iterations_as_task_resources(
     client: KamuApiServerClient,
 ) {
     test_trigger_flow_ingest_fetches_next_iterations(client.clone()).await;
-    assert_city_population_tasks(&client, &["Success"; 3]).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "city-population",
+        "PollingIngest",
+        &["Success"; 3],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1344,7 +1356,13 @@ pub async fn test_trigger_flow_ingest_fetching_uncacheable_as_task_resources(
     client: KamuApiServerClient,
 ) {
     test_trigger_flow_ingest_fetching_uncacheable(client.clone()).await;
-    assert_city_population_tasks(&client, &["Success", "NoOp", "Success"]).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "city-population",
+        "PollingIngest",
+        &["Success", "NoOp", "Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1367,13 +1385,6 @@ fn city_population_snapshot_with_fetch(dataset_name: &str, fetch: &str) -> Strin
     city_population_root_snapshot(dataset_name, fetch)
         .escape_default()
         .to_string()
-}
-
-async fn assert_city_population_tasks(client: &KamuApiServerClient, outcomes: &[&str]) {
-    ResourceCtx::login_as_admin(client)
-        .await
-        .assert_dataset_tasks("city-population", "PollingIngest", outcomes)
-        .await;
 }
 
 /// Ingests `CITY_POPULATION_CSV` into `city-population` as its only flow, which
@@ -1454,9 +1465,7 @@ pub async fn test_trigger_flow_execute_transform(mut kamu_api_server_client: Kam
 pub async fn test_trigger_flow_execute_transform_as_task_resource(client: KamuApiServerClient) {
     test_trigger_flow_execute_transform(client.clone()).await;
 
-    ResourceCtx::login_as_admin(&client)
-        .await
-        .assert_dataset_tasks("leaderboard", "Transform", &["Success"])
+    ResourceCtx::assert_admin_sees_dataset_tasks(&client, "leaderboard", "Transform", &["Success"])
         .await;
 }
 
@@ -1693,10 +1702,13 @@ pub async fn test_trigger_flow_hard_compaction(mut kamu_api_server_client: KamuA
 pub async fn test_trigger_flow_hard_compaction_as_task_resource(client: KamuApiServerClient) {
     test_trigger_flow_hard_compaction(client.clone()).await;
 
-    ResourceCtx::login_as_admin(&client)
-        .await
-        .assert_dataset_tasks("player-scores", "Compaction", &["Success"])
-        .await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "Compaction",
+        &["Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1758,9 +1770,7 @@ pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerCl
 pub async fn test_trigger_flow_reset_as_task_resource(client: KamuApiServerClient) {
     test_trigger_flow_reset(client.clone()).await;
 
-    ResourceCtx::login_as_admin(&client)
-        .await
-        .assert_dataset_tasks("player-scores", "Reset", &["Success"])
+    ResourceCtx::assert_admin_sees_dataset_tasks(&client, "player-scores", "Reset", &["Success"])
         .await;
 }
 
@@ -1877,10 +1887,13 @@ pub async fn test_trigger_flow_reset_metadata_only(
 pub async fn test_trigger_flow_reset_metadata_only_as_task_resource(client: KamuApiServerClient) {
     test_trigger_flow_reset_metadata_only(client.clone()).await;
 
-    ResourceCtx::login_as_admin(&client)
-        .await
-        .assert_dataset_tasks("player-scores", "ResetToMetadata", &["Success"])
-        .await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "ResetToMetadata",
+        &["Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1943,13 +1956,13 @@ pub async fn test_trigger_flow_verify(mut kamu_api_server_client: KamuApiServerC
 pub async fn test_trigger_flow_verify_as_task_resources(client: KamuApiServerClient) {
     test_trigger_flow_verify(client.clone()).await;
 
-    let ctx = ResourceCtx::login_as_admin(&client).await;
-    ctx.assert_dataset_tasks_of_kinds(
+    ResourceCtx::assert_admin_sees_dataset_tasks_of_kinds(
+        &client,
         "leaderboard",
         &[("Transform", "Success"), ("Verify", "Success")],
     )
     .await;
-    ctx.assert_dataset_tasks("player-scores", "Verify", &["Failed"])
+    ResourceCtx::assert_admin_sees_dataset_tasks(&client, "player-scores", "Verify", &["Failed"])
         .await;
 }
 
@@ -2004,10 +2017,7 @@ pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data(
     // The new root records reach the same offset as the reset ones
     kamu_api_server_client
         .dataset()
-        .ingest_data(
-            &DATASET_ROOT_PLAYER_NAME.as_unqualified_alias(),
-            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
-        )
+        .ingest_player_scores_chunk_2(&DATASET_ROOT_PLAYER_NAME.as_unqualified_alias())
         .await;
 
     kamu_api_server_client
@@ -2067,17 +2077,16 @@ pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data_as_t
 ) {
     test_transform_trigger_recovers_from_input_reset_with_new_data(client.clone()).await;
 
-    ResourceCtx::login_as_admin(&client)
-        .await
-        .assert_dataset_tasks_of_kinds(
-            "leaderboard",
-            &[
-                ("Transform", "Success"),
-                ("ResetToMetadata", "Success"),
-                ("Transform", "Success"),
-            ],
-        )
-        .await;
+    ResourceCtx::assert_admin_sees_dataset_tasks_of_kinds(
+        &client,
+        "leaderboard",
+        &[
+            ("Transform", "Success"),
+            ("ResetToMetadata", "Success"),
+            ("Transform", "Success"),
+        ],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -20,13 +20,14 @@ use kamu_task_system::{
     ClaimedTaskQueueEntry,
     ExecutionAttemptsExhausted,
     TaskErrorPayload,
+    TaskExecutionIdentityMode,
     TaskPayload,
     TaskResourceState,
 };
 use serde::de::DeserializeOwned;
 use time_source::SystemTimeSource;
 
-use crate::{TaskQueueError, TaskQueueService};
+use crate::{TaskExecutionParentCatalog, TaskQueueError, TaskQueueService, TaskWorkerMetrics};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -51,27 +52,33 @@ impl TaskExecution {
     /// How often [`Self::cancellation_requested`] reads the task
     pub const CANCELLATION_CHECK_INTERVAL: TimeDelta = TimeDelta::seconds(5);
 
-    /// `state` is the task as the claim recorded it. `catalog` opens the
-    /// transactions of the task's own changes, and `work_catalog` those of its
-    /// work, so they must not belong to one
-    pub(crate) fn new(
+    /// Starts the run of a task just claimed, with what its work is resolved
+    /// from: the catalog of [`TaskExecutionParentCatalog`] as `catalog`
+    /// resolves it. `state` is the task as the claim recorded it. `catalog`
+    /// opens the transactions of the task's own changes
+    pub(crate) fn start(
         catalog: dill::Catalog,
-        work_catalog: dill::Catalog,
         time_source: Arc<dyn SystemTimeSource>,
         entry: ClaimedTaskQueueEntry,
         state: TaskResourceState,
-    ) -> Self {
-        Self {
+        mode_of_node_tasks: TaskExecutionIdentityMode,
+        metrics: Arc<TaskWorkerMetrics>,
+    ) -> Result<Self, InternalError> {
+        let work_catalog = catalog
+            .get_one::<TaskExecutionParentCatalog>()
+            .int_err()?
+            .execution_catalog(&state, mode_of_node_tasks, metrics)?;
+        Ok(Self {
             catalog,
             work_catalog: Some(work_catalog),
             time_source,
             entry,
             state,
-        }
+        })
     }
 
     /// For a claim made earlier, only to end it: no worker may run it.
-    /// `catalog` as in [`Self::new`]
+    /// `catalog` as in [`Self::start`]
     pub(crate) async fn load(
         catalog: dill::Catalog,
         time_source: Arc<dyn SystemTimeSource>,
@@ -203,17 +210,15 @@ impl TaskExecution {
         self.redo_interrupted(|| async {
             transaction!(
                 |task_queue_service: Arc<TaskQueueService>| -> Result<_, TaskQueueError> {
-                    let task = task_queue_service.load_claimed(&self.entry).await?;
-                    let outcome = match on_cancellation {
-                        OnCancellation::Cancel if Self::is_cancellation_requested(&task) => {
-                            Self::cancelled()
-                        }
-                        OnCancellation::Cancel | OnCancellation::Finish => outcome.clone(),
-                    };
-                    let now = self.time_source.now();
-                    task_queue_service
-                        .finish(&task, self.attempt_id(), outcome, now)
-                        .await
+                    let _ = self
+                        .write_outcome(
+                            &task_queue_service,
+                            outcome.clone(),
+                            on_cancellation,
+                            Some(Self::cancelled()),
+                        )
+                        .await?;
+                    Ok(())
                 }
             )
         })
@@ -231,10 +236,30 @@ impl TaskExecution {
         outcome: odf::metadata::tasks::TaskOutcome,
         on_cancellation: OnCancellation,
     ) -> Result<TaskContinuation, TaskQueueError> {
+        self.write_outcome(task_queue_service, outcome, on_cancellation, None)
+            .await
+    }
+
+    /// Records `outcome` and ends the claim. When `on_cancellation` cancels a
+    /// task whose cancellation was requested, it records
+    /// `maybe_cancelled_outcome` instead, or writes nothing without one
+    async fn write_outcome(
+        &self,
+        task_queue_service: &TaskQueueService,
+        outcome: odf::metadata::tasks::TaskOutcome,
+        on_cancellation: OnCancellation,
+        maybe_cancelled_outcome: Option<odf::metadata::tasks::TaskOutcome>,
+    ) -> Result<TaskContinuation, TaskQueueError> {
         let task = task_queue_service.load_claimed(&self.entry).await?;
-        if on_cancellation == OnCancellation::Cancel && Self::is_cancellation_requested(&task) {
-            return Ok(TaskContinuation::CancellationRequested);
-        }
+        let outcome = match on_cancellation {
+            OnCancellation::Cancel if Self::is_cancellation_requested(&task) => {
+                let Some(cancelled_outcome) = maybe_cancelled_outcome else {
+                    return Ok(TaskContinuation::CancellationRequested);
+                };
+                cancelled_outcome
+            }
+            OnCancellation::Cancel | OnCancellation::Finish => outcome,
+        };
         let now = self.time_source.now();
         task_queue_service
             .finish(&task, self.attempt_id(), outcome, now)

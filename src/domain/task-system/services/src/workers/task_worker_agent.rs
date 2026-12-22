@@ -15,7 +15,7 @@ use background_agent_host::{BackgroundAgent, CancellationToken};
 use database_common::transaction;
 use dill::{CatalogWeakRef, Singleton, component, interface, scope};
 use futures::FutureExt as _;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::InternalError;
 use kamu_task_system::*;
 use observability::tracing::root_span;
 use time_source::SystemTimeSource;
@@ -29,7 +29,6 @@ use crate::{
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
-    TaskExecutionParentCatalog,
     TaskExecutionResult,
     TaskExecutionSlots,
     TaskQueueService,
@@ -158,7 +157,7 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         skipped: &[i64],
     ) -> Result<Option<TaskExecution>, ClaimNextError> {
         let now = self.time_source.now();
-        let claimed = transaction!(
+        transaction!(
             |task_queue_service: Arc<TaskQueueService>| -> Result<_, ClaimNextError> {
                 let Some((entry, state)) = task_queue_service
                     .claim_next(&self.task_kind, worker_id, skipped, now)
@@ -166,32 +165,19 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
                 else {
                     return Ok(None);
                 };
-                let work_catalog =
-                    self.work_catalog(&state)
-                        .map_err(|error| ClaimNextError::StartFailed {
-                            sequence: entry.entry().sequence,
-                            error,
-                        })?;
-                Ok(Some((entry, state, work_catalog)))
+                let sequence = entry.entry().sequence;
+                let execution = TaskExecution::start(
+                    self.catalog.upgrade(),
+                    self.time_source.clone(),
+                    entry,
+                    state,
+                    self.config.execution_identity,
+                    self.metrics.clone(),
+                )
+                .map_err(|error| ClaimNextError::StartFailed { sequence, error })?;
+                Ok(Some(execution))
             }
-        )?;
-        Ok(claimed.map(|(entry, state, work_catalog)| {
-            TaskExecution::new(
-                self.catalog.upgrade(),
-                work_catalog,
-                self.time_source.clone(),
-                entry,
-                state,
-            )
-        }))
-    }
-
-    fn work_catalog(&self, task: &TaskResourceState) -> Result<dill::Catalog, InternalError> {
-        self.catalog
-            .upgrade()
-            .get_one::<TaskExecutionParentCatalog>()
-            .int_err()?
-            .execution_catalog(task, self.config.execution_identity, self.metrics.clone())
+        )
     }
 
     fn start(&self, slots: &mut TaskExecutionSlots<'_>, slot: usize, mut execution: TaskExecution) {

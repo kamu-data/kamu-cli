@@ -223,10 +223,8 @@ impl PollingIngestJobHarness {
     /// Appends the block the ingest will report, without moving `HEAD`; returns
     /// the heads before and after the ingest
     async fn prepare_new_head(&self) -> (odf::Multihash, odf::Multihash) {
-        let old_head = self.get_head(&self.foo).await;
-        let new_head = self.append_unreferenced_block(&self.foo, "ingested").await;
-        self.reported_heads.set(&old_head, &new_head);
-        (old_head, new_head)
+        self.append_reported_head(&self.foo, "ingested", &self.reported_heads)
+            .await
     }
 
     async fn run(

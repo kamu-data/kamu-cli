@@ -21,44 +21,16 @@ use futures::TryStreamExt;
 use init_on_startup::InitOnStartup;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
-use kamu_adapter_flow_dataset::{
-    FlowDatasetAdapterDependencyOpts,
-    MockTransformFlowEvaluator,
-    TransformFlowEvaluator,
-    transform_dataset_binding,
-};
+use kamu_adapter_flow_dataset::{MockTransformFlowEvaluator, transform_dataset_binding};
 use kamu_adapter_task_dataset::{TaskResultDatasetUpdate, TransformResultPayload};
-use kamu_core::{
-    DatasetUpdateKind,
-    DatasetUpdateKindResolver,
-    MockDatasetUpdateKindResolver,
-    MockRemoteDatasetUrlResolver,
-    RemoteDatasetUrlResolver,
-    TransformStatus,
-};
+use kamu_core::{DatasetUpdateKind, MockDatasetUpdateKindResolver, TransformStatus};
 use kamu_datasets::{
     DatasetDependenciesMessage,
-    DatasetExternallyChangedMessage,
-    DatasetLifecycleMessage,
     MESSAGE_PRODUCER_KAMU_DATASET_DEPENDENCY_GRAPH_SERVICE,
 };
-use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_flow_system::*;
-use kamu_flow_system_inmem::{
-    InMemoryFlowActivationLinkRepository,
-    InMemoryFlowActivationWakeupSource,
-    InMemoryFlowConfigurationEventStore,
-    InMemoryFlowEventStore,
-    InMemoryFlowProcessState,
-    InMemoryFlowSystemEventBridge,
-    InMemoryFlowTriggerEventStore,
-};
-use kamu_flow_system_services::{
-    FlowAgentImpl,
-    FlowCompletionMetrics,
-    FlowTaskMessageConsumer,
-    register_dependencies,
-};
+use kamu_flow_system_inmem::{InMemoryFlowEventStore, InMemoryFlowSystemEventBridge};
+use kamu_flow_system_services::{FlowAgentImpl, FlowCompletionMetrics, FlowTaskMessageConsumer};
 use kamu_resources::{
     ApplyResourceParams,
     CreationOrigin,
@@ -93,14 +65,12 @@ use kamu_task_system::{
     TaskSpecProbe,
     TaskState,
 };
-use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
-use kamu_task_system_services::{OnCancellation, TaskExecution, TaskSchedulerImpl};
+use kamu_task_system_services::{OnCancellation, TaskExecution};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use messaging_outbox::{
     Message,
     MessageConsumerT,
-    MessageDispatcherT,
     OutboxExt,
     OutboxMessageBoundary,
     OutboxMessageBridge,
@@ -108,6 +78,8 @@ use messaging_outbox::{
 use pretty_assertions::assert_eq;
 use time_source::FakeSystemTimeSource;
 use uuid::Uuid;
+
+use crate::tests::FlowHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1064,37 +1036,9 @@ impl FlowTaskResourcesHarness {
         (harness, flow_id)
     }
 
-    fn register_flow_system(b: &mut CatalogBuilder, task_system: FlowTaskSystem) {
-        b.add_value(FlowAgentConfig {
-            awaiting_step: Duration::seconds(1),
-            mandatory_throttling_period: Duration::minutes(1),
-            default_retry_policy_by_flow_type: HashMap::new(),
-            task_system,
-        })
-        .add_value(FlowAgentActivationConfig::local_default())
-        .add_value(FlowSystemEventAgentConfig::local_default())
-        .add::<InterruptibleFlowEventStore>()
-        .add::<InMemoryFlowSystemEventBridge>()
-        .add::<InMemoryFlowActivationLinkRepository>()
-        .add::<InMemoryFlowActivationWakeupSource>()
-        .add::<InMemoryFlowConfigurationEventStore>()
-        .add::<InMemoryFlowProcessState>()
-        .add::<InMemoryFlowTriggerEventStore>()
-        .add::<InMemoryTaskEventStore>()
-        .add::<InMemoryTaskQueueWakeupSource>()
-        .add::<TaskSchedulerImpl>()
-        .add::<TestFlowController>()
-        .add::<MessageDispatcherT<TaskProgressMessage>>()
-        .add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>()
-        .add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>()
-        .add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
-        register_dependencies(b);
-        Self::register_transform_flows(b);
-    }
-
-    /// The dataset flows, where every dataset is updated by a transform and was
+    /// The flow system, where every dataset is updated by a transform and was
     /// up to date when its trigger was set
-    fn register_transform_flows(b: &mut CatalogBuilder) {
+    fn register_flow_system(b: &mut CatalogBuilder, task_system: FlowTaskSystem) {
         let mut mock_dataset_update_kind_resolver = MockDatasetUpdateKindResolver::new();
         mock_dataset_update_kind_resolver
             .expect_resolve_update_kind()
@@ -1104,21 +1048,20 @@ impl FlowTaskResourcesHarness {
             .expect_evaluate_transform_status()
             .returning(|_| Ok(TransformStatus::UpToDate));
 
-        b.add_value(mock_dataset_update_kind_resolver)
-            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
-            .add_value(MockRemoteDatasetUrlResolver::new())
-            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
-            .add_value(mock_transform_flow_evaluator)
-            .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
-            .add::<DependencyGraphServiceImpl>()
-            .add::<MessageDispatcherT<DatasetLifecycleMessage>>()
-            .add::<MessageDispatcherT<DatasetDependenciesMessage>>()
-            .add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
-        kamu_adapter_flow_dataset::register_dependencies(
+        b.add_value(FlowAgentActivationConfig::local_default())
+            .add_value(FlowSystemEventAgentConfig::local_default())
+            .add::<InterruptibleFlowEventStore>()
+            .add::<TestFlowController>();
+        FlowHarness::register_inmem_flow_system(
             b,
-            FlowDatasetAdapterDependencyOpts {
-                with_default_flow_evaluators: false,
+            FlowAgentConfig {
+                awaiting_step: Duration::seconds(1),
+                mandatory_throttling_period: Duration::minutes(1),
+                default_retry_policy_by_flow_type: HashMap::new(),
+                task_system,
             },
+            mock_dataset_update_kind_resolver,
+            mock_transform_flow_evaluator,
         );
     }
 

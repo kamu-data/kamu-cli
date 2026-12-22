@@ -812,6 +812,16 @@ impl DatasetApi<'_> {
         create_response
     }
 
+    /// Ingests the second chunk of player scores, after the one of
+    /// [`Self::create_player_scores_dataset_with_data`]
+    pub async fn ingest_player_scores_chunk_2(&self, dataset_alias: &odf::DatasetAlias) {
+        self.ingest_data(
+            dataset_alias,
+            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
+        )
+        .await;
+    }
+
     /// Loses the data files of the dataset, past the API
     pub fn delete_data_files(&self, dataset_id: &odf::DatasetID) {
         let data_dir = self

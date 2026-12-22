@@ -141,16 +141,7 @@ pub async fn test_resources_task_is_cancelled_by_maintainers_of_its_target(
     // The key of the dataset's tasks is its resource ID, which their specs name
     harness.admin.apply_garbage_collection("alice/scores").await;
     let owner = harness.login("alice").await;
-    let finished = owner
-        .get_one(["get", "tasks/%", "--include-deleted"])
-        .await
-        .into_json();
-    let key = finished["spec"]["target"]["id"].as_str().unwrap();
-    harness
-        .admin
-        .apply_probe_with_key("blocker", "24h", key)
-        .await;
-    harness.admin.wait_any_running().await;
+    harness.block_tasks_of(&owner, "%").await;
 
     harness
         .admin
@@ -202,16 +193,7 @@ pub async fn test_resources_task_runs_with_permissions_of_its_creator(
         .await;
     assert_eq!(owner.wait_outcome("allowed").await, "Success");
 
-    let task = owner
-        .get_one(["get", "tasks/allowed", "--include-deleted"])
-        .await
-        .into_json();
-    let key = task["spec"]["target"]["id"].as_str().unwrap();
-    harness
-        .admin
-        .apply_probe_with_key("blocker", "24h", key)
-        .await;
-    harness.admin.wait_any_running().await;
+    harness.block_tasks_of(&owner, "allowed").await;
     maintainer.apply_transform("denied", "alice/scores").await;
     harness.revoke(&dataset_id, &maintainer_id).await;
     harness
@@ -433,6 +415,19 @@ impl TaskAccessHarness {
             alice,
             admin,
         }
+    }
+
+    /// Keeps the next tasks of the target of the finished task `task_name`
+    /// queued, behind a running probe that shares their concurrency key: the
+    /// target's resource ID
+    async fn block_tasks_of(&self, owner: &ResourceCtx, task_name: &str) {
+        let task = owner
+            .get_one(["get", &format!("tasks/{task_name}"), "--include-deleted"])
+            .await
+            .into_json();
+        let key = task["spec"]["target"]["id"].as_str().unwrap();
+        self.admin.apply_probe_with_key("blocker", "24h", key).await;
+        self.admin.wait_any_running().await;
     }
 
     /// Bob's `leaderboard`, transformed once from alice's private

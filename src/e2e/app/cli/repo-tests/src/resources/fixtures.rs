@@ -7,6 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::sync::LazyLock;
+
+use kamu_cli_e2e_common::{KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM, KamuConfigBuilder};
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Canonical schemas
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -58,21 +62,12 @@ pub const RETENTION_ONE_DAY_KAMU_CONFIG: &str = indoc::indoc!(
 
 /// [`SECRETS_ENCRYPTION_KAMU_CONFIG`] for an API server whose flows, including
 /// reactive downstream ones, finish within seconds
-pub const SECRETS_ENCRYPTION_WITH_FAST_FLOW_SYSTEM_KAMU_CONFIG: &str = indoc::indoc!(
-    r#"
-    kind: CLIConfig
-    version: 1
-    content:
-      secretsEncryption:
-        enabled: true
-        encryptionKey: QfnEDcnUtGSW2pwVXaFPvZOwxyFm2BOC
-      flowSystem:
-        awaitingStepSecs: 1
-        mandatoryThrottlingPeriodSecs: 5
-      backgroundAgents:
-        maxListeningTimeout: 1s
-    "#
-);
+pub static SECRETS_ENCRYPTION_WITH_FAST_FLOW_SYSTEM_KAMU_CONFIG: LazyLock<String> =
+    LazyLock::new(|| {
+        KamuConfigBuilder::new(KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM)
+            .with(SECRETS_ENCRYPTION_KAMU_CONFIG)
+            .build()
+    });
 
 /// Default `description` annotation for warning-free fixtures.
 pub const DEFAULT_DESCRIPTION: &str = "e2e test fixture resource";
