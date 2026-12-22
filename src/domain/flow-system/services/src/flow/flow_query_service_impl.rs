@@ -28,31 +28,6 @@ pub struct FlowQueryServiceImpl {
 #[common_macros::method_names_consts]
 #[async_trait::async_trait]
 impl FlowQueryService for FlowQueryServiceImpl {
-    #[tracing::instrument(level = "debug", name = FlowQueryServiceImpl_list_all_flows, skip_all)]
-    async fn list_all_flows(
-        &self,
-        order: FlowOrder,
-        pagination: PaginationOpts,
-    ) -> Result<FlowStateListing, InternalError> {
-        let empty_filters = FlowFilters::default();
-        let total_count = self
-            .flow_event_store
-            .get_count_all_flows(&empty_filters)
-            .await?;
-
-        let all_flows: Vec<_> = self
-            .flow_event_store
-            .get_all_flow_ids(&empty_filters, &order, pagination)
-            .try_collect()
-            .await?;
-        let matched_stream = self.flow_event_store.get_stream(all_flows);
-
-        Ok(FlowStateListing {
-            matched_stream,
-            total_count,
-        })
-    }
-
     #[tracing::instrument(level = "debug", name = FlowQueryServiceImpl_list_scoped_flows, skip_all)]
     async fn list_scoped_flows(
         &self,

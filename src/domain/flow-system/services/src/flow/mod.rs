@@ -24,7 +24,7 @@ pub(crate) use flow_abort_helper::*;
 pub use flow_agent_impl::*;
 pub use flow_agent_metrics::*;
 pub use flow_completion_metrics::*;
-pub use flow_controller_system_gc::*;
+pub(crate) use flow_controller_system_gc::*;
 pub use flow_query_service_impl::*;
 pub use flow_run_service_impl::*;
 pub use flow_scheduling_service::*;

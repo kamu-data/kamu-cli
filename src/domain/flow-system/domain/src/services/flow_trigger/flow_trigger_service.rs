@@ -25,12 +25,6 @@ pub trait FlowTriggerService: Sync + Send {
         flow_binding: &FlowBinding,
     ) -> Result<Option<FlowTriggerState>, InternalError>;
 
-    /// Find multiple triggers by their bindings
-    async fn find_triggers(
-        &self,
-        flow_bindings: &[FlowBinding],
-    ) -> Result<Vec<FlowTriggerState>, InternalError>;
-
     /// Set or modify flow trigger
     async fn set_trigger(
         &self,

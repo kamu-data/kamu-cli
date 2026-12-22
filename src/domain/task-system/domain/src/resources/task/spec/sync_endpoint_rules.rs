@@ -189,7 +189,7 @@ pub enum SyncDirection {
 #[derive(Debug, Error)]
 #[error("{reason}")]
 pub struct SyncEndpointRejection {
-    pub reason: String,
+    pub(crate) reason: String,
 }
 
 impl SyncEndpointRejection {

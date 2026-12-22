@@ -117,7 +117,7 @@ impl ResourceDispatcherFactory {
     }
 
     /// Whether things of this type are stored as resources
-    pub fn is_resource_type(&self, schema: &TypeUri) -> bool {
+    pub(crate) fn is_resource_type(&self, schema: &TypeUri) -> bool {
         self.catalog
             .builders_for_with_meta::<dyn ResourceCrudDispatcher, _>(
                 |meta: &ResourceDispatcherMeta| meta.schema == schema.as_str(),

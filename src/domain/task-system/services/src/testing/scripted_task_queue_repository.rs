@@ -195,7 +195,10 @@ impl TaskQueueScript {
 
     /// The next completion of a claim first runs the change of another writer,
     /// once. The completing transaction has read its task by then
-    pub fn interrupt_next_completion(&self, change: impl Future<Output = ()> + Send + 'static) {
+    pub(crate) fn interrupt_next_completion(
+        &self,
+        change: impl Future<Output = ()> + Send + 'static,
+    ) {
         *self.interruption.lock().unwrap() = Some(Box::pin(change));
     }
 

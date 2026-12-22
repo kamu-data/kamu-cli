@@ -28,14 +28,6 @@ use crate::{
 #[cfg_attr(feature = "testing", mockall::automock)]
 #[async_trait::async_trait]
 pub trait FlowQueryService: Sync + Send {
-    /// Returns state of all flows, regardless of the scope,
-    /// ordered by creation time from newest to oldest
-    async fn list_all_flows<'a>(
-        &'a self,
-        order: FlowOrder,
-        pagination: PaginationOpts,
-    ) -> Result<FlowStateListing<'a>, InternalError>;
-
     /// Returns states of flows matching scope and other filters
     /// ordered by creation time from newest to oldest.
     /// Applies specified filters/pagination

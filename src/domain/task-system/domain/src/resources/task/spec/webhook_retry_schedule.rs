@@ -28,8 +28,8 @@ impl WebhookRetrySchedule {
 
     /// A waiting delivery holds a worker slot, which deliveries of every
     /// account share
-    pub const MAX_ATTEMPTS: u32 = 10;
-    pub const MAX_TOTAL_DELAY: Duration = Duration::from_mins(1);
+    pub(crate) const MAX_ATTEMPTS: u32 = 10;
+    pub(crate) const MAX_TOTAL_DELAY: Duration = Duration::from_mins(1);
 
     pub fn new(maybe_policy: Option<&odf::metadata::flows::RetryPolicy>) -> Self {
         Self {
@@ -55,7 +55,7 @@ impl WebhookRetrySchedule {
 
     /// Whether the policy keeps to [`Self::MAX_ATTEMPTS`], and to
     /// [`Self::MAX_TOTAL_DELAY`] over all its retries
-    pub fn is_within_limits(&self) -> bool {
+    pub(crate) fn is_within_limits(&self) -> bool {
         self.max_attempts <= Self::MAX_ATTEMPTS
             && (1..self.max_attempts)
                 .map(|failed_attempts| self.delay(failed_attempts))

@@ -208,22 +208,6 @@ impl FlowTriggerService for FlowTriggerServiceImpl {
         })
     }
 
-    async fn find_triggers(
-        &self,
-        flow_bindings: &[FlowBinding],
-    ) -> Result<Vec<FlowTriggerState>, InternalError> {
-        let flow_triggers =
-            FlowTrigger::load_multi_simple(flow_bindings, self.flow_trigger_event_store.as_ref())
-                .await
-                .int_err()?;
-
-        Ok(flow_triggers
-            .into_iter()
-            .filter(|ft| ft.is_alive())
-            .map(Into::into)
-            .collect())
-    }
-
     async fn set_trigger(
         &self,
         request_time: DateTime<Utc>,

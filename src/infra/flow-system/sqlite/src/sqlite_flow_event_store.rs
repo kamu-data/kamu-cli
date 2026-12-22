@@ -483,11 +483,6 @@ pub struct NewFlow {
     pub flow_id: i64,
 }
 
-#[derive(Debug, sqlx::FromRow, PartialEq, Eq)]
-pub struct RunStatsRow {
-    pub last_event_time: DateTime<Utc>,
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[async_trait::async_trait]

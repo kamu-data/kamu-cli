@@ -424,7 +424,7 @@ pub struct FlowPreconditionsNotMet {
 }
 
 impl FlowPreconditionsNotMet {
-    pub fn new(preconditions: impl Into<String>) -> Self {
+    pub(crate) fn new(preconditions: impl Into<String>) -> Self {
         Self {
             preconditions: preconditions.into(),
         }

@@ -97,7 +97,7 @@ pub fn private_datasets_config_with_new_task_system(execution_identity: &str) ->
 /// `config`, a config whose `content:` ends it, with flows that finish within
 /// seconds. They run as `Task` resources whose workers have the given
 /// `executionIdentity`, or in the legacy task system for `None`
-pub fn with_fast_flows(config: &str, maybe_execution_identity: Option<&str>) -> String {
+pub(crate) fn with_fast_flows(config: &str, maybe_execution_identity: Option<&str>) -> String {
     match maybe_execution_identity {
         Some(execution_identity) => format!(
             "{config}  flowSystem: {{ taskSystem: New, awaitingStepSecs: 1, \

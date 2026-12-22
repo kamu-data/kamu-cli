@@ -22,7 +22,7 @@ use kamu_task_system as ts;
 #[dill::meta(FlowControllerMeta {
     flow_type: FLOW_TYPE_SYSTEM_GC,
 })]
-pub struct FlowControllerSystemGC {}
+pub(crate) struct FlowControllerSystemGC {}
 
 impl FlowControllerSystemGC {
     /// How long the task that stands in for garbage collection takes

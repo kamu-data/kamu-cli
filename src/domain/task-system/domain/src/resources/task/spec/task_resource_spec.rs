@@ -42,7 +42,7 @@ impl TaskResourceSpec {
     /// The longest destination URL of a push, in bytes once normalized. The
     /// URL is the concurrency key, which the queue indexes, and an index entry
     /// has a size limit
-    pub const MAX_PUSH_DESTINATION_BYTES: usize = 1024;
+    pub(crate) const MAX_PUSH_DESTINATION_BYTES: usize = 1024;
 
     /// Refuses a destination URL of a push over
     /// [`Self::MAX_PUSH_DESTINATION_BYTES`]

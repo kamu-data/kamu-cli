@@ -193,7 +193,7 @@ pub(crate) enum SyncTaskEndpointError {
     /// A set the credentials name is gone, lacks the value, or the identity
     /// may not use it any more
     #[error(transparent)]
-    CredentialNotFound(#[from] ConfigValueNotFoundError),
+    CredentialNotFound(ConfigValueNotFoundError),
 
     /// The value of a credential cannot be sent in an HTTP header
     #[error("A credential is not a valid value of an HTTP header")]

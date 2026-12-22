@@ -38,27 +38,6 @@ pub trait FlowConfigurationService: Sync + Send {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#[async_trait::async_trait]
-pub trait FlowConfigurationServiceExt {
-    async fn try_get_config_snapshot_by_binding(
-        &self,
-        flow_binding: &FlowBinding,
-    ) -> Result<Option<FlowConfigurationRule>, FindFlowConfigurationError>;
-}
-
-#[async_trait::async_trait]
-impl<T: FlowConfigurationService + ?Sized> FlowConfigurationServiceExt for T {
-    async fn try_get_config_snapshot_by_binding(
-        &self,
-        flow_binding: &FlowBinding,
-    ) -> Result<Option<FlowConfigurationRule>, FindFlowConfigurationError> {
-        let maybe_config = self.find_configuration(flow_binding).await?;
-        Ok(maybe_config.map(|config| config.rule))
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 #[derive(thiserror::Error, Debug)]
 pub enum SetFlowConfigurationError {
     #[error(transparent)]
