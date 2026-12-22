@@ -10,7 +10,8 @@
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 
-use async_graphql::value;
+use async_graphql::indexmap::IndexMap;
+use async_graphql::{Name, Value, Variables, value};
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use indoc::formatdoc;
 use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
@@ -75,7 +76,7 @@ pub enum ResetFlowMode<'a> {
 }
 
 impl ResetFlowMode<'_> {
-    fn to_input_value(self) -> async_graphql::Value {
+    fn to_input_value(self) -> Value {
         match self {
             Self::Custom { new_head_hash } => value!({
                 "custom": { "newHeadHash": new_head_hash.to_string() }
@@ -222,7 +223,7 @@ impl BaseGQLFlowRunsHarness {
     pub fn trigger_reset_flow_mutation_with_input(
         &self,
         id: &odf::DatasetID,
-        reset_config_input: &async_graphql::Value,
+        reset_config_input: &Value,
     ) -> GraphQLQueryRequest {
         self.trigger_flow_mutation(
             id,
@@ -263,7 +264,7 @@ impl BaseGQLFlowRunsHarness {
     pub fn trigger_push_flow_mutation(
         &self,
         id: &odf::DatasetID,
-        input: &async_graphql::Value,
+        input: &Value,
     ) -> GraphQLQueryRequest {
         self.trigger_flow_mutation(
             id,
@@ -276,7 +277,7 @@ impl BaseGQLFlowRunsHarness {
     pub fn trigger_verify_flow_mutation(
         &self,
         id: &odf::DatasetID,
-        input: &async_graphql::Value,
+        input: &Value,
     ) -> GraphQLQueryRequest {
         self.trigger_flow_mutation(
             id,
@@ -298,16 +299,13 @@ impl BaseGQLFlowRunsHarness {
         &self,
         id: &odf::DatasetID,
         field_name: &str,
-        argument: Option<(&str, &str, async_graphql::Value)>,
+        argument: Option<(&str, &str, Value)>,
     ) -> GraphQLQueryRequest {
-        let mut variables = async_graphql::indexmap::IndexMap::new();
-        variables.insert(
-            async_graphql::Name::new("datasetId"),
-            async_graphql::Value::String(id.to_string()),
-        );
+        let mut variables = IndexMap::new();
+        variables.insert(Name::new("datasetId"), Value::String(id.to_string()));
         let (variable_declaration, field_arguments) = match argument {
             Some((argument_name, argument_type, input)) => {
-                variables.insert(async_graphql::Name::new("input"), input);
+                variables.insert(Name::new("input"), input);
                 (
                     format!(", $input: {argument_type}"),
                     format!("({argument_name}: $input)"),
@@ -315,7 +313,7 @@ impl BaseGQLFlowRunsHarness {
             }
             None => (String::new(), String::new()),
         };
-        let variables = async_graphql::Value::Object(variables);
+        let variables = Value::Object(variables);
 
         let mutation_code = formatdoc!(
             r#"
@@ -365,10 +363,7 @@ impl BaseGQLFlowRunsHarness {
             "#
         );
 
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(variables),
-        )
+        GraphQLQueryRequest::new(mutation_code, Variables::from_value(variables))
     }
 
     pub async fn create_webhook_for_dataset_updates(

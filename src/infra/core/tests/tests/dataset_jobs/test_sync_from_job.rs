@@ -26,8 +26,7 @@ use odf::metadata::AsTypedBlock as _;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_matches};
 
-use super::recording_hooks::RecordingHooks;
-use super::switched_transform::SwitchedTransform;
+use super::{RecordingHooks, SwitchedTransform};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

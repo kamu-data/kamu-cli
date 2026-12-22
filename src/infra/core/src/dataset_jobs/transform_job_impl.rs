@@ -34,7 +34,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::job_target::{commit_job_head, resolve_job_target, retry_interrupted_commit};
+use super::{commit_job_head, resolve_job_target, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

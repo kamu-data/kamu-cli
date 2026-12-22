@@ -13,8 +13,7 @@ use database_common_macros::transactional_method1;
 use kamu_datasets::DatasetRegistry;
 use kamu_task_system::*;
 
-use super::task_planning::resolve_task_dataset;
-use crate::{LogicalPlanDatasetVerify, TaskDefinitionDatasetVerify};
+use crate::{LogicalPlanDatasetVerify, TaskDefinitionDatasetVerify, resolve_task_dataset};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

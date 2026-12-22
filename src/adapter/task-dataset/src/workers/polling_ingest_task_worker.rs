@@ -30,10 +30,8 @@ use kamu_task_system_services::{
     TaskJobHooks,
     TaskWorker,
 };
-use odf::metadata::tasks::TaskOutcome;
 
-use crate::PollingIngestResultPayload;
-use crate::workers::{JobTaskOutcome, JobTaskWorker};
+use crate::{JobTaskOutcome, JobTaskWorker, PollingIngestResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -89,7 +87,7 @@ impl JobTaskWorker for PollingIngestTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<PollingIngestResult, PollingIngestJobError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         let error = match result {
             Ok(PollingIngestResult::Updated { .. }) => return Ok(None),
             Ok(PollingIngestResult::UpToDate { uncacheable }) => {

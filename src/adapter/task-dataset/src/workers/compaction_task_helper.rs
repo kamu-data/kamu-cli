@@ -17,10 +17,9 @@ use kamu_core::{
     CompactionResult,
 };
 use kamu_task_system_services::{TaskExecution, TaskJobHooks};
-use odf::metadata::tasks::TaskOutcome;
 use serde::Serialize;
 
-use crate::workers::JobTaskOutcome;
+use crate::JobTaskOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -55,7 +54,7 @@ impl CompactionTaskHelper {
     pub(crate) fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<CompactionResult, CompactionError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         let error = match result {
             Ok(CompactionResult::Success { .. }) => return Ok(None),
             Ok(CompactionResult::NothingToDo) => return Ok(Some(JobTaskOutcome::no_op())),

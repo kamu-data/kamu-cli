@@ -31,7 +31,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 
-use super::job_target::authorize_and_resolve_job_target;
+use super::authorize_and_resolve_job_target;
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

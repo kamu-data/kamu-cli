@@ -17,6 +17,7 @@ mod transform_job_impl;
 mod verify_job_impl;
 
 pub use compaction_job_impl::*;
+use job_target::*;
 pub use polling_ingest_job_impl::*;
 pub use reset_job_impl::*;
 pub use sync_from_job_impl::*;

@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use messaging_outbox::Message;
-use odf::metadata::resources::ResourceConditionType;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -232,7 +231,7 @@ impl ResourceLifecycleMessageStatusUpdated {
 
     /// The condition `C` as this update set it, when its value travels with
     /// the message
-    pub fn changed_condition<C: ResourceConditionType>(
+    pub fn changed_condition<C: odf::metadata::resources::ResourceConditionType>(
         &self,
     ) -> Option<Result<C, serde_json::Error>> {
         use ResourceLifecycleMessageConditionChange as Change;

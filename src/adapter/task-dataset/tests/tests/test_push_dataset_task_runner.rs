@@ -17,7 +17,6 @@ use kamu_configuration::ConfigValueResolver;
 use kamu_core::*;
 use kamu_resources::ResourceID;
 use kamu_task_system::{TaskDefinition, TaskError, TaskOutcome, TaskRunner};
-use odf::dataset::RemoteAccess;
 use pretty_assertions::assert_eq;
 
 use crate::tests::utils::JobTaskWorkerHarness;
@@ -204,14 +203,14 @@ impl PushDatasetTaskRunnerHarness {
     fn last_transfer(&self) -> Option<(String, Option<String>)> {
         let (url, access) = self.push_script().last_request.lock().unwrap().take()?;
         let authorization = match access {
-            RemoteAccess::Anonymous => None,
-            RemoteAccess::HttpHeaders(headers) => Some(
+            odf::dataset::RemoteAccess::Anonymous => None,
+            odf::dataset::RemoteAccess::HttpHeaders(headers) => Some(
                 headers[http::header::AUTHORIZATION]
                     .to_str()
                     .unwrap()
                     .to_string(),
             ),
-            RemoteAccess::Node | RemoteAccess::S3(_) => {
+            odf::dataset::RemoteAccess::Node | odf::dataset::RemoteAccess::S3(_) => {
                 panic!("Expected HTTP credentials or none, got {access:?}")
             }
         };
@@ -306,7 +305,7 @@ impl PushDatasetTaskRunnerHarness {
 #[derive(Default)]
 struct PushScript {
     next: Mutex<Option<Result<SyncResult, SyncToJobError>>>,
-    last_request: Mutex<Option<(String, RemoteAccess)>>,
+    last_request: Mutex<Option<(String, odf::dataset::RemoteAccess)>>,
 }
 
 #[dill::component]
@@ -321,7 +320,7 @@ impl SyncToJob for ScriptedSyncToJob {
         &self,
         _src: &odf::DatasetHandle,
         dst: odf::DatasetRefRemote,
-        dst_access: &RemoteAccess,
+        dst_access: &odf::dataset::RemoteAccess,
         _options: SyncOptions,
         _maybe_listener: Option<Arc<dyn SyncListener>>,
         _attempt: SyncToJobAttempt<'_>,

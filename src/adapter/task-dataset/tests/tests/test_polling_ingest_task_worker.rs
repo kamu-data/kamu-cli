@@ -22,7 +22,6 @@ use kamu_core::*;
 use kamu_datasets_services::{DatasetKeyValueServiceSysEnv, DatasetOperationGuardImpl};
 use kamu_resources::ResourceID;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use odf::metadata::tasks::TaskOutcome;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
@@ -65,7 +64,10 @@ async fn test_polling_ingest_task_without_new_data_is_a_no_op() {
 
     let id = harness.run_new_task(json!({})).await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.head("foo").await, head);
     let plan = harness.plan(&id).await.unwrap();
     assert_eq!(plan.old_block_hash, head);
@@ -85,7 +87,10 @@ async fn test_polling_ingest_task_leaves_a_large_source_state_out_of_its_plan() 
     let id = harness.run_new_task(json!({})).await;
 
     // The fetch still knows the state: the source was not downloaded again
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.source.downloads(), 1);
     let plan = harness.plan(&id).await.unwrap();
     assert_eq!(plan.prev_offset, Some(0));
@@ -102,7 +107,10 @@ async fn test_polling_ingest_task_fetches_an_uncacheable_source_on_request() {
     harness.source.publish("B,2000\n", None);
 
     let skipped = harness.run_new_task(json!({})).await;
-    assert_matches!(harness.outcome(&skipped).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&skipped).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.source.downloads(), 1);
 
     let forced = harness

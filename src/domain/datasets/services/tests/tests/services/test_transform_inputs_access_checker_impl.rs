@@ -24,10 +24,7 @@ use kamu_datasets::{
 };
 use odf::metadata::testing::MetadataFactory;
 
-use crate::tests::use_cases::datasets::dataset_base_use_case_harness::{
-    DatasetBaseUseCaseHarness,
-    DatasetBaseUseCaseHarnessOpts,
-};
+use crate::tests::use_cases::datasets::{DatasetBaseUseCaseHarness, DatasetBaseUseCaseHarnessOpts};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

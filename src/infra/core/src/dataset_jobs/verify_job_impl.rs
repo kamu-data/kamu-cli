@@ -32,7 +32,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::job_target::resolve_job_target;
+use super::resolve_job_target;
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -13,11 +13,9 @@ use internal_error::{ErrorIntoInternal, InternalError};
 use job_hooks::{JobError, JobHookError};
 use kamu_core::{SyncError, SyncFromJobError, SyncRefMovedError, SyncToJobError};
 use kamu_task_system::SyncDirection;
-use odf::metadata::tasks::TaskOutcome;
 use thiserror::Error;
 
-use crate::JobTaskOutcome;
-use crate::sync::SyncTaskEndpointError;
+use crate::{JobTaskOutcome, SyncTaskEndpointError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -41,7 +39,7 @@ impl<TJobError: SyncJobError> SyncTaskError<TJobError> {
     pub(crate) fn into_outcome(
         self,
         target: &odf::DatasetHandle,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         match &self {
             Self::Endpoint(e) => match Self::failed_by_endpoint(e) {
                 Some(outcome) => Ok(outcome),
@@ -60,7 +58,9 @@ impl<TJobError: SyncJobError> SyncTaskError<TJobError> {
     }
 
     /// `None` for an internal error
-    fn failed_by_endpoint(error: &SyncTaskEndpointError) -> Option<TaskOutcome> {
+    fn failed_by_endpoint(
+        error: &SyncTaskEndpointError,
+    ) -> Option<odf::metadata::tasks::TaskOutcome> {
         Some(match error {
             // The reason names the URL and the rule, which every reader of the task sees
             SyncTaskEndpointError::Rejected(e) => {
@@ -81,7 +81,7 @@ impl<TJobError: SyncJobError> SyncTaskError<TJobError> {
     fn failed_by_sync(
         error: &SyncError,
         direction: SyncDirection,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         let (moved, ahead, corrupted) = match direction {
             SyncDirection::Pull => (
                 "The dataset was changed by another writer during the pull",

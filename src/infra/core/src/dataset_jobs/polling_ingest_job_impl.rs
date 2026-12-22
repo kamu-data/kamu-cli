@@ -28,11 +28,7 @@ use kamu_core::{
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
-use super::job_target::{
-    authorize_and_resolve_job_target,
-    commit_job_head,
-    retry_interrupted_commit,
-};
+use super::{authorize_and_resolve_job_target, commit_job_head, retry_interrupted_commit};
 use crate::IngestEnvVarsResolver;
 use crate::utils::span_outcome::SpanOutcome;
 

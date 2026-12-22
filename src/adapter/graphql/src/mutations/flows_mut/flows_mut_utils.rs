@@ -275,15 +275,27 @@ pub(crate) async fn ensure_transforms_can_be_replayed(
         Principal
     );
 
+    use VerifyTransformPlanError as E;
     let replayed_inputs = match transform_planner
         .get_verification_inputs(target.clone(), (None, None))
         .await
     {
         Ok(replayed_inputs) => replayed_inputs,
-        Err(VerifyTransformPlanError::InputNotFound(e)) => {
+        Err(E::InputNotFound(e)) => {
             return Ok(Some(inaccessible_replayed_inputs(vec![e.dataset_ref])));
         }
-        Err(e) => return Err(e.int_err().into()),
+        Err(
+            e @ (E::RefNotFound(_)
+            | E::BlockNotFound(_)
+            | E::BlockVersion(_)
+            | E::BlockMalformed(_)
+            | E::InvalidInterval(_)
+            | E::InputsChanged(_)
+            | E::InputNotPulled(_)
+            | E::InvalidInputInterval(_)
+            | E::Access(_)
+            | E::Internal(_)),
+        ) => return Err(e.int_err().into()),
     };
 
     match transform_inputs_access_checker

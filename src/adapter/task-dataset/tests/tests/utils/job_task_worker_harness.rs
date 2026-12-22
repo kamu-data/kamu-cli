@@ -29,7 +29,6 @@ use kamu_task_system_services::testing::{
     TaskQueueScript,
 };
 use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskWorker};
-use odf::metadata::tasks::TaskStatus;
 use odf::metadata::testing::MetadataFactory;
 use serde::de::DeserializeOwned;
 
@@ -256,8 +255,10 @@ impl JobTaskWorkerHarness {
             async {
                 started.await;
                 self.request_deletion(id).await;
-                self.advance_until(async || self.status(id).await == TaskStatus::Finished)
-                    .await;
+                self.advance_until(async || {
+                    self.status(id).await == odf::metadata::tasks::TaskStatus::Finished
+                })
+                .await;
             }
         );
         assert_matches!(end, Ok(TaskExecutionEnd::Finished));

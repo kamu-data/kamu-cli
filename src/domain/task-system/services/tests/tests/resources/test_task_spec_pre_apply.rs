@@ -16,7 +16,6 @@ use kamu_resources::{
 };
 use kamu_task_system::TaskResourceSpec;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use odf::metadata::tasks::{SyncAuth, TaskSpec};
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 
@@ -254,7 +253,7 @@ async fn test_sync_credentials_are_stored_as_handles_and_reapplied_unchanged() {
         assert_eq!(target, Some(&dataset));
         assert_matches!(
             &endpoint.auth,
-            Some(SyncAuth::Bearer(bearer))
+            Some(odf::metadata::tasks::SyncAuth::Bearer(bearer))
                 if bearer.token.id == secrets_id
                     && bearer.token.account == dataset.account
                     && bearer.token.path.as_deref() == Some("TOKEN")
@@ -367,7 +366,10 @@ async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
 
         assert_matches!(
             state.spec(),
-            TaskResourceSpec::Odf(TaskSpec::SyncFrom(_) | TaskSpec::SyncTo(_))
+            TaskResourceSpec::Odf(
+                odf::metadata::tasks::TaskSpec::SyncFrom(_)
+                    | odf::metadata::tasks::TaskSpec::SyncTo(_)
+            )
         );
     }
 

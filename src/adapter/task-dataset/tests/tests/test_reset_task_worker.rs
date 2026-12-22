@@ -14,7 +14,6 @@ use kamu::*;
 use kamu_adapter_task_dataset::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::ResourceID;
-use odf::metadata::tasks::TaskOutcome;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
 
@@ -73,7 +72,10 @@ async fn test_reset_task_to_the_current_head_is_a_no_op() {
         .run_new_task(json!({"newBlockHash": blocks.head}))
         .await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.head("foo").await, blocks.head);
 }
 

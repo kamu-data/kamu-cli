@@ -7,10 +7,11 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use async_graphql::value;
+use async_graphql::{Response, Variables, value};
 use chrono::{Duration, Utc};
 use indoc::indoc;
 use kamu_adapter_flow_dataset::{FLOW_TYPE_DATASET_COMPACT, FlowScopeDataset};
+use kamu_adapter_graphql::{Schema, schema_quiet};
 use kamu_core::TenancyConfig;
 use kamu_flow_system::{
     FlowBinding,
@@ -40,7 +41,7 @@ async fn test_crud_time_delta_root_dataset() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     for flow_type in ["INGEST", "HARD_COMPACTION"] {
         let res = FlowTriggerHarness::query_flow_trigger(&create_result.handle.did, flow_type)
             .execute(&schema, &harness.catalog_authorized)
@@ -146,7 +147,7 @@ async fn test_time_delta_validation() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     // These cases exceed unit boundary, but must return the same "every" & "unit"
     for test_case in [
@@ -206,7 +207,7 @@ async fn test_crud_cron_root_dataset() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     for flow_type in ["INGEST", "HARD_COMPACTION"] {
         let res = FlowTriggerHarness::query_flow_trigger(&create_result.handle.did, flow_type)
             .execute(&schema, &harness.catalog_authorized)
@@ -376,7 +377,7 @@ async fn test_crud_reactive_buffering_derived_dataset() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     let res = FlowTriggerHarness::query_flow_trigger(
         &create_derived_result.handle.did,
         "EXECUTE_TRANSFORM",
@@ -460,7 +461,7 @@ async fn test_crud_reactive_immediate_derived_dataset() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     let res = FlowTriggerHarness::query_flow_trigger(
         &create_derived_result.handle.did,
         "EXECUTE_TRANSFORM",
@@ -537,7 +538,7 @@ async fn test_reactive_buffering_trigger_validation() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     for test_case in [
         (
@@ -596,7 +597,7 @@ async fn test_reactive_buffering_trigger_validation() {
 async fn test_pause_resume_dataset_flows() {
     async fn check_flow_config_status(
         harness: &FlowTriggerHarness,
-        schema: &kamu_adapter_graphql::Schema,
+        schema: &Schema,
         dataset_id: &odf::DatasetID,
         dataset_flow_type: &str,
         expect_paused: bool,
@@ -636,7 +637,7 @@ async fn test_pause_resume_dataset_flows() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     harness
         .set_time_delta_trigger(&create_root_result.handle.did, "INGEST", (1, "DAYS"), None)
@@ -818,7 +819,7 @@ async fn test_conditions_not_met_for_flows() {
 
     ////
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let response = harness
         .set_reactive_trigger_buffering(
@@ -889,7 +890,7 @@ async fn test_stop_policies() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     //// Set ingest trigger stop policy with non-default consecutive failures
 
@@ -997,7 +998,7 @@ async fn test_stop_policies_validation() {
 
     //// Set ingest trigger stop policy with incorrect consecutive failures
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let response = harness
         .set_time_delta_trigger(
@@ -1040,7 +1041,7 @@ async fn test_stop_policies_validation() {
 async fn test_anonymous_setters_fail() {
     let harness = FlowTriggerHarness::make().await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
@@ -1065,7 +1066,7 @@ async fn test_anonymous_setters_fail() {
 async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
     let harness = FlowTriggerHarness::with_tenancy(TenancyConfig::MultiTenant).await;
     let bar_id = harness.create_transform_of_foo().await;
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     for request in [
         harness.set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false),
         harness.pause_flow_trigger(&bar_id, "EXECUTE_TRANSFORM"),
@@ -1137,7 +1138,7 @@ async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
 async fn test_transform_flow_of_unreadable_inputs_is_not_revived_with_its_scope() {
     let harness = FlowTriggerHarness::with_tenancy(TenancyConfig::MultiTenant).await;
     let bar_id = harness.create_transform_of_foo().await;
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     harness
         .set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false)
         .execute(&schema, &harness.catalog_authorized)
@@ -1188,7 +1189,7 @@ async fn test_transform_flow_of_unreadable_inputs_is_not_revived_with_its_scope(
 async fn test_verify_flow_has_no_triggers() {
     let harness = FlowTriggerHarness::make().await;
     let bar_id = harness.create_transform_of_foo().await;
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     for request in [
         harness.set_time_delta_trigger(&bar_id, "VERIFY", (1, "DAYS"), None),
@@ -1241,7 +1242,7 @@ impl FlowTriggerHarness {
     /// `None` when the dataset shows no trigger of the type
     async fn is_paused(
         &self,
-        schema: &kamu_adapter_graphql::Schema,
+        schema: &Schema,
         dataset_id: &odf::DatasetID,
         flow_type: &str,
     ) -> Option<bool> {
@@ -1291,7 +1292,7 @@ impl FlowTriggerHarness {
             .unwrap();
     }
 
-    fn error_messages(response: &async_graphql::Response) -> Vec<&str> {
+    fn error_messages(response: &Response) -> Vec<&str> {
         response
             .errors
             .iter()
@@ -1334,7 +1335,7 @@ impl FlowTriggerHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string(),
                 "flowType": dataset_flow_type,
             })),
@@ -1390,7 +1391,7 @@ impl FlowTriggerHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": dataset_id.to_string(),
                 "datasetFlowType": dataset_flow_type,
             })),

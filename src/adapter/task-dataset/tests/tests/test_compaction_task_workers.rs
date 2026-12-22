@@ -22,7 +22,6 @@ use kamu_datasets_services::DatasetOperationGuardImpl;
 use kamu_resources::ResourceID;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use kamu_task_system_services::{TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
@@ -87,7 +86,10 @@ async fn test_compaction_tasks_with_nothing_to_do_are_no_ops() {
         harness.run_new_compaction(json!({})).await,
         harness.run_new_reset_to_metadata().await,
     ] {
-        assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+        assert_matches!(
+            harness.outcome(&id).await,
+            odf::metadata::tasks::TaskOutcome::NoOp(_)
+        );
     }
     assert_eq!(harness.head("foo").await, head);
 }
@@ -187,7 +189,11 @@ async fn test_compaction_tasks_that_lost_their_claim_during_the_merge_commit_not
 
         assert_matches!(end, Err(TaskExecutionError::ClaimLost), "{kind:?}");
         assert_eq!(harness.head("foo").await, head, "{kind:?}");
-        assert_eq!(harness.status(&id).await, TaskStatus::Queued, "{kind:?}");
+        assert_eq!(
+            harness.status(&id).await,
+            odf::metadata::tasks::TaskStatus::Queued,
+            "{kind:?}"
+        );
     }
 }
 

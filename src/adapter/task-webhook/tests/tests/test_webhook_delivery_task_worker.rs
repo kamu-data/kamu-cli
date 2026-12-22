@@ -26,7 +26,7 @@ use kamu_adapter_task_webhook::{
     register_worker_dependencies,
 };
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{KamuTaskKind, TaskQueueRepository, WebhookDeliveryProgress};
+use kamu_task_system::{ClaimToken, KamuTaskKind, TaskQueueRepository, WebhookDeliveryProgress};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -48,7 +48,6 @@ use kamu_webhooks_services::{
     WebhookSignerImpl,
     WebhookSubscriptionQueryServiceImpl,
 };
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::sync::{Notify, watch};
@@ -171,7 +170,11 @@ async fn test_nothing_is_sent_when_the_subscription_does_not_take_the_event() {
 
         harness.run(&id).await;
 
-        assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_), "{case}");
+        assert_matches!(
+            harness.outcome(&id).await,
+            odf::metadata::tasks::TaskOutcome::NoOp(_),
+            "{case}"
+        );
         assert_eq!(harness.sent(), [], "{case}");
         assert_eq!(harness.watermark().await, None, "{case}");
     }
@@ -213,7 +216,10 @@ async fn test_nothing_is_sent_to_a_subscription_of_another_dataset() {
 
     harness.run(&id).await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.sent().len(), 0);
     assert_eq!(harness.recorded_attempts().await, 0);
 }
@@ -341,7 +347,10 @@ async fn test_a_delivery_cancelled_while_sending_tells_how_it_ended() {
         harness.release_answer();
     });
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::Success(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::Success(_)
+    );
     harness.assert_cancellation_recorded(&id).await;
     assert!(harness.watermark().await.is_some());
 }
@@ -381,15 +390,7 @@ async fn test_an_execution_that_lost_its_claim_records_nothing() {
         worker.execute(&mut execution, CancellationToken::new()),
         async {
             harness.wait_sent(1).await;
-            in_committed_transaction(harness.catalog(), |catalog| async move {
-                catalog
-                    .get_one::<dyn TaskQueueRepository>()
-                    .unwrap()
-                    .requeue(&claim_token, false)
-                    .await
-                    .unwrap();
-            })
-            .await;
+            harness.requeue(claim_token).await;
             harness.release_answer();
         }
     );
@@ -408,7 +409,10 @@ async fn test_an_interrupted_record_is_redone_without_sending_again() {
 
     harness.run(&id).await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::Success(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::Success(_)
+    );
     harness.assert_cancellation_recorded(&id).await;
     assert_eq!(harness.sent().len(), 1);
     assert_eq!(harness.recorded_status(&id).await, Some(200));
@@ -585,7 +589,7 @@ impl WebhookDeliveryHarness {
     async fn advance_clock_until_finished(&self, id: &ResourceID, step: TimeDelta) {
         Self::wait_until(async || {
             self.advance_clock(step);
-            self.status(id).await == TaskStatus::Finished
+            self.status(id).await == odf::metadata::tasks::TaskStatus::Finished
         })
         .await;
     }
@@ -616,6 +620,19 @@ impl WebhookDeliveryHarness {
     /// Lets [`Answer::WhenReleased`] answer
     fn release_answer(&self) {
         self.sender().released.notify_one();
+    }
+
+    /// Takes the claim away from its execution: the task is queued again
+    async fn requeue(&self, claim_token: ClaimToken) {
+        in_committed_transaction(self.catalog(), |catalog| async move {
+            catalog
+                .get_one::<dyn TaskQueueRepository>()
+                .unwrap()
+                .requeue(&claim_token, false)
+                .await
+                .unwrap();
+        })
+        .await;
     }
 
     async fn maybe_progress(&self, id: &ResourceID) -> Option<WebhookDeliveryProgress> {

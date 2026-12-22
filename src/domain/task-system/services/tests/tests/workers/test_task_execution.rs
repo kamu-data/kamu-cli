@@ -447,15 +447,12 @@ async fn test_a_worker_that_lost_its_claim_writes_nothing() {
         Err(TaskExecutionError::ClaimLost)
     );
     in_committed_transaction(harness.catalog(), |catalog| async move {
-        let service = catalog.get_one::<TaskQueueService>().unwrap();
         assert_matches!(
-            stale
-                .save_conditions_in(&service, &TaskExecutionHarness::plan())
-                .await,
+            TaskExecutionHarness::save_plan_in(&stale, &catalog).await,
             Err(TaskQueueError::ClaimLost)
         );
         assert_matches!(
-            TaskExecutionHarness::finish_in(&stale, &service).await,
+            TaskExecutionHarness::finish_in(&stale, &catalog).await,
             Err(TaskQueueError::ClaimLost)
         );
     })
@@ -568,16 +565,14 @@ async fn test_writes_in_a_transaction_of_the_caller_end_with_it() {
     let claimed = harness.task(&id).await;
 
     let save_and_finish = |catalog: dill::Catalog| async move {
-        let service = catalog.get_one::<TaskQueueService>().unwrap();
         assert_eq!(
-            execution
-                .save_conditions_in(&service, &TaskExecutionHarness::plan())
+            TaskExecutionHarness::save_plan_in(execution, &catalog)
                 .await
                 .unwrap(),
             TaskContinuation::Continue
         );
         assert_eq!(
-            TaskExecutionHarness::finish_in(execution, &service)
+            TaskExecutionHarness::finish_in(execution, &catalog)
                 .await
                 .unwrap(),
             TaskContinuation::Continue
@@ -606,9 +601,8 @@ async fn test_a_finish_in_a_transaction_of_the_caller_reports_an_interruption() 
 
     harness.request_deletion_during_next_finish(id);
     in_rolled_back_transaction(harness.catalog(), |catalog| async move {
-        let service = catalog.get_one::<TaskQueueService>().unwrap();
         assert_matches!(
-            TaskExecutionHarness::finish_in(execution, &service).await,
+            TaskExecutionHarness::finish_in(execution, &catalog).await,
             Err(TaskQueueError::Interrupted)
         );
     })
@@ -631,9 +625,8 @@ async fn test_a_finish_in_a_transaction_of_the_caller_gives_way_to_a_cancellatio
     let requested = harness.task(&id).await;
 
     in_committed_transaction(harness.catalog(), |catalog| async move {
-        let service = catalog.get_one::<TaskQueueService>().unwrap();
         assert_eq!(
-            TaskExecutionHarness::finish_in(execution, &service)
+            TaskExecutionHarness::finish_in(execution, &catalog)
                 .await
                 .unwrap(),
             TaskContinuation::CancellationRequested
@@ -845,13 +838,24 @@ impl TaskExecutionHarness {
         odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {})
     }
 
-    /// Finishes unless cancellation was requested
+    /// Saves [`Self::plan`] in the transaction of `catalog`
+    async fn save_plan_in(
+        execution: &TaskExecution,
+        catalog: &dill::Catalog,
+    ) -> Result<TaskContinuation, TaskQueueError> {
+        let service = catalog.get_one::<TaskQueueService>().unwrap();
+        execution.save_conditions_in(&service, &Self::plan()).await
+    }
+
+    /// Finishes in the transaction of `catalog`, unless cancellation was
+    /// requested
     async fn finish_in(
         execution: &TaskExecution,
-        service: &TaskQueueService,
+        catalog: &dill::Catalog,
     ) -> Result<TaskContinuation, TaskQueueError> {
+        let service = catalog.get_one::<TaskQueueService>().unwrap();
         execution
-            .finish_in(service, Self::no_op(), OnCancellation::Cancel)
+            .finish_in(&service, Self::no_op(), OnCancellation::Cancel)
             .await
     }
 

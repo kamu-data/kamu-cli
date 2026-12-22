@@ -18,7 +18,6 @@ use kamu_task_system_services::{
     TaskExecutionError,
     TaskSpanOutcome,
 };
-use odf::metadata::tasks::TaskOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -43,11 +42,11 @@ pub(crate) trait JobTaskWorker: Sync {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<Self::JobResult, Self::JobError>,
-    ) -> Result<Option<TaskOutcome>, InternalError>;
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError>;
 
     /// What finishing with `outcome` does when cancellation of the task was
     /// requested in the meantime
-    fn on_cancellation(_outcome: &TaskOutcome) -> OnCancellation {
+    fn on_cancellation(_outcome: &odf::metadata::tasks::TaskOutcome) -> OnCancellation {
         OnCancellation::Cancel
     }
 

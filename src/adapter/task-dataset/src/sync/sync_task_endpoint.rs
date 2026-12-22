@@ -17,7 +17,6 @@ use kamu_configuration::{ConfigValueNotFoundError, ConfigValueResolver, GetConfi
 use kamu_resources::{CreationProvenance, DeclarativeResourceState};
 use kamu_task_system::{SyncDirection, SyncEndpointRejection, SyncEndpointRules};
 use kamu_task_system_services::TaskExecution;
-use odf::dataset::{RemoteAccess, S3Access, S3AccessKeys};
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
 
@@ -27,7 +26,7 @@ use thiserror::Error;
 /// for it, as the task's identity sees them when it runs
 pub(crate) struct SyncTaskEndpoint {
     pub(crate) remote_ref: odf::DatasetRefRemote,
-    pub(crate) access: RemoteAccess,
+    pub(crate) access: odf::dataset::RemoteAccess,
 }
 
 impl SyncTaskEndpoint {
@@ -105,8 +104,8 @@ impl SyncTaskEndpoint {
         )?;
         let access = match &endpoint.auth {
             Some(auth) => Self::named_access(config_value_resolver, principal, auth).await?,
-            None if may_use_node => RemoteAccess::Node,
-            None => RemoteAccess::Anonymous,
+            None if may_use_node => odf::dataset::RemoteAccess::Node,
+            None => odf::dataset::RemoteAccess::Anonymous,
         };
         Ok(Self {
             remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
@@ -133,7 +132,7 @@ impl SyncTaskEndpoint {
         config_value_resolver: &dyn ConfigValueResolver,
         principal: &Principal,
         auth: &odf::metadata::tasks::SyncAuth,
-    ) -> Result<RemoteAccess, SyncTaskEndpointError> {
+    ) -> Result<odf::dataset::RemoteAccess, SyncTaskEndpointError> {
         use odf::metadata::tasks::SyncAuth;
 
         let principal = principal.handle().int_err()?;
@@ -145,7 +144,7 @@ impl SyncTaskEndpoint {
 
         let access = match auth {
             SyncAuth::Bearer(bearer) => {
-                RemoteAccess::bearer(value(&bearer.token).await?.expose_secret())
+                odf::dataset::RemoteAccess::bearer(value(&bearer.token).await?.expose_secret())
                     .map_err(|_| SyncTaskEndpointError::InvalidCredential)?
             }
             SyncAuth::Headers(auth) => {
@@ -155,12 +154,12 @@ impl SyncTaskEndpoint {
                     let value = value(&header.value).await?;
                     headers.push((name, value.expose_secret().to_string()));
                 }
-                RemoteAccess::http_headers(headers)
+                odf::dataset::RemoteAccess::http_headers(headers)
                     .map_err(|_| SyncTaskEndpointError::InvalidCredential)?
             }
             SyncAuth::Aws(aws) => {
                 let keys = match (&aws.access_key, &aws.secret_key) {
-                    (Some(access_key), Some(secret_key)) => Some(S3AccessKeys {
+                    (Some(access_key), Some(secret_key)) => Some(odf::dataset::S3AccessKeys {
                         access_key: value(access_key).await?,
                         secret_key: value(secret_key).await?,
                     }),
@@ -171,7 +170,7 @@ impl SyncTaskEndpoint {
                         );
                     }
                 };
-                RemoteAccess::S3(S3Access {
+                odf::dataset::RemoteAccess::S3(odf::dataset::S3Access {
                     endpoint: aws.endpoint.clone(),
                     region: aws.region.clone(),
                     keys,

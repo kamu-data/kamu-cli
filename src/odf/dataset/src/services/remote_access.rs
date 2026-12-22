@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use http::header::{AUTHORIZATION, InvalidHeaderValue};
-use http::{HeaderMap, HeaderValue};
+use http::{HeaderMap, HeaderName, HeaderValue};
 use internal_error::ResultIntoInternal;
 use secrecy::SecretString;
 use url::Url;
@@ -43,7 +43,7 @@ impl RemoteAccess {
     /// sensitive
     pub fn bearer_headers(token: &str) -> Result<HeaderMap, InvalidHeaderValue> {
         let mut headers = HeaderMap::new();
-        headers.insert(AUTHORIZATION, sensitive(&format!("Bearer {token}"))?);
+        headers.insert(AUTHORIZATION, Self::sensitive(&format!("Bearer {token}"))?);
         Ok(headers)
     }
 
@@ -57,11 +57,11 @@ impl RemoteAccess {
     }
 
     pub fn http_headers(
-        headers: impl IntoIterator<Item = (http::HeaderName, String)>,
+        headers: impl IntoIterator<Item = (HeaderName, String)>,
     ) -> Result<Self, InvalidHeaderValue> {
         let headers = headers
             .into_iter()
-            .map(|(name, value)| Ok((name, sensitive(&value)?)))
+            .map(|(name, value)| Ok((name, Self::sensitive(&value)?)))
             .collect::<Result<_, InvalidHeaderValue>>()?;
         Ok(Self::HttpHeaders(headers))
     }
@@ -93,6 +93,12 @@ impl RemoteAccess {
             url: url.clone(),
         }
     }
+
+    fn sensitive(value: &str) -> Result<HeaderValue, InvalidHeaderValue> {
+        let mut value = HeaderValue::from_str(value)?;
+        value.set_sensitive(true);
+        Ok(value)
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -112,14 +118,6 @@ pub struct S3Access {
 pub struct S3AccessKeys {
     pub access_key: SecretString,
     pub secret_key: SecretString,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn sensitive(value: &str) -> Result<HeaderValue, InvalidHeaderValue> {
-    let mut value = HeaderValue::from_str(value)?;
-    value.set_sensitive(true);
-    Ok(value)
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -16,14 +16,6 @@ use http::{HeaderName, StatusCode};
 use kamu::utils::smart_transfer_protocol::{SmartTransferProtocolClient, TransferOptions};
 use kamu_adapter_http::SmartTransferProtocolClientWs;
 use kamu_core::SyncFromTarget;
-use odf::dataset::{
-    BuildDatasetError,
-    DatasetFactory,
-    OdfServerAccessTokenResolver,
-    RemoteAccess,
-    S3Access,
-    S3AccessKeys,
-};
 use pretty_assertions::assert_eq;
 use url::Url;
 
@@ -41,16 +33,20 @@ async fn test_http_requests_carry_only_the_given_credentials() {
 
     for (access, expected) in [
         (
-            RemoteAccess::Node,
+            odf::dataset::RemoteAccess::Node,
             Credentials::authorization("Bearer node-token"),
         ),
-        (RemoteAccess::Anonymous, Credentials::default()),
         (
-            RemoteAccess::bearer("named-token").unwrap(),
+            odf::dataset::RemoteAccess::Anonymous,
+            Credentials::default(),
+        ),
+        (
+            odf::dataset::RemoteAccess::bearer("named-token").unwrap(),
             Credentials::authorization("Bearer named-token"),
         ),
         (
-            RemoteAccess::http_headers([api_key("named-key")]).unwrap(),
+            odf::dataset::RemoteAccess::http_headers([RemoteAccessHarness::api_key("named-key")])
+                .unwrap(),
             Credentials::api_key("named-key"),
         ),
     ] {
@@ -73,10 +69,10 @@ async fn test_s3_requests_are_signed_only_with_the_given_keys() {
     let server = CapturingServer::start().await;
     let url = server.url("s3+http", "bucket/foo/");
 
-    let keys = RemoteAccess::S3(S3Access {
+    let keys = odf::dataset::RemoteAccess::S3(odf::dataset::S3Access {
         endpoint: None,
         region: Some("us-west-2".to_string()),
-        keys: Some(S3AccessKeys {
+        keys: Some(odf::dataset::S3AccessKeys {
             access_key: "NAMEDKEY".to_string().into(),
             secret_key: "named-secret".to_string().into(),
         }),
@@ -85,7 +81,10 @@ async fn test_s3_requests_are_signed_only_with_the_given_keys() {
     let authorization = server.credentials_of_requests()[0].authorization.clone();
     assert_matches!(authorization, Some(signature) if signature.contains("Credential=NAMEDKEY/"));
 
-    for access in [RemoteAccess::Anonymous, unsigned_s3()] {
+    for access in [
+        odf::dataset::RemoteAccess::Anonymous,
+        RemoteAccessHarness::unsigned_s3(),
+    ] {
         server.clear();
         RemoteAccessHarness::read_head(&url, &access).await;
         assert_eq!(server.credentials_of_requests()[0], Credentials::default());
@@ -97,8 +96,9 @@ async fn test_s3_requests_are_signed_only_with_the_given_keys() {
 #[test_log::test(tokio::test)]
 async fn test_credentials_refused_where_they_do_not_fit() {
     let server = CapturingServer::start().await;
-    let s3_access = unsigned_s3();
-    let headers_access = RemoteAccess::http_headers([api_key("k")]).unwrap();
+    let s3_access = RemoteAccessHarness::unsigned_s3();
+    let headers_access =
+        odf::dataset::RemoteAccess::http_headers([RemoteAccessHarness::api_key("k")]).unwrap();
 
     for (url, access) in [
         (server.url("http", "foo/"), &s3_access),
@@ -106,13 +106,13 @@ async fn test_credentials_refused_where_they_do_not_fit() {
         // What only this node can reach
         (
             Url::parse("file:///tmp/foo/").unwrap(),
-            &RemoteAccess::Anonymous,
+            &odf::dataset::RemoteAccess::Anonymous,
         ),
         (Url::parse("ipns://k51qzi5uqu5d/").unwrap(), &headers_access),
     ] {
         assert_matches!(
             RemoteAccessHarness::open(&url, access).await.map(|_| ()),
-            Err(BuildDatasetError::UnsupportedProtocol(_))
+            Err(odf::dataset::BuildDatasetError::UnsupportedProtocol(_))
         );
     }
     assert_eq!(server.credentials_of_requests(), vec![]);
@@ -131,11 +131,12 @@ async fn test_credentials_never_follow_a_redirect_to_another_origin() {
 
     for (access, credentials) in [
         (
-            RemoteAccess::http_headers([api_key("named-key")]).unwrap(),
+            odf::dataset::RemoteAccess::http_headers([RemoteAccessHarness::api_key("named-key")])
+                .unwrap(),
             Credentials::api_key("named-key"),
         ),
         (
-            RemoteAccess::bearer("s3cret").unwrap(),
+            odf::dataset::RemoteAccess::bearer("s3cret").unwrap(),
             Credentials::authorization("Bearer s3cret"),
         ),
     ] {
@@ -150,8 +151,11 @@ async fn test_credentials_never_follow_a_redirect_to_another_origin() {
     }
 
     // And without credentials
-    RemoteAccessHarness::read_head(&first.url("http", "elsewhere/"), &RemoteAccess::Anonymous)
-        .await;
+    RemoteAccessHarness::read_head(
+        &first.url("http", "elsewhere/"),
+        &odf::dataset::RemoteAccess::Anonymous,
+    )
+    .await;
     assert_eq!(
         second.credentials_of_requests(),
         vec![Credentials::default()]
@@ -160,22 +164,6 @@ async fn test_credentials_never_follow_a_redirect_to_another_origin() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn unsigned_s3() -> RemoteAccess {
-    RemoteAccess::S3(S3Access {
-        endpoint: None,
-        region: None,
-        keys: None,
-    })
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn api_key(value: &str) -> (HeaderName, String) {
-    (HeaderName::from_static("x-api-key"), value.to_string())
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The credentials a request carried
@@ -280,7 +268,7 @@ impl CapturingServer {
 /// Holds a token for every server
 struct NodeTokens;
 
-impl OdfServerAccessTokenResolver for NodeTokens {
+impl odf::dataset::OdfServerAccessTokenResolver for NodeTokens {
     fn resolve_odf_dataset_access_token(&self, _odf_dataset_http_url: &Url) -> Option<String> {
         Some(NODE_TOKEN.to_string())
     }
@@ -293,10 +281,22 @@ impl OdfServerAccessTokenResolver for NodeTokens {
 struct RemoteAccessHarness;
 
 impl RemoteAccessHarness {
+    fn unsigned_s3() -> odf::dataset::RemoteAccess {
+        odf::dataset::RemoteAccess::S3(odf::dataset::S3Access {
+            endpoint: None,
+            region: None,
+            keys: None,
+        })
+    }
+
+    fn api_key(value: &str) -> (HeaderName, String) {
+        (HeaderName::from_static("x-api-key"), value.to_string())
+    }
+
     fn catalog() -> dill::Catalog {
         dill::CatalogBuilder::new()
             .add_value(NodeTokens)
-            .bind::<dyn OdfServerAccessTokenResolver, NodeTokens>()
+            .bind::<dyn odf::dataset::OdfServerAccessTokenResolver, NodeTokens>()
             .add_value(odf::dataset::IpfsGateway::default())
             .add::<odf::dataset::DatasetFactoryImpl>()
             .add::<SmartTransferProtocolClientWs>()
@@ -305,17 +305,17 @@ impl RemoteAccessHarness {
 
     async fn open(
         url: &Url,
-        access: &RemoteAccess,
-    ) -> Result<Arc<dyn odf::Dataset>, BuildDatasetError> {
+        access: &odf::dataset::RemoteAccess,
+    ) -> Result<Arc<dyn odf::Dataset>, odf::dataset::BuildDatasetError> {
         Self::catalog()
-            .get_one::<dyn DatasetFactory>()
+            .get_one::<dyn odf::dataset::DatasetFactory>()
             .unwrap()
             .get_dataset_with_access(url, access, false)
             .await
     }
 
     /// Whatever the server answers
-    async fn read_head(url: &Url, access: &RemoteAccess) {
+    async fn read_head(url: &Url, access: &odf::dataset::RemoteAccess) {
         let dataset = Self::open(url, access).await.unwrap();
         let _ = dataset
             .as_metadata_chain()
@@ -324,7 +324,7 @@ impl RemoteAccessHarness {
     }
 
     /// Fails, as the server knows no smart protocol
-    async fn smart_pull(http_url: &Url, access: &RemoteAccess) {
+    async fn smart_pull(http_url: &Url, access: &odf::dataset::RemoteAccess) {
         let result = Self::catalog()
             .get_one::<dyn SmartTransferProtocolClient>()
             .unwrap()

@@ -22,7 +22,7 @@ use kamu_datasets::{CreateDatasetResult, MockDatasetPermissionChecker};
 use pretty_assertions::{assert_eq, assert_matches};
 use url::Url;
 
-use super::recording_hooks::RecordingHooks;
+use super::RecordingHooks;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

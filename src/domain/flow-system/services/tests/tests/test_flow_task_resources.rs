@@ -87,7 +87,7 @@ use crate::tests::FlowHarness;
 async fn test_new_task_system_runs_a_supported_flow_as_a_task_resource() {
     let (harness, flow_id) = FlowTaskResourcesHarness::with_flow().await;
 
-    let task_id = harness.activate(flow_id).await.unwrap().unwrap();
+    let task_id = harness.activate_task(flow_id).await;
 
     let scheduled = harness.scheduled_task(flow_id).await.unwrap();
     assert_eq!(scheduled.task_id, task_id);
@@ -130,8 +130,8 @@ async fn test_new_task_system_runs_both_kinds_of_tasks_side_by_side() {
     let resource_flow_id = harness.create_flow(TestFlowTask::Resource).await;
     let legacy_flow_id = harness.create_flow(TestFlowTask::LegacyOnly).await;
 
-    let first_task_id = harness.activate(legacy_flow_id).await.unwrap().unwrap();
-    let second_task_id = harness.activate(resource_flow_id).await.unwrap().unwrap();
+    let first_task_id = harness.activate_task(legacy_flow_id).await;
+    let second_task_id = harness.activate_task(resource_flow_id).await;
 
     assert_ne!(first_task_id, second_task_id);
     assert!(harness.is_legacy_task(first_task_id).await);
@@ -151,7 +151,7 @@ async fn test_legacy_task_system_runs_a_supported_flow_as_a_legacy_task() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::Legacy).await;
     let flow_id = harness.create_flow(TestFlowTask::Resource).await;
 
-    let task_id = harness.activate(flow_id).await.unwrap().unwrap();
+    let task_id = harness.activate_task(flow_id).await;
 
     assert!(harness.is_legacy_task(task_id).await);
     let scheduled = harness.scheduled_task(flow_id).await.unwrap();
@@ -760,7 +760,7 @@ async fn test_system_gc_flow_runs_as_a_legacy_task_of_the_same_duration() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::Legacy).await;
     let flow_id = harness.create_gc_flow(None).await;
 
-    let task_id = harness.activate(flow_id).await.unwrap().unwrap();
+    let task_id = harness.activate_task(flow_id).await;
 
     assert_eq!(
         harness.legacy_task(task_id).await.unwrap().logical_plan,
@@ -1136,6 +1136,11 @@ impl FlowTaskResourcesHarness {
             .await
     }
 
+    /// Activates the flow, which gets a task
+    async fn activate_task(&self, flow_id: FlowID) -> TaskID {
+        self.activate(flow_id).await.unwrap().unwrap()
+    }
+
     /// Activates the flow and has the `Task` resource it runs as admitted
     async fn activate_task_resource(&self, flow_id: FlowID) -> odf::ResourceID {
         self.activate(flow_id).await.unwrap();
@@ -1213,7 +1218,7 @@ impl FlowTaskResourcesHarness {
 
     /// Activates the flow, and reports its legacy task as run to the outcome
     async fn run_legacy_attempt(&self, flow_id: FlowID, outcome: TaskOutcome) -> TaskID {
-        let task_id = self.activate(flow_id).await.unwrap().unwrap();
+        let task_id = self.activate_task(flow_id).await;
         let now = self.time_source().now();
         let metadata = TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, flow_id.to_string())]);
         for message in [

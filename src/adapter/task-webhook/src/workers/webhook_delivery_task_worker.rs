@@ -47,7 +47,6 @@ use kamu_webhooks::{
     WebhookSubscriptionStatus,
     WebhookWatermark,
 };
-use odf::metadata::tasks::TaskOutcome;
 use time_source::SystemTimeSource;
 use uuid::Uuid;
 
@@ -124,7 +123,9 @@ impl WebhookDeliveryTaskWorker {
                     Preparation::Prepared(progress, request) => (progress, request),
                     Preparation::NotWanted => {
                         tracing::info!("Nothing sent: the subscription does not take the event");
-                        let outcome = TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {});
+                        let outcome = odf::metadata::tasks::TaskOutcome::NoOp(
+                            odf::metadata::tasks::TaskOutcomeNoOp {},
+                        );
                         execution.finish(outcome, OnCancellation::Cancel).await?;
                         return Ok(TaskSpanOutcome::NoOp);
                     }
@@ -305,7 +306,9 @@ impl WebhookDeliveryTaskWorker {
             .await
     }
 
-    fn failed_outcome(failure: &WebhookDeliveryFailed) -> Result<TaskOutcome, InternalError> {
+    fn failed_outcome(
+        failure: &WebhookDeliveryFailed,
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         let message = match (failure.reason, failure.response_status) {
             (WebhookDeliveryFailureReason::FailedToConnect, _) => {
                 "Could not connect to the receiver".to_string()
@@ -320,7 +323,7 @@ impl WebhookDeliveryTaskWorker {
                 format!("The receiver answered with status {status}")
             }
         };
-        Ok(TaskOutcome::Failed(
+        Ok(odf::metadata::tasks::TaskOutcome::Failed(
             odf::metadata::tasks::TaskOutcomeFailed {
                 message,
                 recoverable: true,
@@ -471,7 +474,7 @@ impl TryFrom<Result<WebhookResponse, WebhookSendError>> for SentAttempt {
 /// What the record of an attempt does to the task
 enum AttemptRecord {
     /// Finishes it
-    Last(TaskOutcome),
+    Last(odf::metadata::tasks::TaskOutcome),
     /// Saves the progress, to send again after the delay
     Retried {
         progress: WebhookDeliveryProgress,

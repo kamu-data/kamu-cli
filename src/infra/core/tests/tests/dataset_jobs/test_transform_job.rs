@@ -22,7 +22,7 @@ use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::SystemTimeSourceStub;
 
-use super::recording_hooks::RecordingHooks;
+use super::RecordingHooks;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

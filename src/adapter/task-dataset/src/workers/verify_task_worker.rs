@@ -22,11 +22,16 @@ use kamu_core::{
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::{TaskPayload, TaskResourceSpec};
 use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::{TaskOutcome, TaskSpec};
 use thiserror::Error;
 
-use crate::workers::{JobTaskOutcome, JobTaskWorker};
-use crate::{InputDatasetCompacted, VerificationFailed, VerificationProblem, VerifyResultPayload};
+use crate::{
+    InputDatasetCompacted,
+    JobTaskOutcome,
+    JobTaskWorker,
+    VerificationFailed,
+    VerificationProblem,
+    VerifyResultPayload,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -75,7 +80,7 @@ impl JobTaskWorker for VerifyTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<VerifiedChain, VerifyTaskError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         let outcome = match result {
             Ok(chain) => TaskPayload::to_success(&VerifyResultPayload::from(chain)).int_err()?,
             Err(VerifyTaskError::Verification(e)) => Self::failed_outcome(target, e)?,
@@ -89,7 +94,9 @@ impl JobTaskWorker for VerifyTaskWorker {
 
 impl VerifyTaskWorker {
     fn options(execution: &TaskExecution) -> Result<VerificationOptions, InternalError> {
-        let TaskResourceSpec::Odf(TaskSpec::Verify(spec)) = execution.state().spec() else {
+        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::Verify(spec)) =
+            execution.state().spec()
+        else {
             return Err(InternalError::new("The task is not a verification"));
         };
         Ok(VerificationOptions {
@@ -102,7 +109,7 @@ impl VerifyTaskWorker {
     pub(crate) fn failed_outcome(
         target: &odf::DatasetHandle,
         error: VerificationError,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         use VerificationError as E;
         use VerificationProblem as Problem;
         use VerifyTransformError as Transform;

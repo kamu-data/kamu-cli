@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::{InternalError, ResultIntoInternal};
-use odf::storage::http::http_client_for;
 use url::Url;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -39,7 +38,7 @@ async fn fetch_remote_dataset_id(
     let mut metadata_url = http_dataset_url.join("metadata").int_err()?;
     metadata_url.set_query(Some("include=Seed"));
 
-    let response = http_client_for(auth_headers)
+    let response = odf::storage::http::http_client_for(auth_headers)
         .get(metadata_url)
         .headers(auth_headers.clone())
         .send()

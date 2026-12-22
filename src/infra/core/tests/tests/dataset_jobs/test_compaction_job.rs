@@ -23,7 +23,7 @@ use kamu_datasets::{
 };
 use pretty_assertions::{assert_eq, assert_matches};
 
-use super::recording_hooks::RecordingHooks;
+use super::RecordingHooks;
 use crate::utils::RecordingListener;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

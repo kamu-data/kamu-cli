@@ -13,10 +13,8 @@ use kamu_core::{CompactionError, CompactionOptions, CompactionResult};
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::TaskResourceSpec;
 use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::TaskOutcome;
 
-use crate::CompactionResultPayload;
-use crate::workers::{CompactionTaskHelper, JobTaskWorker};
+use crate::{CompactionResultPayload, CompactionTaskHelper, JobTaskWorker};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -64,7 +62,7 @@ impl JobTaskWorker for CompactionTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<CompactionResult, CompactionError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         CompactionTaskHelper::outcome_of(target, result)
     }
 }

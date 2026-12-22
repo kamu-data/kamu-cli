@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use async_graphql::value;
+use async_graphql::{Name, Value, Variables, value};
 use chrono::{DateTime, Duration, Utc};
 use futures::TryStreamExt;
 use indoc::indoc;
@@ -60,7 +60,7 @@ async fn test_trigger_ingest_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -411,7 +411,7 @@ async fn test_trigger_reset_root_dataset_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
@@ -566,7 +566,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
@@ -650,7 +650,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
@@ -881,7 +881,7 @@ async fn test_trigger_compaction_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -1210,7 +1210,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -1539,7 +1539,7 @@ async fn test_list_flows_with_filters_and_pagination() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -1581,7 +1581,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1641,7 +1641,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1706,7 +1706,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1767,7 +1767,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1831,7 +1831,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string(),
                 "accountIds": [harness.logged_account_id().to_string()],
             })),
@@ -1894,7 +1894,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1930,7 +1930,7 @@ async fn test_list_flows_with_ordering() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2076,7 +2076,7 @@ async fn test_list_flows_with_webhooks() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2128,7 +2128,7 @@ async fn test_list_flows_with_webhooks() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -2199,7 +2199,7 @@ async fn test_list_flows_with_webhooks() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -2269,7 +2269,7 @@ async fn test_list_flows_with_webhooks() {
     // Alpha first
     let response = GraphQLQueryRequest::new(
         request_code,
-        async_graphql::Variables::from_json(serde_json::json!({
+        Variables::from_json(json!({
             "datasetId": create_result.handle.did.to_string(),
             "subscriptionId": subscription_alpha_id.to_string(),
         })),
@@ -2305,7 +2305,7 @@ async fn test_list_flows_with_webhooks() {
     // Beta second - same query, different variable
     let response = GraphQLQueryRequest::new(
         request_code,
-        async_graphql::Variables::from_json(serde_json::json!({
+        Variables::from_json(json!({
             "datasetId": create_result.handle.did.to_string(),
             "subscriptionId": subscription_beta_id.to_string(),
         })),
@@ -2348,7 +2348,7 @@ async fn test_list_flow_initiators() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2390,7 +2390,7 @@ async fn test_list_flow_initiators() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -2430,7 +2430,7 @@ async fn test_conditions_not_met_for_flows() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset_no_source(foo_alias).await;
@@ -2498,7 +2498,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -2593,7 +2593,7 @@ async fn test_cancel_ingest_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2655,7 +2655,7 @@ async fn test_cancel_running_transform_derived_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
@@ -2723,7 +2723,7 @@ async fn test_cancel_hard_compaction_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2786,7 +2786,7 @@ async fn test_cancel_wrong_flow_id_fails() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2824,7 +2824,7 @@ async fn test_cancel_foreign_flow_fails() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -2878,7 +2878,7 @@ async fn test_cancel_waiting_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2939,7 +2939,7 @@ async fn test_cancel_already_aborted_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -3010,7 +3010,7 @@ async fn test_cancel_already_succeeded_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -3080,7 +3080,7 @@ async fn test_history_of_completed_ingest_flow() {
         dataset_changes_mock: None,
     })
     .await;
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -3323,7 +3323,7 @@ async fn test_history_of_completed_transform_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -3524,7 +3524,7 @@ async fn test_history_with_activation_cause_of_missing_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
@@ -3633,7 +3633,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -3918,7 +3918,7 @@ async fn test_anonymous_operation_fails() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -3953,7 +3953,7 @@ async fn test_config_snapshot_returned_correctly() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -4064,7 +4064,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -4536,7 +4536,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
 
     let schedule_time = harness.now();
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let response = harness
         .set_time_delta_trigger(&create_result.handle.did, "INGEST", (1, "DAYS"), None)
@@ -4658,7 +4658,7 @@ async fn test_flows_failed_with_ref_moved_are_recoverable() {
 
     assert_eq!(
         harness.get_flow(foo_id, &flow_id).await["outcome"],
-        serde_json::json!({
+        json!({
             "reason": {
                 "message": "Dataset reference was moved by a concurrent update",
                 "recoverable": true,
@@ -4708,7 +4708,7 @@ async fn test_reset_flows_failed_with_reset_errors_are_not_recoverable() {
 
         assert_eq!(
             harness.get_flow(foo_id, &flow_id).await["outcome"],
-            serde_json::json!({
+            json!({
                 "reason": {
                     "message": expected_message,
                     "recoverable": false,
@@ -4760,7 +4760,7 @@ async fn test_ingest_up_to_date_uncacheable_per_pull_result() {
 
         assert_eq!(
             harness.get_flow(foo_id, &flow_id).await["description"],
-            serde_json::json!({
+            json!({
                 "__typename": "FlowDescriptionDatasetPollingIngest",
                 "ingestResult": {
                     "__typename": "FlowDescriptionUpdateResultUpToDate",
@@ -4786,7 +4786,7 @@ async fn test_trigger_reset_to_seed_flow_checks_old_head() {
         .await;
     assert_eq!(
         response,
-        serde_json::json!({
+        json!({
             "__typename": "FlowPreconditionsNotMet",
             "message": "Flow didn't meet preconditions: 'Expected old head hash is not the current head'",
         })
@@ -4795,7 +4795,7 @@ async fn test_trigger_reset_to_seed_flow_checks_old_head() {
     let response = harness.trigger_reset_to_seed_flow(foo_id, &foo.head).await;
     assert_eq!(
         response,
-        serde_json::json!({
+        json!({
             "__typename": "TriggerFlowSuccess",
             "message": "Success",
             "flow": {
@@ -4824,7 +4824,7 @@ async fn test_trigger_reset_flow_of_dataset_without_head() {
     ] {
         assert_eq!(
             response,
-            serde_json::json!({
+            json!({
                 "__typename": "FlowPreconditionsNotMet",
                 "message": "Flow didn't meet preconditions: 'Dataset does not contain any blocks'",
             })
@@ -5311,7 +5311,7 @@ impl FlowRunsHarness {
         trigger_method: &'static str,
         task_outcome: ts::TaskOutcome,
     ) -> String {
-        let schema = kamu_adapter_graphql::schema_quiet();
+        let schema = schema_quiet();
         let response_json = trigger
             .execute(&schema, &self.catalog_authorized)
             .await
@@ -5348,7 +5348,7 @@ impl FlowRunsHarness {
         dataset_id: &odf::DatasetID,
     ) -> serde_json::Value {
         self.execute_flow_trigger(
-            self.trigger_reset_flow_mutation_with_input(dataset_id, &async_graphql::Value::Null),
+            self.trigger_reset_flow_mutation_with_input(dataset_id, &Value::Null),
             "triggerResetFlow",
             &self.catalog_authorized,
         )
@@ -5405,7 +5405,7 @@ impl FlowRunsHarness {
         trigger_method: &'static str,
         catalog: &dill::Catalog,
     ) -> serde_json::Value {
-        let schema = kamu_adapter_graphql::schema_quiet();
+        let schema = schema_quiet();
         let response_json = trigger
             .execute(&schema, catalog)
             .await
@@ -5444,12 +5444,12 @@ impl FlowRunsHarness {
         );
         let response = GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": dataset_id.to_string(),
                 "flowId": flow_id,
             })),
         )
-        .execute(&kamu_adapter_graphql::schema_quiet(), catalog)
+        .execute(&schema_quiet(), catalog)
         .await;
         assert!(response.is_ok(), "{:?}", response.errors);
         let runs = &response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["runs"];
@@ -5542,10 +5542,10 @@ impl FlowRunsHarness {
             "#
         );
 
-        let schema = kamu_adapter_graphql::schema_quiet();
+        let schema = schema_quiet();
         let response_json = GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": dataset_id.to_string(),
                 "flowId": flow_id,
             })),
@@ -5819,7 +5819,7 @@ impl FlowRunsHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string()
             })),
         )
@@ -5828,7 +5828,7 @@ impl FlowRunsHarness {
     fn list_flows_ordered_query(
         &self,
         id: &odf::DatasetID,
-        order: Option<async_graphql::Value>,
+        order: Option<Value>,
     ) -> GraphQLQueryRequest {
         let query_code = indoc!(
             r#"
@@ -5853,12 +5853,12 @@ impl FlowRunsHarness {
             "#
         );
 
-        let mut vars = async_graphql::Variables::from_value(value!({
+        let mut vars = Variables::from_value(value!({
             "datasetId": id.to_string()
         }));
 
         if let Some(order) = order {
-            vars.insert(async_graphql::Name::new("order"), order);
+            vars.insert(Name::new("order"), order);
         }
 
         GraphQLQueryRequest::new(query_code, vars)
@@ -5964,7 +5964,7 @@ impl FlowRunsHarness {
         );
         let response = GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": dataset_id.to_string(),
                 "flowId": flow_id.to_string(),
             })),
@@ -6051,7 +6051,7 @@ impl FlowRunsHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string(),
                 "flowId": flow_id
             })),
@@ -6115,7 +6115,7 @@ impl FlowRunsHarness {
 
         GraphQLQueryRequest::new(
             mutation_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string(),
                 "flowId": flow_id
             })),

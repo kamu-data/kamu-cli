@@ -194,31 +194,39 @@ impl InMemoryFlowEventStore {
                 .flow_status = new_status;
         }
 
-        // Manage scheduled time changes- insertions
-        if let FlowEvent::ScheduledForActivation(e) = &event {
-            // Remove any possible previous enqueuing
-            Self::remove_flow_scheduling_record(state, e.flow_id);
-            // make new record
-            Self::insert_flow_scheduling_record(state, e.flow_id, e.scheduled_for_activation_at);
-        } else if let FlowEvent::TaskFinished(e) = &event {
-            // Will there be a retry?
-            if let Some(next_attempt_at) = e.next_attempt_at {
+        // Manage scheduled time changes: insertions and removals
+        match event {
+            FlowEvent::ScheduledForActivation(e) => {
                 // Remove any possible previous enqueuing
                 Self::remove_flow_scheduling_record(state, e.flow_id);
                 // make new record
-                Self::insert_flow_scheduling_record(state, e.flow_id, next_attempt_at);
-            } else {
-                // If no next attempt is scheduled, remove the scheduling record
-                Self::remove_flow_scheduling_record(state, e.flow_id);
+                Self::insert_flow_scheduling_record(
+                    state,
+                    e.flow_id,
+                    e.scheduled_for_activation_at,
+                );
             }
-        }
-        // and removals
-        else if let FlowEvent::Aborted(_)
-        | FlowEvent::TaskScheduled(_)
-        | FlowEvent::Completed(_) = &event
-        {
-            let flow_id = event.flow_id();
-            Self::remove_flow_scheduling_record(state, flow_id);
+            FlowEvent::TaskFinished(e) => {
+                // Will there be a retry?
+                if let Some(next_attempt_at) = e.next_attempt_at {
+                    // Remove any possible previous enqueuing
+                    Self::remove_flow_scheduling_record(state, e.flow_id);
+                    // make new record
+                    Self::insert_flow_scheduling_record(state, e.flow_id, next_attempt_at);
+                } else {
+                    // If no next attempt is scheduled, remove the scheduling record
+                    Self::remove_flow_scheduling_record(state, e.flow_id);
+                }
+            }
+            FlowEvent::Aborted(_) | FlowEvent::TaskScheduled(_) | FlowEvent::Completed(_) => {
+                Self::remove_flow_scheduling_record(state, event.flow_id());
+            }
+            FlowEvent::Initiated(_)
+            | FlowEvent::StartConditionUpdated(_)
+            | FlowEvent::ConfigSnapshotModified(_)
+            | FlowEvent::RetryPolicyModified(_)
+            | FlowEvent::ActivationCauseAdded(_)
+            | FlowEvent::TaskRunning(_) => {}
         }
     }
 

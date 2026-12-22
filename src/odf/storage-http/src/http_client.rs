@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use http::HeaderMap;
+use reqwest::Client;
 use reqwest::redirect::Policy;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -15,9 +17,9 @@ use reqwest::redirect::Policy;
 /// leaves the origin fails: `reqwest` drops only `Authorization`, and only when
 /// the host or the port changes, so it would send a secret over plain HTTP, or
 /// any other header to another server
-pub fn http_client_for(header_map: &http::HeaderMap) -> reqwest::Client {
+pub fn http_client_for(header_map: &HeaderMap) -> Client {
     if header_map.is_empty() {
-        return reqwest::Client::new();
+        return Client::new();
     }
 
     let default_policy = Policy::default();
@@ -32,7 +34,7 @@ pub fn http_client_for(header_map: &http::HeaderMap) -> reqwest::Client {
             attempt.error("the server redirects to another one, which must not get the credentials")
         }
     });
-    reqwest::Client::builder().redirect(policy).build().unwrap()
+    Client::builder().redirect(policy).build().unwrap()
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

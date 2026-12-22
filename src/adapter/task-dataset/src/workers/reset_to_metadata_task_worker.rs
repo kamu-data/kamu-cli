@@ -11,10 +11,8 @@ use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use kamu_core::{CompactionError, CompactionOptions, CompactionResult};
 use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
-use odf::metadata::tasks::TaskOutcome;
 
-use crate::ResetToMetadataResultPayload;
-use crate::workers::{CompactionTaskHelper, JobTaskWorker};
+use crate::{CompactionTaskHelper, JobTaskWorker, ResetToMetadataResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -67,7 +65,7 @@ impl JobTaskWorker for ResetToMetadataTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<CompactionResult, CompactionError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         CompactionTaskHelper::outcome_of(target, result)
     }
 }

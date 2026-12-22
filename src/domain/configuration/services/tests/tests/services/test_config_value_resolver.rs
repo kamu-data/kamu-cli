@@ -21,7 +21,6 @@ use kamu_configuration::{
 };
 use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
 use kamu_resources::ResourceSchemaProvider;
-use odf::metadata::config::{ValueHandle, ValueRef};
 use pretty_assertions::{assert_eq, assert_matches};
 use secrecy::ExposeSecret;
 
@@ -40,15 +39,27 @@ async fn test_values_of_both_kinds_of_sets_are_read() {
     let secrets_uri = SecretSetResource::type_uri().as_str();
     let variables_uri = VariableSetResource::type_uri().as_str();
     for (value_ref, expected_value) in [
-        (named("VariableSet", "vars", "REGION"), "us-west-2"),
-        (named(variables_uri, "vars", "REGION"), "us-west-2"),
-        (named("SecretSet", "remotes", "TOKEN"), "s3cr3t"),
-        (named(secrets_uri, "remotes", "TOKEN"), "s3cr3t"),
         (
-            ValueRef {
+            ConfigValueResolverHarness::named("VariableSet", "vars", "REGION"),
+            "us-west-2",
+        ),
+        (
+            ConfigValueResolverHarness::named(variables_uri, "vars", "REGION"),
+            "us-west-2",
+        ),
+        (
+            ConfigValueResolverHarness::named("SecretSet", "remotes", "TOKEN"),
+            "s3cr3t",
+        ),
+        (
+            ConfigValueResolverHarness::named(secrets_uri, "remotes", "TOKEN"),
+            "s3cr3t",
+        ),
+        (
+            odf::metadata::config::ValueRef {
                 id: Some(secrets_id),
                 path: Some("TOKEN".to_string()),
-                ..ValueRef::default()
+                ..odf::metadata::config::ValueRef::default()
             },
             "s3cr3t",
         ),
@@ -68,7 +79,10 @@ async fn test_value_is_current_and_missing_when_removed() {
         .apply_secret_set(&harness.alice, "remotes", [("TOKEN", "old")])
         .await;
     let handle = harness
-        .resolve("alice", &named("SecretSet", "remotes", "TOKEN"))
+        .resolve(
+            "alice",
+            &ConfigValueResolverHarness::named("SecretSet", "remotes", "TOKEN"),
+        )
         .await
         .unwrap();
 
@@ -104,8 +118,8 @@ async fn test_set_of_another_account_is_missing() {
     let secrets_id = harness
         .apply_secret_set(&harness.alice, "remotes", [("TOKEN", "s3cr3t")])
         .await;
-    let by_name = named("SecretSet", "remotes", "TOKEN");
-    let by_id = ValueRef {
+    let by_name = ConfigValueResolverHarness::named("SecretSet", "remotes", "TOKEN");
+    let by_id = odf::metadata::config::ValueRef {
         id: Some(secrets_id),
         ..by_name.clone()
     };
@@ -146,9 +160,9 @@ async fn test_account_of_the_reference_overrides_the_default_one() {
         ..full_account_ref
     };
     for account_ref in [by_did, by_name] {
-        let value_ref = ValueRef {
+        let value_ref = odf::metadata::config::ValueRef {
             account: Some(account_ref),
-            ..named("SecretSet", "remotes", "TOKEN")
+            ..ConfigValueResolverHarness::named("SecretSet", "remotes", "TOKEN")
         };
         let handle = harness.resolve("bob", &value_ref).await.unwrap();
         assert_eq!(harness.get("bob", &handle).await.unwrap(), "of-bob");
@@ -163,22 +177,22 @@ async fn test_references_that_name_no_set() {
     let variables_id = harness
         .apply_variable_set(&harness.alice, "vars", [("REGION", "us-west-2")])
         .await;
-    let valid = named("VariableSet", "vars", "REGION");
+    let valid = ConfigValueResolverHarness::named("VariableSet", "vars", "REGION");
 
     for invalid in [
-        ValueRef {
+        odf::metadata::config::ValueRef {
             path: None,
             ..valid.clone()
         },
-        ValueRef {
+        odf::metadata::config::ValueRef {
             name: None,
             ..valid.clone()
         },
-        ValueRef {
+        odf::metadata::config::ValueRef {
             r#type: None,
             ..valid.clone()
         },
-        named("Storage", "vars", "REGION"),
+        ConfigValueResolverHarness::named("Storage", "vars", "REGION"),
     ] {
         assert_matches!(
             harness.resolve("alice", &invalid).await,
@@ -187,11 +201,11 @@ async fn test_references_that_name_no_set() {
     }
 
     for missing in [
-        named("VariableSet", "others", "REGION"),
+        ConfigValueResolverHarness::named("VariableSet", "others", "REGION"),
         // Another type than the set with the ID has
-        ValueRef {
+        odf::metadata::config::ValueRef {
             id: Some(variables_id),
-            ..named("SecretSet", "vars", "REGION")
+            ..ConfigValueResolverHarness::named("SecretSet", "vars", "REGION")
         },
     ] {
         assert_matches!(
@@ -203,17 +217,6 @@ async fn test_references_that_name_no_set() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn named(type_ref: &str, name: &str, path: &str) -> ValueRef {
-    ValueRef {
-        r#type: Some(type_ref.parse().unwrap()),
-        name: Some(name.parse().unwrap()),
-        path: Some(path.to_string()),
-        ..ValueRef::default()
-    }
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// References without an account are looked up in the one of `alice`
@@ -240,6 +243,17 @@ impl ConfigValueResolverHarness {
         }
     }
 
+    /// A reference to the value at `path` of the set of type `type_ref` named
+    /// `name`
+    fn named(type_ref: &str, name: &str, path: &str) -> odf::metadata::config::ValueRef {
+        odf::metadata::config::ValueRef {
+            r#type: Some(type_ref.parse().unwrap()),
+            name: Some(name.parse().unwrap()),
+            path: Some(path.to_string()),
+            ..odf::metadata::config::ValueRef::default()
+        }
+    }
+
     fn principal(account_name: &str) -> odf::metadata::auth::PrincipalHandle {
         let account = odf::ResourceOwnerHandle::new_test(account_name);
         Principal::User(AccountHandle {
@@ -254,8 +268,8 @@ impl ConfigValueResolverHarness {
     async fn resolve(
         &self,
         principal: &str,
-        value_ref: &ValueRef,
-    ) -> Result<ValueHandle, ResolveValueHandleError> {
+        value_ref: &odf::metadata::config::ValueRef,
+    ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
         self.resolver
             .resolve_value_handle(&Self::principal(principal), value_ref, &self.alice.did)
             .await
@@ -264,7 +278,7 @@ impl ConfigValueResolverHarness {
     async fn get(
         &self,
         principal: &str,
-        handle: &ValueHandle,
+        handle: &odf::metadata::config::ValueHandle,
     ) -> Result<String, GetConfigValueError> {
         self.resolver
             .get_value(&Self::principal(principal), handle)
@@ -272,7 +286,12 @@ impl ConfigValueResolverHarness {
             .map(|value| value.expose_secret().to_string())
     }
 
-    async fn assert_value_missing(&self, principal: &str, handle: &ValueHandle, message: &str) {
+    async fn assert_value_missing(
+        &self,
+        principal: &str,
+        handle: &odf::metadata::config::ValueHandle,
+        message: &str,
+    ) {
         assert_matches!(
             self.get(principal, handle).await,
             Err(GetConfigValueError::NotFound(e)) if e.to_string() == message

@@ -26,11 +26,8 @@ use kamu_task_system_services::{
     TaskJobHooks,
     TaskWorker,
 };
-use odf::metadata::tasks::TaskOutcome;
 
-use crate::SyncResultPayload;
-use crate::sync::{SyncTaskEndpoint, SyncTaskError};
-use crate::workers::{JobTaskOutcome, JobTaskWorker};
+use crate::{JobTaskOutcome, JobTaskWorker, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -102,7 +99,7 @@ impl JobTaskWorker for SyncFromTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<SyncResult, SyncFromTaskError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         let error = match result {
             Ok(SyncResult::Updated { .. }) => return Ok(None),
             Ok(SyncResult::UpToDate) => return Ok(Some(JobTaskOutcome::no_op())),

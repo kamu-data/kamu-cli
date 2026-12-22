@@ -172,6 +172,8 @@ pub async fn test_resources_push_flow_uses_a_secret_of_the_owner_in_legacy_task_
     harness.assert_push_flow_uses_owners_secret().await;
 }
 
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// The node's own token for the remote, which `kamu login` stored, serves the
 /// syncs of an administrator. The syncs of a maintainer that name no `auth` send
 /// no token, so the remote refuses the push and hides its private dataset

@@ -16,7 +16,7 @@ use kamu_core::*;
 use kamu_datasets::ResolvedDataset;
 use odf::dataset::{MetadataChainImpl, MetadataChainReferenceRepositoryImpl};
 use odf::storage::inmem::{NamedObjectRepositoryInMemory, ObjectRepositoryInMemory};
-use odf::storage::{GetError, MetadataBlockRepositoryImpl, ReferenceRepositoryImpl};
+use odf::storage::{MetadataBlockRepositoryImpl, ReferenceRepositoryImpl};
 
 use crate::utils::cached_object::CachedObject;
 
@@ -78,7 +78,7 @@ impl VerificationServiceImpl {
                     .get_size(&output_slice.physical_hash)
                     .await
                     .map_err(|e| match e {
-                        GetError::NotFound(e) => {
+                        odf::storage::GetError::NotFound(e) => {
                             VerificationError::DataDoesNotMatchMetadata(DataDoesNotMatchMetadata {
                                 block_hash: block_hash.clone(),
                                 error: DataVerificationError::FileNotFound {
@@ -86,7 +86,9 @@ impl VerificationServiceImpl {
                                 },
                             })
                         }
-                        GetError::Access(_) | GetError::Internal(_) => e.int_err().into(),
+                        odf::storage::GetError::Access(_) | odf::storage::GetError::Internal(_) => {
+                            e.int_err().into()
+                        }
                     })?;
 
                 if size_actual != output_slice.size {
@@ -155,15 +157,19 @@ impl VerificationServiceImpl {
                     .get_size(&checkpoint.physical_hash)
                     .await
                     .map_err(|e| match e {
-                        GetError::NotFound(e) => VerificationError::CheckpointDoesNotMatchMetadata(
-                            CheckpointDoesNotMatchMetadata {
-                                block_hash: block_hash.clone(),
-                                error: CheckpointVerificationError::FileNotFound {
-                                    physical_hash: e.hash,
+                        odf::storage::GetError::NotFound(e) => {
+                            VerificationError::CheckpointDoesNotMatchMetadata(
+                                CheckpointDoesNotMatchMetadata {
+                                    block_hash: block_hash.clone(),
+                                    error: CheckpointVerificationError::FileNotFound {
+                                        physical_hash: e.hash,
+                                    },
                                 },
-                            },
-                        ),
-                        GetError::Access(_) | GetError::Internal(_) => e.int_err().into(),
+                            )
+                        }
+                        odf::storage::GetError::Access(_) | odf::storage::GetError::Internal(_) => {
+                            e.int_err().into()
+                        }
                     })?;
 
                 if size_actual != checkpoint.size {

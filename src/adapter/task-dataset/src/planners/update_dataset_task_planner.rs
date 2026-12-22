@@ -19,8 +19,7 @@ use kamu_core::{
 };
 use kamu_task_system::*;
 
-use super::task_planning::planning_failed;
-use crate::{LogicalPlanDatasetUpdate, TaskDefinitionDatasetUpdate};
+use crate::{LogicalPlanDatasetUpdate, TaskDefinitionDatasetUpdate, planning_failed};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

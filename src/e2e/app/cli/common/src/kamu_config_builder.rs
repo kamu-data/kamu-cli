@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use indoc::{formatdoc, indoc};
+
 use crate::{KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM, merge_yaml_values};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -33,7 +35,7 @@ impl KamuConfigBuilder {
     /// [`KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM`], with the given throttling period
     pub fn with_fast_flows(self, mandatory_throttling_period_secs: u32) -> Self {
         self.with(KAMU_CONFIG_WITH_FAST_FLOW_SYSTEM)
-            .with(&indoc::formatdoc!(
+            .with(&formatdoc!(
                 r#"
                 kind: CLIConfig
                 version: 1
@@ -46,7 +48,7 @@ impl KamuConfigBuilder {
 
     /// Flows run as `Task` resources
     pub fn with_new_task_system(self) -> Self {
-        self.with(indoc::indoc!(
+        self.with(indoc!(
             r#"
             kind: CLIConfig
             version: 1
@@ -59,7 +61,7 @@ impl KamuConfigBuilder {
 
     /// Task workers run with the given `executionIdentity`
     pub fn with_task_workers_execution_identity(self, execution_identity: &str) -> Self {
-        self.with(&indoc::formatdoc!(
+        self.with(&formatdoc!(
             r#"
             kind: CLIConfig
             version: 1

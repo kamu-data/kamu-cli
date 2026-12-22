@@ -69,12 +69,17 @@ impl PollingIngestPlan {
     /// so that it is fetched again only
     /// [on request](PollingIngestOptions::fetch_uncacheable)
     pub fn is_uncacheable(&self) -> bool {
-        self.metadata_state.prev_offset.is_some()
+        let source_can_be_uncacheable = match &self.polling_source().fetch {
+            odf::metadata::FetchStep::Url(_)
+            | odf::metadata::FetchStep::FilesGlob(_)
+            | odf::metadata::FetchStep::Container(_)
+            | odf::metadata::FetchStep::EthereumLogs(_) => true,
+            odf::metadata::FetchStep::Mqtt(_) => false,
+        };
+
+        source_can_be_uncacheable
+            && self.metadata_state.prev_offset.is_some()
             && self.metadata_state.prev_source_state.is_none()
-            && !matches!(
-                self.polling_source().fetch,
-                odf::metadata::FetchStep::Mqtt(_)
-            )
     }
 
     pub fn metadata_state(&self) -> &DataWriterMetadataState {

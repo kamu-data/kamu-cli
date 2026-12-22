@@ -18,7 +18,6 @@ use kamu_core::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::ResourceID;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use odf::metadata::tasks::TaskOutcome;
 use pretty_assertions::assert_eq;
 use secrecy::ExposeSecret;
 use serde_json::json;
@@ -64,7 +63,10 @@ async fn test_sync_from_task_with_nothing_new_is_a_no_op() {
 
     let id = harness.run_new_task().await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.head("foo").await, head);
 }
 

@@ -150,7 +150,9 @@ impl ConfigValueRefInput {
         Ok(odf::metadata::config::ValueRef {
             account: None,
             id: None,
-            r#type: Some(set_type.parse().map_err(|e| format!("{e}"))?),
+            r#type: Some(odf::metadata::resources::TypeRef::Name(
+                odf::metadata::resources::TypeName::new_unchecked(set_type),
+            )),
             name: Some(self.name.parse().map_err(|e| format!("{e}"))?),
             path: Some(self.path),
         })

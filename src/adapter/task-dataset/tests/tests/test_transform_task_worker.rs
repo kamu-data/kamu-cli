@@ -21,7 +21,6 @@ use kamu_resources::ResourceID;
 use kamu_task_system::TaskExecutionIdentityMode;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use kamu_task_system_services::{TaskExecution, TaskWorker as _};
-use odf::metadata::tasks::TaskOutcome;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
 
@@ -54,7 +53,10 @@ async fn test_transform_task_records_what_it_commits() {
 async fn test_transform_task_without_new_data_is_a_no_op() {
     let never_pulled = TransformTaskWorkerHarness::new().await;
     let id = never_pulled.run_new_task().await;
-    assert_matches!(never_pulled.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        never_pulled.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(never_pulled.plan(&id).await, None);
 
     let harness = TransformTaskWorkerHarness::with_input_data().await;
@@ -63,7 +65,10 @@ async fn test_transform_task_without_new_data_is_a_no_op() {
 
     let id = harness.run_new_task().await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     assert_eq!(harness.head("bar").await, head);
 }
 
@@ -279,7 +284,10 @@ async fn test_transform_job_interrupted_by_another_writer_runs_again() {
 
     let id = harness.run_new_task().await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
     let operation_ids = harness.job_script().operation_ids();
     assert_eq!(operation_ids.len(), 2);
     assert_ne!(operation_ids[0], operation_ids[1]);

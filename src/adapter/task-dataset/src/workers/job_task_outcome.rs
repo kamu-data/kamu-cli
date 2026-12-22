@@ -14,7 +14,6 @@ use kamu_core::EngineProvisioningError;
 use kamu_core::engine::EngineError;
 use kamu_datasets::{DatasetPermissionMissingError, InaccessibleTransformInputsError};
 use kamu_task_system::TaskErrorPayload;
-use odf::metadata::tasks::TaskOutcome;
 
 use crate::{ExecutionDenied, HeadMoved};
 
@@ -24,8 +23,8 @@ use crate::{ExecutionDenied, HeadMoved};
 pub(crate) struct JobTaskOutcome;
 
 impl JobTaskOutcome {
-    pub(crate) fn no_op() -> TaskOutcome {
-        TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {})
+    pub(crate) fn no_op() -> odf::metadata::tasks::TaskOutcome {
+        odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {})
     }
 
     /// Fails the task with `message`, which must tell nothing that its readers
@@ -34,7 +33,7 @@ impl JobTaskOutcome {
         error: &impl Error,
         message: impl Into<String>,
         recoverable: bool,
-    ) -> TaskOutcome {
+    ) -> odf::metadata::tasks::TaskOutcome {
         Self::failed_outcome(error, message.into(), recoverable, None)
     }
 
@@ -42,7 +41,7 @@ impl JobTaskOutcome {
     pub(crate) fn failed_by_missing_dataset(
         error: &odf::DatasetNotFoundError,
         target: &odf::DatasetHandle,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         Self::denied(error, error.dataset_ref.id().unwrap_or(&target.id))
     }
 
@@ -51,7 +50,7 @@ impl JobTaskOutcome {
     pub(crate) fn failed_by_access(
         error: &odf::AccessError,
         target: &odf::DatasetHandle,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         let maybe_reason = error.source();
         let maybe_dataset_ref = maybe_reason
             .and_then(|reason| reason.downcast_ref::<DatasetPermissionMissingError>())
@@ -70,7 +69,7 @@ impl JobTaskOutcome {
     fn denied(
         error: &impl Error,
         dataset_id: &odf::DatasetID,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         Self::failed_with(
             error,
             "A dataset that the task needs does not exist, or the task may not use it",
@@ -83,7 +82,7 @@ impl JobTaskOutcome {
     pub(crate) fn failed_by_moved_head(
         error: &odf::dataset::RefCASError,
         message: impl Into<String>,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         let payload = HeadMoved {
             expected_head: error.expected.clone(),
             actual_head: error.actual.clone(),
@@ -92,7 +91,7 @@ impl JobTaskOutcome {
     }
 
     /// Fails the task because the engine that runs its transform failed
-    pub(crate) fn failed_by_engine(error: &EngineError) -> TaskOutcome {
+    pub(crate) fn failed_by_engine(error: &EngineError) -> odf::metadata::tasks::TaskOutcome {
         // The engine's own message may name columns of the inputs
         let message = match error {
             EngineError::InvalidQuery(_) => "The engine rejected the query",
@@ -104,7 +103,9 @@ impl JobTaskOutcome {
     }
 
     /// Fails the task because the engine it needs could not start
-    pub(crate) fn failed_by_engine_provisioning(error: &EngineProvisioningError) -> TaskOutcome {
+    pub(crate) fn failed_by_engine_provisioning(
+        error: &EngineProvisioningError,
+    ) -> odf::metadata::tasks::TaskOutcome {
         Self::failed(
             error,
             "The engine could not be started",
@@ -118,7 +119,7 @@ impl JobTaskOutcome {
         message: impl Into<String>,
         recoverable: bool,
         payload: &impl TaskErrorPayload,
-    ) -> Result<TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
         let payload = payload.to_task_error().int_err()?;
         Ok(Self::failed_outcome(
             error,
@@ -133,13 +134,13 @@ impl JobTaskOutcome {
         message: String,
         recoverable: bool,
         maybe_payload: Option<odf::metadata::tasks::TaskError>,
-    ) -> TaskOutcome {
+    ) -> odf::metadata::tasks::TaskOutcome {
         if recoverable {
             tracing::error!(?error, error_msg = %error, "{message}");
         } else {
             tracing::warn!(?error, error_msg = %error, "{message}");
         }
-        TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
+        odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
             message,
             recoverable,
             error: maybe_payload,
@@ -196,7 +197,7 @@ mod tests {
             ),
             (refused("secret reason".into()), &target.id),
         ] {
-            let TaskOutcome::Failed(failed) = outcome.unwrap() else {
+            let odf::metadata::tasks::TaskOutcome::Failed(failed) = outcome.unwrap() else {
                 panic!("The task did not fail");
             };
             let denied = ExecutionDenied::from_task_error(&failed.error.unwrap());

@@ -35,7 +35,7 @@ use kamu_datasets::{
 };
 use odf::dataset::MetadataChainExt as _;
 
-use super::job_target::resolve_job_target;
+use super::resolve_job_target;
 use crate::SyncRequestBuilder;
 use crate::utils::span_outcome::SpanOutcome;
 use crate::utils::sync_increment::sync_increment;

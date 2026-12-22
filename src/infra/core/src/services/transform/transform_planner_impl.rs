@@ -140,7 +140,10 @@ impl TransformPlannerImpl {
             && preliminary_request.schema.is_some()
         {
             return Ok(TransformElaboration::UpToDate {
-                inputs: inputs.into_iter().map(|i| i.dataset_handle).collect(),
+                inputs: inputs
+                    .into_iter()
+                    .map(|input| input.dataset_handle)
+                    .collect(),
             });
         }
 

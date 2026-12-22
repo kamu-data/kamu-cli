@@ -26,10 +26,8 @@ use kamu_task_system_services::{
     TaskJobHooks,
     TaskWorker,
 };
-use odf::metadata::tasks::{TaskOutcome, TaskSpec};
 
-use crate::workers::{JobTaskOutcome, JobTaskWorker};
-use crate::{HeadMoved, ResetHeadNotFound, ResetResultPayload};
+use crate::{HeadMoved, JobTaskOutcome, JobTaskWorker, ResetHeadNotFound, ResetResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -64,7 +62,9 @@ impl JobTaskWorker for ResetTaskWorker {
         target: &odf::DatasetHandle,
         operation_id: String,
     ) -> Result<ResetResult, ResetError> {
-        let TaskResourceSpec::Odf(TaskSpec::Reset(spec)) = execution.state().spec() else {
+        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::Reset(spec)) =
+            execution.state().spec()
+        else {
             return Err(InternalError::new("The task is not a reset").into());
         };
         let reset_job = execution.catalog().get_one::<dyn ResetJob>().int_err()?;
@@ -87,7 +87,7 @@ impl JobTaskWorker for ResetTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<ResetResult, ResetError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         use odf::dataset::SetChainRefError as E;
 
         let error = match result {

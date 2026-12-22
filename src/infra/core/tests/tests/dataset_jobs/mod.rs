@@ -9,6 +9,10 @@
 
 mod recording_hooks;
 mod switched_transform;
+
+use recording_hooks::*;
+use switched_transform::*;
+
 mod test_compaction_job;
 mod test_polling_ingest_job;
 mod test_reset_job;

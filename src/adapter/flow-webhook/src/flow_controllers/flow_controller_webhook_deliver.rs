@@ -28,6 +28,7 @@ use kamu_webhooks::{
     WebhookWatermark,
     WebhooksConfig,
 };
+use url::Url;
 
 use crate::{
     DatasetRefUpdatedWatermark,
@@ -221,7 +222,7 @@ impl FlowControllerWebhookDeliver {
 
     /// `None` also when the lookup fails: the URL only adds detail to an error,
     /// and must not keep the flow from finishing
-    async fn find_target_url(&self, flow: &fs::FlowState) -> Option<url::Url> {
+    async fn find_target_url(&self, flow: &fs::FlowState) -> Option<Url> {
         let subscription_id =
             FlowScopeSubscription::new(&flow.flow_binding.scope).subscription_id();
         match self

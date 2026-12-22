@@ -20,11 +20,8 @@ use kamu_task_system_services::{
     TaskJobHooks,
     TaskWorker,
 };
-use odf::metadata::tasks::TaskOutcome;
 
-use crate::SyncResultPayload;
-use crate::sync::{SyncTaskEndpoint, SyncTaskError};
-use crate::workers::{JobTaskOutcome, JobTaskWorker};
+use crate::{JobTaskOutcome, JobTaskWorker, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -98,7 +95,7 @@ impl JobTaskWorker for SyncToTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<SyncResult, SyncToTaskError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         match result {
             Ok(result @ SyncResult::Updated { .. }) => {
                 let payload = SyncResultPayload::try_from(&result)?;
@@ -109,12 +106,12 @@ impl JobTaskWorker for SyncToTaskWorker {
         }
     }
 
-    fn on_cancellation(outcome: &TaskOutcome) -> OnCancellation {
+    fn on_cancellation(outcome: &odf::metadata::tasks::TaskOutcome) -> OnCancellation {
         match outcome {
-            TaskOutcome::Success(_) => OnCancellation::Finish,
-            TaskOutcome::NoOp(_) | TaskOutcome::Failed(_) | TaskOutcome::Cancelled(_) => {
-                OnCancellation::Cancel
-            }
+            odf::metadata::tasks::TaskOutcome::Success(_) => OnCancellation::Finish,
+            odf::metadata::tasks::TaskOutcome::NoOp(_)
+            | odf::metadata::tasks::TaskOutcome::Failed(_)
+            | odf::metadata::tasks::TaskOutcome::Cancelled(_) => OnCancellation::Cancel,
         }
     }
 }

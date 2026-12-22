@@ -24,10 +24,8 @@ use kamu_task_system_services::{
     TaskJobHooks,
     TaskWorker,
 };
-use odf::metadata::tasks::TaskOutcome;
 
-use crate::workers::{JobTaskOutcome, JobTaskWorker};
-use crate::{InputDatasetCompacted, TransformResultPayload};
+use crate::{InputDatasetCompacted, JobTaskOutcome, JobTaskWorker, TransformResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -79,7 +77,7 @@ impl JobTaskWorker for TransformTaskWorker {
     fn outcome_of(
         target: &odf::DatasetHandle,
         result: Result<TransformResult, TransformJobError>,
-    ) -> Result<Option<TaskOutcome>, InternalError> {
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
         let error = match result {
             Ok(TransformResult::Updated { .. }) => return Ok(None),
             Ok(TransformResult::UpToDate) => return Ok(Some(JobTaskOutcome::no_op())),

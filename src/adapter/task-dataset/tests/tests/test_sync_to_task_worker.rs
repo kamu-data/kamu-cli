@@ -21,7 +21,6 @@ use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessChe
 use kamu_resources::{ResourceConditionsPatch, ResourceID};
 use kamu_task_system::TaskPayload;
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
-use odf::metadata::tasks::{TaskOutcome, TaskStatus};
 use pretty_assertions::assert_eq;
 use url::Url;
 
@@ -58,7 +57,10 @@ async fn test_sync_to_task_to_a_remote_at_its_head_is_a_no_op() {
 
     let id = harness.run_new_task().await;
 
-    assert_matches!(harness.outcome(&id).await, TaskOutcome::NoOp(_));
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -190,7 +192,10 @@ async fn test_sync_to_task_cancelled_after_its_push_succeeds() {
     harness.run(&id).await;
 
     assert_eq!(harness.pushed_head(&id).await, head);
-    assert_eq!(harness.status(&id).await, TaskStatus::Finished);
+    assert_eq!(
+        harness.status(&id).await,
+        odf::metadata::tasks::TaskStatus::Finished
+    );
     assert_eq!(harness.remote_head().await, Some(head));
 }
 

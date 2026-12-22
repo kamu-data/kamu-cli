@@ -204,13 +204,6 @@ impl SyncEndpointRejection {
 
 #[cfg(test)]
 mod tests {
-    use odf::metadata::tasks::{
-        SyncAuth,
-        SyncAuthAws,
-        SyncAuthBearer,
-        SyncAuthHeader,
-        SyncAuthHeaders,
-    };
     use pretty_assertions::{assert_eq, assert_matches};
 
     use super::*;
@@ -227,12 +220,14 @@ mod tests {
         }
     }
 
-    fn bearer() -> SyncAuth {
-        SyncAuth::Bearer(SyncAuthBearer { token: value() })
+    fn bearer() -> odf::metadata::tasks::SyncAuth {
+        odf::metadata::tasks::SyncAuth::Bearer(odf::metadata::tasks::SyncAuthBearer {
+            token: value(),
+        })
     }
 
-    fn aws(keys: (bool, bool), endpoint: bool) -> SyncAuth {
-        SyncAuth::Aws(SyncAuthAws {
+    fn aws(keys: (bool, bool), endpoint: bool) -> odf::metadata::tasks::SyncAuth {
+        odf::metadata::tasks::SyncAuth::Aws(odf::metadata::tasks::SyncAuthAws {
             endpoint: endpoint.then(|| "https://minio.example.com".to_string()),
             region: None,
             access_key: keys.0.then(value),
@@ -240,23 +235,27 @@ mod tests {
         })
     }
 
-    fn headers(name: &str) -> SyncAuth {
-        SyncAuth::Headers(SyncAuthHeaders {
-            headers: vec![SyncAuthHeader {
+    fn headers(name: &str) -> odf::metadata::tasks::SyncAuth {
+        odf::metadata::tasks::SyncAuth::Headers(odf::metadata::tasks::SyncAuthHeaders {
+            headers: vec![odf::metadata::tasks::SyncAuthHeader {
                 name: name.to_string(),
                 value: value(),
             }],
         })
     }
 
-    fn reason(url: &str, auth: Option<&SyncAuth>, may_use_node_addresses: bool) -> Option<String> {
+    fn reason(
+        url: &str,
+        auth: Option<&odf::metadata::tasks::SyncAuth>,
+        may_use_node_addresses: bool,
+    ) -> Option<String> {
         reason_in(SyncDirection::Pull, url, auth, may_use_node_addresses)
     }
 
     fn reason_in(
         direction: SyncDirection,
         url: &str,
-        auth: Option<&SyncAuth>,
+        auth: Option<&odf::metadata::tasks::SyncAuth>,
         may_use_node_addresses: bool,
     ) -> Option<String> {
         SyncEndpointRules::check(url, auth, may_use_node_addresses, direction)
@@ -336,7 +335,7 @@ mod tests {
     #[test]
     fn test_s3_endpoints_are_http_addresses_only() {
         let with_endpoint = |endpoint: &str| {
-            SyncAuth::Aws(SyncAuthAws {
+            odf::metadata::tasks::SyncAuth::Aws(odf::metadata::tasks::SyncAuthAws {
                 endpoint: Some(endpoint.to_string()),
                 region: None,
                 access_key: None,
