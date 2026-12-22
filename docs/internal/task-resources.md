@@ -113,6 +113,8 @@ added later does not make stored tasks unreadable.
   | `odf+http(s)`, `http(s)`, `s3` and `s3+http(s)` URLs only, as the others reach what only the node may use, such as its disk | everyone but administrators |
   | `Bearer` and `Headers` fit only HTTP URLs, `Aws` only S3 ones; `Aws` takes both keys or neither, and an `endpoint` only for an `s3://` URL; header names are valid | everyone |
   | No push to `ipfs` or `ipns` URLs: an `ipns` push publishes under a key of the node, and an `ipfs` address changes with every update | everyone |
+  | No push to plain `http(s)` URLs, which are read-only; `odf+http(s)` ones push | everyone |
+  | An S3 URL names its host: the bucket for `s3://`, which takes no port, the store for `s3+http(s)://`. An `endpoint` is an `http(s)` address and nothing more. Other forms would stop the worker | everyone |
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
   of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
   256 characters, since the queue indexes the key and an index entry has a size limit, and for the same

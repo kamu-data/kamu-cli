@@ -164,6 +164,7 @@ gets the push of that plan, decided by where the remote is now:
 | --- | --- |
 | The planned source head | reports the push as done: an earlier attempt completed it. Nothing is authorized again |
 | The expected head, or still none | authorizes and transfers the planned snapshot |
+| The source's `Seed`, where the plan expected none | the same, on top of that `Seed`: the Smart protocol creates a dataset from its `Seed` in a transaction of its own, so a first push that stopped may leave only that ([§7.2](#72-push-flow)). The plan is saved again with the `Seed` as the expected head |
 | Any other | fails with `RefMoved`, also with `force` |
 
 A push to IPNS publishes the dataset directory as it is stored and compares the heads itself

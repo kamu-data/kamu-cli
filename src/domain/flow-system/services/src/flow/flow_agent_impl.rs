@@ -312,8 +312,7 @@ impl FlowAgentImpl {
                 ))]
                 |catalog| -> Result<_, ActivateFlowError> {
                     self.schedule_flow_task(catalog, &mut flow, activation_time)
-                        .await?;
-                    Ok(())
+                        .await
                 }
             );
             self.metrics.on_activation(
@@ -324,7 +323,7 @@ impl FlowAgentImpl {
             );
 
             match result {
-                Ok(()) => {}
+                Ok(_) => {}
                 Err(ActivateFlowError::ConcurrentModification) => {
                     // The store is re-read on the next iteration
                     tracing::info!(

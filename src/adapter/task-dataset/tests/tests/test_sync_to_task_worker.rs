@@ -160,7 +160,9 @@ async fn test_sync_to_task_of_a_flow_may_not_use_what_the_node_has_access_to() {
 async fn test_sync_to_task_of_a_source_it_may_not_read_is_denied() {
     let harness = SyncToTaskWorkerHarness::new().await;
     let id = harness
-        .queue_by_owner(SyncToTaskWorkerHarness::spec("https://remote.example/foo/"))
+        .queue_by_owner(SyncToTaskWorkerHarness::spec(
+            "odf+https://remote.example/foo/",
+        ))
         .await;
     harness.revoke(
         JobTaskWorkerHarness::OWNER,

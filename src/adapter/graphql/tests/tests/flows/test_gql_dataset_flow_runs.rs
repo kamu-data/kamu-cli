@@ -5082,7 +5082,7 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
 async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
     let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
-    let too_long_url = format!("https://example.com/{}/", "a".repeat(1024));
+    let too_long_url = format!("odf+https://example.com/{}/", "a".repeat(1024));
 
     for (url, expected_message) in [
         (

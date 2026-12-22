@@ -151,6 +151,37 @@ async fn test_push_needs_access_also_to_follow_a_stored_plan() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// A first push may stop after the remote created the dataset from its `Seed`,
+/// which the remote commits on its own
+#[tokio::test]
+async fn test_push_resumes_on_the_seed_it_created_at_the_remote() {
+    let harness = SyncToJobHarness::new().await;
+    let planned_head = harness.foo.head.clone();
+    let seed = harness.create_remote_from_seed().await;
+
+    let hooks = RecordingHooks::default();
+    let result = harness
+        .push(
+            Some(SyncToJobHarness::plan(&planned_head, None)),
+            SyncOptions::default(),
+            &hooks,
+        )
+        .await;
+
+    assert_matches!(
+        result,
+        Ok(SyncResult::Updated { old_head: Some(old_head), new_head, .. })
+            if old_head == seed && new_head == planned_head
+    );
+    assert_eq!(
+        hooks.planned(),
+        vec![SyncToJobHarness::plan(&planned_head, Some(&seed))]
+    );
+    assert_eq!(harness.remote_head().await, Some(planned_head));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_push_leaves_a_remote_that_moved_since_it_was_planned() {
     let harness = SyncToJobHarness::new().await;
@@ -319,6 +350,39 @@ impl SyncToJobHarness {
             .sync_to(request, SyncOptions::default(), None)
             .await
             .unwrap();
+    }
+
+    /// Creates the dataset at the remote with the `Seed` of `foo` only; returns
+    /// its hash
+    async fn create_remote_from_seed(&self) -> odf::Multihash {
+        let seed = self
+            .foo
+            .dataset
+            .as_metadata_chain()
+            .get_block(&self.foo.head)
+            .await
+            .unwrap()
+            .prev_block_hash
+            .unwrap();
+        let mut request = self
+            .catalog
+            .get_one::<SyncRequestBuilder>()
+            .unwrap()
+            .build_sync_request(
+                self.foo.dataset_handle.as_local_ref(),
+                (&self.remote_url).into(),
+                true,
+            )
+            .await
+            .unwrap();
+        request.src_head = seed.clone();
+        self.catalog
+            .get_one::<dyn SyncService>()
+            .unwrap()
+            .sync_to(request, SyncOptions::default(), None)
+            .await
+            .unwrap();
+        seed
     }
 
     async fn remote_head(&self) -> Option<odf::Multihash> {

@@ -136,8 +136,7 @@ async fn test_push_to_local_address_fails_without_a_transfer() {
     assert_eq!(
         TaskOutcome::Failed(TaskError::general(
             "The task may not sync: a 'file' URL may reach what only the node may use, such as \
-             its disk; this sync may use 'odf+http', 'odf+https', 'http', 'https', 's3', \
-             's3+http', 's3+https'",
+             its disk; this sync may use 'odf+http', 'odf+https', 's3', 's3+http', 's3+https'",
             false
         )),
         outcome

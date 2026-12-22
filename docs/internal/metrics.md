@@ -123,7 +123,7 @@ by `TaskDatasetOperationAuditor`; the log names the task, the identity, the oper
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `flow_agent_activations_total` | counter | `flow_type`, `outcome` = `activated` / `skipped` / `failed` | Activation attempts of due flows. `skipped`: the flow changed concurrently, re-read next pass. `failed`: retried after `flowSystem.awaitingStepSecs` |
+| `flow_agent_activations_total` | counter | `flow_type`, `outcome` = `activated` / `refused` / `skipped` / `failed` | Activation attempts of due flows. `refused`: apply refused the flow's task, so the flow failed for good. `skipped`: the flow changed concurrently, re-read next pass. `failed`: retried after `flowSystem.awaitingStepSecs` |
 | `flow_agent_activation_delay_seconds` | histogram | — | Time from a flow's scheduled activation moment to its activation |
 
 `flow_type` is the flow binding's type (e.g. `dev.kamu.flow.dataset.ingest`); label sets are

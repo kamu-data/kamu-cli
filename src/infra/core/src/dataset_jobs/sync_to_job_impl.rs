@@ -31,7 +31,9 @@ use kamu_datasets::{
     DatasetOperationGuard,
     DatasetOperationRequest,
     DatasetRegistry,
+    ResolvedDataset,
 };
+use odf::dataset::MetadataChainExt as _;
 
 use super::job_target::resolve_job_target;
 use crate::SyncRequestBuilder;
@@ -94,8 +96,7 @@ impl SyncToJobImpl {
         let (dst, dst_head) = self.resolve_destination(dst, dst_access, options).await?;
         let plan = match &attempt.maybe_stored_plan {
             Some(stored_plan) => {
-                Self::ensure_destination_not_moved(stored_plan, dst_head)?;
-                stored_plan.clone()
+                Self::planned_destination(&src_dataset, stored_plan, dst_head).await?
             }
             None => SyncToPlanPayload {
                 source_head: current_head,
@@ -170,12 +171,30 @@ impl SyncToJobImpl {
         })
     }
 
-    fn ensure_destination_not_moved(
+    /// The plan that a later attempt follows: the stored one while the remote
+    /// is where it expects. A first push may also have stopped after the remote
+    /// created the dataset from its `Seed`, which it commits on its own; the
+    /// attempt then pushes the rest on top of it
+    async fn planned_destination(
+        src_dataset: &ResolvedDataset,
         stored_plan: &SyncToPlanPayload,
         dst_head: Option<odf::Multihash>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<SyncToPlanPayload, SyncError> {
         if stored_plan.expected_remote_head == dst_head {
-            return Ok(());
+            return Ok(stored_plan.clone());
+        }
+        if stored_plan.expected_remote_head.is_none()
+            && let Some(dst_head) = &dst_head
+            && src_dataset
+                .as_metadata_chain()
+                .try_get_block(dst_head)
+                .await?
+                .is_some_and(|block| block.sequence_number == 0)
+        {
+            return Ok(SyncToPlanPayload {
+                source_head: stored_plan.source_head.clone(),
+                expected_remote_head: Some(dst_head.clone()),
+            });
         }
         Err(odf::dataset::RefCASError {
             reference: odf::BlockRef::Head,

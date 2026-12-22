@@ -22,6 +22,8 @@ pub struct SyncEndpointRules;
 
 impl SyncEndpointRules {
     const HTTP_SCHEMES: [&str; 4] = ["odf+http", "odf+https", "http", "https"];
+    /// Plain HTTP storage, which is read-only
+    const READ_ONLY_SCHEMES: [&str; 2] = ["http", "https"];
     const S3_SCHEMES: [&str; 3] = ["s3", "s3+http", "s3+https"];
     const IPFS_SCHEMES: [&str; 2] = ["ipfs", "ipns"];
 
@@ -53,6 +55,11 @@ impl SyncEndpointRules {
                 "a task cannot push to a '{scheme}' URL"
             )));
         }
+        if direction == SyncDirection::Push && Self::READ_ONLY_SCHEMES.contains(&scheme) {
+            return Err(SyncEndpointRejection::new(format!(
+                "a '{scheme}' URL is read-only; push to 'odf+{scheme}' instead"
+            )));
+        }
         let is_http = Self::HTTP_SCHEMES.contains(&scheme);
         let is_s3 = Self::S3_SCHEMES.contains(&scheme);
         if !may_use_node_addresses && !is_http && !is_s3 {
@@ -61,17 +68,57 @@ impl SyncEndpointRules {
                  sync may use {}",
                 Self::HTTP_SCHEMES
                     .iter()
+                    .filter(|scheme| {
+                        direction == SyncDirection::Pull
+                            || !Self::READ_ONLY_SCHEMES.contains(scheme)
+                    })
                     .chain(&Self::S3_SCHEMES)
                     .map(|scheme| format!("'{scheme}'"))
                     .collect::<Vec<_>>()
                     .join(", ")
             )));
         }
+        if is_s3 {
+            Self::check_s3_url(&url)?;
+        }
 
         if let Some(auth) = maybe_auth {
             Self::check_auth(auth, scheme, is_http, is_s3)?;
         }
         Ok(url)
+    }
+
+    /// An S3 URL names its bucket as the host; one of an S3-compatible store
+    /// names the store, whose port only such a URL may give
+    fn check_s3_url(url: &Url) -> Result<(), SyncEndpointRejection> {
+        let has_host = url.host_str().is_some_and(|host| !host.is_empty());
+        if !has_host || (url.scheme() == "s3" && url.port().is_some()) {
+            return Err(SyncEndpointRejection::new(format!(
+                "'{url}' is not a supported S3 URL: use 's3://<bucket>/<path>', or \
+                 's3+http(s)://<host>[:<port>]/<bucket>/<path>' for an S3-compatible store"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The endpoint of an S3-compatible store: an HTTP(S) address and nothing
+    /// more
+    fn check_s3_endpoint(endpoint: &str) -> Result<(), SyncEndpointRejection> {
+        let is_valid = Url::parse(endpoint).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some_and(|host| !host.is_empty())
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        });
+        if !is_valid {
+            return Err(SyncEndpointRejection::new(format!(
+                "'{endpoint}' is not a valid S3 endpoint: use 'http(s)://<host>[:<port>]'"
+            )));
+        }
+        Ok(())
     }
 
     fn check_auth(
@@ -100,10 +147,13 @@ impl SyncEndpointRules {
                         "'accessKey' and 'secretKey' must be given together",
                     ));
                 }
-                if aws.endpoint.is_some() && scheme != "s3" {
-                    return Err(SyncEndpointRejection::new(format!(
-                        "a '{scheme}' URL names the endpoint already"
-                    )));
+                if let Some(endpoint) = &aws.endpoint {
+                    if scheme != "s3" {
+                        return Err(SyncEndpointRejection::new(format!(
+                            "a '{scheme}' URL names the endpoint already"
+                        )));
+                    }
+                    Self::check_s3_endpoint(endpoint)?;
                 }
             }
             SyncAuth::Headers(headers) => {
@@ -254,6 +304,68 @@ mod tests {
     }
 
     #[test]
+    fn test_no_task_pushes_to_read_only_http_storage() {
+        for scheme in ["http", "https"] {
+            assert_eq!(
+                reason_in(
+                    SyncDirection::Push,
+                    &format!("{scheme}://example.com/foo/"),
+                    None,
+                    true
+                ),
+                Some(format!(
+                    "a '{scheme}' URL is read-only; push to 'odf+{scheme}' instead"
+                )),
+            );
+        }
+        assert_eq!(
+            reason_in(
+                SyncDirection::Push,
+                "odf+https://example.com/foo/",
+                None,
+                false
+            ),
+            None
+        );
+        assert_matches!(
+            reason_in(SyncDirection::Push, "file:///foo/", None, false),
+            Some(r) if r.ends_with("this sync may use 'odf+http', 'odf+https', 's3', 's3+http', 's3+https'")
+        );
+    }
+
+    #[test]
+    fn test_s3_endpoints_are_http_addresses_only() {
+        let with_endpoint = |endpoint: &str| {
+            SyncAuth::Aws(SyncAuthAws {
+                endpoint: Some(endpoint.to_string()),
+                region: None,
+                access_key: None,
+                secret_key: None,
+            })
+        };
+        for endpoint in [
+            "not a url",
+            "ftp://minio.example.com",
+            "https://minio.example.com/path",
+            "https://user@minio.example.com",
+            "https://minio.example.com?x=1",
+        ] {
+            assert_matches!(
+                reason("s3://bucket/foo/", Some(&with_endpoint(endpoint)), false),
+                Some(r) if r.contains("is not a valid S3 endpoint"),
+                "{endpoint}"
+            );
+        }
+        for endpoint in ["https://minio.example.com", "http://minio:9000/"] {
+            assert_eq!(
+                reason("s3://bucket/foo/", Some(&with_endpoint(endpoint)), false),
+                None,
+                "{endpoint}"
+            );
+        }
+    }
+
+    #[test]
     fn test_endpoints_refused_whoever_applies_them() {
         for (url, auth, expected) in [
             ("not a url", None, "is not a valid URL"),
@@ -286,6 +398,9 @@ mod tests {
                 Some(headers("bad header")),
                 "not a valid name",
             ),
+            ("s3://bucket:9000/foo/", None, "is not a supported S3 URL"),
+            ("s3:///foo/", None, "is not a supported S3 URL"),
+            ("s3+https:///bucket/foo/", None, "is not a supported S3 URL"),
         ] {
             assert_matches!(
                 reason(url, auth.as_ref(), true),
