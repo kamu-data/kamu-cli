@@ -8,7 +8,10 @@
 // by the Apache License, Version 2.0.
 
 use kamu_cli_e2e_common::prelude::*;
-use kamu_cli_e2e_repo_tests::commands::sync_tasks_kamu_config;
+use kamu_cli_e2e_repo_tests::commands::{
+    sync_tasks_kamu_config,
+    sync_tasks_kamu_config_with_legacy_task_system,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -30,6 +33,27 @@ kamu_cli_run_api_server_e2e_test!(
     options = Options::default()
         .with_multi_tenant()
         .with_kamu_config(&sync_tasks_kamu_config())
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = sqlite,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_push_flow_uses_a_secret_of_the_owner,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(&sync_tasks_kamu_config())
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = sqlite,
+    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_push_flow_uses_a_secret_of_the_owner_in_legacy_task_system,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(&sync_tasks_kamu_config_with_legacy_task_system())
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

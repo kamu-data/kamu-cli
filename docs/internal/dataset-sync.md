@@ -110,7 +110,8 @@ over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its 
 | `S3` | refused | its keys, or unsigned without; its endpoint and region | refused |
 
 A credential that does not fit the URL is `UnsupportedProtocol`. `kamu pull`, `kamu push` and the
-update task pass `Node`. Header values are marked sensitive and S3 keys are `SecretString`s, so
+update task pass `Node`. A `SyncFrom` or `SyncTo` task passes what [its rules](task-resources.md#syncfrom) allow, and
+the push task of the legacy task system only what it names ([task-system.md](task-system.md#77-push)). Header values are marked sensitive and S3 keys are `SecretString`s, so
 neither shows in `Debug` output or traces. A redirect to another server is refused for requests
 with a header other than `Authorization` (`http_client_for`): `reqwest` drops only that one.
 
@@ -553,6 +554,8 @@ How `kamu pull` uses pull aliases to decide that a dataset is synced belongs to
 | `kamu push` | `SyncTo`: Read on each pushed dataset, for the whole push before planning and again in `SyncToJob`; the remote server decides about the destination |
 | Update task sync jobs | `SyncFrom` in `SyncFromJob`, which always passes for `Principal::Node`, as which the task runs ([dataset-pull.md](dataset-pull.md#8-server-use)) |
 | `SyncFrom` tasks | `SyncFrom` in `SyncFromJob`, for the [identity of the task](task-resources.md#whom-a-task-runs-as) |
+| `SyncTo` tasks | `SyncTo` in `SyncToJob`, for the identity of the task |
+| Push flow | `triggerPushFlow` needs Maintain, and checks the destination and its credentials for the caller ([flow-system.md](flow-system.md#mutations)); then as a `SyncTo` task, or in the legacy task system as the node |
 
 On the server, `DatasetResolverLayer` resolves the dataset from the path first (optional only for
 `/push`), and with `allowAnonymous=false` `AuthPolicyLayer` rejects anonymous callers before
@@ -662,8 +665,8 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   writer does.
 - CLI and node end-to-end scenarios: `src/e2e/app/cli/repo-tests/src/test_smart_transfer_protocol.rs`,
   `commands/test_pull_command.rs`, `commands/test_repo_command.rs`. `SyncFrom` and `SyncTo` tasks
-  against a second node, applied with a secret and run for an ingest flow:
-  `commands/resources/test_resources_sync_tasks.rs`.
+  against a second node, applied with a secret, run for an ingest flow, and run for a push flow in both task
+  systems: `commands/resources/test_resources_sync_tasks.rs`.
 
 ### Behaviour by design
 

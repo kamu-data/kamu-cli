@@ -9,9 +9,11 @@
 
 use std::fs::write;
 
+use kamu_auth_rebac::AccountToDatasetRelation;
 use kamu_cli_e2e_common::{
     CreateDatasetResponse,
     DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2,
+    FlowTriggerResponse,
     KamuApiServerClient,
     KamuApiServerClientExt,
     KamuApiServerProcess,
@@ -24,7 +26,10 @@ use kamu_cli_puppet::{KamuCliPuppet, NewWorkspaceOptions};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use crate::private_datasets::private_datasets_config_with_new_task_system;
+use crate::private_datasets::{
+    PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
+    private_datasets_config_with_new_task_system,
+};
 use crate::resources::ResourceCtx;
 use crate::resources::fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG;
 use crate::utils::make_logged_clients;
@@ -34,13 +39,22 @@ use crate::utils::make_logged_clients;
 /// A node with alice and the other accounts of the private datasets scenarios,
 /// whose flows run as `Task` resources and which encrypts secrets
 pub fn sync_tasks_kamu_config() -> String {
+    with_secrets_encryption(&private_datasets_config_with_new_task_system("Enforce"))
+}
+
+/// [`sync_tasks_kamu_config`] with flows in the legacy task system
+pub fn sync_tasks_kamu_config_with_legacy_task_system() -> String {
+    with_secrets_encryption(&format!(
+        "{PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG}  flowSystem: {{ awaitingStepSecs: 1, \
+         mandatoryThrottlingPeriodSecs: 1 }}\n  backgroundAgents: {{ maxListeningTimeout: 1s }}\n"
+    ))
+}
+
+fn with_secrets_encryption(config: &str) -> String {
     let (_, secrets_encryption) = SECRETS_ENCRYPTION_KAMU_CONFIG
         .split_once("content:\n")
         .unwrap();
-    format!(
-        "{}{secrets_encryption}",
-        private_datasets_config_with_new_task_system("Enforce")
-    )
+    format!("{config}{secrets_encryption}")
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -134,6 +148,29 @@ pub async fn test_resources_sync_from_task_serves_ingest_flow_of_pulled_dataset(
         .await;
 }
 
+/// A push flow of alice's dataset pushes it with a `SyncTo` task
+pub async fn test_resources_push_flow_uses_a_secret_of_the_owner(anonymous: KamuApiServerClient) {
+    let harness = SyncTasksHarness::new(&anonymous, "player-scores").await;
+
+    harness.assert_push_flow_uses_owners_secret().await;
+
+    harness
+        .login_as_alice()
+        .await
+        .assert_dataset_tasks("player-scores", "SyncTo", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn test_resources_push_flow_uses_a_secret_of_the_owner_in_legacy_task_system(
+    anonymous: KamuApiServerClient,
+) {
+    let harness = SyncTasksHarness::new(&anonymous, "player-scores").await;
+
+    harness.assert_push_flow_uses_owners_secret().await;
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Harness
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -202,6 +239,55 @@ impl SyncTasksHarness {
 
     fn remote_url(&self) -> &str {
         &self.remote_url
+    }
+
+    /// Alice pushes her dataset with a push flow and a token from her own
+    /// secret set. A maintainer of the dataset may not name her set
+    async fn assert_push_flow_uses_owners_secret(&self) {
+        let CreateDatasetResponse {
+            dataset_id,
+            dataset_alias,
+        } = self
+            .alice
+            .dataset()
+            .create_player_scores_dataset_with_data()
+            .await;
+        self.login_as_alice()
+            .await
+            .apply_secret_set("remotes", &self.remote_token, "unused")
+            .await;
+
+        let flow = self
+            .alice
+            .flow()
+            .run_push(&dataset_id, self.remote_url(), "remotes")
+            .await;
+
+        assert_eq!(flow.outcome.as_deref(), Some("FlowSuccessResult"));
+        assert_eq!(
+            self.remote_head().await,
+            self.local_head(&dataset_alias).await
+        );
+
+        let [mut maintainer] = make_logged_clients(&self.anonymous, ["maintainer"]).await;
+        self.alice
+            .dataset()
+            .collaboration()
+            .set_role(
+                &dataset_id,
+                &maintainer.auth().logged_account_id(),
+                AccountToDatasetRelation::Maintainer,
+            )
+            .await
+            .unwrap();
+        let refused = maintainer
+            .flow()
+            .trigger_push(&dataset_id, self.remote_url(), "remotes")
+            .await;
+        let FlowTriggerResponse::Error(message) = refused else {
+            panic!("A maintainer pushed with the owner's token");
+        };
+        assert!(message.contains("'remotes'"), "{message}");
     }
 
     async fn login_as_alice(&self) -> ResourceCtx {

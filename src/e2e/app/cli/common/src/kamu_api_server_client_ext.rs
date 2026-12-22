@@ -1898,6 +1898,34 @@ impl FlowApi<'_> {
         }
     }
 
+    /// Triggers a push of the dataset to `url`, with the bearer token at
+    /// `API_TOKEN` of the secret set `secret_set` of the dataset's owner
+    pub async fn trigger_push(
+        &self,
+        dataset_id: &odf::DatasetID,
+        url: &str,
+        secret_set: &str,
+    ) -> FlowTriggerResponse {
+        let arguments = format!(
+            r#"(pushConfigInput: {{ destination: {{ url: "{url}", auth: {{ bearer: {{ token: {{ type: SECRET_SET, name: "{secret_set}", path: "API_TOKEN" }} }} }} }} }})"#
+        );
+        self.trigger_flow_with(dataset_id, "triggerPushFlow", &arguments)
+            .await
+    }
+
+    /// Triggers a push flow, as [`Self::trigger_push`], and waits for it to
+    /// finish
+    pub async fn run_push(
+        &self,
+        dataset_id: &odf::DatasetID,
+        url: &str,
+        secret_set: &str,
+    ) -> FlowSummary {
+        let trigger_response = self.trigger_push(dataset_id, url, secret_set).await;
+        self.wait_for_triggered_flow(dataset_id, trigger_response)
+            .await
+    }
+
     pub async fn trigger_ingest(&self, dataset_id: &odf::DatasetID) -> FlowTriggerResponse {
         self.trigger_flow(dataset_id, "triggerIngestFlow").await
     }
