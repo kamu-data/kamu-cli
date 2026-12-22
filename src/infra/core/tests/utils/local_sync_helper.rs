@@ -84,7 +84,7 @@ impl LocalSyncHelper {
             .run(
                 &target,
                 &src_ref,
-                &odf::dataset::RemoteAccess::Node,
+                &odf::dataset::RemoteAccess::node(),
                 options,
                 maybe_listener,
                 SyncFromJobAttempt::untracked(),
@@ -114,7 +114,7 @@ impl LocalSyncHelper {
 
         Ok(SyncFromRequest {
             src: src_ref,
-            src_access: odf::dataset::RemoteAccess::Node,
+            src_access: odf::dataset::RemoteAccess::node(),
             dst,
         })
     }

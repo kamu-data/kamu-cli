@@ -23,8 +23,10 @@ mod errors;
 pub mod messages;
 pub(crate) mod phases;
 mod remote_dataset_id;
+mod remote_request_access;
 mod smart_transfer_protocol_server_config;
 
+pub(crate) use remote_request_access::*;
 pub use smart_transfer_protocol_server_config::*;
 
 pub mod ws_tungstenite_client;

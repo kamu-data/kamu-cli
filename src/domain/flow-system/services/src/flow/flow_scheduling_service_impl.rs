@@ -105,6 +105,7 @@ impl FlowSchedulingServiceImpl {
             None,
         )
         .await
+        .int_err()
     }
 
     /// Brings a configuration change into the pending flow of the binding,
@@ -139,7 +140,7 @@ impl FlowSchedulingServiceImpl {
         maybe_trigger_rule: Option<FlowTriggerRule>,
         activation_causes: Vec<FlowActivationCause>,
         maybe_forced_flow_config_rule: Option<FlowConfigurationRule>,
-    ) -> Result<FlowState, InternalError> {
+    ) -> Result<FlowState, SaveError> {
         assert!(
             !activation_causes.is_empty(),
             "At least one activation cause is required"
@@ -324,10 +325,10 @@ impl FlowSchedulingServiceImpl {
         {
             flow.schedule_for_activation(trigger_time, next_activation_time)
                 .int_err()?;
-            flow.save(self.flow_event_store.as_ref()).await.int_err()?;
+            flow.save(self.flow_event_store.as_ref()).await?;
         } else {
             // Save flow state, even if not scheduled
-            flow.save(self.flow_event_store.as_ref()).await.int_err()?;
+            flow.save(self.flow_event_store.as_ref()).await?;
         }
 
         Ok(flow.into())
@@ -667,7 +668,8 @@ impl FlowSchedulingService for FlowSchedulingServiceImpl {
             late_activation_causes.to_vec(),
             None,
         )
-        .await?;
+        .await
+        .int_err()?;
 
         Ok(())
     }
@@ -704,7 +706,8 @@ impl FlowSchedulingService for FlowSchedulingServiceImpl {
                 )],
                 None,
             )
-            .await?;
+            .await
+            .int_err()?;
         }
 
         Ok(())

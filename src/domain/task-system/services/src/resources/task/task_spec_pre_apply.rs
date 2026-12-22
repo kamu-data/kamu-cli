@@ -24,6 +24,7 @@ use kamu_task_system::{
     ResolveSyncEndpointError,
     SyncDirection,
     SyncEndpointResolver,
+    SyncEndpointRights,
     TaskResource,
     TaskResourceSpec,
     TaskResourceSpecInput,
@@ -173,7 +174,11 @@ impl TaskSpecPreApply {
                 context.principal,
                 endpoint,
                 context.account_id,
-                is_administrator,
+                if is_administrator {
+                    SyncEndpointRights::ALL
+                } else {
+                    SyncEndpointRights::NONE
+                },
                 direction,
             )
             .await

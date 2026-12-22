@@ -14,9 +14,11 @@ use dill::{component, interface, meta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_flow_system::{
     Flow,
+    FlowController,
     FlowEventStore,
     FlowID,
     FlowProcessLifecycleMessage,
+    FlowState,
     MESSAGE_CONSUMER_KAMU_FLOW_TASK,
     MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR,
     SaveError,
@@ -31,9 +33,10 @@ use kamu_resources::{
     ResourceLifecycleMessage,
     ResourceLifecycleMessageStatusUpdated,
     ResourceSchemaProvider,
+    ResourceSnapshot,
 };
 use kamu_resources_services::{ConflictRetry, ResourceProcessingError};
-use kamu_task_system::TaskResource;
+use kamu_task_system::{TaskError, TaskOutcome, TaskResource};
 use messaging_outbox::{
     InitialConsumerBoundary,
     MessageConsumer,
@@ -199,12 +202,11 @@ impl FlowTaskMessageConsumer {
                             .await
                     }
                     FlowTaskProgress::Finished(outcome) => {
-                        let outcome = get_flow_controller_from_catalog(
+                        let controller = get_flow_controller_from_catalog(
                             &transaction_catalog,
                             &flow.flow_binding.flow_type,
-                        )?
-                        .map_task_outcome(&flow, outcome.clone())
-                        .await?;
+                        )?;
+                        let outcome = Self::map_task_outcome(&*controller, &flow, outcome).await;
                         flow_task_progress_service
                             .on_task_finished(&mut flow, task_id, event_time, &outcome)
                             .await
@@ -236,6 +238,31 @@ impl FlowTaskMessageConsumer {
         }
     }
 
+    /// The outcome of the task as the flow records it. An outcome the controller
+    /// cannot convert, such as a result that does not decode, fails this flow
+    /// for good, rather than stopping the consumer for every flow
+    async fn map_task_outcome(
+        flow_controller: &dyn FlowController,
+        flow: &FlowState,
+        outcome: &odf::metadata::tasks::TaskOutcome,
+    ) -> TaskOutcome {
+        flow_controller
+            .map_task_outcome(flow, outcome.clone())
+            .await
+            .unwrap_or_else(|err| {
+                tracing::error!(
+                    flow_id = %flow.flow_id,
+                    error = ?err,
+                    error_msg = %err,
+                    "Flow fails, as the outcome of its task could not be converted"
+                );
+                TaskOutcome::Failed(TaskError::general(
+                    "The outcome of the task could not be read",
+                    false,
+                ))
+            })
+    }
+
     /// The latest task of the flow, the only one that may be unfinished, if it is
     /// a `Task` resource
     async fn find_last_task_resource(
@@ -252,8 +279,8 @@ impl FlowTaskMessageConsumer {
         )
     }
 
-    /// Requests deletion of the task, which cancels it unless it has finished.
-    /// A task already deleted or purged is left alone
+    /// Requests deletion of the task, which cancels it. A task that has
+    /// finished, is being deleted already or was purged is left alone
     async fn cancel_task(
         &self,
         task_resource_id: ResourceID,
@@ -268,12 +295,39 @@ impl FlowTaskMessageConsumer {
                 else {
                     return Ok(());
                 };
+                if Self::is_finished_or_being_deleted(&task)? {
+                    tracing::debug!(
+                        %task_resource_id,
+                        "Task resource needs no cancellation: finished or being deleted"
+                    );
+                    return Ok(());
+                }
                 request_deletion_use_case
                     .execute(task.headers.account.did, vec![task_resource_id])
                     .await
                     .map_err(Self::deletion_error)
             }
         )
+    }
+
+    /// Whether the task needs no cancellation: it has finished, or its deletion
+    /// was requested already
+    fn is_finished_or_being_deleted(task: &ResourceSnapshot) -> Result<bool, InternalError> {
+        use odf::metadata::tasks::TaskStatus as S;
+
+        if task.headers.deletion_requested_at.is_some() {
+            return Ok(true);
+        }
+        let status = task
+            .status
+            .as_ref()
+            .and_then(|status| status.conditions.get::<S>())
+            .transpose()
+            .int_err()?;
+        Ok(match status {
+            Some(S::Finished) => true,
+            Some(S::Pending | S::Queued | S::Running) | None => false,
+        })
     }
 
     fn deletion_error(err: RequestResourcesDeletionError) -> ResourceProcessingError {

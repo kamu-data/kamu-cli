@@ -35,12 +35,14 @@ pub trait FlowSensorDispatcher: Send + Sync {
         catalog: &dill::Catalog,
     ) -> Result<(), InternalError>;
 
+    /// Fails with a concurrent modification when a flow a sensor runs changed
+    /// meanwhile
     async fn dispatch_input_flow_success(
         &self,
         catalog: &dill::Catalog,
         input_flow_binding: &FlowBinding,
         activation_cause: FlowActivationCause,
-    ) -> Result<(), InternalError>;
+    ) -> Result<(), SaveError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

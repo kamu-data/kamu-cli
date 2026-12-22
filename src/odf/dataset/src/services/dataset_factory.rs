@@ -24,12 +24,13 @@ pub trait DatasetFactory: Send + Sync {
         url: &Url,
         create_if_not_exists: bool,
     ) -> Result<Arc<dyn Dataset>, BuildDatasetError> {
-        self.get_dataset_with_access(url, &RemoteAccess::Node, create_if_not_exists)
+        self.get_dataset_with_access(url, &RemoteAccess::node(), create_if_not_exists)
             .await
     }
 
     /// Opens the dataset with `access` alone: what only this node can reach,
-    /// such as its disk, is refused unless that is [`RemoteAccess::Node`]
+    /// such as its disk, is refused unless that is [`RemoteAccess::node`], and
+    /// so is a host outside the addresses of `access`
     async fn get_dataset_with_access(
         &self,
         url: &Url,

@@ -348,8 +348,8 @@ pub enum SyncError {
     OverwriteSeedBlock(#[from] OverwriteSeedBlockError),
     #[error(transparent)]
     Corrupted(#[from] CorruptedSourceError),
-    /// The destination moved its reference after the sync read it, so nothing
-    /// was committed
+    /// A reference moved after the sync read it, so nothing was committed: the
+    /// destination's, or the source's `HEAD` away from a planned push
     #[error(transparent)]
     RefMoved(#[from] SyncRefMovedError),
     #[error(transparent)]
@@ -527,8 +527,8 @@ pub struct DatasetIdMismatchError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The destination's reference was not where the sync expected it when the
-/// sync committed
+/// A reference was not where the sync expected it: the destination's when the
+/// sync committed, or the source's `HEAD` when a push followed its plan
 #[derive(Error, Eq, PartialEq, Debug)]
 pub struct SyncRefMovedError {
     pub block_ref: odf::BlockRef,

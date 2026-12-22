@@ -46,11 +46,7 @@ impl Task {
     /// "finished" status
     async fn outcome(&self, ctx: &Context<'_>) -> Result<Option<TaskOutcome>> {
         match self.outcome {
-            Some(ref outcome) => Ok(Some(
-                TaskOutcome::from_task_outcome(ctx, outcome)
-                    .await
-                    .int_err()?,
-            )),
+            Some(ref outcome) => Ok(Some(TaskOutcome::from_task_outcome(ctx, outcome).await?)),
             None => Ok(None),
         }
     }

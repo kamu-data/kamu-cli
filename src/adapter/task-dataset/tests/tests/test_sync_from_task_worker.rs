@@ -161,7 +161,7 @@ async fn test_sync_from_task_sends_the_credentials_it_names() {
         remote_ref.to_string(),
         SyncFromTaskWorkerHarness::REMOTE_URL
     );
-    let odf::dataset::RemoteAccess::HttpHeaders(headers) = access else {
+    let odf::dataset::RemoteCredentials::HttpHeaders(headers) = &access.credentials else {
         panic!("Expected headers, got {access:?}");
     };
     assert_eq!(headers[http::header::AUTHORIZATION], "Bearer s3cret");
@@ -278,7 +278,7 @@ async fn test_sync_from_task_whose_credential_is_no_header_value_fails_for_good(
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Without `auth`, only the node's own tasks and administrators use what the
-/// node has access to
+/// node has access to. Anyone else reaches only public addresses
 #[tokio::test]
 async fn test_sync_from_task_without_credentials_uses_the_nodes_only_when_allowed() {
     let harness = SyncFromTaskWorkerHarness::new().await;
@@ -296,14 +296,23 @@ async fn test_sync_from_task_without_credentials_uses_the_nodes_only_when_allowe
     let accesses: Vec<_> = harness
         .transfers()
         .into_iter()
-        .map(|(_, access)| access)
+        .map(|(_, access)| (access.credentials, access.addresses))
         .collect();
     assert_matches!(
         accesses.as_slice(),
         [
-            odf::dataset::RemoteAccess::Node,
-            odf::dataset::RemoteAccess::Node,
-            odf::dataset::RemoteAccess::Anonymous,
+            (
+                odf::dataset::RemoteCredentials::Node,
+                odf::dataset::RemoteAddresses::Any
+            ),
+            (
+                odf::dataset::RemoteCredentials::Node,
+                odf::dataset::RemoteAddresses::Any
+            ),
+            (
+                odf::dataset::RemoteCredentials::Anonymous,
+                odf::dataset::RemoteAddresses::Public
+            ),
         ]
     );
 }
@@ -444,15 +453,15 @@ impl SyncFromTaskWorkerHarness {
 
     /// The credentials of a transfer, values shown
     fn describe(access: &odf::dataset::RemoteAccess) -> String {
-        match access {
-            odf::dataset::RemoteAccess::Node => "node".to_string(),
-            odf::dataset::RemoteAccess::Anonymous => "anonymous".to_string(),
-            odf::dataset::RemoteAccess::HttpHeaders(headers) => headers
+        match &access.credentials {
+            odf::dataset::RemoteCredentials::Node => "node".to_string(),
+            odf::dataset::RemoteCredentials::Anonymous => "anonymous".to_string(),
+            odf::dataset::RemoteCredentials::HttpHeaders(headers) => headers
                 .iter()
                 .map(|(name, value)| format!("{name}={}", value.to_str().unwrap()))
                 .collect::<Vec<_>>()
                 .join("; "),
-            odf::dataset::RemoteAccess::S3(s3) => {
+            odf::dataset::RemoteCredentials::S3(s3) => {
                 let keys = match &s3.keys {
                     Some(keys) => format!(
                         "keys={}:{}",

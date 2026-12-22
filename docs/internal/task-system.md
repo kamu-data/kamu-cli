@@ -528,7 +528,7 @@ as the [`SyncTo` task](task-resources.md#syncto) does with `flowSystem.taskSyste
 | --- | --- | --- |
 | Runs as | the node | its identity |
 | Credentials without `auth` | none | the node's, for a task an administrator applied; none for one a push flow created ([rules](task-resources.md#syncfrom)) |
-| Addresses | network ones only, whoever asked for the push | any but IPFS for a task an administrator applied; network ones otherwise |
+| Addresses | network ones only; any network address if an administrator started the flow (`started_by_administrator`, recorded at the trigger), public ones otherwise | any but IPFS for a task an administrator applied; public network ones otherwise |
 | Values that `auth` names | read as the node; the plan holds them as handles, resolved for the caller who asked for the push | read as the identity |
 | A later attempt | plans afresh | follows the stored `SyncToPlan` |
 
@@ -696,7 +696,7 @@ straight from `TaskEventStore` (`utils::get_task`), not through `TaskScheduler`.
 
 | `error_type` | GraphQL variant |
 | --- | --- |
-| `UpdateDatasetError` → `InputDatasetCompacted` | `TaskFailureReasonInputDatasetCompacted { inputDataset: Dataset, message }` — resolves the input dataset and its owner |
+| `UpdateDatasetError` → `InputDatasetCompacted` | `TaskFailureReasonInputDatasetCompacted { inputDataset: DatasetAccessResult, message }` — the input as the caller may see it: `NotAccessible { id }` when it is gone or not readable |
 | `WebhookDeliveryError` | `TaskFailureReasonWebhookDeliveryProblem { targetUrl, message }` — timeout, connection failure, or the HTTP status and reason |
 | `VerifyDatasetError` | `TaskFailureReasonVerificationFailed { problem, blockHash, message }` |
 | `General`, which flows record for a failed [`Task` resource](flow-system.md#progress-of-a-task) | `TaskFailureReasonGeneral { message, recoverable }`, with the message of the error |
@@ -721,8 +721,6 @@ return nothing for the empty result, while the reorganization decoder renders it
 
 - **A new typed error needs a GraphQL mapping.** Without a branch in `from_task_error` it shows as
   "Unexpected task error type".
-- **`InputDatasetCompacted` resolves a live dataset.** If the input dataset was deleted since, the
-  handle lookup fails and the whole `outcome` field errors.
 - **The `Task` type is not access-checked by itself.** It inherits the authorization of the flow it
   is reached through.
 

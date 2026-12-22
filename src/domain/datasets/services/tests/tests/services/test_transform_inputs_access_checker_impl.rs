@@ -10,6 +10,7 @@ use std::assert_matches;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use chrono::Utc;
 use kamu::testing::BaseRepoHarness;
 use kamu_accounts::Principal;
 use kamu_datasets::{
@@ -22,6 +23,7 @@ use kamu_datasets::{
     ResolvedDataset,
     TransformInputsAccessChecker,
 };
+use odf::dataset::MetadataChainExt as _;
 use odf::metadata::testing::MetadataFactory;
 
 use crate::tests::use_cases::datasets::{DatasetBaseUseCaseHarness, DatasetBaseUseCaseHarnessOpts};
@@ -158,6 +160,43 @@ async fn test_transform_activated_again_by_leaving_newer_blocks_is_checked() {
             Err(CheckTransformInputsError::InaccessibleInputs(e))
                 if TransformInputsHarness::names(&e) == [harness.find("foo").unwrap().id.to_string()]
         );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_moving_back_over_no_transform_reads_nothing_under_the_new_head() {
+    let harness = TransformInputsHarness::new(&[(DatasetPermission::Read, "foo")]).await;
+
+    // Reading under `new_head` fails, and the transform of `baz` names an
+    // unreadable input
+    let missing = odf::Multihash::from_digest_sha3_256(b"missing");
+    let new_head = harness.append_unvalidated_info(&missing, 100).await;
+    let old_head = harness.append_unvalidated_info(&new_head, 101).await;
+
+    harness
+        .check_activated("baz", Some(&old_head), &new_head)
+        .await
+        .unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_moving_back_to_the_same_transform_or_to_none_is_not_checked() {
+    let harness = TransformInputsHarness::new(&[(DatasetPermission::Read, "foo")]).await;
+    let first_head = harness.head("baz");
+
+    let same_transform = harness.append_transform(first_head, &["foo"]).await;
+    let same_transform_again = harness.append_transform(&same_transform, &["foo"]).await;
+    let old_head = harness.append_info(&same_transform_again).await;
+
+    for new_head in [same_transform, harness.seed("baz").await] {
+        harness
+            .check_activated("baz", Some(&old_head), &new_head)
+            .await
+            .unwrap();
     }
 }
 
@@ -320,6 +359,43 @@ impl TransformInputsHarness {
             None,
         )
         .await
+    }
+
+    /// Appends a block to `baz` without checking what precedes it, which may
+    /// be a block `baz` does not have, leaving `HEAD`
+    async fn append_unvalidated_info(
+        &self,
+        prev: &odf::Multihash,
+        prev_sequence_number: u64,
+    ) -> odf::Multihash {
+        let block = BaseRepoHarness::set_info_block(prev, prev_sequence_number, "info", Utc::now());
+        self.created("baz")
+            .unwrap()
+            .dataset
+            .as_metadata_chain()
+            .append(
+                block,
+                odf::dataset::AppendOpts {
+                    validation: odf::dataset::AppendValidation::None,
+                    update_ref: None,
+                    ..odf::dataset::AppendOpts::default()
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn seed(&self, name: &str) -> odf::Multihash {
+        self.created(name)
+            .unwrap()
+            .dataset
+            .as_metadata_chain()
+            .accept_one(odf::dataset::SearchSeedVisitor::new())
+            .await
+            .unwrap()
+            .into_hashed_block()
+            .unwrap()
+            .0
     }
 
     /// The head the dataset was created with

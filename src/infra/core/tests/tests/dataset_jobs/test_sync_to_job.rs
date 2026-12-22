@@ -105,25 +105,51 @@ async fn test_push_follows_its_stored_plan_after_the_source_moved() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_push_completed_by_an_earlier_attempt_succeeds_without_access() {
+async fn test_push_leaves_a_stored_plan_the_source_was_reset_from() {
+    let harness = SyncToJobHarness::new().await;
+    let first_head = harness.foo.head.clone();
+    let planned_head = harness.move_head_concurrently(&harness.foo).await;
+    let stored_plan = SyncToJobHarness::plan(&planned_head, None);
+
+    // Reset behind the planned head, then diverged from it
+    harness
+        .move_head(&harness.foo, &planned_head, &first_head)
+        .await;
+    let reset_result = harness.push_following(stored_plan.clone()).await;
+    let diverged_head = harness.move_head_concurrently(&harness.foo).await;
+    let diverged_result = harness.push_following(stored_plan).await;
+
+    for (result, current_head) in [(reset_result, first_head), (diverged_result, diverged_head)] {
+        assert_matches!(
+            result,
+            Err(SyncToJobError::Sync(SyncError::RefMoved(SyncRefMovedError {
+                reported: Some(e),
+                ..
+            }))) if e.expected.as_ref() == Some(&planned_head)
+                && e.actual.as_ref() == Some(&current_head)
+        );
+    }
+    assert_eq!(harness.remote_head().await, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_push_completed_by_an_earlier_attempt_needs_access() {
     let harness = SyncToJobHarness::denying_access().await;
     let pushed_head = harness.foo.head.clone();
     harness.push_by_earlier_attempt().await;
-    harness.move_head_concurrently(&harness.foo).await;
 
-    let hooks = RecordingHooks::default();
-    let stored_plan = SyncToJobHarness::plan(&pushed_head, None);
+    // A dataset the principal may not read is reported as missing
     let result = harness
-        .push(Some(stored_plan), SyncOptions::default(), &hooks)
+        .push(
+            Some(SyncToJobHarness::plan(&pushed_head, None)),
+            SyncOptions::default(),
+            &RecordingHooks::default(),
+        )
         .await;
 
-    assert_matches!(
-        result,
-        Ok(SyncResult::Updated { old_head: None, new_head, num_blocks, .. })
-            if new_head == pushed_head && num_blocks > 0
-    );
-    assert_eq!(hooks.planned(), vec![]);
-    assert_eq!(harness.remote_head().await, Some(pushed_head));
+    assert_matches!(result, Err(SyncToJobError::SourceNotFound(_)));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -323,12 +349,25 @@ impl SyncToJobHarness {
             .run(
                 &self.foo.dataset_handle,
                 (&self.remote_url).into(),
-                &odf::dataset::RemoteAccess::Node,
+                &odf::dataset::RemoteAccess::node(),
                 options,
                 None,
                 attempt,
             )
             .await
+    }
+
+    /// Runs the job with a stored plan and asserts that it planned nothing
+    async fn push_following(
+        &self,
+        stored_plan: SyncToPlanPayload,
+    ) -> Result<SyncResult, SyncToJobError> {
+        let hooks = RecordingHooks::default();
+        let result = self
+            .push(Some(stored_plan), SyncOptions::default(), &hooks)
+            .await;
+        assert_eq!(hooks.planned(), vec![]);
+        result
     }
 
     /// Pushes `foo` past the job, whatever the principal may do

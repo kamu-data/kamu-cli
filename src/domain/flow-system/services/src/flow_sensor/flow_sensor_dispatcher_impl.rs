@@ -19,6 +19,7 @@ use kamu_flow_system::{
     FlowSensor,
     FlowSensorActivation,
     FlowSensorDispatcher,
+    SaveError,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -118,7 +119,10 @@ impl FlowSensorDispatcher for FlowSensorDispatcherImpl {
 
         match activation {
             FlowSensorActivation::CatchUp(activation_time) => {
-                flow_sensor.on_activated(catalog, activation_time).await?;
+                flow_sensor
+                    .on_activated(catalog, activation_time)
+                    .await
+                    .int_err()?;
             }
             FlowSensorActivation::Restore => {}
         }
@@ -203,7 +207,7 @@ impl FlowSensorDispatcher for FlowSensorDispatcherImpl {
         catalog: &dill::Catalog,
         input_flow_binding: &FlowBinding,
         activation_cause: FlowActivationCause,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), SaveError> {
         // Get sensors interested in the input scope
         let sensors_to_notify: Vec<Arc<dyn FlowSensor>> = {
             let state = self.state.read().await;
@@ -227,8 +231,7 @@ impl FlowSensorDispatcher for FlowSensorDispatcherImpl {
         for sensor in sensors_to_notify {
             sensor
                 .on_sensitized(catalog, input_flow_binding, &activation_cause)
-                .await
-                .int_err()?;
+                .await?;
         }
 
         Ok(())

@@ -112,8 +112,20 @@ over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its 
 A credential that does not fit the URL is `UnsupportedProtocol`. `kamu pull`, `kamu push` and the
 update task pass `Node`. A `SyncFrom` or `SyncTo` task passes what [its rules](task-resources.md#syncfrom) allow, and
 the push task of the legacy task system only what it names ([task-system.md](task-system.md#77-push)). Header values are marked sensitive and S3 keys are `SecretString`s, so
-neither shows in `Debug` output or traces. A redirect to another server is refused for requests
-with a header other than `Authorization` (`http_client_for`): `reqwest` drops only that one.
+neither shows in `Debug` output or traces. A redirect to another server, or from `https` to `http`, is
+refused for requests with any header (`http_client_for`): `reqwest` drops only `Authorization`, and only
+when the host or the port changes. One that stays on the server and only upgrades `http` to `https` is
+followed.
+
+A `RemoteAccess` also names the addresses it may reach (`RemoteAddresses`: `Any`, `Public`, `Loopback`). Only
+`SyncTaskEndpoint` restricts them, for syncs that run without the node's credentials and without an administrator
+behind them; `kamu pull`, `kamu push` and the update task reach any address. A restricted HTTP client
+(`http_client_for`) resolves host names through a resolver that drops refused addresses, and refuses a redirect to a
+refused IP literal. Each caller checks the IP literal of the URL it requests (`RemoteAddresses::check_ip_host`): the
+dataset factory for the dataset's base URL, and the Smart protocol client for every upload and download URL the server
+chooses. The WebSocket host and an S3-compatible store's host are checked once before the client connects, which a DNS
+change between the check and the connection can evade. A refusal is `UnsupportedProtocol`. A proxy set in the
+environment resolves names itself, so the filter does not apply behind one.
 
 | Request | Source | Destination | Run by |
 | --- | --- | --- | --- |
@@ -155,17 +167,22 @@ writes nothing to the database: database-backed storage only needs one to build 
 is detached before the transaction ends. Storage takes over a unit left without `HEAD` by an
 earlier failed pull, so the next pull continues into it.
 
-**Push to a remote** (`SyncToJob`) reads both heads before the transfer and passes them on, so the
-transfer sends exactly that snapshot, however the source moves meanwhile. The destination commits, in
-no transaction of this node. A caller that stored the plan of an earlier attempt (`SyncToPlanPayload`)
-gets the push of that plan, decided by where the remote is now:
+**Push to a remote** (`SyncToJob`) reads both heads before the transfer and passes them on, so an
+attempt sends exactly that snapshot, however the source moves during it. The destination commits, in
+no transaction of this node. Every attempt first authorizes `SyncTo` on the source. A caller that
+stored the plan of an earlier attempt (`SyncToPlanPayload`) gets the push of that plan, decided by
+where the remote is now:
 
 | Remote head | The job |
 | --- | --- |
-| The planned source head | reports the push as done: an earlier attempt completed it. Nothing is authorized again |
-| The expected head, or still none | authorizes and transfers the planned snapshot |
+| The planned source head | reports the push as done: an earlier attempt completed it |
+| The expected head, or still none | transfers the planned snapshot |
 | The source's `Seed`, where the plan expected none | the same, on top of that `Seed`: the Smart protocol creates a dataset from its `Seed` in a transaction of its own, so a first push that stopped may leave only that ([§7.2](#72-push-flow)). The plan is saved again with the `Seed` as the expected head |
 | Any other | fails with `RefMoved`, also with `force` |
+
+Unless the remote is at the planned head already, a later attempt follows the plan only while the
+planned head is still under the source's `HEAD`: it is that `HEAD` or one of its ancestors. After a
+reset away from it, the attempt fails with `RefMoved` and the next one plans again.
 
 A push to IPNS publishes the dataset directory as it is stored and compares the heads itself
 ([§6.3](#63-ipfs)), so the heads of its request are not used.
@@ -580,8 +597,9 @@ each input for the principal that moves `HEAD`, in the transaction of the move.
   would break ordinary pushes and pulls.
 - **Not covered:** a transform that was active before the check existed, and an input that arrives on the node later.
 - **A refused first push** leaves the new dataset with its `Seed`, as any push that fails after the dataset is created.
-- **The search follows block hashes,** not the hints of the chain: hints know only the blocks under `HEAD` and would skip
-  a transform among the new ones.
+- **Hints are followed only from the current `HEAD`:** they know only the blocks under it, so the new blocks of an
+  append are read one by one. A move back to an earlier block reads only the blocks it drops; when none is a
+  `SetTransform`, nothing more is read.
 
 | Way to activate a transform | Where it is checked | A missing input |
 | --- | --- | --- |

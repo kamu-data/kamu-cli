@@ -11,7 +11,7 @@ use internal_error::InternalError;
 use kamu_configuration::{ConfigValueNotFoundError, InvalidValueRefError, ResolveValueHandleError};
 use thiserror::Error;
 
-use crate::{SyncDirection, SyncEndpointRejection};
+use crate::{SyncDirection, SyncEndpointRejection, SyncEndpointRights};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -22,14 +22,14 @@ use crate::{SyncDirection, SyncEndpointRejection};
 pub trait SyncEndpointResolver: Send + Sync {
     /// Resolves each credential value as `principal` sees it: a set named
     /// without an account is looked up in `account_id`, and a set the principal
-    /// may not use is reported missing. `may_use_node` says whether the
-    /// endpoint may reach what only the node may use
+    /// may not use is reported missing. `rights` say whether the endpoint may
+    /// reach what only the node may use, and which network addresses
     async fn resolve(
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
         endpoint: odf::metadata::tasks::SyncEndpointInput,
         account_id: &odf::AccountID,
-        may_use_node: bool,
+        rights: SyncEndpointRights,
         direction: SyncDirection,
     ) -> Result<odf::metadata::tasks::SyncEndpoint, ResolveSyncEndpointError>;
 }

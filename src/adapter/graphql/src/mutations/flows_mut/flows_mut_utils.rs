@@ -9,6 +9,7 @@
 
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
+use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
 use kamu_datasets::{
     CheckTransformInputsError,
@@ -22,6 +23,7 @@ use kamu_task_system::{
     ResolveSyncEndpointError,
     SyncDirection,
     SyncEndpointResolver,
+    SyncEndpointRights,
     TaskResourceSpec,
 };
 
@@ -199,7 +201,7 @@ pub(crate) async fn ensure_flow_preconditions(
         }
 
         // What a verification replays, or where a push goes, is not known here:
-        // see `ensure_transforms_can_be_replayed` and `resolve_push_destination`
+        // see `ensure_transforms_can_be_replayed` and `resolve_push_rule`
         DatasetFlowType::HardCompaction
         | DatasetFlowType::ResetToMetadata
         | DatasetFlowType::Verify
@@ -312,18 +314,19 @@ pub(crate) async fn ensure_transforms_can_be_replayed(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The destination of a push, with its credentials resolved to handles. The
-/// caller must be allowed to use each set, which is looked up in the account of
-/// the dataset's owner, and only network addresses are allowed: the flow runs
-/// for its owner, whoever starts it
-pub(crate) async fn resolve_push_destination(
+/// The rule of a push flow, its destination's credentials resolved to handles.
+/// The caller must be allowed to use each set, which is looked up in the
+/// account of the dataset's owner, and only network addresses are allowed: the
+/// flow runs for its owner, whoever starts it. Only an administrator may push
+/// to an address that is not public
+pub(crate) async fn resolve_push_rule(
     ctx: &Context<'_>,
     dataset_request_state: &DatasetRequestState,
-    destination: SyncEndpointInput,
-) -> Result<std::result::Result<odf::metadata::tasks::SyncEndpoint, FlowPreconditionsNotMet>> {
+    push_config_input: FlowConfigPushInput,
+) -> Result<std::result::Result<afs::FlowConfigRulePush, FlowPreconditionsNotMet>> {
     use ResolveSyncEndpointError as E;
 
-    let destination = match destination.into_odf() {
+    let destination = match push_config_input.destination.into_odf() {
         Ok(destination) => destination,
         Err(e) => return Ok(Err(FlowPreconditionsNotMet::new(e))),
     };
@@ -331,12 +334,17 @@ pub(crate) async fn resolve_push_destination(
         return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
     }
 
-    let (sync_endpoint_resolver, dataset_entry_service, principal) = from_catalog_n!(
+    let (sync_endpoint_resolver, dataset_entry_service, rebac_service, principal) = from_catalog_n!(
         ctx,
         dyn SyncEndpointResolver,
         dyn DatasetEntryService,
+        dyn RebacService,
         Principal
     );
+    let started_by_administrator = rebac_service
+        .is_principal_admin(&principal)
+        .await
+        .int_err()?;
     let principal = principal.handle().int_err()?;
     let owner_id = dataset_entry_service
         .get_entry(dataset_request_state.dataset_id())
@@ -349,12 +357,17 @@ pub(crate) async fn resolve_push_destination(
             &principal,
             destination,
             &owner_id,
-            false,
+            SyncEndpointRights::of_push_flow(started_by_administrator),
             SyncDirection::Push,
         )
         .await
     {
-        Ok(destination) => Ok(Ok(destination)),
+        Ok(destination) => Ok(Ok(afs::FlowConfigRulePush {
+            destination,
+            force: push_config_input.force,
+            create_if_not_exists: push_config_input.create_if_not_exists,
+            started_by_administrator,
+        })),
         Err(e @ (E::InvalidCredentialRef(_) | E::CredentialNotFound(_) | E::Rejected(_))) => {
             Ok(Err(FlowPreconditionsNotMet::new(e.to_string())))
         }

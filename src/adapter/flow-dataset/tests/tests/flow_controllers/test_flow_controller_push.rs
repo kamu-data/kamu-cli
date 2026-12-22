@@ -31,6 +31,7 @@ async fn test_push_tasks_take_the_destination_and_options_of_the_rule() {
             destination: FlowControllerPushHarness::destination(),
             force: true,
             create_if_not_exists: false,
+            started_by_administrator: true,
         }
     );
 
@@ -161,8 +162,8 @@ impl FlowControllerPushHarness {
         }
     }
 
-    /// A forced push that may not create the remote dataset, so that both
-    /// options differ from their defaults
+    /// A forced push by an administrator that may not create the remote
+    /// dataset, so that every option differs from its default
     async fn make_push_flow(&self, dataset_id: &odf::DatasetID) -> FlowState {
         self.make_push_flow_with(
             dataset_id,
@@ -171,6 +172,7 @@ impl FlowControllerPushHarness {
                     destination: Self::destination(),
                     force: true,
                     create_if_not_exists: false,
+                    started_by_administrator: true,
                 }
                 .into_flow_config(),
             ),

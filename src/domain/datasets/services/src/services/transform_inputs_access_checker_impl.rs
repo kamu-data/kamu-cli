@@ -67,14 +67,12 @@ impl TransformInputsAccessCheckerImpl {
     }
 
     /// The last `SetTransform` of a derivative dataset between `head` and
-    /// `maybe_tail`, exclusive, or the start of the chain.
-    ///
-    /// Follows the hashes of the blocks: the hints of a chain know the blocks
-    /// under `HEAD` only, and would skip those not under it yet
+    /// `maybe_tail`, exclusive, or the start of the chain
     async fn find_set_transform(
         dataset: &ResolvedDataset,
         head: &odf::Multihash,
         maybe_tail: Option<&odf::Multihash>,
+        hints: ChainHints,
     ) -> Result<Option<odf::metadata::SetTransform>, InternalError> {
         let mut visitor = odf::dataset::SearchSetTransformVisitor::new(dataset.get_kind());
         dataset
@@ -84,13 +82,52 @@ impl TransformInputsAccessCheckerImpl {
                 Some(head),
                 maybe_tail,
                 odf::dataset::AcceptByIntervalOptions {
-                    ignore_hints_when_getting_preceding_block: true,
+                    ignore_hints_when_getting_preceding_block: match hints {
+                        ChainHints::Follow => false,
+                        ChainHints::Ignore => true,
+                    },
                     ..odf::dataset::AcceptByIntervalOptions::default()
                 },
             )
             .await
             .int_err()?;
         Ok(visitor.into_inner().into_event())
+    }
+
+    /// Whether `new_head` is under `old_head`, as after a reset, and if so the
+    /// last `SetTransform` of the blocks above it. Reads the blocks from
+    /// `old_head` down to the sequence number of `new_head`, as many as a
+    /// reset drops
+    async fn locate_new_head(
+        dataset: &ResolvedDataset,
+        old_head: &odf::Multihash,
+        new_head: &odf::Multihash,
+        new_head_sequence_number: u64,
+    ) -> Result<NewHeadLocation, InternalError> {
+        let chain = dataset.as_metadata_chain();
+        let mut last_dropped_transform = None;
+        let mut hash = old_head.clone();
+        loop {
+            let block = chain.get_block(&hash).await.int_err()?;
+            if block.sequence_number <= new_head_sequence_number {
+                return Ok(if hash == *new_head {
+                    NewHeadLocation::UnderOldHead {
+                        last_dropped_transform,
+                    }
+                } else {
+                    NewHeadLocation::Elsewhere
+                });
+            }
+            if last_dropped_transform.is_none()
+                && let odf::MetadataEvent::SetTransform(set_transform) = block.event
+            {
+                last_dropped_transform = Some(set_transform);
+            }
+            let Some(prev_hash) = block.prev_block_hash else {
+                return Ok(NewHeadLocation::Elsewhere);
+            };
+            hash = prev_hash;
+        }
     }
 
     async fn check_inputs(
@@ -224,21 +261,84 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
         old_head: Option<&odf::Multihash>,
         new_head: &odf::Multihash,
     ) -> Result<(), CheckTransformInputsError> {
-        // The search stops at the old head, so appending to it reads the new blocks
-        // only. A transform found may still be the active one when the new head is not
-        // on top of the old one
-        let Some(new_transform) = Self::find_set_transform(dataset, new_head, old_head).await?
-        else {
-            return Ok(());
-        };
-        if let Some(old_head) = old_head
-            && Self::find_set_transform(dataset, old_head, None)
-                .await?
-                .as_ref()
-                == Some(&new_transform)
-        {
+        match dataset.get_kind() {
+            odf::DatasetKind::Root => return Ok(()),
+            odf::DatasetKind::Derivative => {}
+        }
+
+        let chain = dataset.as_metadata_chain();
+        let new_head_block = chain.get_block(new_head).await.int_err()?;
+        // Every chain of the dataset starts at its seed, which has no transform
+        if new_head_block.prev_block_hash.is_none() {
             return Ok(());
         }
+
+        // The hints of a chain know the blocks under `HEAD` only, and would skip
+        // the others
+        let current_head = chain.try_get_ref(&odf::BlockRef::Head).await.int_err()?;
+        let hints_from = |head: &odf::Multihash| {
+            if current_head.as_ref() == Some(head) {
+                ChainHints::Follow
+            } else {
+                ChainHints::Ignore
+            }
+        };
+
+        let Some(old_head) = old_head else {
+            // A new dataset: its last transform becomes active
+            let Some(new_transform) =
+                Self::find_set_transform(dataset, new_head, None, hints_from(new_head)).await?
+            else {
+                return Ok(());
+            };
+            return self
+                .check_inputs(
+                    principal,
+                    dataset.get_handle(),
+                    &new_transform,
+                    OnMissingInput::Pass,
+                )
+                .await;
+        };
+
+        let location =
+            Self::locate_new_head(dataset, old_head, new_head, new_head_block.sequence_number)
+                .await?;
+        let new_transform = match location {
+            // Moving back activates a transform only when it drops a newer one
+            NewHeadLocation::UnderOldHead {
+                last_dropped_transform: None,
+            } => return Ok(()),
+            NewHeadLocation::UnderOldHead {
+                last_dropped_transform: Some(old_transform),
+            } => {
+                let new_transform =
+                    Self::find_set_transform(dataset, new_head, None, hints_from(old_head)).await?;
+                match new_transform {
+                    Some(new_transform) if new_transform != old_transform => new_transform,
+                    Some(_) | None => return Ok(()),
+                }
+            }
+            NewHeadLocation::Elsewhere => {
+                // The search stops at the old head, so appending to it reads the new
+                // blocks only. A transform found may still be the active one when the
+                // new head is not on top of the old one
+                let Some(new_transform) =
+                    Self::find_set_transform(dataset, new_head, Some(old_head), ChainHints::Ignore)
+                        .await?
+                else {
+                    return Ok(());
+                };
+                if Self::find_set_transform(dataset, old_head, None, hints_from(old_head))
+                    .await?
+                    .as_ref()
+                    == Some(&new_transform)
+                {
+                    return Ok(());
+                }
+                new_transform
+            }
+        };
 
         self.check_inputs(
             principal,
@@ -292,6 +392,28 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
 enum OnMissingInput {
     Refuse,
     Pass,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Whether a walk down a chain may jump by the hints of the chain
+#[derive(Debug, Clone, Copy)]
+enum ChainHints {
+    Follow,
+    Ignore,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Where a new head lies relative to the old one
+enum NewHeadLocation {
+    /// The new head is under the old one, with the last `SetTransform` of the
+    /// blocks between them, if any
+    UnderOldHead {
+        last_dropped_transform: Option<odf::metadata::SetTransform>,
+    },
+    /// On top of the old head, or on another branch
+    Elsewhere,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

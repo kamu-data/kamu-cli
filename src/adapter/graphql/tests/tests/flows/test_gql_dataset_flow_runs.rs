@@ -3866,7 +3866,10 @@ async fn test_execute_transform_flow_error_after_compaction() {
                                             "reason": {
                                                 "message": "Input dataset was compacted",
                                                 "inputDataset": {
-                                                    "id": create_root_result.handle.did.to_string()
+                                                    "__typename": "DatasetAccessResultAccessible",
+                                                    "dataset": {
+                                                        "id": create_root_result.handle.did.to_string()
+                                                    }
                                                 }
                                             }
                                         },
@@ -5083,7 +5086,7 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The flow runs for the dataset's owner, so whoever starts it may push to
-/// network addresses only
+/// network addresses only, and only to public ones unless an administrator
 #[test_log::test(tokio::test)]
 async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
@@ -5098,6 +5101,10 @@ async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
         (
             too_long_url.as_str(),
             "the destination URL of a push must be at most 1024 bytes",
+        ),
+        (
+            "odf+http://10.0.0.5/foo",
+            "10.0.0.5 is not a public address",
         ),
     ] {
         let response = harness
@@ -5189,6 +5196,92 @@ async fn test_push_flows_are_hidden_from_readers() {
             .flows_seen_by(&foo_id, &flow_id, &maintainer_catalog)
             .await,
         json!({ "flowIds": [flow_id], "totalCount": 1, "getFlow": "GetFlowSuccess" })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A webhook delivery shows its target URL, which only maintainers see
+#[test_log::test(tokio::test)]
+async fn test_webhook_flows_are_hidden_from_readers() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let subscription_id = harness
+        .create_webhook_for_dataset_updates(&foo_id, "alpha")
+        .await;
+    let flow_id = harness
+        .trigger_webhook_flow(&foo_id, subscription_id)
+        .await
+        .to_string();
+    let reader_catalog = harness.reader_catalog(&foo_id).await;
+    let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
+
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &reader_catalog)
+            .await,
+        json!({ "flowIds": [], "totalCount": 0, "getFlow": "FlowNotFound" })
+    );
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &maintainer_catalog)
+            .await,
+        json!({ "flowIds": [flow_id], "totalCount": 1, "getFlow": "GetFlowSuccess" })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A reader of the transform who cannot read its compacted input sees the
+/// input by ID only
+#[test_log::test(tokio::test)]
+async fn test_input_dataset_compacted_follows_caller_access() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let (foo_id, bar_id) = harness.create_foo_and_derived_bar().await;
+    let flow_id = harness
+        .run_transform_failed_on_compacted_input(&bar_id, &foo_id)
+        .await;
+    let reader_catalog = harness.reader_catalog(&bar_id).await;
+
+    assert_eq!(
+        harness
+            .compacted_input_seen_by(&bar_id, &flow_id, &harness.catalog_authorized)
+            .await,
+        json!({
+            "__typename": "DatasetAccessResultAccessible",
+            "dataset": { "id": foo_id.to_string(), "name": "foo" },
+        })
+    );
+    assert_eq!(
+        harness
+            .compacted_input_seen_by(&bar_id, &flow_id, &reader_catalog)
+            .await,
+        json!({
+            "__typename": "DatasetAccessResultNotAccessible",
+            "id": foo_id.to_string(),
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_input_dataset_compacted_names_a_missing_input_by_id() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let (_, bar_id) = harness.create_foo_and_derived_bar().await;
+    let missing_dataset_id = odf::DatasetID::new_seeded_ed25519(b"missing");
+    let flow_id = harness
+        .run_transform_failed_on_compacted_input(&bar_id, &missing_dataset_id)
+        .await;
+
+    assert_eq!(
+        harness
+            .compacted_input_seen_by(&bar_id, &flow_id, &harness.catalog_authorized)
+            .await,
+        json!({
+            "__typename": "DatasetAccessResultNotAccessible",
+            "id": missing_dataset_id.to_string(),
+        })
     );
 }
 
@@ -5414,6 +5507,104 @@ impl FlowRunsHarness {
             .unwrap();
 
         response_json["datasets"]["byId"]["flows"]["runs"][trigger_method].clone()
+    }
+
+    /// Creates root `foo` and `bar` derived from it, and returns their IDs
+    async fn create_foo_and_derived_bar(&self) -> (odf::DatasetID, odf::DatasetID) {
+        let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+        let foo_id = self
+            .create_root_dataset(foo_alias.clone())
+            .await
+            .dataset_handle
+            .id;
+        let bar_id = self
+            .create_derived_dataset(
+                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
+                &[foo_alias],
+            )
+            .await
+            .dataset_handle
+            .id;
+        (foo_id, bar_id)
+    }
+
+    /// Runs a transform of `dataset_id` that fails because `input_dataset_id`
+    /// was compacted, and returns the flow ID
+    async fn run_transform_failed_on_compacted_input(
+        &self,
+        dataset_id: &odf::DatasetID,
+        input_dataset_id: &odf::DatasetID,
+    ) -> String {
+        self.run_triggered_flow(
+            self.trigger_transform_flow_mutation(dataset_id),
+            "triggerTransformFlow",
+            ts::TaskOutcome::Failed(
+                TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
+                    dataset_id: input_dataset_id.clone(),
+                })
+                .into_task_error(),
+            ),
+        )
+        .await
+    }
+
+    /// The compacted input of the failed flow, as `catalog` sees it
+    async fn compacted_input_seen_by(
+        &self,
+        dataset_id: &odf::DatasetID,
+        flow_id: &str,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        let query_code = indoc!(
+            r#"
+            query($datasetId: DatasetID!, $flowId: String!) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                getFlow(flowId: $flowId) {
+                                    ... on GetFlowSuccess {
+                                        flow {
+                                            outcome {
+                                                ... on FlowFailedError {
+                                                    reason {
+                                                        ... on TaskFailureReasonInputDatasetCompacted {
+                                                            inputDataset {
+                                                                __typename
+                                                                ... on DatasetAccessResultAccessible {
+                                                                    dataset { id name }
+                                                                }
+                                                                ... on DatasetAccessResultNotAccessible {
+                                                                    id
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+        let response = GraphQLQueryRequest::new(
+            query_code,
+            Variables::from_value(value!({
+                "datasetId": dataset_id.to_string(),
+                "flowId": flow_id,
+            })),
+        )
+        .execute(&schema_quiet(), catalog)
+        .await;
+        assert!(response.is_ok(), "{:?}", response.errors);
+        response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["runs"]["getFlow"]["flow"]
+            ["outcome"]["reason"]["inputDataset"]
+            .clone()
     }
 
     /// The flows of the dataset that `catalog` lists, and how it gets `flow_id`
@@ -5714,7 +5905,9 @@ impl FlowRunsHarness {
                                                     ...on TaskFailureReasonInputDatasetCompacted {
                                                         message
                                                         inputDataset {
-                                                            id
+                                                            __typename
+                                                            ...on DatasetAccessResultAccessible { dataset { id } }
+                                                            ...on DatasetAccessResultNotAccessible { id }
                                                         }
                                                     }
                                                 }
@@ -6096,7 +6289,9 @@ impl FlowRunsHarness {
                                                         ...on TaskFailureReasonInputDatasetCompacted {
                                                             message
                                                             inputDataset {
-                                                                id
+                                                                __typename
+                                                                ...on DatasetAccessResultAccessible { dataset { id } }
+                                                                ...on DatasetAccessResultNotAccessible { id }
                                                             }
                                                         }
                                                     }

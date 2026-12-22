@@ -13,6 +13,7 @@ use futures::TryStreamExt;
 use headers::Header as _;
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_core::*;
+use odf::storage::http::http_client_for;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tokio_util::io::ReaderStream;
 use url::Url;
@@ -250,9 +251,12 @@ pub async fn prepare_push_object_transfer_strategy(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Downloads an object from the URL the server chose, which must be at one of
+/// `addresses`
 pub async fn dataset_import_object_file(
     dataset: &dyn odf::Dataset,
     object_transfer_strategy: PullObjectTransferStrategy,
+    addresses: odf::dataset::RemoteAddresses,
 ) -> Result<(), SyncError> {
     match object_transfer_strategy.pull_strategy {
         ObjectPullStrategy::HttpDownload => {}
@@ -260,10 +264,14 @@ pub async fn dataset_import_object_file(
 
     let object_file_reference = &object_transfer_strategy.object_file;
 
-    let client = reqwest::Client::new();
+    let download_url = &object_transfer_strategy.download_from.url;
+    addresses
+        .check_ip_host(download_url)
+        .map_err(|e| e.into_unsupported(&url_without_query(download_url)))?;
+    let client = http_client_for(&http::HeaderMap::new(), addresses);
 
     let response = client
-        .get(object_transfer_strategy.download_from.url.clone())
+        .get(download_url.clone())
         .headers(reconstruct_header_map(
             object_transfer_strategy.download_from.headers,
         )?)
@@ -323,9 +331,12 @@ pub async fn dataset_import_object_file(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Uploads an object to the URL the server chose, which must be at one of
+/// `addresses`
 pub(crate) async fn dataset_export_object_file(
     dataset: &dyn odf::Dataset,
     object_transfer_strategy: PushObjectTransferStrategy,
+    addresses: odf::dataset::RemoteAddresses,
 ) -> Result<(), SyncError> {
     let upload_to = match object_transfer_strategy.push_strategy {
         ObjectPushStrategy::SkipUpload => {
@@ -340,6 +351,10 @@ pub(crate) async fn dataset_export_object_file(
             .upload_to
             .ok_or_else(|| "The server sent no URL to upload the object to".int_err())?,
     };
+
+    addresses
+        .check_ip_host(&upload_to.url)
+        .map_err(|e| e.into_unsupported(&url_without_query(&upload_to.url)))?;
 
     let object_file_reference = &object_transfer_strategy.object_file;
 
@@ -357,7 +372,7 @@ pub(crate) async fn dataset_export_object_file(
 
     let reader_stream = ReaderStream::new(stream);
 
-    let client = reqwest::Client::new();
+    let client = http_client_for(&http::HeaderMap::new(), addresses);
 
     let mut header_map = reconstruct_header_map(upload_to.headers)?;
     header_map.append(

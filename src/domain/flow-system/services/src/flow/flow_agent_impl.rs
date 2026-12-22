@@ -199,7 +199,8 @@ impl FlowAgentImpl {
                             )],
                             None,
                         )
-                        .await?;
+                        .await
+                        .int_err()?;
                 }
             }
         }

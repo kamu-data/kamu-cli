@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 const ADMIN: &str = BaseTaskServiceHarness::ADMIN;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Outcome {
     Allowed,
     Denied,
@@ -216,6 +216,60 @@ async fn test_access_to_a_task_follows_access_to_its_target() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_syncs_are_hidden_from_those_who_do_not_maintain_the_target() {
+    use Outcome::{Allowed, Denied, Hidden};
+
+    // Read and delete of a transform, a `SyncFrom` and a `SyncTo`
+    let cases = [
+        ("alice", [[Allowed; 2]; 3]),
+        ("maintainer", [[Allowed; 2]; 3]),
+        ("editor", [[Allowed, Denied], [Hidden; 2], [Hidden; 2]]),
+        ("reader", [[Allowed, Denied], [Hidden; 2], [Hidden; 2]]),
+        (ADMIN, [[Allowed; 2]; 3]),
+    ];
+
+    let harness = TaskAccessHarness::new().await;
+    let transform = harness
+        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+        .await;
+    let sync_from = harness
+        .apply_task_as_admin(BaseTaskServiceHarness::sync_from_spec(
+            "Dataset:alice/foo",
+            "https://example.com/foo/",
+            None,
+        ))
+        .await;
+    let sync_to = harness
+        .apply_task_as_admin(BaseTaskServiceHarness::sync_to_spec(
+            "Dataset:alice/foo",
+            "odf+https://example.com/foo/",
+            None,
+        ))
+        .await;
+
+    for (actor, expected) in &cases {
+        let mut outcomes = Vec::new();
+        for task in [&transform, &sync_from, &sync_to] {
+            let mut task_outcomes = Vec::new();
+            for operation in [
+                ResourceOperation::Read { resource: task },
+                ResourceOperation::Delete { resource: task },
+            ] {
+                let request = ResourceOperationRequest {
+                    account: &task.headers().account,
+                    operation,
+                };
+                task_outcomes.push(Outcome::of(harness.check_operation(actor, &request).await));
+            }
+            outcomes.push(task_outcomes);
+        }
+        assert_eq!(outcomes, expected, "{actor}");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_listing_another_account_is_for_administrators() {
     let harness = BaseTaskServiceHarness::new().await;
     let dataset = harness.add_dataset("alice", "foo").await;
@@ -241,9 +295,9 @@ async fn test_listing_another_account_is_for_administrators() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
-    let harness = BaseTaskServiceHarness::new().await;
-    let dataset = harness.add_dataset("alice", "foo").await;
+async fn test_listing_tasks_of_a_dataset_is_for_its_maintainers() {
+    let harness = TaskAccessHarness::new().await;
+    let dataset = &harness.dataset;
     let targets = |all_readable| ResourceListTargets {
         dataset_ids: vec![dataset.did.clone()],
         all_readable,
@@ -252,9 +306,12 @@ async fn test_listing_tasks_of_a_dataset_is_for_its_readers() {
     let readable = targets(true);
     let unreadable = targets(false);
 
+    // A search may return syncs, which readers do not see
     for (actor, targets, expected) in [
-        ("carol", &readable, Outcome::Allowed),
-        ("carol", &unreadable, Outcome::Denied),
+        ("maintainer", &readable, Outcome::Allowed),
+        ("maintainer", &unreadable, Outcome::Denied),
+        ("editor", &readable, Outcome::Denied),
+        ("reader", &readable, Outcome::Denied),
         ("alice", &unreadable, Outcome::Allowed),
         (ADMIN, &unreadable, Outcome::Allowed),
     ] {

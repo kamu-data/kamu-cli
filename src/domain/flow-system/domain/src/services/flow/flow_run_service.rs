@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
-use event_sourcing::LoadError;
+use event_sourcing::{ConcurrentModificationError, LoadError, SaveError};
 use internal_error::{ErrorIntoInternal, InternalError};
 
 use crate::{
@@ -59,8 +59,31 @@ pub trait FlowRunService: Sync + Send {
 
 #[derive(thiserror::Error, Debug)]
 pub enum RunFlowError {
+    /// The flow changed while it was being saved; running it again in a new
+    /// transaction may succeed
+    #[error(transparent)]
+    ConcurrentModification(ConcurrentModificationError),
+
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl From<SaveError> for RunFlowError {
+    fn from(value: SaveError) -> Self {
+        match value {
+            SaveError::ConcurrentModification(err) => Self::ConcurrentModification(err),
+            SaveError::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<RunFlowError> for SaveError {
+    fn from(value: RunFlowError) -> Self {
+        match value {
+            RunFlowError::ConcurrentModification(err) => Self::ConcurrentModification(err),
+            RunFlowError::Internal(err) => Self::Internal(err),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

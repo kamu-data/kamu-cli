@@ -115,6 +115,7 @@ added later does not make stored tasks unreadable.
   | No push to `ipfs` or `ipns` URLs: an `ipns` push publishes under a key of the node, and an `ipfs` address changes with every update | everyone |
   | No push to plain `http(s)` URLs, which are read-only; `odf+http(s)` ones push | everyone |
   | An S3 URL names its host: the bucket for `s3://`, which takes no port, the store for `s3+http(s)://`. An `endpoint` is an `http(s)` address and nothing more. Other forms would stop the worker | everyone |
+  | The URL's host, and an S3 `endpoint`'s, is at a public address: not loopback, private, link-local, shared (`100.64.0.0/10`), unspecified, nor an IPv6 address embedding one. A host name is resolved, and one that does not resolve passes, as the transfer's own resolver refuses it (`SyncEndpointRules::check_hosts`). In E2E mode (`SyncAddressConfig::loopback_hosts_only`) only loopback addresses pass, and a name that does not resolve is refused | everyone but administrators |
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
   of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
   256 characters, since the queue indexes the key and an index entry has a size limit, and for the same
@@ -158,12 +159,14 @@ every check.
 | Operation | Allowed to |
 | --- | --- |
 | Create, update | Anyone who maintains the target, as the task runs with [their own permissions](#whom-a-task-runs-as). A `Probe` has no target: administrators only |
-| Read | The account itself, and anyone who reads the target |
+| Read | The account itself, and anyone who reads the target. A `SyncFrom` or `SyncTo` takes `Maintain` on it, as its spec names the remote and the secret sets it uses |
 | Delete (cancel) | The account itself, and anyone who maintains the target |
-| List another account | Administrators; with `--target`, anyone who reads all the given datasets |
+| List another account | Administrators; with `--target`, anyone who maintains all the given datasets |
 
-A principal who cannot read the target does not see the task at all. A task without a target is
-visible to its own account only.
+A principal who cannot read the target does not see the task at all, nor a sync whose target they
+do not maintain. A task without a target is visible to its own account only. A search is allowed or
+refused as a whole and cannot leave the syncs out, so listing by target takes `Maintain`, though a
+reader may get each other task by its ID.
 
 **Commands and API.** Tasks have no commands or GraphQL operations of their own; the generic
 [resource commands](resources-framework.md#12-cli) and queries cover them:
@@ -433,7 +436,8 @@ its creator may not lend it the node's permissions. For the tasks that the node 
 - **Every run authorizes anew,** also one that continues a saved plan. A right lost while the task waited is noticed.
 - **The log tells a hidden dataset from a missing one**; the task does not: both end it with
   [`ExecutionDenied`](#dataset-operations).
-- **`WebhookDelivery` and `Probe` use no dataset,** so nothing is checked for them.
+- **`Probe` uses no dataset,** so nothing is checked for it. `WebhookDelivery` runs no dataset operation; one that a
+  user applied [checks `Maintain` itself](#webhookdelivery).
 - A task whose identity cannot be read does not start, as any other that [fails to start](#5-worker-runtime).
 
 ### Rejected approaches
@@ -662,6 +666,11 @@ Without `auth`, the credentials depend on the task:
 | A pull the node created, such as for a flow, or a task running as an administrator | What the node has access to: its stored access tokens, its cloud credentials, its disk and IPFS |
 | Any other, a push the node created for a flow included: anyone who maintains the dataset may start that flow | No credentials |
 
+Unless the node created a pull, or the identity is an administrator, the remote and every server it sends the
+transfer to must be at a public address ([dataset-sync.md](dataset-sync.md#4-sync-requests)). A push the node created
+for a flow may reach any address only when its identity, the dataset's owner, is an administrator. Such a refusal
+fails the task as a broken rule of apply.
+
 Besides the [shared failures](#dataset-operations), where `ExecutionDenied` stands for a local refusal of the target
 or of an input that the pulled blocks activate:
 
@@ -718,6 +727,10 @@ sequenceDiagram
 - **Target.** The dataset of the subscription. It decides the [account, and who creates and sees the
   task](#2-task-resource). Whoever maintains the dataset also manages its subscriptions, so they may apply a delivery,
   with a payload of their own.
+- **Lost `Maintain`.** The node signs that payload with the subscription's secret, so before each attempt of a
+  delivery it did not create, the worker checks that the task's identity still maintains the target. If not, nothing
+  is sent and the task fails, not recoverably, with [`ExecutionDenied`](#dataset-operations). A delivery the node
+  created is not checked.
 - **Order.** The [concurrency key](#4-task-queue) is the subscription, so its deliveries go out one at a time.
 - **Attempts.** `WebhookDeliveryProgress` counts them. The delivery ID is the task's ID, so an attempt after a
   crash or a shutdown repeats the ID with the next number.

@@ -147,6 +147,7 @@ async fn test_push_targets_the_dataset_with_its_destination() {
     );
     assert!(task_push.force);
     assert!(!task_push.create_if_not_exists);
+    assert!(task_push.started_by_administrator);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -205,14 +206,15 @@ impl DatasetTaskPlannersHarness {
         }
     }
 
-    /// A forced push that may not create the remote dataset, so that both
-    /// options differ from their defaults
+    /// A forced push by an administrator that may not create the remote
+    /// dataset, so that every option differs from its default
     async fn plan_push(&self, created: &CreateDatasetResult) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetPush {
             dataset_id: created.dataset_handle.id.clone(),
             destination: Self::push_destination(),
             force: true,
             create_if_not_exists: false,
+            started_by_administrator: true,
         }
         .into_logical_plan();
         self.prepare::<PushDatasetTaskPlanner>(&logical_plan).await

@@ -337,6 +337,16 @@ async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
             C::ReferencedObjectMissing,
             "SecretSet '",
         ),
+        (
+            SyncSpec::pull("http://169.254.169.254/latest/", None),
+            C::BusinessValidationFailed,
+            "169.254.169.254 is not a public address",
+        ),
+        (
+            SyncSpec::push("odf+http://127.0.0.1:8080/acme/foo", None),
+            C::BusinessValidationFailed,
+            "127.0.0.1 is not a public address",
+        ),
     ] {
         let decision = harness.apply_task("alice", None, None, spec).await.unwrap();
 
@@ -360,6 +370,7 @@ async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
     for mut spec in [
         SyncSpec::pull("file:///var/lib/kamu/foo/", None),
         SyncSpec::push("file:///var/lib/kamu/foo/", None),
+        SyncSpec::push("odf+http://127.0.0.1:8080/acme/foo", None),
     ] {
         spec["target"] = json!("Dataset:alice/foo");
         let state = harness.apply_task_as_admin(spec).await;

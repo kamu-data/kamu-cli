@@ -427,7 +427,7 @@ impl ClientSideHarness {
             .run(
                 &PullLocalTarget::existing(dataset_handle.clone()),
                 &src_ref,
-                &odf::dataset::RemoteAccess::Node,
+                &odf::dataset::RemoteAccess::node(),
                 SyncOptions::default(),
                 None,
                 SyncFromJobAttempt::untracked(),

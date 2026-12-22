@@ -65,6 +65,9 @@ strum = { version = "0.28", default-features = false, features = [
 thiserror = { version = "2", default-features = false, features = [
     "std",
 ] }
+tokio = { version = "1", default-features = false, features = [
+    "net",
+] }
 tokio-stream = { version = "0.1", default-features = false }
 tracing = { version = "0.1", default-features = false }
 url = { version = "2", default-features = false }

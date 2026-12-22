@@ -183,7 +183,7 @@ impl fs::FlowController for FlowControllerReset {
         success_flow_state: &fs::FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let reset_result = ats::TaskResultDatasetReset::from_task_result(task_result)
             .int_err()?
             .reset_result;
@@ -212,8 +212,7 @@ impl fs::FlowController for FlowControllerReset {
                 &success_flow_state.flow_binding,
                 activation_cause,
             )
-            .await
-            .int_err()?;
+            .await?;
 
         Ok(())
     }

@@ -921,7 +921,7 @@ impl LocalPullHarness {
             .sync_from(
                 SyncFromRequest {
                     src: self.remote_ref(),
-                    src_access: odf::dataset::RemoteAccess::Node,
+                    src_access: odf::dataset::RemoteAccess::node(),
                     dst: SyncFromTarget::Existing {
                         dataset: ResolvedDataset::new(stored.dataset, handle),
                         expected_head: None,

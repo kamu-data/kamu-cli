@@ -46,7 +46,7 @@ impl SyncRequestBuilder {
             self.remote_dataset_url_resolver.as_ref(),
             self.dataset_factory.as_ref(),
             dst_ref,
-            &odf::dataset::RemoteAccess::Node,
+            &odf::dataset::RemoteAccess::node(),
             create_dst_if_not_exists,
         )
         .await?;

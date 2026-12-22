@@ -356,7 +356,7 @@ impl IpnsPushHarness {
             src_head: created.head.clone(),
             dst: SyncRefRemote {
                 url: Arc::new(url),
-                access: odf::dataset::RemoteAccess::Node,
+                access: odf::dataset::RemoteAccess::node(),
                 dataset,
             },
             dst_head: None,

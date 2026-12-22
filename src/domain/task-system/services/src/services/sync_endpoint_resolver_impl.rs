@@ -12,8 +12,10 @@ use std::sync::Arc;
 use kamu_configuration::ConfigValueResolver;
 use kamu_task_system::{
     ResolveSyncEndpointError,
+    SyncAddressConfig,
     SyncDirection,
     SyncEndpointResolver,
+    SyncEndpointRights,
     SyncEndpointRules,
 };
 
@@ -21,14 +23,19 @@ use kamu_task_system::{
 
 pub struct SyncEndpointResolverImpl {
     config_value_resolver: Arc<dyn ConfigValueResolver>,
+    address_config: Arc<SyncAddressConfig>,
 }
 
 #[dill::component(pub)]
 #[dill::interface(dyn SyncEndpointResolver)]
 impl SyncEndpointResolverImpl {
-    pub fn new(config_value_resolver: Arc<dyn ConfigValueResolver>) -> Self {
+    pub fn new(
+        config_value_resolver: Arc<dyn ConfigValueResolver>,
+        address_config: Arc<SyncAddressConfig>,
+    ) -> Self {
         Self {
             config_value_resolver,
+            address_config,
         }
     }
 
@@ -88,14 +95,25 @@ impl SyncEndpointResolver for SyncEndpointResolverImpl {
         principal: &odf::metadata::auth::PrincipalHandle,
         endpoint: odf::metadata::tasks::SyncEndpointInput,
         account_id: &odf::AccountID,
-        may_use_node: bool,
+        rights: SyncEndpointRights,
         direction: SyncDirection,
     ) -> Result<odf::metadata::tasks::SyncEndpoint, ResolveSyncEndpointError> {
         let maybe_auth = match endpoint.auth {
             Some(auth) => Some(self.resolve_auth(principal, auth, account_id).await?),
             None => None,
         };
-        SyncEndpointRules::check(&endpoint.url, maybe_auth.as_ref(), may_use_node, direction)?;
+        let url = SyncEndpointRules::check(
+            &endpoint.url,
+            maybe_auth.as_ref(),
+            rights.may_use_node,
+            direction,
+        )?;
+        SyncEndpointRules::check_hosts(
+            &url,
+            maybe_auth.as_ref(),
+            self.address_config.addresses(rights),
+        )
+        .await?;
         Ok(odf::metadata::tasks::SyncEndpoint {
             url: endpoint.url,
             auth: maybe_auth,

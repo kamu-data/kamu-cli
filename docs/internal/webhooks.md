@@ -214,6 +214,7 @@ The callers differ in what they add:
 | --- | --- | --- |
 | Caller | `WebhookDeliveryTaskWorker` ([task-resources.md](task-resources.md#webhookdelivery)) | `WebhookDeliveryWorkerImpl` ([task-system.md](task-system.md#74-webhook-delivery)) |
 | Subscription status | Sends only if it is `Enabled` and takes the event type | Not checked |
+| A delivery a user applied | Sends only while its identity maintains the dataset | Users apply none |
 | Delivery ID | The task's ID | New for each task |
 | A send cut off by a shutdown or a crash | Sent again as the next attempt of the same delivery | The task runs again, as a new delivery |
 | Flow retry | A new task, so a new delivery | The same |

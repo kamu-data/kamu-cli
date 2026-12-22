@@ -13,6 +13,9 @@ use background_agent_host::CancellationToken;
 use chrono::TimeDelta;
 use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
+use kamu_accounts::Principal;
+use kamu_adapter_task_dataset::ExecutionDenied;
+use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionError};
 use kamu_resources::{CreationProvenance, DeclarativeResourceState, ResourceConditionsPatch};
 use kamu_task_system::{
     TaskErrorPayload,
@@ -123,6 +126,16 @@ impl WebhookDeliveryTaskWorker {
                         TaskSpanOutcome::NoOp.record();
                         return Ok(TaskExecutionEnd::Finished);
                     }
+                    Preparation::Denied(dataset_id) => {
+                        tracing::warn!(
+                            %dataset_id,
+                            "Nothing sent: the identity of the task does not maintain the dataset"
+                        );
+                        let outcome = Self::denied_outcome(dataset_id)?;
+                        execution.finish(outcome, OnCancellation::Cancel).await?;
+                        TaskSpanOutcome::Failed.record();
+                        return Ok(TaskExecutionEnd::Finished);
+                    }
                     Preparation::Cancelled => {
                         execution.cancel().await?;
                         TaskSpanOutcome::Cancelled.record();
@@ -195,9 +208,10 @@ impl WebhookDeliveryTaskWorker {
         }
     }
 
-    /// Counts the next attempt and signs its request, if the subscription still
-    /// takes the event. The task is written first: an execution that lost its
-    /// claim records no attempt
+    /// Counts the next attempt and signs its request, if the identity of the
+    /// task may still send it and the subscription still takes the event. The
+    /// task is written first: an execution that lost its claim records no
+    /// attempt
     async fn prepare(
         execution: &TaskExecution,
         delivery: &ClaimedDelivery,
@@ -208,11 +222,19 @@ impl WebhookDeliveryTaskWorker {
                 let prepared = transaction!(
                     #[catalog(execution.catalog())]
                     |task_queue_service: Arc<TaskQueueService>,
+                     principal: Arc<Principal>,
+                     dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
                      webhook_subscription_query_service: Arc<
                         dyn WebhookSubscriptionQueryService,
                     >,
                      webhook_delivery_service: Arc<dyn WebhookDeliveryService>|
                      -> Result<_, PrepareError> {
+                        if let Some(dataset_id) = delivery
+                            .denied_dataset(&principal, dataset_permission_checker.as_ref())
+                            .await?
+                        {
+                            return Ok(Preparation::Denied(dataset_id));
+                        }
                         if !delivery
                             .is_wanted(webhook_subscription_query_service.as_ref())
                             .await?
@@ -311,6 +333,21 @@ impl WebhookDeliveryTaskWorker {
             .await
     }
 
+    /// The same outcome as of a task of a dataset job that may not use its
+    /// dataset
+    fn denied_outcome(
+        dataset_id: odf::DatasetID,
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
+        Ok(odf::metadata::tasks::TaskOutcome::Failed(
+            odf::metadata::tasks::TaskOutcomeFailed {
+                message: "A dataset that the task needs does not exist, or the task may not use it"
+                    .to_string(),
+                recoverable: false,
+                error: Some(ExecutionDenied::new(dataset_id).to_task_error().int_err()?),
+            },
+        ))
+    }
+
     fn failed_outcome(
         failure: &WebhookDeliveryFailed,
     ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
@@ -349,6 +386,7 @@ struct ClaimedDelivery {
     payload: serde_json::Value,
     maybe_watermark: Option<WebhookWatermark>,
     retries: WebhookRetrySchedule,
+    is_by_node: bool,
 }
 
 impl ClaimedDelivery {
@@ -373,6 +411,7 @@ impl ClaimedDelivery {
                 None
             },
             retries: WebhookRetrySchedule::new(params.retry_policy.as_ref()),
+            is_by_node,
         })
     }
 
@@ -381,6 +420,33 @@ impl ClaimedDelivery {
             delivery_id: self.id,
             number: progress.attempt,
             record_id: WebhookDeliveryID::new(progress.attempt_id),
+        }
+    }
+
+    /// The target dataset, when the identity of a task that the node did not
+    /// create no longer maintains it. The payload is that identity's own, and
+    /// the node signs it with the subscription's secret. Only administrators
+    /// apply a task without a target
+    async fn denied_dataset(
+        &self,
+        principal: &Principal,
+        dataset_permission_checker: &dyn DatasetPermissionChecker,
+    ) -> Result<Option<odf::DatasetID>, InternalError> {
+        if self.is_by_node {
+            return Ok(None);
+        }
+        let Some(dataset_id) = &self.dataset_id else {
+            return Ok(None);
+        };
+        match dataset_permission_checker
+            .check_permission(principal, dataset_id, DatasetPermission::Maintain)
+            .await
+        {
+            Ok(()) => Ok(None),
+            Err(DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_)) => {
+                Ok(Some(dataset_id.clone()))
+            }
+            Err(DatasetPermissionError::Internal(err)) => Err(err),
         }
     }
 
@@ -408,6 +474,8 @@ impl ClaimedDelivery {
 enum Preparation {
     Prepared(WebhookDeliveryProgress, PreparedWebhookRequest),
     NotWanted,
+    /// The identity of the task may no longer send to the dataset's subscription
+    Denied(odf::DatasetID),
     Cancelled,
 }
 

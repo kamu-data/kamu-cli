@@ -474,7 +474,7 @@ its own consumer in front:
 | Consumer | `FlowAgentImpl` | `FlowTaskMessageConsumer` |
 | Message | `TaskProgressMessage` | `ResourceLifecycleMessage::StatusUpdated` that sets `TaskStatus` |
 | Finds the flow by | `METADATA_TASK_FLOW_ID` | The `FlowRun` owner reference |
-| On a concurrent change of the flow | Stops at the message | Processes the message again, in a new transaction |
+| On a concurrent change of the flow, or of a flow its success is passed on to | Stops at the message | Processes the message again, in a new transaction |
 
 `FlowTaskMessageConsumer` takes the progress from the message and never reads the resource, so a flow
 completes even if its task was purged meanwhile. It ignores a task that is not the latest of the flow
@@ -519,6 +519,10 @@ A `NoOp` does not say whether the ingest skipped its source as [uncacheable](pol
 which the flow shows. `FlowControllerIngest` asks the metadata of the dataset (`IngestFlowEvaluator`). If that
 fails, it logs the error and records the source as cacheable: an error here would keep the flow from finishing.
 
+An outcome the controller cannot convert, such as a result that does not decode, fails the flow for good with the
+general error "The outcome of the task could not be read". `FlowTaskMessageConsumer` logs why: an error there would
+stop the consumer, and with it every flow of the new task system.
+
 #### Repeated and skipped states
 
 A task can be queued again after its worker stopped, can finish without running, and its messages can
@@ -549,7 +553,9 @@ its deletion, which cancels it, unless it already finished.
 A legacy task is cancelled in the transaction that aborts the flow. For a `Task` resource, the abort
 only says what happened to the flow: the projector of the [process state](#projector-reactions) posts
 `FlowProcessLifecycleMessage::FlowAborted`, and `FlowTaskMessageConsumer` requests the deletion of the
-flow's latest task (`FlowState::last_task_resource_id`). A worker may be writing to the resource at that
+flow's latest task (`FlowState::last_task_resource_id`). It leaves alone a task that has finished, such as the
+attempt of a flow aborted while waiting for its retry, or whose deletion was requested already: the snapshot of
+the resource says both. A worker may be writing to the resource at that
 moment: the consumer retries on such a conflict, while a conflict inside the abort would roll the abort
 back, and stop a consumer that started it.
 
@@ -615,7 +621,9 @@ trigger; batching itself happens in scheduling ([§6](#reactive-batching)), not 
 ### Propagation
 
 When a flow succeeds with a non-empty result, the flow agent calls the controller's
-`propagate_success`. Dataset controllers turn the task result into a `ResourceUpdate` cause whose
+`propagate_success`. A concurrent change of a downstream flow comes back as `SaveError::ConcurrentModification`,
+through the sensors (`FlowSensorSensitizationError::ConcurrentModification`) and `RunFlowError`, so that the
+consumer of a `Task` resource's progress can [process the message again](#progress-of-a-task). Dataset controllers turn the task result into a `ResourceUpdate` cause whose
 source is `UpstreamFlow` and dispatch it with their own binding as input:
 
 | Controller | Result → cause |

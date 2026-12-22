@@ -117,7 +117,7 @@ impl fs::FlowController for FlowControllerVerify {
         _success_flow_state: &fs::FlowState,
         _task_result: &ts::TaskResult,
         _finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         Ok(())
     }
 }

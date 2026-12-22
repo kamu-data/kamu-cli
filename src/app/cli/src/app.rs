@@ -1015,6 +1015,11 @@ pub fn register_config_in_catalog(
         config.webhooks.secret_encryption_key.clone(),
         is_e2e_testing,
     ));
+
+    // E2E tests sync between local nodes, and must never reach another host
+    catalog_builder.add_value(kamu_task_system::SyncAddressConfig {
+        loopback_hosts_only: is_e2e_testing,
+    });
     //
 
     // Search configuration

@@ -30,15 +30,21 @@ use crate::utils::make_logged_clients;
 
 /// An administrator applies a garbage collection of alice's private dataset. No
 /// worker serves the kind, so the task finishes at once as rejected. The task is
-/// in alice's account, and those who may read the dataset may list and read it
+/// in alice's account: those who may read the dataset read it, and those who
+/// maintain the dataset also list it, as only they may see its syncs
 pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiServerClient) {
-    let [alice, mut reader] = make_logged_clients(&anonymous, ["alice", "reader"]).await;
+    let [alice, mut reader, mut maintainer] =
+        make_logged_clients(&anonymous, ["alice", "reader", "maintainer"]).await;
     let reader_id = reader.auth().logged_account_id();
+    let maintainer_id = maintainer.auth().logged_account_id();
     let harness = TaskAccessHarness::new(anonymous, alice).await;
     let dataset_id = harness.create_private_dataset("scores").await;
-    harness
-        .grant(&dataset_id, &reader_id, AccountToDatasetRelation::Reader)
-        .await;
+    for (account_id, relation) in [
+        (&reader_id, AccountToDatasetRelation::Reader),
+        (&maintainer_id, AccountToDatasetRelation::Maintainer),
+    ] {
+        harness.grant(&dataset_id, account_id, relation).await;
+    }
 
     let admin = &harness.admin;
     admin.apply_garbage_collection("alice/scores").await;
@@ -65,10 +71,15 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         .id();
 
     let manifest = ResourceCtx::garbage_collection_manifest("alice/scores");
-    for account in ["alice", "reader"] {
+    for account in ["alice", "maintainer", "reader"] {
         let ctx = harness.login(account).await;
-        for list in [list_by_alias, list_by_did, list_by_pattern, list_any_type] {
-            assert_eq!(ctx.list_names_of(&list).await, [name.as_str()], "{account}");
+        if account == "reader" {
+            ctx.assert_failure(["list", "tasks", "--target", "alice/scores"], None)
+                .await;
+        } else {
+            for list in [list_by_alias, list_by_did, list_by_pattern, list_any_type] {
+                assert_eq!(ctx.list_names_of(&list).await, [name.as_str()], "{account}");
+            }
         }
 
         for selector in [task_id.clone(), format!("tasks/{task_id}")] {
@@ -106,16 +117,17 @@ pub async fn test_resources_task_access_follows_its_target(anonymous: KamuApiSer
         TaskAccessHarness::find_tasks_of_alice(&reader, json!({})).await,
         Err("Unauthorized".to_owned())
     );
+    let by_target = json!({"targets": ["alice/scores"], "visibility": "INCLUDE_DELETED"});
     assert_eq!(
-        TaskAccessHarness::find_tasks_of_alice(
-            &reader,
-            json!({"targets": ["alice/scores"], "visibility": "INCLUDE_DELETED"})
-        )
-        .await,
+        TaskAccessHarness::find_tasks_of_alice(&reader, by_target.clone()).await,
+        Err("Unauthorized".to_owned())
+    );
+    assert_eq!(
+        TaskAccessHarness::find_tasks_of_alice(&maintainer, by_target).await,
         Ok(1)
     );
 
-    check_watch_follows_access(&harness, &reader_id, &dataset_id).await;
+    check_watch_follows_access(&harness, &maintainer_id, &dataset_id).await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -345,21 +357,25 @@ pub async fn test_resources_task_targets_in_single_tenant(mut client: KamuApiSer
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The reader watches one dataset by ID and others by a pattern, and loses and
-/// regains access to the first
+/// The maintainer watches one dataset by ID and others by a pattern, and loses
+/// and regains access to the first
 async fn check_watch_follows_access(
     harness: &TaskAccessHarness,
-    reader_id: &odf::AccountID,
+    maintainer_id: &odf::AccountID,
     lost_dataset_id: &odf::DatasetID,
 ) {
     let admin = &harness.admin;
     let dataset_id = harness.create_private_dataset("totals").await;
     harness
-        .grant(&dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .grant(
+            &dataset_id,
+            maintainer_id,
+            AccountToDatasetRelation::Maintainer,
+        )
         .await;
 
     let lost_did = lost_dataset_id.to_string();
-    let ctx = harness.login("reader").await;
+    let ctx = harness.login("maintainer").await;
     let listing = [
         "tasks",
         "--target",
@@ -371,7 +387,7 @@ async fn check_watch_follows_access(
     let mut watch = WatchReader::start(&ctx, &listing);
     assert_eq!(watch.next_target().await, "alice/scores");
 
-    harness.revoke(lost_dataset_id, reader_id).await;
+    harness.revoke(lost_dataset_id, maintainer_id).await;
     admin.apply_garbage_collection("alice/scores").await;
     admin.apply_garbage_collection("alice/totals").await;
     assert_eq!(watch.next_target().await, "alice/totals");
@@ -380,7 +396,11 @@ async fn check_watch_follows_access(
     assert_eq!(ctx.list_names_of(&listing).await.len(), 1);
 
     harness
-        .grant(lost_dataset_id, reader_id, AccountToDatasetRelation::Reader)
+        .grant(
+            lost_dataset_id,
+            maintainer_id,
+            AccountToDatasetRelation::Maintainer,
+        )
         .await;
     admin.apply_garbage_collection("alice/scores").await;
     watch.wait_row(|row| row["Target"] == "alice/scores").await;

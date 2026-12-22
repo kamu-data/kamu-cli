@@ -15,6 +15,7 @@ kamu_task_system::task_definition_struct! {
         pub destination: odf::metadata::tasks::SyncEndpoint,
         pub force: bool,
         pub create_if_not_exists: bool,
+        pub started_by_administrator: bool,
     }
     => "dev.kamu.tasks.dataset.push"
 }

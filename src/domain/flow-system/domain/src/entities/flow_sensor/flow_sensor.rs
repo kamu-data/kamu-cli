@@ -10,7 +10,8 @@
 use std::any::Any;
 
 use chrono::{DateTime, Utc};
-use internal_error::InternalError;
+use event_sourcing::{ConcurrentModificationError, SaveError};
+use internal_error::{ErrorIntoInternal, InternalError};
 use thiserror::Error;
 
 use crate::{FlowActivationCause, FlowBinding, FlowScope, ReactiveRule};
@@ -26,11 +27,13 @@ pub trait FlowSensor: Send + Sync + Any {
 
     fn update_rule(&self, rule: ReactiveRule);
 
+    /// Fails with a concurrent modification when a flow it runs changed
+    /// meanwhile
     async fn on_activated(
         &self,
         catalog: &dill::Catalog,
         activation_time: DateTime<Utc>,
-    ) -> Result<(), InternalError>;
+    ) -> Result<(), SaveError>;
 
     async fn on_sensitized(
         &self,
@@ -61,8 +64,33 @@ pub enum FlowSensorSensitizationError {
     #[error("Flow binding unexpected: {binding:?}")]
     InvalidInputFlowBinding { binding: FlowBinding },
 
+    /// A flow the sensor runs changed meanwhile
+    #[error(transparent)]
+    ConcurrentModification(ConcurrentModificationError),
+
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl From<SaveError> for FlowSensorSensitizationError {
+    fn from(value: SaveError) -> Self {
+        match value {
+            SaveError::ConcurrentModification(err) => Self::ConcurrentModification(err),
+            SaveError::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<FlowSensorSensitizationError> for SaveError {
+    fn from(value: FlowSensorSensitizationError) -> Self {
+        use FlowSensorSensitizationError as E;
+
+        match value {
+            E::ConcurrentModification(err) => Self::ConcurrentModification(err),
+            E::Internal(err) => Self::Internal(err),
+            err @ E::InvalidInputFlowBinding { .. } => Self::Internal(err.int_err()),
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

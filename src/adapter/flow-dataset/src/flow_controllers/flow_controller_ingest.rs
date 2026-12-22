@@ -115,7 +115,7 @@ impl FlowControllerIngest {
         &self,
         flow_state: &fs::FlowState,
         previous_flow_finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let activation_cause =
             fs::FlowActivationCause::IterationFinished(fs::FlowActivationCauseIterationFinished {
                 activation_time: previous_flow_finish_time,
@@ -130,8 +130,7 @@ impl FlowControllerIngest {
                 None,
                 flow_state.config_snapshot.clone(),
             )
-            .await
-            .int_err()?;
+            .await?;
 
         Ok(())
     }
@@ -217,7 +216,7 @@ impl fs::FlowController for FlowControllerIngest {
         success_flow_state: &fs::FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let task_result_update =
             ats::TaskResultDatasetUpdate::from_task_result(task_result).int_err()?;
 
@@ -263,8 +262,7 @@ impl fs::FlowController for FlowControllerIngest {
                         &success_flow_state.flow_binding,
                         activation_cause,
                     )
-                    .await
-                    .int_err()?;
+                    .await?;
             }
         }
 

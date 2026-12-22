@@ -147,7 +147,7 @@ impl fs::FlowController for FlowControllerCompact {
         success_flow_state: &fs::FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let compact_compaction_result =
             ats::TaskResultDatasetHardCompact::from_task_result(task_result)
                 .int_err()?
@@ -185,8 +185,7 @@ impl fs::FlowController for FlowControllerCompact {
                         &success_flow_state.flow_binding,
                         activation_cause,
                     )
-                    .await
-                    .int_err()?;
+                    .await?;
 
                 Ok(())
             }

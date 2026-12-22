@@ -33,6 +33,9 @@ background-agent-host = { workspace = true }
 common-macros = { workspace = true }
 database-common = { workspace = true }
 internal-error = { workspace = true }
+kamu-accounts = { workspace = true }
+kamu-adapter-task-dataset = { workspace = true }
+kamu-datasets = { workspace = true }
 kamu-resources = { workspace = true }
 kamu-task-system = { workspace = true }
 kamu-task-system-services = { workspace = true }

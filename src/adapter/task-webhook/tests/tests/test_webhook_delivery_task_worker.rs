@@ -18,6 +18,7 @@ use database_common::PaginationOpts;
 use database_common::testing::in_committed_transaction;
 use dill::CatalogBuilder;
 use internal_error::InternalError;
+use kamu_adapter_task_dataset::ExecutionDenied;
 use kamu_adapter_task_webhook::{
     WebhookDeliveryFailed,
     WebhookDeliveryFailureReason,
@@ -25,6 +26,7 @@ use kamu_adapter_task_webhook::{
     WebhookDeliveryTaskWorker,
     register_worker_dependencies,
 };
+use kamu_datasets::DatasetPermission;
 use kamu_resources::{DeclarativeResourceState, ResourceID};
 use kamu_task_system::{ClaimToken, KamuTaskKind, TaskQueueRepository, WebhookDeliveryProgress};
 use kamu_task_system_services::testing::{
@@ -186,21 +188,39 @@ async fn test_nothing_is_sent_when_the_subscription_does_not_take_the_event() {
 #[test_log::test(tokio::test)]
 async fn test_a_delivery_applied_directly_leaves_the_watermark() {
     let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
-    let task = harness
-        .apply_task(
-            WebhookDeliveryHarness::OWNER,
-            None,
-            None,
-            harness.spec(&harness.dataset, json!({})),
-        )
-        .await;
-    let id = *task.unwrap().expect_applied().state.id();
-    harness.settle().await;
+    let id = harness.queue_as(WebhookDeliveryHarness::OWNER).await;
 
     harness.run(&id).await;
 
     harness.assert_accepted(&id, 1, 202).await;
     assert_eq!(harness.watermark().await, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The node signs the payload of a delivery that a user applied, so it is sent
+/// only while that user maintains the dataset
+#[test_log::test(tokio::test)]
+async fn test_a_delivery_applied_by_whom_no_longer_maintains_the_dataset_is_denied() {
+    let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
+    let dataset_id = harness.dataset.did.clone();
+    harness.grant("maintainer", &harness.dataset, DatasetPermission::Maintain);
+    let by_user = harness.queue_as("maintainer").await;
+    let by_node = harness.queue(json!({})).await;
+    for account in ["maintainer", WebhookDeliveryHarness::OWNER] {
+        harness.revoke(account, &dataset_id);
+    }
+
+    harness.run(&by_user).await;
+    harness.run(&by_node).await;
+
+    assert!(!harness.failure(&by_user).await.recoverable);
+    assert_eq!(
+        harness.failure_payload::<ExecutionDenied>(&by_user).await,
+        ExecutionDenied::new(dataset_id)
+    );
+    harness.assert_accepted(&by_node, 1, 202).await;
+    assert_eq!(harness.sent(), [SentWebhook::new(&by_node, 1)]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -532,6 +552,15 @@ impl WebhookDeliveryHarness {
     /// Applies a delivery with the retry policy and has it admitted
     async fn queue(&self, retry_policy: serde_json::Value) -> ResourceID {
         self.queue_for(&self.dataset, retry_policy).await
+    }
+
+    /// Has `actor` apply a delivery without a retry policy, and has it admitted
+    async fn queue_as(&self, actor: &str) -> ResourceID {
+        let spec = self.spec(&self.dataset, json!({}));
+        let task = self.apply_task(actor, None, None, spec).await;
+        let id = *task.unwrap().expect_applied().state.id();
+        self.settle().await;
+        id
     }
 
     /// [`Self::queue`] with a target that need not be the subscription's dataset

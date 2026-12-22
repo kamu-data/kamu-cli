@@ -47,7 +47,7 @@ impl FlowOutcome {
     pub async fn from_flow_outcome(
         ctx: &Context<'_>,
         flow_outcome: &fs::FlowOutcome,
-    ) -> Result<Self, InternalError> {
+    ) -> Result<Self> {
         let result = match flow_outcome {
             fs::FlowOutcome::Success(_) => Self::Success(FlowSuccessResult {
                 message: "SUCCESS".to_owned(),

@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use futures::TryStreamExt as _;
+use internal_error::ResultIntoInternal as _;
 use kamu_accounts::Principal;
 use kamu_core::{
     RemoteDatasetUrlResolver,
@@ -30,12 +32,10 @@ use kamu_datasets::{
     DatasetOperation,
     DatasetOperationGuard,
     DatasetOperationRequest,
-    DatasetRegistry,
     ResolvedDataset,
 };
 use odf::dataset::MetadataChainExt as _;
 
-use super::JobTarget;
 use crate::SyncRequestBuilder;
 use crate::utils::span_outcome::SpanOutcome;
 use crate::utils::sync_increment::sync_increment;
@@ -62,18 +62,7 @@ impl SyncToJobImpl {
         maybe_listener: Option<Arc<dyn SyncListener>>,
         attempt: &SyncToJobAttempt<'_>,
     ) -> Result<SyncResult, SyncToJobError> {
-        // 1: Nothing is left to do, nor to authorize, when an earlier attempt pushed the
-        // planned head
-        if let Some(plan) = &attempt.maybe_stored_plan {
-            let (_, dst_head) = self
-                .resolve_destination(dst.clone(), dst_access, options)
-                .await?;
-            if dst_head.as_ref() == Some(&plan.source_head) {
-                return self.completed_push(src, plan).await;
-            }
-        }
-
-        // 2: Authorize and resolve the source
+        // 1: Authorize and resolve the source
         let (src_dataset, current_head) =
             transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           sync_request_builder: Arc<SyncRequestBuilder>|
@@ -92,11 +81,17 @@ impl SyncToJobImpl {
                 Ok((src_dataset, head))
             })?;
 
-        // 3: Resolve the destination, which may call the remote
+        // 2: Resolve the destination, which may call the remote
         let (dst, dst_head) = self.resolve_destination(dst, dst_access, options).await?;
+
+        // 3: Plan, unless an earlier attempt planned already
         let plan = match &attempt.maybe_stored_plan {
+            Some(stored_plan) if dst_head.as_ref() == Some(&stored_plan.source_head) => {
+                return Self::completed_push(&src_dataset, stored_plan).await;
+            }
             Some(stored_plan) => {
-                Self::planned_destination(&src_dataset, stored_plan, dst_head).await?
+                Self::planned_destination(&src_dataset, &current_head, stored_plan, dst_head)
+                    .await?
             }
             None => SyncToPlanPayload {
                 source_head: current_head,
@@ -145,19 +140,9 @@ impl SyncToJobImpl {
 
     /// What the attempt that completed the push would have returned
     async fn completed_push(
-        &self,
-        src: &odf::DatasetHandle,
+        src_dataset: &ResolvedDataset,
         plan: &SyncToPlanPayload,
     ) -> Result<SyncResult, SyncToJobError> {
-        let src_dataset = transaction!(
-            |dataset_registry: Arc<dyn DatasetRegistry>| -> Result<_, SyncToJobError> {
-                let src_dataset = JobTarget::new(dataset_registry.as_ref(), src)
-                    .resolve::<SyncToJobError>()
-                    .await?;
-                src_dataset.detach_from_transaction();
-                Ok(src_dataset)
-            }
-        )?;
         let increment = sync_increment(
             src_dataset.as_metadata_chain(),
             plan.expected_remote_head.as_ref(),
@@ -172,15 +157,32 @@ impl SyncToJobImpl {
         })
     }
 
-    /// The plan that a later attempt follows: the stored one while the remote
-    /// is where it expects. A first push may also have stopped after the remote
-    /// created the dataset from its `Seed`, which it commits on its own; the
-    /// attempt then pushes the rest on top of it
+    /// The plan that a later attempt follows: the stored one while its head is
+    /// still under the source's `HEAD` and the remote is where it expects. A
+    /// first push may also have stopped after the remote created the dataset
+    /// from its `Seed`, which it commits on its own; the attempt then pushes
+    /// the rest on top of it. A source reset away from the planned head fails
+    /// as a moved `HEAD`, so that the next attempt plans again
     async fn planned_destination(
         src_dataset: &ResolvedDataset,
+        src_head: &odf::Multihash,
         stored_plan: &SyncToPlanPayload,
         dst_head: Option<odf::Multihash>,
     ) -> Result<SyncToPlanPayload, SyncError> {
+        if !Self::is_head_or_ancestor(
+            src_dataset.as_metadata_chain(),
+            src_head,
+            &stored_plan.source_head,
+        )
+        .await?
+        {
+            return Err(odf::dataset::RefCASError {
+                reference: odf::BlockRef::Head,
+                expected: Some(stored_plan.source_head.clone()),
+                actual: Some(src_head.clone()),
+            }
+            .into());
+        }
         if stored_plan.expected_remote_head == dst_head {
             return Ok(stored_plan.clone());
         }
@@ -203,6 +205,25 @@ impl SyncToJobImpl {
             actual: dst_head,
         }
         .into())
+    }
+
+    /// Whether `block_hash` is `head` or one of its ancestors. Reads the blocks
+    /// from `head` down to the sequence number of `block_hash` only
+    async fn is_head_or_ancestor(
+        chain: &dyn odf::MetadataChain,
+        head: &odf::Multihash,
+        block_hash: &odf::Multihash,
+    ) -> Result<bool, SyncError> {
+        let Some(block) = chain.try_get_block(block_hash).await? else {
+            return Ok(false);
+        };
+        let mut blocks = chain.iter_blocks_interval(head.into(), None, false);
+        while let Some((hash, ancestor)) = blocks.try_next().await.int_err()? {
+            if ancestor.sequence_number <= block.sequence_number {
+                return Ok(hash == *block_hash);
+            }
+        }
+        Ok(false)
     }
 }
 

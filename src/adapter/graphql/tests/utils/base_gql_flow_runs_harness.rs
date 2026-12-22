@@ -160,7 +160,8 @@ impl BaseGQLFlowRunsHarness {
             .add::<FakeDependencyGraphIndexer>()
             .add::<DeleteDatasetUseCaseImpl>()
             .add::<OwnersSecretSets>()
-            .add::<SyncEndpointResolverImpl>();
+            .add::<SyncEndpointResolverImpl>()
+            .add_value(SyncAddressConfig::default());
 
         b.add::<InMemoryWebhookSubscriptionEventStore>()
             .add::<InMemoryWebhookWatermarkRepository>()
@@ -346,7 +347,9 @@ impl BaseGQLFlowRunsHarness {
                                                         ...on TaskFailureReasonInputDatasetCompacted {{
                                                             message
                                                             inputDataset {{
-                                                                id
+                                                                __typename
+                                                                ...on DatasetAccessResultAccessible {{ dataset {{ id }} }}
+                                                                ...on DatasetAccessResultNotAccessible {{ id }}
                                                             }}
                                                         }}
                                                     }}

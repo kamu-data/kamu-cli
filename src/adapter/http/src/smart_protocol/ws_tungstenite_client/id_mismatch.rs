@@ -19,6 +19,7 @@ use odf::dataset::MetadataChainExt;
 use url::Url;
 
 use super::WsSmartTransferProtocolClient;
+use crate::smart_protocol::RemoteRequestAccess;
 use crate::smart_protocol::remote_dataset_id::try_fetch_remote_dataset_id;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -28,10 +29,10 @@ impl WsSmartTransferProtocolClient {
     /// Returns `None` when they match or the remote ID is unavailable.
     pub(super) async fn find_pull_dataset_id_mismatch(
         http_src_url: &Url,
-        auth_headers: &http::HeaderMap,
+        src_access: &RemoteRequestAccess,
         dst: &ResolvedDataset,
     ) -> Option<DatasetIdMismatchError> {
-        let src_dataset_id = try_fetch_remote_dataset_id(http_src_url, auth_headers).await?;
+        let src_dataset_id = try_fetch_remote_dataset_id(http_src_url, src_access).await?;
         let dst_dataset_id = &dst.get_handle().did;
 
         (src_dataset_id != *dst_dataset_id).then(|| DatasetIdMismatchError {
@@ -45,7 +46,7 @@ impl WsSmartTransferProtocolClient {
     pub(super) async fn find_push_dataset_id_mismatch(
         src: &dyn odf::Dataset,
         http_dst_url: &Url,
-        auth_headers: &http::HeaderMap,
+        dst_access: &RemoteRequestAccess,
     ) -> Option<DatasetIdMismatchError> {
         let src_dataset_id = match src
             .as_metadata_chain()
@@ -59,7 +60,7 @@ impl WsSmartTransferProtocolClient {
             }
         };
 
-        let dst_dataset_id = try_fetch_remote_dataset_id(http_dst_url, auth_headers).await?;
+        let dst_dataset_id = try_fetch_remote_dataset_id(http_dst_url, dst_access).await?;
 
         (src_dataset_id != dst_dataset_id).then_some(DatasetIdMismatchError {
             src_dataset_id,

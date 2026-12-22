@@ -15,9 +15,10 @@ use url::Url;
 /// Which remote datasets and credentials a sync task may use. Every reader of
 /// a task sees its spec, so the URL holds no secret. An administrator may use
 /// any address the node supports; anyone else only those of other servers,
-/// as the others reach what only the node may use, such as its disk. No task
-/// pushes to IPFS: an `ipns` push publishes under a key of the node, and an
-/// `ipfs` address changes with every update
+/// as the others reach what only the node may use, such as its disk, and only
+/// at the network addresses of [`SyncAddressConfig`](crate::SyncAddressConfig).
+/// No task pushes to IPFS: an `ipns` push publishes under a key of the node,
+/// and an `ipfs` address changes with every update
 pub struct SyncEndpointRules;
 
 impl SyncEndpointRules {
@@ -86,6 +87,47 @@ impl SyncEndpointRules {
             Self::check_auth(auth, scheme, is_http, is_s3)?;
         }
         Ok(url)
+    }
+
+    /// Refuses an endpoint whose hosts are outside `addresses`: the host of
+    /// `url`, or of the S3-compatible store that `auth` names. A host name is
+    /// resolved; one that does not resolve passes unless only loopback
+    /// addresses are allowed, as the client of the transfer checks every
+    /// address it connects to. Expects an endpoint that [`Self::check`]
+    /// accepted
+    pub async fn check_hosts(
+        url: &Url,
+        maybe_auth: Option<&odf::metadata::tasks::SyncAuth>,
+        addresses: odf::dataset::RemoteAddresses,
+    ) -> Result<(), SyncEndpointRejection> {
+        use odf::metadata::tasks::SyncAuth;
+
+        let maybe_host_url = match url.scheme() {
+            "s3" => match maybe_auth {
+                Some(SyncAuth::Aws(aws)) => match &aws.endpoint {
+                    Some(endpoint) => Some(Url::parse(endpoint).map_err(|_| {
+                        SyncEndpointRejection::new(format!(
+                            "'{endpoint}' is not a valid S3 endpoint"
+                        ))
+                    })?),
+                    None => None,
+                },
+                Some(SyncAuth::Bearer(_) | SyncAuth::Headers(_)) | None => None,
+            },
+            scheme
+                if Self::HTTP_SCHEMES.contains(&scheme) || Self::S3_SCHEMES.contains(&scheme) =>
+            {
+                Some(url.clone())
+            }
+            _ => None,
+        };
+        match maybe_host_url {
+            Some(host_url) => addresses
+                .check_host(&host_url)
+                .await
+                .map_err(|e| SyncEndpointRejection::new(e.to_string())),
+            None => Ok(()),
+        }
     }
 
     /// An S3 URL names its bucket as the host; one of an S3-compatible store
@@ -176,6 +218,41 @@ impl SyncEndpointRules {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// What the endpoint of a sync may reach, by who stands behind the sync
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncEndpointRights {
+    /// The addresses that reach what only the node may use, such as its disk
+    pub may_use_node: bool,
+    /// Any network address; otherwise only those of
+    /// [`SyncAddressConfig`](crate::SyncAddressConfig)
+    pub any_address: bool,
+}
+
+impl SyncEndpointRights {
+    /// Of an administrator
+    pub const ALL: Self = Self {
+        may_use_node: true,
+        any_address: true,
+    };
+
+    /// Of a sync no administrator stands behind
+    pub const NONE: Self = Self {
+        may_use_node: false,
+        any_address: false,
+    };
+
+    /// Of a push flow: never what only the node may use, and any network
+    /// address only when an administrator started the flow
+    pub fn of_push_flow(started_by_administrator: bool) -> Self {
+        Self {
+            any_address: started_by_administrator,
+            ..Self::NONE
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Whether the remote dataset is the source of a pull or the destination of a
 /// push
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +338,76 @@ mod tests {
         SyncEndpointRules::check(url, auth, may_use_node_addresses, direction)
             .err()
             .map(|e| e.reason)
+    }
+
+    async fn host_reason(
+        url: &str,
+        auth: Option<&odf::metadata::tasks::SyncAuth>,
+        addresses: odf::dataset::RemoteAddresses,
+    ) -> Option<String> {
+        SyncEndpointRules::check_hosts(&Url::parse(url).unwrap(), auth, addresses)
+            .await
+            .err()
+            .map(|e| e.reason)
+    }
+
+    fn s3_endpoint(endpoint: &str) -> odf::metadata::tasks::SyncAuth {
+        odf::metadata::tasks::SyncAuth::Aws(odf::metadata::tasks::SyncAuthAws {
+            endpoint: Some(endpoint.to_string()),
+            region: None,
+            access_key: None,
+            secret_key: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn test_restricted_endpoints_reach_public_addresses_only() {
+        use odf::dataset::RemoteAddresses::{Any, Public};
+
+        for (url, auth) in [
+            ("http://127.0.0.1:8080/foo/", None),
+            ("odf+https://10.0.0.5/foo", None),
+            ("http://169.254.169.254/latest/", None),
+            ("odf+http://[::ffff:192.168.1.1]/foo", None),
+            ("odf+http://[fe80::1]/foo", None),
+            ("s3+http://172.16.0.1:9000/bucket/foo/", None),
+            (
+                "s3://bucket/foo/",
+                Some(s3_endpoint("http://192.168.1.10:9000")),
+            ),
+        ] {
+            assert_matches!(
+                host_reason(url, auth.as_ref(), Public).await,
+                Some(r) if r.contains("is not a public address"),
+                "{url}"
+            );
+            assert_eq!(host_reason(url, auth.as_ref(), Any).await, None, "{url}");
+        }
+        for (url, auth) in [
+            ("odf+https://8.8.8.8/foo", None),
+            ("s3://bucket/foo/", None),
+            ("s3://bucket/foo/", Some(s3_endpoint("https://1.1.1.1"))),
+        ] {
+            assert_eq!(host_reason(url, auth.as_ref(), Public).await, None, "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_loopback_only_endpoints() {
+        use odf::dataset::RemoteAddresses::Loopback;
+
+        assert_eq!(
+            host_reason("odf+http://127.0.0.1:8080/foo", None, Loopback).await,
+            None
+        );
+        assert_eq!(
+            host_reason("odf+http://[::1]:8080/foo", None, Loopback).await,
+            None
+        );
+        assert_matches!(
+            host_reason("odf+https://8.8.8.8/foo", None, Loopback).await,
+            Some(r) if r.contains("is not a loopback address")
+        );
     }
 
     #[test]

@@ -60,6 +60,7 @@ impl TaskDefinitionPlanner for PushDatasetTaskPlanner {
             destination: args.destination,
             force: args.force,
             create_if_not_exists: args.create_if_not_exists,
+            started_by_administrator: args.started_by_administrator,
         }))
     }
 }

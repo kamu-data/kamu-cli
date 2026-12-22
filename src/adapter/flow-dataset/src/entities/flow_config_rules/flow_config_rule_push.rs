@@ -18,6 +18,10 @@ kamu_flow_system::flow_config_struct! {
         pub destination: odf::metadata::tasks::SyncEndpoint,
         pub force: bool,
         pub create_if_not_exists: bool,
+        /// Whether an administrator started the flow, so that the push may
+        /// reach any network address
+        #[serde(default)]
+        pub started_by_administrator: bool,
     }
     => "PushRule"
 }

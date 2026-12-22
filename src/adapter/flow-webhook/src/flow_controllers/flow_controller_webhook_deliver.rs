@@ -395,7 +395,7 @@ impl fs::FlowController for FlowControllerWebhookDeliver {
         _: &fs::FlowState,
         _: &ts::TaskResult,
         _: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         // No further actions triggered with a webhook delivery
         Ok(())
     }

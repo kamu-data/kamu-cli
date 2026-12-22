@@ -904,7 +904,8 @@ Where each operation is decided:
   account from the resource.
 - **An allowed `List` must not include a resource `Read` would hide.** A guard may allow more when
   the search is filtered: `ResourceListTargets.all_readable` says that the principal may read every
-  target dataset, so `Task` lets them list the tasks of those datasets in any account.
+  target dataset, and `Task` lets those who also maintain every target list the tasks of those
+  datasets in any account, as only maintainers read syncs.
 - **The principal of an apply** is the one in its `CreationProvenance`, so internal producers are
   checked as the node.
 - **An apply its caller has authorized** skips the check (`ApplyResourceAccessCheck::CheckedByCaller`).

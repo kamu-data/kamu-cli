@@ -188,7 +188,7 @@ impl UpdateDatasetTaskRunner {
             .run(
                 &PullLocalTarget::Existing(target_handle.clone()),
                 remote_ref,
-                &odf::dataset::RemoteAccess::Node,
+                &odf::dataset::RemoteAccess::node(),
                 sync_options,
                 None,
                 SyncFromJobAttempt::untracked(),

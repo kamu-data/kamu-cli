@@ -9,8 +9,8 @@
 
 use std::assert_matches;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use database_common::testing::in_committed_transaction;
@@ -339,6 +339,60 @@ async fn test_message_interrupted_by_a_change_of_the_flow_is_processed_again() {
     let flow = harness.flow(flow_id).await;
     assert_eq!(flow.status(), FlowStatus::Running);
     assert_eq!(flow.late_activation_causes.len(), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_change_of_a_downstream_flow_during_propagation_does_not_stop_the_consumer() {
+    let (harness, flow_id, downstream_binding) =
+        FlowTaskResourcesHarness::with_transform_flows(FlowTaskSystem::New).await;
+    let downstream_flow_id = harness.create_flow_of(downstream_binding, None).await;
+    harness.change_flow_before_its_next_save_of(downstream_flow_id);
+
+    harness
+        .run_attempt(flow_id, FlowTaskResourcesHarness::transform_success())
+        .await;
+
+    assert_matches!(
+        harness.flow(flow_id).await.outcome,
+        Some(FlowOutcome::Success(_))
+    );
+    let next_flow_id = harness
+        .create_flow_of(harness.flow_binding(flow_id).await, None)
+        .await;
+    harness
+        .run_attempt(next_flow_id, FlowTaskResourcesHarness::transform_success())
+        .await;
+    assert_matches!(
+        harness.flow(next_flow_id).await.outcome,
+        Some(FlowOutcome::Success(_))
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_outcome_that_does_not_convert_fails_only_its_flow() {
+    let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
+    let flow_id = harness
+        .create_flow_with_retries(TestFlowTask::UndecodableResult, 1)
+        .await;
+
+    harness
+        .run_attempt(flow_id, FlowTaskResourcesHarness::success())
+        .await;
+
+    let flow = harness.flow(flow_id).await;
+    assert_eq!(flow.task_ids.len(), 1);
+    assert_eq!(
+        flow.outcome,
+        Some(FlowOutcome::Failed(TaskError::general(
+            "The outcome of the task could not be read",
+            false
+        )))
+    );
+    harness.assert_consumer_works().await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1242,6 +1296,19 @@ impl FlowTaskResourcesHarness {
         })
     }
 
+    /// A transform that added data
+    fn transform_success() -> odf::metadata::tasks::TaskOutcome {
+        TaskPayload::to_success(&TransformResultPayload {
+            old_block_hash: odf::Multihash::from_digest_sha3_256(b"old"),
+            new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
+            num_blocks: 1,
+            num_records: 5,
+            new_offset_interval: None,
+            new_watermark: None,
+        })
+        .unwrap()
+    }
+
     fn failure(recoverable: bool) -> odf::metadata::tasks::TaskOutcome {
         odf::metadata::tasks::TaskOutcome::Failed(odf::metadata::tasks::TaskOutcomeFailed {
             message: Self::FAILURE.to_string(),
@@ -1452,6 +1519,16 @@ impl FlowTaskResourcesHarness {
             .store(true, Ordering::SeqCst);
     }
 
+    fn change_flow_before_its_next_save_of(&self, flow_id: FlowID) {
+        *self
+            .catalog()
+            .get_one::<InterruptibleFlowEventStore>()
+            .unwrap()
+            .interrupt_next_save_of
+            .lock()
+            .unwrap() = Some(flow_id);
+    }
+
     async fn flow(&self, flow_id: FlowID) -> FlowState {
         Flow::load(flow_id, self.flow_event_store().as_ref())
             .await
@@ -1550,6 +1627,8 @@ enum TestFlowTask {
     /// The first attempt is a legacy task
     ResourceOnRetry,
     RejectedResource,
+    /// A success whose result the controller cannot read
+    UndecodableResult,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1570,6 +1649,15 @@ impl TestFlowController {
             account: odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT),
             spec: serde_json::from_value(spec).unwrap(),
         }
+    }
+
+    fn task_of(flow: &FlowState) -> Result<TestFlowTask, InternalError> {
+        let task = flow
+            .flow_binding
+            .scope
+            .get_attribute(TEST_FLOW_SCOPE_ATTRIBUTE_TASK)
+            .unwrap();
+        serde_json::from_value(task.clone()).int_err()
     }
 }
 
@@ -1593,19 +1681,42 @@ impl FlowController for TestFlowController {
         &self,
         flow: &FlowState,
     ) -> Result<Option<FlowTaskRequest>, InternalError> {
-        let task = flow
-            .flow_binding
-            .scope
-            .get_attribute(TEST_FLOW_SCOPE_ATTRIBUTE_TASK)
-            .unwrap();
-        Ok(match serde_json::from_value(task.clone()).int_err()? {
+        Ok(match Self::task_of(flow)? {
             TestFlowTask::LegacyOnly => None,
             TestFlowTask::ResourceOnRetry if flow.task_ids.is_empty() => None,
-            TestFlowTask::Resource | TestFlowTask::ResourceOnRetry => Some(Self::probe_task(None)),
+            TestFlowTask::Resource
+            | TestFlowTask::ResourceOnRetry
+            | TestFlowTask::UndecodableResult => Some(Self::probe_task(None)),
             TestFlowTask::RejectedResource => {
                 let too_long_key = "k".repeat(ProbeParams::MAX_CONCURRENCY_KEY_CHARS + 1);
                 Some(Self::probe_task(Some(&too_long_key)))
             }
+        })
+    }
+
+    /// The default conversion, but for the success of a
+    /// [`TestFlowTask::UndecodableResult`], read as the result of a transform
+    async fn map_task_outcome(
+        &self,
+        flow: &FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        Ok(match outcome {
+            Outcome::Success(success) => match Self::task_of(flow)? {
+                TestFlowTask::UndecodableResult => {
+                    TaskPayload::from_success::<TransformResultPayload>(success).int_err()?;
+                    TaskOutcome::Success(TaskResult::empty())
+                }
+                TestFlowTask::LegacyOnly
+                | TestFlowTask::Resource
+                | TestFlowTask::ResourceOnRetry
+                | TestFlowTask::RejectedResource => TaskOutcome::Success(TaskResult::empty()),
+            },
+            Outcome::NoOp(_) => TaskOutcome::Success(TaskResult::empty()),
+            Outcome::Failed(failed) => TaskOutcome::Failed(failed.into()),
+            Outcome::Cancelled(_) => TaskOutcome::Cancelled,
         })
     }
 
@@ -1614,7 +1725,7 @@ impl FlowController for TestFlowController {
         _: &FlowState,
         _: &TaskResult,
         _: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), SaveError> {
         Ok(())
     }
 }
@@ -1626,6 +1737,7 @@ impl FlowController for TestFlowController {
 struct InterruptibleFlowEventStore {
     inner: InMemoryFlowEventStore,
     interrupt_next_save: AtomicBool,
+    interrupt_next_save_of: Mutex<Option<FlowID>>,
 }
 
 #[component]
@@ -1639,7 +1751,19 @@ impl InterruptibleFlowEventStore {
         Self {
             inner: InMemoryFlowEventStore::new(flow_system_event_bridge, wakeup_hub),
             interrupt_next_save: AtomicBool::new(false),
+            interrupt_next_save_of: Mutex::new(None),
         }
+    }
+
+    /// Whether this save of the flow is the one to interrupt; asking again
+    /// says no
+    fn take_interruption(&self, flow_id: FlowID) -> bool {
+        let mut interrupt_next_save_of = self.interrupt_next_save_of.lock().unwrap();
+        if *interrupt_next_save_of == Some(flow_id) {
+            *interrupt_next_save_of = None;
+            return true;
+        }
+        self.interrupt_next_save.swap(false, Ordering::SeqCst)
     }
 
     async fn add_activation_cause(&self, flow_id: FlowID) {
@@ -1674,7 +1798,7 @@ impl EventStore<FlowState> for InterruptibleFlowEventStore {
         maybe_prev_stored_event_id: Option<EventID>,
         events: Vec<FlowEvent>,
     ) -> Result<EventID, SaveEventsError> {
-        if self.interrupt_next_save.swap(false, Ordering::SeqCst) {
+        if self.take_interruption(*query) {
             self.add_activation_cause(*query).await;
         }
         self.inner

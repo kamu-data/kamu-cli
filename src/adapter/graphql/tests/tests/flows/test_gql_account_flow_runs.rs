@@ -342,7 +342,9 @@ impl AccountFlowRunsHarness {
                                                     ...on TaskFailureReasonInputDatasetCompacted {
                                                         message
                                                         inputDataset {
-                                                            id
+                                                            __typename
+                                                            ...on DatasetAccessResultAccessible { dataset { id } }
+                                                            ...on DatasetAccessResultNotAccessible { id }
                                                         }
                                                     }
                                                 }

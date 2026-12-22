@@ -128,11 +128,7 @@ impl Flow {
     /// Outcome of the flow (Finished state only)
     async fn outcome(&self, ctx: &Context<'_>) -> Result<Option<FlowOutcome>> {
         match self.flow_state.outcome {
-            Some(ref outcome) => Ok(Some(
-                FlowOutcome::from_flow_outcome(ctx, outcome)
-                    .await
-                    .int_err()?,
-            )),
+            Some(ref outcome) => Ok(Some(FlowOutcome::from_flow_outcome(ctx, outcome).await?)),
             None => Ok(None),
         }
     }

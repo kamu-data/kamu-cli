@@ -128,17 +128,27 @@ impl DatasetFactoryImpl {
         )
     }
 
+    /// Opens the dataset at `base_url`, every request of which goes to its
+    /// host, at an address of `addresses`
     #[cfg(feature = "http")]
-    fn get_http(base_url: &Url, header_map: http::HeaderMap) -> impl Dataset + use<> {
+    fn get_http(
+        base_url: &Url,
+        header_map: http::HeaderMap,
+        addresses: RemoteAddresses,
+    ) -> Result<impl Dataset + use<>, UnsupportedProtocolError> {
+        addresses
+            .check_ip_host(base_url)
+            .map_err(|e| e.into_unsupported(base_url))?;
+
         // When joining url without trailing '/', last path part is being dropped
         let mut base_url = base_url.clone();
         if !base_url.path().ends_with('/') {
             base_url.set_path(&format!("{}/", base_url.path()));
         }
 
-        let client = http_client_for(&header_map);
+        let client = http_client_for(&header_map, addresses);
 
-        DatasetImpl::new(
+        Ok(DatasetImpl::new(
             MetadataChainImpl::new(
                 MetadataBlockRepositoryCachingInMem::new(MetadataBlockRepositoryImpl::new(
                     ObjectRepositoryHttp::new(
@@ -171,13 +181,16 @@ impl DatasetFactoryImpl {
                 header_map,
             ),
             base_url.clone(),
-        )
+        ))
     }
 
     /// Creates new dataset proxy for an S3 URL
     ///
     /// Requests are signed only with the credentials `access` names, or those
-    /// of this node when that is [`RemoteAccess::Node`].
+    /// of this node when that is [`RemoteAccess::node`]. The host of an
+    /// S3-compatible store, named by the URL or by the endpoint of `access`,
+    /// must be at an address of `access` when it is checked here; the S3 client
+    /// resolves it again on its own.
     ///
     /// WARNING: This function will create a new [`S3Context`] that will do
     /// credential resolution from scratch which can be very expensive.
@@ -195,13 +208,15 @@ impl DatasetFactoryImpl {
         use secrecy::ExposeSecret;
 
         use super::DatasetS3BuilderDefault;
+        Self::check_s3_store_host(&base_url, access).await?;
+
         let builder = S3Context::builder()
             .with_url(&base_url)
             .maybe(maybe_s3_metrics, S3ContextBuilder::with_metrics);
-        let builder = match access {
-            RemoteAccess::Node => builder,
-            RemoteAccess::Anonymous => builder.without_credentials(),
-            RemoteAccess::S3(S3Access {
+        let builder = match &access.credentials {
+            RemoteCredentials::Node => builder,
+            RemoteCredentials::Anonymous => builder.without_credentials(),
+            RemoteCredentials::S3(S3Access {
                 endpoint,
                 region,
                 keys,
@@ -217,7 +232,9 @@ impl DatasetFactoryImpl {
                     None => builder.without_credentials(),
                 }
             }
-            RemoteAccess::HttpHeaders(_) => return Err(RemoteAccess::unsupported(&base_url)),
+            RemoteCredentials::HttpHeaders(_) => {
+                return Err(RemoteAccess::unsupported(&base_url));
+            }
         };
         let s3_context = builder.build().await;
 
@@ -235,6 +252,40 @@ impl DatasetFactoryImpl {
             DatasetS3BuilderDefault::build_info_repo(&s3_context),
             base_url,
         ))
+    }
+
+    /// Refuses an S3-compatible store whose host is outside the addresses of
+    /// `access`. A bucket of AWS S3 has no such host
+    #[cfg(feature = "s3")]
+    async fn check_s3_store_host(
+        base_url: &Url,
+        access: &RemoteAccess,
+    ) -> Result<(), UnsupportedProtocolError> {
+        let store_url = match (&access.credentials, base_url.scheme()) {
+            (_, "s3+http" | "s3+https") => Some(base_url.clone()),
+            (
+                RemoteCredentials::S3(S3Access {
+                    endpoint: Some(endpoint),
+                    ..
+                }),
+                _,
+            ) => Some(Url::parse(endpoint).map_err(|_| RemoteAccess::unsupported(base_url))?),
+            (
+                RemoteCredentials::Node
+                | RemoteCredentials::Anonymous
+                | RemoteCredentials::HttpHeaders(_)
+                | RemoteCredentials::S3(_),
+                _,
+            ) => None,
+        };
+        match store_url {
+            Some(store_url) => access
+                .addresses
+                .check_host(&store_url)
+                .await
+                .map_err(|e| e.into_unsupported(base_url)),
+            None => Ok(()),
+        }
     }
 
     #[cfg(feature = "http")]
@@ -395,7 +446,8 @@ impl DatasetFactory for DatasetFactoryImpl {
                 let ds = Self::get_http(
                     url,
                     access.headers_for(url, self.access_token_resolver.as_ref())?,
-                );
+                    access.addresses,
+                )?;
                 Ok(Arc::new(ds))
             }
             #[cfg(feature = "http")]
@@ -405,7 +457,8 @@ impl DatasetFactory for DatasetFactoryImpl {
                 let ds = Self::get_http(
                     &http_url,
                     access.headers_for(&http_url, self.access_token_resolver.as_ref())?,
-                );
+                    access.addresses,
+                )?;
                 Ok(Arc::new(ds))
             }
             #[cfg(feature = "http")]

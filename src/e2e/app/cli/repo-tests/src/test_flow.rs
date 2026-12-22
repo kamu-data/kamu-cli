@@ -513,7 +513,15 @@ pub async fn test_gql_dataset_trigger_flow(mut kamu_api_server_client: KamuApiSe
                       ... on TaskFailureReasonInputDatasetCompacted {
                         message
                         inputDataset {
-                          ...DatasetBasics
+                          ... on DatasetAccessResultAccessible {
+                            dataset {
+                              ...DatasetBasics
+                              __typename
+                            }
+                          }
+                          ... on DatasetAccessResultNotAccessible {
+                            id
+                          }
                           __typename
                         }
                         __typename
@@ -2765,7 +2773,15 @@ fn get_dataset_list_flows_query(dataset_id: &odf::DatasetID) -> String {
               ... on TaskFailureReasonInputDatasetCompacted {
                 message
                 inputDataset {
-                  ...DatasetBasics
+                  ... on DatasetAccessResultAccessible {
+                    dataset {
+                      ...DatasetBasics
+                      __typename
+                    }
+                  }
+                  ... on DatasetAccessResultNotAccessible {
+                    id
+                  }
                   __typename
                 }
                 __typename

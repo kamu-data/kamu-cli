@@ -19,7 +19,7 @@ use super::{
     check_if_flow_belongs_to_dataset,
     ensure_flow_preconditions,
     ensure_transforms_can_be_replayed,
-    resolve_push_destination,
+    resolve_push_rule,
 };
 use crate::mutations::ensure_flow_applied_to_expected_dataset_kind;
 use crate::prelude::*;
@@ -312,30 +312,13 @@ impl<'a> DatasetFlowRunsMut<'a> {
             ));
         }
 
-        let destination = match resolve_push_destination(
-            ctx,
-            self.dataset_request_state,
-            push_config_input.destination,
-        )
-        .await?
-        {
-            Ok(destination) => destination,
-            Err(e) => return Ok(TriggerFlowResult::PreconditionsNotMet(e)),
-        };
+        let push_rule =
+            match resolve_push_rule(ctx, self.dataset_request_state, push_config_input).await? {
+                Ok(push_rule) => push_rule,
+                Err(e) => return Ok(TriggerFlowResult::PreconditionsNotMet(e)),
+            };
 
-        Self::run_manually(
-            ctx,
-            &flow_binding,
-            Some(
-                afs::FlowConfigRulePush {
-                    destination,
-                    force: push_config_input.force,
-                    create_if_not_exists: push_config_input.create_if_not_exists,
-                }
-                .into_flow_config(),
-            ),
-        )
-        .await
+        Self::run_manually(ctx, &flow_binding, Some(push_rule.into_flow_config())).await
     }
 
     /// Cancels a scheduled or running flow of this dataset

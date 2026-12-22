@@ -13,30 +13,57 @@ use internal_error::ResultIntoInternal;
 use secrecy::SecretString;
 use url::Url;
 
-use crate::{BuildDatasetError, OdfServerAccessTokenResolver, UnsupportedProtocolError};
+use crate::{
+    BuildDatasetError,
+    OdfServerAccessTokenResolver,
+    RemoteAddresses,
+    UnsupportedProtocolError,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The credentials a dataset behind a URL is opened with. Its `Debug` output
-/// shows no secrets
+/// The credentials a dataset behind a URL is opened with, and the addresses it
+/// may be reached at. Its `Debug` output shows no secrets
 #[derive(Debug, Clone)]
-pub enum RemoteAccess {
-    /// Whatever this node has access to: its stored access tokens, its cloud
-    /// credentials, its disk and its IPFS gateway
-    Node,
-
-    /// No credentials at all
-    Anonymous,
-
-    /// Headers of every HTTP request, their values marked as sensitive
-    HttpHeaders(HeaderMap),
-
-    S3(S3Access),
+pub struct RemoteAccess {
+    pub credentials: RemoteCredentials,
+    pub addresses: RemoteAddresses,
 }
 
 impl RemoteAccess {
+    /// The node's own credentials, at any address
+    pub fn node() -> Self {
+        RemoteCredentials::Node.into()
+    }
+
+    pub fn anonymous() -> Self {
+        RemoteCredentials::Anonymous.into()
+    }
+
     pub fn bearer(token: &str) -> Result<Self, InvalidHeaderValue> {
-        Ok(Self::HttpHeaders(Self::bearer_headers(token)?))
+        Ok(RemoteCredentials::HttpHeaders(Self::bearer_headers(token)?).into())
+    }
+
+    pub fn http_headers(
+        headers: impl IntoIterator<Item = (HeaderName, String)>,
+    ) -> Result<Self, InvalidHeaderValue> {
+        let headers = headers
+            .into_iter()
+            .map(|(name, value)| Ok((name, Self::sensitive(&value)?)))
+            .collect::<Result<_, InvalidHeaderValue>>()?;
+        Ok(RemoteCredentials::HttpHeaders(headers).into())
+    }
+
+    pub fn s3(access: S3Access) -> Self {
+        RemoteCredentials::S3(access).into()
+    }
+
+    /// The same credentials, reaching only `addresses`
+    pub fn within(self, addresses: RemoteAddresses) -> Self {
+        Self {
+            credentials: self.credentials,
+            addresses,
+        }
     }
 
     /// The `Authorization` header carrying `token`, its value marked as
@@ -50,20 +77,12 @@ impl RemoteAccess {
     /// Whether these are the node's own credentials, which alone reach its disk
     /// and its IPFS gateway
     pub fn is_node(&self) -> bool {
-        match self {
-            Self::Node => true,
-            Self::Anonymous | Self::HttpHeaders(_) | Self::S3(_) => false,
+        match self.credentials {
+            RemoteCredentials::Node => true,
+            RemoteCredentials::Anonymous
+            | RemoteCredentials::HttpHeaders(_)
+            | RemoteCredentials::S3(_) => false,
         }
-    }
-
-    pub fn http_headers(
-        headers: impl IntoIterator<Item = (HeaderName, String)>,
-    ) -> Result<Self, InvalidHeaderValue> {
-        let headers = headers
-            .into_iter()
-            .map(|(name, value)| Ok((name, Self::sensitive(&value)?)))
-            .collect::<Result<_, InvalidHeaderValue>>()?;
-        Ok(Self::HttpHeaders(headers))
     }
 
     /// What to send with an HTTP request to the dataset at `http_url`
@@ -72,14 +91,15 @@ impl RemoteAccess {
         http_url: &Url,
         node_tokens: &dyn OdfServerAccessTokenResolver,
     ) -> Result<HeaderMap, BuildDatasetError> {
-        match self {
-            Self::Node => match node_tokens.resolve_odf_dataset_access_token(http_url) {
+        match &self.credentials {
+            RemoteCredentials::Node => match node_tokens.resolve_odf_dataset_access_token(http_url)
+            {
                 Some(token) => Ok(Self::bearer_headers(&token).int_err()?),
                 None => Ok(HeaderMap::new()),
             },
-            Self::Anonymous => Ok(HeaderMap::new()),
-            Self::HttpHeaders(headers) => Ok(headers.clone()),
-            Self::S3(_) => Err(Self::unsupported(http_url).into()),
+            RemoteCredentials::Anonymous => Ok(HeaderMap::new()),
+            RemoteCredentials::HttpHeaders(headers) => Ok(headers.clone()),
+            RemoteCredentials::S3(_) => Err(Self::unsupported(http_url).into()),
         }
     }
 
@@ -99,6 +119,32 @@ impl RemoteAccess {
         value.set_sensitive(true);
         Ok(value)
     }
+}
+
+impl From<RemoteCredentials> for RemoteAccess {
+    fn from(credentials: RemoteCredentials) -> Self {
+        Self {
+            credentials,
+            addresses: RemoteAddresses::Any,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Clone)]
+pub enum RemoteCredentials {
+    /// Whatever this node has access to: its stored access tokens, its cloud
+    /// credentials, its disk and its IPFS gateway
+    Node,
+
+    /// No credentials at all
+    Anonymous,
+
+    /// Headers of every HTTP request, their values marked as sensitive
+    HttpHeaders(HeaderMap),
+
+    S3(S3Access),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

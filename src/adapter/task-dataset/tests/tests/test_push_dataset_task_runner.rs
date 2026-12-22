@@ -146,6 +146,33 @@ async fn test_push_to_local_address_fails_without_a_transfer() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
+async fn test_push_to_a_private_address_needs_an_administrator_to_start_it() {
+    let harness = PushDatasetTaskRunnerHarness::new().await;
+    let url = "odf+http://10.0.0.5/foo";
+
+    let outcome = harness.run_push_started_by(url, false).await;
+
+    assert_eq!(
+        TaskOutcome::Failed(TaskError::general(
+            "The task may not sync: 10.0.0.5 is not a public address; this sync may not reach it",
+            false
+        )),
+        outcome
+    );
+    assert_eq!(None, harness.last_transfer_addresses());
+
+    harness.script(Ok(SyncResult::UpToDate));
+    harness.run_push_started_by(url, true).await;
+
+    assert_eq!(
+        Some(odf::dataset::RemoteAddresses::Any),
+        harness.last_transfer_addresses()
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_push_whose_credential_is_gone_fails_unrecoverably() {
     let harness = PushDatasetTaskRunnerHarness::new().await;
     let token = harness.add_owners_token("s3cret").await;
@@ -202,19 +229,25 @@ impl PushDatasetTaskRunnerHarness {
     /// if any
     fn last_transfer(&self) -> Option<(String, Option<String>)> {
         let (url, access) = self.push_script().last_request.lock().unwrap().take()?;
-        let authorization = match access {
-            odf::dataset::RemoteAccess::Anonymous => None,
-            odf::dataset::RemoteAccess::HttpHeaders(headers) => Some(
+        let authorization = match &access.credentials {
+            odf::dataset::RemoteCredentials::Anonymous => None,
+            odf::dataset::RemoteCredentials::HttpHeaders(headers) => Some(
                 headers[http::header::AUTHORIZATION]
                     .to_str()
                     .unwrap()
                     .to_string(),
             ),
-            odf::dataset::RemoteAccess::Node | odf::dataset::RemoteAccess::S3(_) => {
+            odf::dataset::RemoteCredentials::Node | odf::dataset::RemoteCredentials::S3(_) => {
                 panic!("Expected HTTP credentials or none, got {access:?}")
             }
         };
         Some((url, authorization))
+    }
+
+    /// The addresses the last transfer could reach
+    fn last_transfer_addresses(&self) -> Option<odf::dataset::RemoteAddresses> {
+        let (_, access) = self.push_script().last_request.lock().unwrap().take()?;
+        Some(access.addresses)
     }
 
     /// A bearer token from the owner's secret set, as a flow holds it
@@ -281,6 +314,21 @@ impl PushDatasetTaskRunnerHarness {
         url: &str,
         auth: Option<odf::metadata::tasks::SyncAuth>,
     ) -> TaskOutcome {
+        self.run_push_with(url, auth, false).await
+    }
+
+    /// A push without `auth`, as an administrator started it or someone else
+    async fn run_push_started_by(&self, url: &str, started_by_administrator: bool) -> TaskOutcome {
+        self.run_push_with(url, None, started_by_administrator)
+            .await
+    }
+
+    async fn run_push_with(
+        &self,
+        url: &str,
+        auth: Option<odf::metadata::tasks::SyncAuth>,
+        started_by_administrator: bool,
+    ) -> TaskOutcome {
         let runner: Arc<PushDatasetTaskRunner> = self.catalog().get_one().unwrap();
         let task_definition = TaskDefinition::new(TaskDefinitionDatasetPush {
             target: odf::DatasetHandle::new(
@@ -294,6 +342,7 @@ impl PushDatasetTaskRunnerHarness {
             },
             force: false,
             create_if_not_exists: true,
+            started_by_administrator,
         });
         runner.run_task(task_definition).await.unwrap()
     }

@@ -9257,9 +9257,10 @@ Transform failed because an input dataset was compacted
 """
 type TaskFailureReasonInputDatasetCompacted {
 	"""
-	Input dataset that was compacted
+	Input dataset that was compacted, shown by ID only when it is gone or
+	not readable by the caller
 	"""
-	inputDataset: Dataset!
+	inputDataset: DatasetAccessResult!
 	"""
 	Human-readable description of the failure
 	"""

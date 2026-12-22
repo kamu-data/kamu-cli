@@ -64,6 +64,7 @@ impl fs::FlowController for FlowControllerPush {
             destination: rule.destination,
             force: rule.force,
             create_if_not_exists: rule.create_if_not_exists,
+            started_by_administrator: rule.started_by_administrator,
         }
         .into_logical_plan())
     }
@@ -124,7 +125,7 @@ impl fs::FlowController for FlowControllerPush {
         _success_flow_state: &fs::FlowState,
         _task_result: &ts::TaskResult,
         _finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         Ok(())
     }
 }

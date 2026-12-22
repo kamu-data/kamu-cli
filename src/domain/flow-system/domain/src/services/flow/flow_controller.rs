@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_task_system as ts;
 
-use crate::{FlowBinding, FlowSensorActivation, FlowState, ReactiveRule};
+use crate::{FlowBinding, FlowSensorActivation, FlowState, ReactiveRule, SaveError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -67,12 +67,14 @@ pub trait FlowController: Send + Sync {
         })
     }
 
+    /// Passes the success on to the flows that depend on it. Fails with a
+    /// concurrent modification when one of those changed meanwhile
     async fn propagate_success(
         &self,
         success_flow_state: &FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError>;
+    ) -> Result<(), SaveError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

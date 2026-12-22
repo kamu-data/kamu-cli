@@ -19,6 +19,10 @@ kamu_task_system::logical_plan_struct! {
         pub destination: odf::metadata::tasks::SyncEndpoint,
         pub force: bool,
         pub create_if_not_exists: bool,
+        /// Whether an administrator started the push, so that it may reach any
+        /// network address
+        #[serde(default)]
+        pub started_by_administrator: bool,
     }
     => "PushDataset"
 }

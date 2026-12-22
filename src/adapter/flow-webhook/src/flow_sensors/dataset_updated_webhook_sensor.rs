@@ -142,7 +142,7 @@ impl DatasetUpdatedWebhookSensor {
         &self,
         catalog: &dill::Catalog,
         update: &fs::FlowActivationCauseResourceUpdate,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let reactive_rule = self.reactive_rule();
 
         match (update.changes, reactive_rule.for_breaking_change) {
@@ -172,8 +172,7 @@ impl DatasetUpdatedWebhookSensor {
                 Some(fs::FlowTriggerRule::Reactive(reactive_rule)),
                 None,
             )
-            .await
-            .int_err()?;
+            .await?;
 
         Ok(())
     }
@@ -200,7 +199,7 @@ impl fs::FlowSensor for DatasetUpdatedWebhookSensor {
         &self,
         catalog: &dill::Catalog,
         activation_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         tracing::info!(?self.webhook_flow_scope, "DatasetUpdatedWebhookSensor activated");
 
         let watermark_provider = catalog
@@ -225,7 +224,7 @@ impl fs::FlowSensor for DatasetUpdatedWebhookSensor {
                 tracing::warn!(dataset_id = %self.dataset_id, "Dataset has no head, nothing to catch up");
                 return Ok(());
             }
-            Err(GetDatasetReferenceError::Internal(e)) => return Err(e),
+            Err(GetDatasetReferenceError::Internal(e)) => return Err(e.into()),
         };
         if head == delivered_head {
             tracing::info!("Receiver is up to date, nothing to catch up");

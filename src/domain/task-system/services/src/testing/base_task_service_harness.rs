@@ -63,6 +63,7 @@ use kamu_resources_services::testing::{
 };
 use kamu_task_system::{
     KamuTaskKind,
+    SyncAddressConfig,
     TaskErrorPayload,
     TaskExecutionIdentityMode,
     TaskKind,
@@ -195,6 +196,7 @@ impl BaseTaskServiceHarness {
                 kamu_configuration_inmem::register_dependencies(b);
                 kamu_configuration_services::register_dependencies(b);
                 b.add_value(SecretsEncryptionConfig::sample());
+                b.add_value(SyncAddressConfig::default());
                 register_task_resource_dependencies(b);
 
                 if let Some(register_additional) = opts.register_additional_dependencies {

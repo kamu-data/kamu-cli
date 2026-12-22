@@ -129,7 +129,7 @@ impl fs::FlowController for FlowControllerResetToMetadata {
         success_flow_state: &fs::FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let reset_to_metadata_only_result =
             ats::TaskResultDatasetResetToMetadata::from_task_result(task_result)
                 .int_err()?
@@ -168,8 +168,7 @@ impl fs::FlowController for FlowControllerResetToMetadata {
                         &success_flow_state.flow_binding,
                         activation_cause,
                     )
-                    .await
-                    .int_err()?;
+                    .await?;
 
                 // A derived dataset with enabled updates rebuilds from its inputs' current
                 // state right away, instead of waiting for the next input change

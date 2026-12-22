@@ -15,10 +15,17 @@ use kamu_accounts::Principal;
 use kamu_accounts_services::utils::AccountAuthorizationHelper;
 use kamu_configuration::{ConfigValueNotFoundError, ConfigValueResolver, GetConfigValueError};
 use kamu_resources::{CreationProvenance, DeclarativeResourceState};
-use kamu_task_system::{SyncDirection, SyncEndpointRejection, SyncEndpointRules};
+use kamu_task_system::{
+    SyncAddressConfig,
+    SyncDirection,
+    SyncEndpointRejection,
+    SyncEndpointRights,
+    SyncEndpointRules,
+};
 use kamu_task_system_services::TaskExecution;
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
+use url::Url;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -34,97 +41,135 @@ impl SyncTaskEndpoint {
     /// administrator role since the task was applied. Only a pull that the
     /// node created, or a task that runs as an administrator, may use the
     /// node's own credentials; any other one without `auth` uses none. A push
-    /// that the node created for a flow never does, whoever started the flow
+    /// that the node created for a flow never does, whoever started the flow,
+    /// and reaches any network address only when it runs as an administrator
     pub(crate) async fn resolve(
         execution: &TaskExecution,
         endpoint: &odf::metadata::tasks::SyncEndpoint,
         direction: SyncDirection,
     ) -> Result<Self, SyncTaskEndpointError> {
         let principal = execution.catalog().get_one::<Principal>().int_err()?;
-        transaction!(
+        let address_config = execution
+            .catalog()
+            .get_one::<SyncAddressConfig>()
+            .int_err()?;
+        let rights = transaction!(
             #[catalog(execution.catalog())]
-            |account_authorization_helper: Arc<dyn AccountAuthorizationHelper>,
-             config_value_resolver: Arc<dyn ConfigValueResolver>|
-             -> Result<_, SyncTaskEndpointError> {
-                let may_use_node = Self::may_use_node(
+            |account_authorization_helper: Arc<dyn AccountAuthorizationHelper>|
+             -> Result<_, InternalError> {
+                Self::rights(
                     execution,
                     account_authorization_helper.as_ref(),
                     &principal,
                     direction,
                 )
-                .await?;
-                Self::checked(
-                    endpoint,
-                    direction,
-                    may_use_node,
-                    &principal,
-                    config_value_resolver.as_ref(),
-                )
                 .await
             }
-        )
+        )?;
+        // Resolving the host may take long, so no transaction is held
+        let url = Self::checked_url(endpoint, direction, rights, &address_config).await?;
+        let access = transaction!(
+            #[catalog(execution.catalog())]
+            |config_value_resolver: Arc<dyn ConfigValueResolver>|
+             -> Result<_, SyncTaskEndpointError> {
+                Self::access(endpoint, rights, &principal, config_value_resolver.as_ref()).await
+            }
+        )?;
+        Ok(Self::new(url, access, rights, &address_config))
     }
 
     /// For a push that a flow of the legacy task system runs as the node, for
     /// whoever started the flow. That caller was checked when the flow
     /// started, so the push uses only the credentials it names, read as the
-    /// node
+    /// node, and reaches any network address only if an administrator started
+    /// it
     pub(crate) async fn resolve_for_legacy_flow(
         catalog: &dill::Catalog,
         endpoint: &odf::metadata::tasks::SyncEndpoint,
+        started_by_administrator: bool,
     ) -> Result<Self, SyncTaskEndpointError> {
-        transaction!(
+        let address_config = catalog.get_one::<SyncAddressConfig>().int_err()?;
+        let rights = SyncEndpointRights::of_push_flow(started_by_administrator);
+        let url = Self::checked_url(endpoint, SyncDirection::Push, rights, &address_config).await?;
+        let access = transaction!(
             #[catalog(catalog)]
             |config_value_resolver: Arc<dyn ConfigValueResolver>|
              -> Result<_, SyncTaskEndpointError> {
-                Self::checked(
+                Self::access(
                     endpoint,
-                    SyncDirection::Push,
-                    false,
+                    rights,
                     &Principal::Node,
                     config_value_resolver.as_ref(),
                 )
                 .await
             }
-        )
+        )?;
+        Ok(Self::new(url, access, rights, &address_config))
     }
 
-    async fn checked(
+    fn new(
+        url: Url,
+        access: odf::dataset::RemoteAccess,
+        rights: SyncEndpointRights,
+        address_config: &SyncAddressConfig,
+    ) -> Self {
+        Self {
+            remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
+            access: access.within(address_config.addresses(rights)),
+        }
+    }
+
+    async fn checked_url(
         endpoint: &odf::metadata::tasks::SyncEndpoint,
         direction: SyncDirection,
-        may_use_node: bool,
-        principal: &Principal,
-        config_value_resolver: &dyn ConfigValueResolver,
-    ) -> Result<Self, SyncTaskEndpointError> {
+        rights: SyncEndpointRights,
+        address_config: &SyncAddressConfig,
+    ) -> Result<Url, SyncTaskEndpointError> {
         let url = SyncEndpointRules::check(
             &endpoint.url,
             endpoint.auth.as_ref(),
-            may_use_node,
+            rights.may_use_node,
             direction,
         )?;
-        let access = match &endpoint.auth {
-            Some(auth) => Self::named_access(config_value_resolver, principal, auth).await?,
-            None if may_use_node => odf::dataset::RemoteAccess::Node,
-            None => odf::dataset::RemoteAccess::Anonymous,
-        };
-        Ok(Self {
-            remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
-            access,
-        })
+        SyncEndpointRules::check_hosts(
+            &url,
+            endpoint.auth.as_ref(),
+            address_config.addresses(rights),
+        )
+        .await?;
+        Ok(url)
     }
 
-    async fn may_use_node(
+    async fn access(
+        endpoint: &odf::metadata::tasks::SyncEndpoint,
+        rights: SyncEndpointRights,
+        principal: &Principal,
+        config_value_resolver: &dyn ConfigValueResolver,
+    ) -> Result<odf::dataset::RemoteAccess, SyncTaskEndpointError> {
+        match &endpoint.auth {
+            Some(auth) => Self::named_access(config_value_resolver, principal, auth).await,
+            None if rights.may_use_node => Ok(odf::dataset::RemoteAccess::node()),
+            None => Ok(odf::dataset::RemoteAccess::anonymous()),
+        }
+    }
+
+    async fn rights(
         execution: &TaskExecution,
         account_authorization_helper: &dyn AccountAuthorizationHelper,
         principal: &Principal,
         direction: SyncDirection,
-    ) -> Result<bool, InternalError> {
+    ) -> Result<SyncEndpointRights, InternalError> {
         let provenance =
             CreationProvenance::from_conditions(&execution.state().status().conditions)?;
-        if provenance.is_some_and(|provenance| provenance.is_internal()) {
-            return Ok(direction == SyncDirection::Pull);
+        let is_internal = provenance.is_some_and(|provenance| provenance.is_internal());
+        if is_internal && direction == SyncDirection::Pull {
+            return Ok(SyncEndpointRights::ALL);
         }
-        account_authorization_helper.is_admin(principal).await
+        let is_admin = account_authorization_helper.is_admin(principal).await?;
+        Ok(SyncEndpointRights {
+            may_use_node: is_admin && !is_internal,
+            any_address: is_admin,
+        })
     }
 
     /// The credentials `auth` names, each value read as `principal`
@@ -170,7 +215,7 @@ impl SyncTaskEndpoint {
                         );
                     }
                 };
-                odf::dataset::RemoteAccess::S3(odf::dataset::S3Access {
+                odf::dataset::RemoteAccess::s3(odf::dataset::S3Access {
                     endpoint: aws.endpoint.clone(),
                     region: aws.region.clone(),
                     keys,

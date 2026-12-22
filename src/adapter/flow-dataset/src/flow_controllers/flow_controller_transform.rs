@@ -206,7 +206,7 @@ impl fs::FlowController for FlowControllerTransform {
         success_flow_state: &fs::FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let task_result_update =
             ats::TaskResultDatasetUpdate::from_task_result(task_result).int_err()?;
 
@@ -245,8 +245,7 @@ impl fs::FlowController for FlowControllerTransform {
                         &success_flow_state.flow_binding,
                         activation_cause,
                     )
-                    .await
-                    .int_err()?;
+                    .await?;
             }
         }
 
