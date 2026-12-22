@@ -52,26 +52,65 @@ impl SyncTaskEndpoint {
                     &principal,
                 )
                 .await?;
-
-                let url = SyncEndpointRules::check(
-                    &endpoint.url,
-                    endpoint.auth.as_ref(),
-                    may_use_node,
+                Self::checked(
+                    endpoint,
                     direction,
-                )?;
-                let access = match &endpoint.auth {
-                    Some(auth) => {
-                        Self::named_access(config_value_resolver.as_ref(), &principal, auth).await?
-                    }
-                    None if may_use_node => RemoteAccess::Node,
-                    None => RemoteAccess::Anonymous,
-                };
-                Ok(Self {
-                    remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
-                    access,
-                })
+                    may_use_node,
+                    &principal,
+                    config_value_resolver.as_ref(),
+                )
+                .await
             }
         )
+    }
+
+    /// For a push that a flow of the legacy task system runs as the node, for
+    /// whoever started the flow. That caller was checked when the flow
+    /// started, so the push uses only the credentials it names, read as the
+    /// node
+    pub(crate) async fn resolve_for_legacy_flow(
+        catalog: &dill::Catalog,
+        endpoint: &odf::metadata::tasks::SyncEndpoint,
+        direction: SyncDirection,
+    ) -> Result<Self, SyncTaskEndpointError> {
+        transaction!(
+            #[catalog(catalog)]
+            |config_value_resolver: Arc<dyn ConfigValueResolver>|
+             -> Result<_, SyncTaskEndpointError> {
+                Self::checked(
+                    endpoint,
+                    direction,
+                    false,
+                    &Principal::Node,
+                    config_value_resolver.as_ref(),
+                )
+                .await
+            }
+        )
+    }
+
+    async fn checked(
+        endpoint: &odf::metadata::tasks::SyncEndpoint,
+        direction: SyncDirection,
+        may_use_node: bool,
+        principal: &Principal,
+        config_value_resolver: &dyn ConfigValueResolver,
+    ) -> Result<Self, SyncTaskEndpointError> {
+        let url = SyncEndpointRules::check(
+            &endpoint.url,
+            endpoint.auth.as_ref(),
+            may_use_node,
+            direction,
+        )?;
+        let access = match &endpoint.auth {
+            Some(auth) => Self::named_access(config_value_resolver, principal, auth).await?,
+            None if may_use_node => RemoteAccess::Node,
+            None => RemoteAccess::Anonymous,
+        };
+        Ok(Self {
+            remote_ref: odf::DatasetRefRemote::Url(Arc::new(url)),
+            access,
+        })
     }
 
     async fn may_use_node(

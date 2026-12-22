@@ -104,15 +104,33 @@ impl JobTaskWorker for SyncToTaskWorker {
         target: &odf::DatasetHandle,
         result: Result<SyncResult, SyncToTaskError>,
     ) -> Result<Option<TaskOutcome>, InternalError> {
-        let error = match result {
+        match result {
             Ok(result @ SyncResult::Updated { .. }) => {
                 let payload = SyncResultPayload::try_from(&result)?;
-                return Ok(Some(TaskPayload::to_success(&payload).int_err()?));
+                Ok(Some(TaskPayload::to_success(&payload).int_err()?))
             }
-            Ok(SyncResult::UpToDate) => return Ok(Some(JobTaskOutcome::no_op())),
-            Err(e) => e,
-        };
+            Ok(SyncResult::UpToDate) => Ok(Some(JobTaskOutcome::no_op())),
+            Err(e) => Self::failed_outcome(target, e).map(Some),
+        }
+    }
 
+    fn on_cancellation(outcome: &TaskOutcome) -> OnCancellation {
+        match outcome {
+            TaskOutcome::Success(_) => OnCancellation::Finish,
+            TaskOutcome::NoOp(_) | TaskOutcome::Failed(_) | TaskOutcome::Cancelled(_) => {
+                OnCancellation::Cancel
+            }
+        }
+    }
+}
+
+impl SyncToTaskWorker {
+    /// The outcome of a failed push, which the runner of the legacy task
+    /// system records too
+    pub(crate) fn failed_outcome(
+        target: &odf::DatasetHandle,
+        error: SyncToTaskError,
+    ) -> Result<TaskOutcome, InternalError> {
         let outcome = match &error {
             SyncTaskError::Endpoint(e) => match SyncTaskOutcome::failed_by_endpoint(e) {
                 Some(outcome) => outcome,
@@ -127,21 +145,12 @@ impl JobTaskWorker for SyncToTaskWorker {
                 SyncToJobError::Hook(_) => return Err(error.int_err()),
             },
         };
-        Ok(Some(outcome))
-    }
-
-    fn on_cancellation(outcome: &TaskOutcome) -> OnCancellation {
-        match outcome {
-            TaskOutcome::Success(_) => OnCancellation::Finish,
-            TaskOutcome::NoOp(_) | TaskOutcome::Failed(_) | TaskOutcome::Cancelled(_) => {
-                OnCancellation::Cancel
-            }
-        }
+        Ok(outcome)
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-type SyncToTaskError = SyncTaskError<SyncToJobError>;
+pub(crate) type SyncToTaskError = SyncTaskError<SyncToJobError>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

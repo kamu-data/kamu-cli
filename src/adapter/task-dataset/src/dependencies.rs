@@ -19,11 +19,13 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<CompactionDatasetTaskPlanner>();
     catalog_builder.add::<ResetDatasetTaskPlanner>();
     catalog_builder.add::<VerifyDatasetTaskPlanner>();
+    catalog_builder.add::<PushDatasetTaskPlanner>();
 
     catalog_builder.add::<UpdateDatasetTaskRunner>();
     catalog_builder.add::<CompactionDatasetTaskRunner>();
     catalog_builder.add::<ResetDatasetTaskRunner>();
     catalog_builder.add::<VerifyDatasetTaskRunner>();
+    catalog_builder.add::<PushDatasetTaskRunner>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

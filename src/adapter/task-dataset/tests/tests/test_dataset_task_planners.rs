@@ -11,11 +11,14 @@ use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptio
 use kamu_adapter_task_dataset::{
     CompactionDatasetTaskPlanner,
     LogicalPlanDatasetHardCompact,
+    LogicalPlanDatasetPush,
     LogicalPlanDatasetReset,
     LogicalPlanDatasetResetToMetadata,
     LogicalPlanDatasetVerify,
+    PushDatasetTaskPlanner,
     ResetDatasetTaskPlanner,
     TaskDefinitionDatasetHardCompact,
+    TaskDefinitionDatasetPush,
     TaskDefinitionDatasetResetToMetadata,
     TaskDefinitionDatasetVerify,
     VerifyDatasetTaskPlanner,
@@ -68,6 +71,7 @@ async fn test_planning_for_deleted_dataset_fails_unrecoverably() {
         PlannedTask::Reset,
         PlannedTask::ResetToMetadata,
         PlannedTask::Verify,
+        PlannedTask::Push,
     ] {
         let alias_foo = BaseRepoHarness::alias("foo");
         let harness = DatasetTaskPlannersHarness::new();
@@ -125,12 +129,35 @@ async fn test_verification_targets_the_dataset_with_its_replay_option() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_push_targets_the_dataset_with_its_destination() {
+    let alias_foo = BaseRepoHarness::alias("foo");
+    let harness = DatasetTaskPlannersHarness::new();
+    let foo = harness.create_root_dataset(&alias_foo).await;
+
+    let task_definition = harness.plan_push(&foo).await.unwrap();
+
+    let task_push = task_definition
+        .downcast::<TaskDefinitionDatasetPush>()
+        .unwrap();
+    assert_eq!(foo.dataset_handle, task_push.target);
+    assert_eq!(
+        DatasetTaskPlannersHarness::push_destination(),
+        task_push.destination
+    );
+    assert!(task_push.force);
+    assert!(!task_push.create_if_not_exists);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Clone, Copy)]
 enum PlannedTask {
     HardCompaction,
     Reset,
     ResetToMetadata,
     Verify,
+    Push,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -148,7 +175,8 @@ impl DatasetTaskPlannersHarness {
         let mut b = dill::CatalogBuilder::new_chained(base_use_case_harness.catalog());
         b.add::<CompactionDatasetTaskPlanner>()
             .add::<ResetDatasetTaskPlanner>()
-            .add::<VerifyDatasetTaskPlanner>();
+            .add::<VerifyDatasetTaskPlanner>()
+            .add::<PushDatasetTaskPlanner>();
 
         Self {
             base_use_case_harness,
@@ -166,7 +194,28 @@ impl DatasetTaskPlannersHarness {
             PlannedTask::Reset => self.plan_reset(created).await,
             PlannedTask::ResetToMetadata => self.plan_reset_to_metadata(created).await,
             PlannedTask::Verify => self.plan_verify(created, false).await,
+            PlannedTask::Push => self.plan_push(created).await,
         }
+    }
+
+    fn push_destination() -> odf::metadata::tasks::SyncEndpoint {
+        odf::metadata::tasks::SyncEndpoint {
+            url: "odf+https://remote.example/foo".to_string(),
+            auth: None,
+        }
+    }
+
+    /// A forced push that may not create the remote dataset, so that both
+    /// options differ from their defaults
+    async fn plan_push(&self, created: &CreateDatasetResult) -> Result<TaskDefinition, TaskError> {
+        let logical_plan = LogicalPlanDatasetPush {
+            dataset_id: created.dataset_handle.id.clone(),
+            destination: Self::push_destination(),
+            force: true,
+            create_if_not_exists: false,
+        }
+        .into_logical_plan();
+        self.prepare::<PushDatasetTaskPlanner>(&logical_plan).await
     }
 
     async fn plan_hard_compaction(

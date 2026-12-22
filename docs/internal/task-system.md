@@ -339,6 +339,7 @@ records it.
 | `LogicalPlanDatasetReset` (`ResetDataset`) | `dev.kamu.tasks.dataset.reset` | `ResetDatasetTaskPlanner` → `ResetDatasetTaskRunner` | reset |
 | `LogicalPlanDatasetResetToMetadata` (`ResetDatasetToMetadata`) | `dev.kamu.tasks.dataset.reset_to_metadata` | `CompactionDatasetTaskPlanner` → `CompactionDatasetTaskRunner` | reset to metadata |
 | `LogicalPlanDatasetVerify` (`VerifyDataset`) | `dev.kamu.tasks.dataset.verify` | `VerifyDatasetTaskPlanner` → `VerifyDatasetTaskRunner` | verify |
+| `LogicalPlanDatasetPush` (`PushDataset`) | `dev.kamu.tasks.dataset.push` | `PushDatasetTaskPlanner` → `PushDatasetTaskRunner` | — |
 | `LogicalPlanWebhookDeliver` (`DeliverWebhook`) | `dev.kamu.tasks.webhook.deliver` | `DeliverWebhookTaskPlanner` → `DeliverWebhookTaskRunner` | webhook deliver |
 | `LogicalPlanProbe` (`Probe`) | `dev.kamu.tasks.probe` | `ProbeTaskPlanner` → `ProbeTaskRunner` | system GC (a no-op placeholder), tests |
 
@@ -517,6 +518,24 @@ The runner sorts errors through `VerifyTaskWorker::failed_outcome`, so both task
 | An internal error | empty, recoverable |
 
 The success result is `TaskResultDatasetVerify`.
+
+### 7.7 Push
+
+`PushDatasetTaskPlanner` resolves the dataset's handle. `PushDatasetTaskRunner` pushes it through `SyncToJob`,
+as the [`SyncTo` task](task-resources.md#syncto) does with `flowSystem.taskSystem: New`, with these differences:
+
+| | Push task | `SyncTo` task |
+| --- | --- | --- |
+| Runs as | the node | its identity |
+| Credentials without `auth` | none | the node's, for an administrator or a task the node created |
+| Addresses | network ones only, whoever asked for the push | any but IPFS for an administrator |
+| Values that `auth` names | read as the node; the plan holds them as handles, resolved for the caller who asked for the push | read as the identity |
+| A later attempt | plans afresh | follows the stored `SyncToPlan` |
+
+The runner sorts errors through `SyncToTaskWorker::failed_outcome` into `TaskError::general` with the same
+message and recoverability; an internal error stays empty and recoverable. The success result is
+`TaskResultDatasetPush`, whose `sync_result` is the `SyncResult` of a `SyncTo` task, or none when the remote was at
+the head already.
 
 ---
 
