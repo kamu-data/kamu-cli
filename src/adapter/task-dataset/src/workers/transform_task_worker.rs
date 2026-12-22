@@ -15,11 +15,8 @@ use kamu_core::{
     TransformJob,
     TransformJobAttempt,
     TransformJobError,
-    TransformPlanPayload,
     TransformResult,
 };
-use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::TaskPayload;
 use kamu_task_system_services::{
     TaskExecution,
     TaskExecutionEnd,
@@ -146,24 +143,6 @@ impl JobTaskWorker for TransformTaskWorker {
             }
         };
         Ok(Some(outcome))
-    }
-}
-
-impl TransformTaskWorker {
-    /// The plan an earlier run saved
-    fn stored_plan(execution: &TaskExecution) -> Option<TransformPlanPayload> {
-        let plan = execution
-            .state()
-            .status()
-            .conditions
-            .get::<odf::metadata::tasks::TaskPlan>()?;
-        match plan.and_then(TaskPayload::from_plan) {
-            Ok(plan) => Some(plan),
-            Err(e) => {
-                tracing::error!(error = ?e, error_msg = %e, "Stored transform plan could not be read, planning afresh");
-                None
-            }
-        }
     }
 }
 

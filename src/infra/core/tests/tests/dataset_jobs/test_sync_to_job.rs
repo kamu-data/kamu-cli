@@ -143,11 +143,7 @@ async fn test_push_needs_access_also_to_follow_a_stored_plan() {
                     &RecordingHooks::default()
                 )
                 .await,
-            Err(SyncToJobError::Sync(SyncError::DatasetNotFound(
-                DatasetAnyRefUnresolvedError {
-                    dataset_ref: odf::DatasetRefAny::LocalHandle(_)
-                }
-            )))
+            Err(SyncToJobError::SourceNotFound(_))
         );
     }
     assert_eq!(harness.remote_head().await, None);

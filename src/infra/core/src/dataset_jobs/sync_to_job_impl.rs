@@ -149,9 +149,9 @@ impl SyncToJobImpl {
         plan: &SyncToPlanPayload,
     ) -> Result<SyncResult, SyncToJobError> {
         let src_dataset = transaction!(
-            |dataset_registry: Arc<dyn DatasetRegistry>| -> Result<_, SyncError> {
+            |dataset_registry: Arc<dyn DatasetRegistry>| -> Result<_, SyncToJobError> {
                 let src_dataset =
-                    resolve_job_target::<SyncError>(dataset_registry.as_ref(), src).await?;
+                    resolve_job_target::<SyncToJobError>(dataset_registry.as_ref(), src).await?;
                 src_dataset.detach_from_transaction();
                 Ok(src_dataset)
             }
@@ -205,6 +205,8 @@ impl SyncToJob for SyncToJobImpl {
         match &result {
             Ok(SyncResult::Updated { .. }) => SpanOutcome::Updated,
             Ok(SyncResult::UpToDate) => SpanOutcome::UpToDate,
+            Err(SyncToJobError::SourceNotFound(_)) => SpanOutcome::DatasetDeleted,
+            Err(SyncToJobError::Access(_)) => SpanOutcome::NotAllowed,
             Err(SyncToJobError::Sync(e)) => SpanOutcome::from(e),
             Err(SyncToJobError::Hook(e)) => SpanOutcome::from(e),
         }

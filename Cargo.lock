@@ -8342,6 +8342,7 @@ dependencies = [
  "time-source",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

@@ -569,6 +569,7 @@ class "SyncFromTaskWorker"
 class "SyncRequestBuilder"
 class "SyncServiceImpl"
 class "SyncToJobImpl"
+class "SyncToTaskWorker"
 class "SystemTimeSourceDefault" <<agnostic>>
 class "TaskController"
 class "TaskQueueService"
@@ -581,6 +582,7 @@ class "TaskWorkerAgent<ProbeTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<ResetToMetadataTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<SyncFromTaskWorker>" <<singleton>>
+class "TaskWorkerAgent<SyncToTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<TransformTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<VerifyTaskWorker>" <<singleton>>
 class "TaskWorkerAgent<WebhookDeliveryTaskWorker>" <<singleton>>
@@ -1590,6 +1592,15 @@ class "WsSmartTransferProtocolClient"
 "TaskWorkerAgent<SyncFromTaskWorker>"  --> "TaskWorkersConfig"
 "TaskWorkerAgent<SyncFromTaskWorker>"  --> "TaskWorkerMetrics"
 "TaskWorkerAgent<SyncFromTaskWorker>"  --> "WakeupListenerConfig"
+"BackgroundAgent" <|-- "TaskWorkerAgent<SyncToTaskWorker>"
+"TaskWorkerDescriptor" <|-- "TaskWorkerAgent<SyncToTaskWorker>"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "CatalogWeakRef"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "TaskWorkerWakeupSource"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "SystemTimeSource"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "SyncToTaskWorker"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "TaskWorkersConfig"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "TaskWorkerMetrics"
+"TaskWorkerAgent<SyncToTaskWorker>"  --> "WakeupListenerConfig"
 "BackgroundAgent" <|-- "TaskWorkerAgent<TransformTaskWorker>"
 "TaskWorkerDescriptor" <|-- "TaskWorkerAgent<TransformTaskWorker>"
 "TaskWorkerAgent<TransformTaskWorker>"  --> "CatalogWeakRef"

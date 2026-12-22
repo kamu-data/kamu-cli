@@ -49,6 +49,16 @@ pub type SyncToJobAttempt<'a> = JobAttempt<'a, SyncToPlanPayload, SyncResult>;
 
 #[derive(Debug, Error)]
 pub enum SyncToJobError {
+    /// The source does not exist, or the principal may not read it: the same
+    /// for both. The remote's missing dataset is a [`SyncError`]
+    #[error(transparent)]
+    SourceNotFound(odf::DatasetNotFoundError),
+
+    /// The principal may not push the source. A refusal by the remote is a
+    /// [`SyncError::Access`]
+    #[error(transparent)]
+    Access(odf::AccessError),
+
     #[error(transparent)]
     Sync(
         #[from]
@@ -77,7 +87,21 @@ impl JobError for SyncToJobError {
 
 impl From<DatasetPermissionError> for SyncToJobError {
     fn from(v: DatasetPermissionError) -> Self {
-        Self::Sync(v.into())
+        use DatasetPermissionError as E;
+
+        match v {
+            E::NotFound(e) => Self::SourceNotFound(e),
+            E::Access(e) => Self::Access(e),
+            E::Internal(e) => Self::Sync(SyncError::Internal(e)),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl From<odf::DatasetNotFoundError> for SyncToJobError {
+    fn from(v: odf::DatasetNotFoundError) -> Self {
+        Self::SourceNotFound(v)
     }
 }
 

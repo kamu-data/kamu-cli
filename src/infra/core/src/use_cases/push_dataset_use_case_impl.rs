@@ -95,6 +95,8 @@ impl PushDatasetUseCaseImpl {
             )
             .await
             .map_err(|e| match e {
+                SyncToJobError::SourceNotFound(e) => e.into(),
+                SyncToJobError::Access(e) => SyncError::Access(e),
                 SyncToJobError::Sync(e) => e,
                 SyncToJobError::Hook(e) => SyncError::Internal(e.int_err()),
             });

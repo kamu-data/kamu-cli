@@ -168,6 +168,10 @@ gets the push of that plan, decided by where the remote is now:
 A push to IPNS publishes the dataset directory as it is stored and compares the heads itself
 ([§6.3](#63-ipfs)), so the heads of its request are not used.
 
+`kamu push` and the `SyncTo` task ([task-resources.md](task-resources.md#syncto)) run `SyncToJob`. It reports a
+source that the principal may not read, or that does not exist, as `SyncToJobError::SourceNotFound`, another local
+refusal as `SyncToJobError::Access`, and the remote's missing dataset and refusal as `SyncError`s.
+
 `kamu pull` ([dataset-pull.md](dataset-pull.md#62-per-job-runners)), the update task
 ([task-system.md](task-system.md#71-update-dataset)) and the `SyncFrom` task
 ([task-resources.md](task-resources.md#syncfrom)) all run `SyncFromJob`. The job reports a local refusal, of the

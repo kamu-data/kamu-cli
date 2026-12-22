@@ -15,6 +15,7 @@ use kamu_core::{
     CompactionPlanPayload,
     PollingIngestPlanPayload,
     SyncFromPlanPayload,
+    SyncToPlanPayload,
     TransformPlanPayload,
 };
 use kamu_task_system_services::testing::{
@@ -210,6 +211,23 @@ fn test_sync_from_plan_document_matches() {
         include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncFromPlan.json"),
         &serde_json::to_value(plan).unwrap(),
         &["expectedHead"],
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_sync_to_plan_document_matches() {
+    let plan = SyncToPlanPayload {
+        source_head: odf::Multihash::from_digest_sha3_256(b"source"),
+        expected_remote_head: Some(odf::Multihash::from_digest_sha3_256(b"remote")),
+    };
+
+    assert_payload_document_matches(
+        "SyncToPlan",
+        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncToPlan.json"),
+        &serde_json::to_value(plan).unwrap(),
+        &["expectedRemoteHead"],
     );
 }
 

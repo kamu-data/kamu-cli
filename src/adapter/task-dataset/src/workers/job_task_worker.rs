@@ -11,6 +11,7 @@ use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_resources::DeclarativeResourceState;
+use kamu_task_system::TaskPayload;
 use kamu_task_system_services::{
     OnCancellation,
     TaskExecution,
@@ -19,6 +20,7 @@ use kamu_task_system_services::{
     TaskSpanOutcome,
 };
 use odf::metadata::tasks::TaskOutcome;
+use serde::de::DeserializeOwned;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -44,6 +46,28 @@ pub(crate) trait JobTaskWorker: Sync {
         target: &odf::DatasetHandle,
         result: Result<Self::JobResult, Self::JobError>,
     ) -> Result<Option<TaskOutcome>, InternalError>;
+
+    /// What finishing with `outcome` does when cancellation of the task was
+    /// requested in the meantime
+    fn on_cancellation(_outcome: &TaskOutcome) -> OnCancellation {
+        OnCancellation::Cancel
+    }
+
+    /// The plan an earlier run saved, if it reads as `TPlan`
+    fn stored_plan<TPlan: DeserializeOwned>(execution: &TaskExecution) -> Option<TPlan> {
+        let plan = execution
+            .state()
+            .status()
+            .conditions
+            .get::<odf::metadata::tasks::TaskPlan>()?;
+        match plan.and_then(TaskPayload::from_plan) {
+            Ok(plan) => Some(plan),
+            Err(e) => {
+                tracing::error!(error = ?e, error_msg = %e, "Stored plan could not be read, planning afresh");
+                None
+            }
+        }
+    }
 
     /// Runs the job to its end and ends the task as it ended. Records `target`
     /// and `outcome` on the current span, which must declare both
@@ -100,7 +124,8 @@ pub(crate) trait JobTaskWorker: Sync {
         match Self::outcome_of(&target, result).inspect_err(|_| TaskSpanOutcome::Failed.record())? {
             Some(outcome) => {
                 TaskSpanOutcome::from(&outcome).record();
-                execution.finish(outcome, OnCancellation::Cancel).await?;
+                let on_cancellation = Self::on_cancellation(&outcome);
+                execution.finish(outcome, on_cancellation).await?;
             }
             None => TaskSpanOutcome::Succeeded.record(),
         }

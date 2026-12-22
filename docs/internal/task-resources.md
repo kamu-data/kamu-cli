@@ -506,8 +506,8 @@ taken back. Either way the controller then completes the deletion ([§3](#3-task
 4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
    the kind, in CLI commands too.
 
-`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `SyncFrom`, `WebhookDelivery` and
-`Probe` are the kinds with a worker.
+`Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `SyncFrom`, `SyncTo`,
+`WebhookDelivery` and `Probe` are the kinds with a worker.
 
 ### Dataset operations
 
@@ -673,6 +673,24 @@ or of an input that the pulled blocks activate:
 | The URL is of a kind the node cannot pull from | no |
 | The network and any other failure, as "The sync with the remote failed" | yes |
 
+### SyncTo
+
+`SyncToTaskWorker` pushes a local dataset to a remote one through `SyncToJob`, the job of `kamu push`, with the
+endpoint and its credentials checked and read as for a [`SyncFrom`](#syncfrom). `force` lets the push replace a
+remote history that has diverged, and `createIfNotExists`, `true` unless set, lets it create the remote dataset.
+
+The saved plan, a `SyncToPlan`, holds the head it pushes and the remote head it replaces, and a later attempt
+[follows it](dataset-sync.md#4-sync-requests): it pushes the same head, takes a remote already at that head for its
+own success, and fails if the remote moved anywhere else. The result is a `SyncResult`, recorded once the remote has
+committed; a remote at the head already ends the task as `NoOp`.
+
+A push cannot be taken back, so a success stands although cancellation was requested meanwhile
+(`JobTaskWorker::on_cancellation`). Cancellation drops a transfer in progress; one that the remote commits at that
+very moment is recorded as cancelled, although it arrived.
+
+Its failures are those of a `SyncFrom`, seen from the other side: the remote dataset moved, or is ahead, or the local
+one is corrupted. The remote may not say which heads it saw when it moved; the failure then has no `HeadMoved`.
+
 ### WebhookDelivery
 
 `WebhookDeliveryTaskWorker` sends one event to the receiver of a webhook subscription. It is not a dataset
@@ -755,7 +773,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` with `SyncTaskEndpoint` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskOutcome` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
 | Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

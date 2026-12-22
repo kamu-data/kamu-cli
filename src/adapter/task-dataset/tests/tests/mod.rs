@@ -14,6 +14,7 @@ mod test_polling_ingest_task_worker;
 mod test_reset_dataset_task_runner;
 mod test_reset_task_worker;
 mod test_sync_from_task_worker;
+mod test_sync_to_task_worker;
 mod test_transform_task_worker;
 mod test_update_dataset_task_planner;
 mod test_update_dataset_task_runner;
