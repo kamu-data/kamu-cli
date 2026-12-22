@@ -15,18 +15,22 @@ use url::Url;
 /// Which remote datasets and credentials a sync task may use. Every reader of
 /// a task sees its spec, so the URL holds no secret. An administrator may use
 /// any address the node supports; anyone else only those of other servers,
-/// as the others reach what only the node may use, such as its disk
+/// as the others reach what only the node may use, such as its disk. No task
+/// pushes to IPFS: an `ipns` push publishes under a key of the node, and an
+/// `ipfs` address changes with every update
 pub struct SyncEndpointRules;
 
 impl SyncEndpointRules {
     const HTTP_SCHEMES: [&str; 4] = ["odf+http", "odf+https", "http", "https"];
     const S3_SCHEMES: [&str; 3] = ["s3", "s3+http", "s3+https"];
+    const IPFS_SCHEMES: [&str; 2] = ["ipfs", "ipns"];
 
     /// The URL of an endpoint that its principal may use
     pub fn check(
         url: &str,
         maybe_auth: Option<&odf::metadata::tasks::SyncAuth>,
         is_administrator: bool,
+        direction: SyncDirection,
     ) -> Result<Url, SyncEndpointRejection> {
         let url = Url::parse(url).map_err(|_| {
             SyncEndpointRejection::new(format!("'{url}' is not a valid URL of a remote dataset"))
@@ -43,6 +47,11 @@ impl SyncEndpointRules {
         }
 
         let scheme = url.scheme();
+        if direction == SyncDirection::Push && Self::IPFS_SCHEMES.contains(&scheme) {
+            return Err(SyncEndpointRejection::new(format!(
+                "a task cannot push to a '{scheme}' URL"
+            )));
+        }
         let is_http = Self::HTTP_SCHEMES.contains(&scheme);
         let is_s3 = Self::S3_SCHEMES.contains(&scheme);
         if !is_administrator && !is_http && !is_s3 {
@@ -115,6 +124,16 @@ impl SyncEndpointRules {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Whether the remote dataset is the source of a pull or the destination of a
+/// push
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncDirection {
+    Pull,
+    Push,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(Debug, Error)]
 #[error("{reason}")]
 pub struct SyncEndpointRejection {
@@ -179,7 +198,16 @@ mod tests {
     }
 
     fn reason(url: &str, auth: Option<&SyncAuth>, is_administrator: bool) -> Option<String> {
-        SyncEndpointRules::check(url, auth, is_administrator)
+        reason_in(SyncDirection::Pull, url, auth, is_administrator)
+    }
+
+    fn reason_in(
+        direction: SyncDirection,
+        url: &str,
+        auth: Option<&SyncAuth>,
+        is_administrator: bool,
+    ) -> Option<String> {
+        SyncEndpointRules::check(url, auth, is_administrator, direction)
             .err()
             .map(|e| e.reason)
     }
@@ -206,6 +234,21 @@ mod tests {
             assert_matches!(reason(url, None, false), Some(r) if r.starts_with("only an administrator"));
             assert_eq!(reason(url, None, true), None, "{url}");
         }
+    }
+
+    #[test]
+    fn test_no_task_pushes_to_ipfs() {
+        for url in ["ipfs://bafy/", "ipns://k51/"] {
+            assert_matches!(
+                reason_in(SyncDirection::Push, url, None, true),
+                Some(r) if r.starts_with("a task cannot push"),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            reason_in(SyncDirection::Push, "file:///foo/", None, true),
+            None
+        );
     }
 
     #[test]

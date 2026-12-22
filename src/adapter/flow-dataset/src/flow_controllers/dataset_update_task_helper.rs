@@ -23,7 +23,7 @@ use kamu_core::{
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
-use kamu_task_system::SyncEndpointRules;
+use kamu_task_system::{SyncDirection, SyncEndpointRules};
 
 use crate::DatasetTaskHelper;
 
@@ -95,7 +95,7 @@ impl DatasetUpdateTaskHelper {
             Err(ResolveRemoteSourceError::Internal(e)) => return Err(e),
         };
         let source = DatasetPullSource { remote_ref, url }.to_sync_endpoint();
-        if let Err(e) = SyncEndpointRules::check(&source.url, None, true) {
+        if let Err(e) = SyncEndpointRules::check(&source.url, None, true, SyncDirection::Pull) {
             tracing::info!(reason = %e, "The pull alias is left to the legacy task system");
             return Ok(None);
         }

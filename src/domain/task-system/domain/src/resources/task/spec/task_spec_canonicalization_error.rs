@@ -28,6 +28,9 @@ pub enum TaskSpecCanonicalizationError {
 
     #[error("a probe's concurrencyKey must be at most {max_chars} characters")]
     ProbeConcurrencyKeyTooLong { max_chars: usize },
+
+    #[error("the destination URL of a push must be at most {max_bytes} bytes")]
+    PushDestinationTooLong { max_bytes: usize },
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

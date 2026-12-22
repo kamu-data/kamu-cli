@@ -21,7 +21,7 @@ use kamu_core::{
     SyncResult,
 };
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::TaskResourceSpec;
+use kamu_task_system::{SyncDirection, TaskResourceSpec};
 use kamu_task_system_services::{
     TaskExecution,
     TaskExecutionEnd,
@@ -74,7 +74,8 @@ impl JobTaskWorker for SyncFromTaskWorker {
         else {
             return Err(InternalError::new("The task is not a pull").into());
         };
-        let endpoint = SyncTaskEndpoint::resolve(execution, &spec.source).await?;
+        let endpoint =
+            SyncTaskEndpoint::resolve(execution, &spec.source, SyncDirection::Pull).await?;
 
         let sync_from_job = execution.catalog().get_one::<dyn SyncFromJob>().int_err()?;
         let hooks = TaskJobHooks::<SyncResultPayload>::new(execution);

@@ -96,9 +96,10 @@ added later does not make stored tasks unreadable.
   guard).
 - It requires `target` for every kind that has one, since no flow run supplies it.
 - It refuses `serviceAccount` until service accounts exist.
-- It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`),
-  `SyncTo`, and `WebhookCall` (`WebhookEndpoint`).
-- For a `SyncFrom`, it resolves each value of `source.auth` to a `ValueHandle` as the applying
+- It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`) and
+  `WebhookCall` (`WebhookEndpoint`).
+- For a `SyncFrom` or a `SyncTo`, it resolves each value of `source.auth` or `destination.auth` to a
+  `ValueHandle` as the applying
   principal sees it (`ConfigValueResolver`,
   [resources-framework.md](resources-framework.md#values-referenced-by-other-resources)): a name is
   looked up in the task's account, and a set the principal may not use is `ReferencedObjectMissing`.
@@ -111,9 +112,11 @@ added later does not make stored tasks unreadable.
   | No user name, password, query or fragment in the URL: every reader of the task sees it | everyone |
   | `odf+http(s)`, `http(s)`, `s3` and `s3+http(s)` URLs only, as the others reach what only the node may use, such as its disk | everyone but administrators |
   | `Bearer` and `Headers` fit only HTTP URLs, `Aws` only S3 ones; `Aws` takes both keys or neither, and an `endpoint` only for an `s3://` URL; header names are valid | everyone |
+  | No push to `ipfs` or `ipns` URLs: an `ipns` push publishes under a key of the node, and an `ipfs` address changes with every update | everyone |
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
   of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
-  256 characters, since the queue indexes the key and an index entry has a size limit.
+  256 characters, since the queue indexes the key and an index entry has a size limit, and for the same
+  reason the destination URL of a `SyncTo` at 1 KiB.
 - It keeps the `maxSliceSize` of a `Compaction` exact. The usual text of a size rounds it to a tenth of
   its unit, so a size that would change is stored in bytes, as `300000000 B`.
 
@@ -275,6 +278,10 @@ A stale token fails `requeue` and `complete` with `ClaimNotHeld`, and `verify_cl
 - **Head of line:** an entry is a candidate only if no entry of its key is claimed and none older
   is waiting, whatever their kinds.
 - **No key:** the entry is independent of every other entry.
+
+The key of a task that moves a dataset's `HEAD` is the dataset, so its writers run one at a time. A
+`SyncTo` has its destination URL as the key, with the host in lower case and a trailing `/`, so two
+pushes to one address never run together.
 
 A unique index alone would not give order: workers of two kinds could pick successive entries of
 one key. Head of line offers only the oldest; the index stays as the backstop for entries whose

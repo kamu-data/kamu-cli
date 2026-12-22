@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use url::Url;
 
 use crate::{
     ConcurrencyKey,
@@ -38,6 +39,11 @@ pub enum TaskResourceSpec {
 }
 
 impl TaskResourceSpec {
+    /// The longest destination URL of a push, in bytes once normalized. The
+    /// URL is the concurrency key, which the queue indexes, and an index entry
+    /// has a size limit
+    pub const MAX_PUSH_DESTINATION_BYTES: usize = 1024;
+
     /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
     pub fn kind(&self) -> &'static str {
         match self {
@@ -58,8 +64,8 @@ impl TaskResourceSpec {
     }
 
     /// Tasks of one key run one at a time, in the order they were queued:
-    /// those moving one dataset's `HEAD`, the deliveries of one webhook
-    /// subscription, and probes that name a key
+    /// those moving one dataset's `HEAD`, pushes to one destination, the
+    /// deliveries of one webhook subscription, and probes that name a key
     pub fn concurrency_key(&self) -> Option<ConcurrencyKey> {
         use odf::metadata::tasks::TaskSpec as Odf;
 
@@ -75,15 +81,16 @@ impl TaskResourceSpec {
             | Self::ResetToMetadata(_) => self
                 .target()
                 .map(|target| ConcurrencyKey::new(target.id.to_string())),
+            Self::Odf(Odf::SyncTo(spec)) => Some(ConcurrencyKey::new(Self::normalized_url(
+                &spec.destination.url,
+            ))),
             Self::WebhookDelivery(spec) => {
                 Some(ConcurrencyKey::new(spec.params.subscription.to_string()))
             }
             Self::Probe(spec) => spec.params.concurrency_key.clone().map(ConcurrencyKey::new),
             // Refused at apply, but for `Verify`: read-only, it never waits for
             // writers nor blocks them
-            Self::Odf(Odf::Verify(_) | Odf::Ingest(_) | Odf::SyncTo(_) | Odf::WebhookCall(_)) => {
-                None
-            }
+            Self::Odf(Odf::Verify(_) | Odf::Ingest(_) | Odf::WebhookCall(_)) => None,
         }
     }
 
@@ -105,6 +112,23 @@ impl TaskResourceSpec {
             Self::WebhookDelivery(s) => s.params.target.as_ref(),
             Self::Odf(Odf::WebhookCall(_)) | Self::Probe(_) => None,
         }
+    }
+
+    /// One form of each address of a remote dataset: the host in lower case, as
+    /// for every scheme, and a trailing `/`, as a sync resolves it. A text that
+    /// is no URL is left as it is
+    fn normalized_url(url: &str) -> String {
+        let Ok(mut url) = Url::parse(url) else {
+            return url.to_string();
+        };
+        if let Some(host) = url.host_str().map(str::to_lowercase) {
+            // A host that cannot be set keeps its case
+            url.set_host(Some(&host)).ok();
+        }
+        if !url.path().ends_with('/') {
+            url.set_path(&format!("{}/", url.path()));
+        }
+        url.into()
     }
 
     /// Whether the kind works on a dataset
@@ -155,6 +179,15 @@ impl TaskResourceSpec {
             Self::Odf(Odf::GarbageCollection(s)) => Self::Odf(odf_canonical!(GarbageCollection, s)),
             Self::Odf(Odf::Verify(s)) => Self::Odf(odf_canonical!(Verify, s)),
             Self::Odf(Odf::SyncFrom(s)) => Self::Odf(odf_canonical!(SyncFrom, s)),
+            Self::Odf(Odf::SyncTo(s)) => {
+                if Self::normalized_url(&s.destination.url).len() > Self::MAX_PUSH_DESTINATION_BYTES
+                {
+                    return Err(E::PushDestinationTooLong {
+                        max_bytes: Self::MAX_PUSH_DESTINATION_BYTES,
+                    });
+                }
+                Self::Odf(odf_canonical!(SyncTo, s))
+            }
             Self::Odf(Odf::Reset(mut s)) => {
                 let reference = s.r#ref.get_or_insert_with(|| {
                     odf::metadata::tasks::TaskSpecReset::default_ref().into()
@@ -166,7 +199,7 @@ impl TaskResourceSpec {
                 }
                 Self::Odf(odf_canonical!(Reset, s))
             }
-            Self::Odf(spec @ (Odf::Ingest(_) | Odf::SyncTo(_) | Odf::WebhookCall(_))) => {
+            Self::Odf(spec @ (Odf::Ingest(_) | Odf::WebhookCall(_))) => {
                 return Err(E::KindNotSupported {
                     kind: (&spec).into(),
                 });

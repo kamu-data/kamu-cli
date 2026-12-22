@@ -325,6 +325,20 @@ mod tests {
                 }),
             ),
             (
+                json!({
+                    "kind": "SyncTo",
+                    "target": "Dataset:foo",
+                    "destination": {"url": "s3://bucket/foo/"},
+                    "createIfNotExists": false,
+                }),
+                json!({
+                    "kind": "SyncTo",
+                    "target": stored_target(),
+                    "destination": {"url": "s3://bucket/foo/"},
+                    "createIfNotExists": false,
+                }),
+            ),
+            (
                 json!({"kind": format!("{kamu}Probe"), "duration": "20s"}),
                 json!({
                     "kind": format!("{kamu}Probe"),
@@ -388,6 +402,16 @@ mod tests {
                 Some("k".to_string()),
             ),
             (json!({"kind": format!("{kamu}Probe")}), "Probe", None),
+            // Each address of a destination has one key
+            (
+                json!({
+                    "kind": "SyncTo",
+                    "target": "Dataset:foo",
+                    "destination": {"url": "odf+https://Node.Example.com/acme/foo"},
+                }),
+                "SyncTo",
+                Some("odf+https://node.example.com/acme/foo/".to_string()),
+            ),
         ];
 
         for (manifest, task_kind, concurrency_key) in cases {
@@ -586,6 +610,32 @@ mod tests {
     }
 
     #[test]
+    fn test_a_push_destination_over_the_limit_is_refused() {
+        let push = |path_bytes: usize| {
+            parse(json!({
+                "kind": "SyncTo",
+                "target": "Dataset:foo",
+                "destination": {"url": format!("https://e.com/{}", "a".repeat(path_bytes))},
+            }))
+            .unwrap()
+            .into_unresolved()
+            .unwrap()
+            .canonicalized(Some(target()))
+        };
+        // The scheme, the host and the slashes around the path
+        let overhead = "https://e.com//".len();
+
+        assert_matches!(
+            push(TaskResourceSpec::MAX_PUSH_DESTINATION_BYTES - overhead + 1),
+            Err(TaskSpecCanonicalizationError::PushDestinationTooLong { .. })
+        );
+        assert_matches!(
+            push(TaskResourceSpec::MAX_PUSH_DESTINATION_BYTES - overhead),
+            Ok(_)
+        );
+    }
+
+    #[test]
     fn test_a_reset_of_another_reference_than_the_head_is_refused() {
         let reset = |reference: &str| {
             parse(json!({"kind": "Reset", "target": "Dataset:foo", "ref": reference}))
@@ -631,7 +681,6 @@ mod tests {
     fn test_kinds_the_node_cannot_resolve_yet_are_refused() {
         let cases = [
             json!({"kind": "Ingest", "target": "Dataset:foo", "source": "Source:foo"}),
-            json!({"kind": "SyncTo", "target": "Dataset:foo", "destination": {"url": "s3://a/b"}}),
             json!({"kind": "WebhookCall", "endpoint": "WebhookEndpoint:foo"}),
         ];
 

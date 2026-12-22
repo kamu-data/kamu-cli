@@ -14,7 +14,7 @@ use kamu_accounts::Principal;
 use kamu_accounts_services::utils::AccountAuthorizationHelper;
 use kamu_configuration::{ConfigValueNotFoundError, ConfigValueResolver, GetConfigValueError};
 use kamu_resources::{CreationProvenance, DeclarativeResourceState};
-use kamu_task_system::{SyncEndpointRejection, SyncEndpointRules};
+use kamu_task_system::{SyncDirection, SyncEndpointRejection, SyncEndpointRules};
 use kamu_task_system_services::TaskExecution;
 use odf::dataset::{RemoteAccess, S3Access, S3AccessKeys};
 use secrecy::{ExposeSecret, SecretString};
@@ -37,12 +37,18 @@ impl SyncTaskEndpoint {
     pub(crate) async fn resolve(
         execution: &TaskExecution,
         endpoint: &odf::metadata::tasks::SyncEndpoint,
+        direction: SyncDirection,
     ) -> Result<Self, SyncTaskEndpointError> {
         let catalog = execution.catalog();
         let principal = catalog.get_one::<Principal>().int_err()?;
         let may_use_node = Self::may_use_node(execution, &principal).await?;
 
-        let url = SyncEndpointRules::check(&endpoint.url, endpoint.auth.as_ref(), may_use_node)?;
+        let url = SyncEndpointRules::check(
+            &endpoint.url,
+            endpoint.auth.as_ref(),
+            may_use_node,
+            direction,
+        )?;
         let access = match &endpoint.auth {
             Some(auth) => Self::named_access(catalog, &principal, auth).await?,
             None if may_use_node => RemoteAccess::Node,
