@@ -11,10 +11,12 @@
 
 pub const MOLECULE_ORG_ACCOUNT_NAME: &str = "molecule";
 pub const MOLECULE_DEV_ORG_ACCOUNT_NAME: &str = "molecule.dev";
+pub const MOLECULE_CI_ORG_ACCOUNT_NAME: &str = "molecule.ci";
 pub const MOLECULE_SANDBOX_ORG_ACCOUNT_NAME: &str = "molecule.sandbox";
-pub const MOLECULE_ORG_ACCOUNTS: [&str; 3] = [
+pub const MOLECULE_ORG_ACCOUNTS: [&str; 4] = [
     MOLECULE_ORG_ACCOUNT_NAME,
     MOLECULE_DEV_ORG_ACCOUNT_NAME,
+    MOLECULE_CI_ORG_ACCOUNT_NAME,
     MOLECULE_SANDBOX_ORG_ACCOUNT_NAME,
 ];
 

@@ -130,7 +130,12 @@ impl CreateDatasetUseCaseHelper {
     ) -> bool {
         // Mirrors `kamu_molecule_domain::MOLECULE_ORG_ACCOUNTS`, which this crate
         // cannot depend on
-        const MOLECULE_ORG_ACCOUNTS: [&str; 3] = ["molecule", "molecule.dev", "molecule.sandbox"];
+        const MOLECULE_ORG_ACCOUNTS: [&str; 4] = [
+            "molecule",
+            "molecule.dev",
+            "molecule.ci",
+            "molecule.sandbox",
+        ];
 
         if subject_account_name == "kamu" {
             return target_account_name.starts_with(subject_account_name);
