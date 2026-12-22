@@ -9,9 +9,11 @@
 
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
+use kamu_configuration::{ConfigValueResolver, ResolveValueHandleError};
 use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
 use kamu_datasets::{
     CheckTransformInputsError,
+    DatasetEntryService,
     DatasetOperation,
     DatasetOperationGuard,
     DatasetOperationRequest,
@@ -22,6 +24,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 use kamu_flow_system as fs;
+use kamu_task_system::{SyncDirection, SyncEndpointRules, resolve_sync_auth};
 
 use super::FlowNotFound;
 use crate::prelude::*;
@@ -110,7 +113,10 @@ pub(crate) async fn ensure_expected_dataset_kind(
     let maybe_expected_kind = match dataset_flow_type {
         DatasetFlowType::Ingest | DatasetFlowType::HardCompaction => Some(odf::DatasetKind::Root),
         DatasetFlowType::ExecuteTransform => Some(odf::DatasetKind::Derivative),
-        DatasetFlowType::Reset | DatasetFlowType::ResetToMetadata | DatasetFlowType::Verify => None,
+        DatasetFlowType::Reset
+        | DatasetFlowType::ResetToMetadata
+        | DatasetFlowType::Verify
+        | DatasetFlowType::Push => None,
     };
 
     match maybe_expected_kind {
@@ -197,11 +203,12 @@ pub(crate) async fn ensure_flow_preconditions(
             }
         }
 
-        // Whether a verification replays the transform is not known here, see
-        // `ensure_transforms_can_be_replayed`
+        // What a verification replays, or where a push goes, is not known here:
+        // see `ensure_transforms_can_be_replayed` and `resolve_push_destination`
         DatasetFlowType::HardCompaction
         | DatasetFlowType::ResetToMetadata
-        | DatasetFlowType::Verify => (),
+        | DatasetFlowType::Verify
+        | DatasetFlowType::Push => (),
 
         DatasetFlowType::Reset => {
             use odf::dataset::MetadataChainExt as _;
@@ -329,6 +336,82 @@ fn inaccessible_replayed_inputs(inputs: Vec<odf::DatasetRef>) -> FlowPreconditio
     };
     FlowPreconditionsNotMet {
         preconditions: error.to_string(),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The destination of a push, with its credentials resolved to handles. The
+/// caller must be allowed to use each set, which is looked up in the account of
+/// the dataset's owner, and only network addresses are allowed: the flow runs
+/// for its owner, whoever starts it
+pub(crate) async fn resolve_push_destination(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+    destination: SyncEndpointInput,
+) -> Result<std::result::Result<odf::metadata::tasks::SyncEndpoint, FlowPreconditionsNotMet>> {
+    let not_met = |preconditions: String| Ok(Err(FlowPreconditionsNotMet { preconditions }));
+
+    let destination = match destination.into_odf() {
+        Ok(destination) => destination,
+        Err(e) => return not_met(e),
+    };
+    let maybe_auth = match destination.auth {
+        Some(auth) => match resolve_push_auth(ctx, dataset_request_state, auth).await? {
+            Ok(auth) => Some(auth),
+            Err(e) => return Ok(Err(e)),
+        },
+        None => None,
+    };
+    if let Err(e) = SyncEndpointRules::check(
+        &destination.url,
+        maybe_auth.as_ref(),
+        false,
+        SyncDirection::Push,
+    ) {
+        return not_met(e.to_string());
+    }
+
+    Ok(Ok(odf::metadata::tasks::SyncEndpoint {
+        url: destination.url,
+        auth: maybe_auth,
+    }))
+}
+
+/// The credentials of a push, each value resolved to a handle for the caller,
+/// in the account of the dataset's owner
+async fn resolve_push_auth(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+    auth: odf::metadata::tasks::SyncAuthInput,
+) -> Result<std::result::Result<odf::metadata::tasks::SyncAuth, FlowPreconditionsNotMet>> {
+    let (config_value_resolver, dataset_entry_service, principal) = from_catalog_n!(
+        ctx,
+        dyn ConfigValueResolver,
+        dyn DatasetEntryService,
+        Principal
+    );
+    let principal = principal.handle().int_err()?;
+    let owner_id = dataset_entry_service
+        .get_entry(dataset_request_state.dataset_id())
+        .await
+        .int_err()?
+        .owner_id;
+
+    let (config_value_resolver, principal, owner_id) =
+        (config_value_resolver.as_ref(), &principal, &owner_id);
+    let resolved = resolve_sync_auth(auth, |value_ref| async move {
+        config_value_resolver
+            .resolve_value_handle(principal, &value_ref, owner_id)
+            .await
+    })
+    .await;
+    let not_met = |preconditions: String| Ok(Err(FlowPreconditionsNotMet { preconditions }));
+    match resolved {
+        Ok(auth) => Ok(Ok(auth)),
+        Err(ResolveValueHandleError::InvalidRef(e)) => not_met(e.to_string()),
+        Err(ResolveValueHandleError::NotFound(e)) => not_met(e.to_string()),
+        Err(ResolveValueHandleError::Internal(e)) => Err(e.into()),
     }
 }
 

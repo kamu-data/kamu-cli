@@ -41,6 +41,7 @@ pub enum FlowConfigRule {
     Compaction(FlowConfigRuleCompaction),
     Reset(FlowConfigRuleReset),
     Verify(FlowConfigRuleVerify),
+    Push(FlowConfigRulePush),
 }
 
 impl From<fs::FlowConfigurationRule> for FlowConfigRule {
@@ -64,6 +65,11 @@ impl From<fs::FlowConfigurationRule> for FlowConfigRule {
             afs::FlowConfigRuleVerify::TYPE_ID => {
                 let verify_rule = afs::FlowConfigRuleVerify::from_flow_config(&value).unwrap();
                 Self::Verify(verify_rule.into())
+            }
+
+            afs::FlowConfigRulePush::TYPE_ID => {
+                let push_rule = afs::FlowConfigRulePush::from_flow_config(&value).unwrap();
+                Self::Push(push_rule.into())
             }
 
             _ => panic!(
@@ -197,6 +203,29 @@ impl FlowConfigResetInput {
                 Some(custom_args.new_head_hash.clone())
             }
             FlowConfigInputResetPropagationMode::ToSeed(_) => None,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Settings of a push flow
+#[derive(SimpleObject, Debug, Clone, PartialEq, Eq)]
+pub struct FlowConfigRulePush {
+    /// URL of the remote dataset
+    pub destination_url: String,
+    /// Whether the push may replace a remote history that diverged
+    pub force: bool,
+    /// Whether the push may create the remote dataset
+    pub create_if_not_exists: bool,
+}
+
+impl From<afs::FlowConfigRulePush> for FlowConfigRulePush {
+    fn from(value: afs::FlowConfigRulePush) -> Self {
+        Self {
+            destination_url: value.destination.url,
+            force: value.force,
+            create_if_not_exists: value.create_if_not_exists,
         }
     }
 }

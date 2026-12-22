@@ -16,10 +16,12 @@ use kamu_adapter_flow_dataset::{
     FLOW_SCOPE_TYPE_DATASET,
     FLOW_TYPE_DATASET_COMPACT,
     FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_PUSH,
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
     FLOW_TYPE_DATASET_VERIFY,
+    FlowConfigRulePush,
     FlowScopeDataset,
 };
 use kamu_adapter_flow_webhook::{
@@ -29,6 +31,7 @@ use kamu_adapter_flow_webhook::{
 };
 use kamu_adapter_task_dataset::{
     TaskResultDatasetHardCompact,
+    TaskResultDatasetPush,
     TaskResultDatasetReset,
     TaskResultDatasetResetToMetadata,
     TaskResultDatasetUpdate,
@@ -93,6 +96,7 @@ pub(crate) enum FlowDescriptionDataset {
     Reset(FlowDescriptionDatasetReset),
     ResetToMetadata(FlowDescriptionDatasetResetToMetadata),
     Verify(FlowDescriptionDatasetVerify),
+    Push(FlowDescriptionDatasetPush),
 }
 
 /// Dataset flow whose details could not be determined
@@ -160,6 +164,15 @@ pub(crate) struct FlowDescriptionDatasetVerify {
     verify_result: Option<FlowDescriptionVerifyResult>,
 }
 
+/// Flow that pushes a dataset to a remote one
+#[derive(SimpleObject)]
+pub(crate) struct FlowDescriptionDatasetPush {
+    /// URL of the remote dataset
+    destination_url: String,
+    /// Result of the push, null until the flow succeeds
+    push_result: Option<FlowDescriptionPushResult>,
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Result of a flow that updates a dataset
@@ -198,7 +211,8 @@ impl FlowDescriptionUpdateResult {
                     | TaskResultDatasetHardCompact::TYPE_ID
                     | TaskResultDatasetResetToMetadata::TYPE_ID
                     | TaskResultDatasetReset::TYPE_ID
-                    | TaskResultDatasetVerify::TYPE_ID => Ok(None),
+                    | TaskResultDatasetVerify::TYPE_ID
+                    | TaskResultDatasetPush::TYPE_ID => Ok(None),
 
                     TaskResultDatasetUpdate::TYPE_ID => {
                         match TaskResultDatasetUpdate::from_task_result(result)? {
@@ -287,7 +301,8 @@ impl FlowDescriptionDatasetReorganizationResult {
                 fs::FlowOutcome::Success(result) => match result.result_type.as_str() {
                     TaskResultDatasetReset::TYPE_ID
                     | TaskResultDatasetUpdate::TYPE_ID
-                    | TaskResultDatasetVerify::TYPE_ID => Ok(None),
+                    | TaskResultDatasetVerify::TYPE_ID
+                    | TaskResultDatasetPush::TYPE_ID => Ok(None),
 
                     ts::TaskResult::TASK_RESULT_EMPTY => Ok(Some(Self::NothingToDo(
                         FlowDescriptionReorganizationNothingToDo::default(),
@@ -367,7 +382,8 @@ impl FlowDescriptionResetResult {
                     | TaskResultDatasetHardCompact::TYPE_ID
                     | TaskResultDatasetResetToMetadata::TYPE_ID
                     | TaskResultDatasetUpdate::TYPE_ID
-                    | TaskResultDatasetVerify::TYPE_ID => Ok(None),
+                    | TaskResultDatasetVerify::TYPE_ID
+                    | TaskResultDatasetPush::TYPE_ID => Ok(None),
 
                     TaskResultDatasetReset::TYPE_ID => {
                         let r = TaskResultDatasetReset::from_task_result(result)?;
@@ -420,6 +436,52 @@ impl FlowDescriptionVerifyResult {
             verified_head: verify_result.verified_head.into(),
             replayed_transform: verify_result.replayed_transform,
         }))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Result of a push flow
+#[derive(Union)]
+enum FlowDescriptionPushResult {
+    UpToDate(FlowDescriptionReorganizationNothingToDo),
+    Success(FlowDescriptionPushResultSuccess),
+}
+
+/// Dataset was pushed to the remote one
+#[derive(SimpleObject)]
+struct FlowDescriptionPushResultSuccess {
+    /// Head of the remote dataset before the push, null for a remote without
+    /// the dataset
+    old_head: Option<Multihash<'static>>,
+    /// Head of the remote dataset after the push
+    new_head: Multihash<'static>,
+    /// Number of metadata blocks pushed
+    num_blocks: u64,
+    /// Number of data records pushed
+    num_records: u64,
+}
+
+impl FlowDescriptionPushResult {
+    fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
+        let Some(fs::FlowOutcome::Success(result)) = maybe_outcome else {
+            return Ok(None);
+        };
+        if result.result_type != TaskResultDatasetPush::TYPE_ID {
+            tracing::error!(result_type = %result.result_type, "Unexpected result type of a push flow");
+            return Ok(None);
+        }
+        Ok(Some(
+            match TaskResultDatasetPush::from_task_result(result)?.sync_result {
+                Some(sync_result) => Self::Success(FlowDescriptionPushResultSuccess {
+                    old_head: sync_result.old_block_hash.map(Into::into),
+                    new_head: sync_result.new_block_hash.into(),
+                    num_blocks: sync_result.num_blocks,
+                    num_records: sync_result.num_records,
+                }),
+                None => Self::UpToDate(FlowDescriptionReorganizationNothingToDo::default()),
+            },
+        ))
     }
 }
 
@@ -771,6 +833,21 @@ impl FlowDescriptionBuilder {
             FLOW_TYPE_DATASET_VERIFY => {
                 FlowDescriptionDataset::Verify(FlowDescriptionDatasetVerify {
                     verify_result: FlowDescriptionVerifyResult::from_maybe_flow_outcome(
+                        flow_state.outcome.as_ref(),
+                    )?,
+                })
+            }
+
+            FLOW_TYPE_DATASET_PUSH => {
+                let rule = flow_state
+                    .config_snapshot
+                    .as_ref()
+                    .map(FlowConfigRulePush::from_flow_config)
+                    .transpose()?
+                    .ok_or_else(|| InternalError::new("A push flow has no destination"))?;
+                FlowDescriptionDataset::Push(FlowDescriptionDatasetPush {
+                    destination_url: rule.destination.url,
+                    push_result: FlowDescriptionPushResult::from_maybe_flow_outcome(
                         flow_state.outcome.as_ref(),
                     )?,
                 })

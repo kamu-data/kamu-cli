@@ -339,7 +339,7 @@ records it.
 | `LogicalPlanDatasetReset` (`ResetDataset`) | `dev.kamu.tasks.dataset.reset` | `ResetDatasetTaskPlanner` → `ResetDatasetTaskRunner` | reset |
 | `LogicalPlanDatasetResetToMetadata` (`ResetDatasetToMetadata`) | `dev.kamu.tasks.dataset.reset_to_metadata` | `CompactionDatasetTaskPlanner` → `CompactionDatasetTaskRunner` | reset to metadata |
 | `LogicalPlanDatasetVerify` (`VerifyDataset`) | `dev.kamu.tasks.dataset.verify` | `VerifyDatasetTaskPlanner` → `VerifyDatasetTaskRunner` | verify |
-| `LogicalPlanDatasetPush` (`PushDataset`) | `dev.kamu.tasks.dataset.push` | `PushDatasetTaskPlanner` → `PushDatasetTaskRunner` | — |
+| `LogicalPlanDatasetPush` (`PushDataset`) | `dev.kamu.tasks.dataset.push` | `PushDatasetTaskPlanner` → `PushDatasetTaskRunner` | push |
 | `LogicalPlanWebhookDeliver` (`DeliverWebhook`) | `dev.kamu.tasks.webhook.deliver` | `DeliverWebhookTaskPlanner` → `DeliverWebhookTaskRunner` | webhook deliver |
 | `LogicalPlanProbe` (`Probe`) | `dev.kamu.tasks.probe` | `ProbeTaskPlanner` → `ProbeTaskRunner` | system GC (a no-op placeholder), tests |
 

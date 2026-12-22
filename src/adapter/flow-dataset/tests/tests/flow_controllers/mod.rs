@@ -10,6 +10,7 @@
 mod dataset_update_flow_controller_harness;
 mod test_flow_controller_compact;
 mod test_flow_controller_ingest;
+mod test_flow_controller_push;
 mod test_flow_controller_reset;
 mod test_flow_controller_reset_to_metadata;
 mod test_flow_controller_transform;

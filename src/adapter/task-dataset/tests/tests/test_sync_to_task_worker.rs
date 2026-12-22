@@ -131,6 +131,31 @@ async fn test_sync_to_task_leaves_a_remote_that_moved_since_its_plan() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The node creates a push for a flow, which anyone who maintains the dataset
+/// may start: it gets no more than what it names, although its owner is an
+/// administrator
+#[tokio::test]
+async fn test_sync_to_task_of_a_flow_may_not_use_what_the_node_has_access_to() {
+    let harness = SyncToTaskWorkerHarness::new().await;
+    harness.grant_admin(JobTaskWorkerHarness::OWNER).await;
+    let id = harness
+        .queue_as_flow(SyncToTaskWorkerHarness::spec(harness.remote_url.as_str()))
+        .await;
+
+    harness.run(&id).await;
+
+    let failed = harness.failure(&id).await;
+    assert!(
+        failed
+            .message
+            .starts_with("The task may not sync: only an administrator may sync with a 'file' URL"),
+        "{failed:?}"
+    );
+    assert_eq!(harness.remote_head().await, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[tokio::test]
 async fn test_sync_to_task_of_a_source_it_may_not_read_is_denied() {
     let harness = SyncToTaskWorkerHarness::new().await;

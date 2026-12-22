@@ -28,6 +28,7 @@ use kamu_task_system::{
     TaskResource,
     TaskResourceSpec,
     TaskResourceSpecInput,
+    resolve_sync_auth,
 };
 
 use crate::TaskTargetAccessHelper;
@@ -177,46 +178,17 @@ impl TaskSpecPreApply {
 
     /// The credentials of a sync endpoint, each value resolved to a handle as
     /// the applying principal sees it, and checked with the endpoint's URL
-    async fn resolve_sync_auth(
+    async fn resolve_endpoint_auth(
         &self,
         endpoint: odf::metadata::tasks::SyncEndpointInput,
         direction: SyncDirection,
         context: &ResourceSpecPreApplyContext<'_, TaskResource>,
     ) -> Result<Option<odf::metadata::tasks::SyncAuth>, SyncAuthResolutionError> {
-        use odf::metadata::tasks::{SyncAuth, SyncAuthInput};
-
-        let resolve = |value_ref| self.resolve_value(value_ref, context);
-        let resolve_key = async |maybe_key| match maybe_key {
-            Some(key) => resolve(key).await.map(Some),
-            None => Ok(None),
-        };
         let maybe_auth = match endpoint.auth {
+            Some(auth) => Some(
+                resolve_sync_auth(auth, |value_ref| self.resolve_value(value_ref, context)).await?,
+            ),
             None => None,
-            Some(SyncAuthInput::Bearer(auth)) => {
-                Some(SyncAuth::Bearer(odf::metadata::tasks::SyncAuthBearer {
-                    token: resolve(auth.token).await?,
-                }))
-            }
-            Some(SyncAuthInput::Aws(auth)) => {
-                Some(SyncAuth::Aws(odf::metadata::tasks::SyncAuthAws {
-                    endpoint: auth.endpoint,
-                    region: auth.region,
-                    access_key: resolve_key(auth.access_key).await?,
-                    secret_key: resolve_key(auth.secret_key).await?,
-                }))
-            }
-            Some(SyncAuthInput::Headers(auth)) => {
-                let mut headers = Vec::with_capacity(auth.headers.len());
-                for header in auth.headers {
-                    headers.push(odf::metadata::tasks::SyncAuthHeader {
-                        name: header.name,
-                        value: resolve(header.value).await?,
-                    });
-                }
-                Some(SyncAuth::Headers(odf::metadata::tasks::SyncAuthHeaders {
-                    headers,
-                }))
-            }
         };
 
         let is_administrator = self
@@ -320,7 +292,10 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
 
         let maybe_sync_auth = match maybe_sync_endpoint {
             Some((endpoint, direction)) => {
-                match self.resolve_sync_auth(endpoint, direction, &context).await {
+                match self
+                    .resolve_endpoint_auth(endpoint, direction, &context)
+                    .await
+                {
                     Ok(maybe_auth) => maybe_auth,
                     Err(SyncAuthResolutionError::Rejected(rejection)) => {
                         return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection));

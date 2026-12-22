@@ -12,6 +12,7 @@ use kamu_flow_system::{self as fs};
 use crate::{
     FLOW_TYPE_DATASET_COMPACT,
     FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_PUSH,
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
@@ -75,6 +76,16 @@ pub fn reset_to_metadata_dataset_binding(dataset_id: &odf::DatasetID) -> fs::Flo
 pub fn verify_dataset_binding(dataset_id: &odf::DatasetID) -> fs::FlowBinding {
     fs::FlowBinding::new(
         FLOW_TYPE_DATASET_VERIFY,
+        FlowScopeDataset::make_scope(dataset_id),
+    )
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[inline]
+pub fn push_dataset_binding(dataset_id: &odf::DatasetID) -> fs::FlowBinding {
+    fs::FlowBinding::new(
+        FLOW_TYPE_DATASET_PUSH,
         FlowScopeDataset::make_scope(dataset_id),
     )
 }

@@ -497,6 +497,9 @@ A `Verify` becomes `TaskResultDatasetVerify`. A failure with `VerificationFailed
 `TaskErrorDatasetVerify::Inconsistent`, any other the general error (`TaskErrorDatasetVerify::task_error_of`,
 which the runner of the legacy task uses as well).
 
+A `SyncTo` of a push flow becomes `TaskResultDatasetPush`: with the `SyncResult` for a `Success`, and none for a
+`NoOp`. Any failure becomes the general error with its message, as the runner of the legacy task records it.
+
 A `Reset` becomes `TaskResultDatasetReset`. A `NoOp` has no heads, so the result repeats the new head of the
 configuration, or its old head for a reset to the `Seed`, as both heads. Of its failures:
 
@@ -622,6 +625,7 @@ source is `UpstreamFlow` and dispatch it with their own binding as input:
 | Reset | head changed → `Breaking` |
 | Reset to metadata | `Success` → `Breaking`, then re-activates the dataset's own sensor, so a derivative with a reactive trigger schedules its rebuild from its inputs immediately, under that trigger's batching rule, instead of waiting for the next input change |
 | Verify | nothing: the dataset did not change |
+| Push | nothing: the dataset did not change |
 
 Breaking changes therefore cascade: with `Recover`, each downstream dataset resets to metadata in
 turn, which dispatches `Breaking` again. With `NoAction`, the downstream transform will next fail
@@ -763,6 +767,7 @@ not change.
 | `dev.kamu.flow.dataset.reset` | `FlowControllerReset` | dataset | `FlowConfigRuleReset` (`ResetRule`): optional new and old heads; the rule itself is **required** | `LogicalPlanDatasetReset` | — |
 | `dev.kamu.flow.dataset.reset_to_metadata` | `FlowControllerResetToMetadata` | dataset | — | `LogicalPlanDatasetResetToMetadata` | — |
 | `dev.kamu.flow.dataset.verify` | `FlowControllerVerify` | dataset | `FlowConfigRuleVerify` (`VerifyRule`): `replay_transform`, off without a rule | `LogicalPlanDatasetVerify` | — |
+| `dev.kamu.flow.dataset.push` | `FlowControllerPush` | dataset | `FlowConfigRulePush` (`PushRule`): destination, `force`, `create_if_not_exists`, given with each run | `LogicalPlanDatasetPush` | — |
 | `dev.kamu.flow.webhook.deliver` | `FlowControllerWebhookDeliver` | webhook subscription | — | `LogicalPlanWebhookDeliver` | `DatasetUpdatedWebhookSensor` |
 | `dev.kamu.flow.system.gc` | `FlowControllerSystemGC` | system | — | `LogicalPlanProbe` (a 20 s placeholder) | — |
 
@@ -782,6 +787,9 @@ Each controller also builds a `Task` resource:
 - **`FlowControllerResetToMetadata`**: a `ResetToMetadata` of the dataset, in the account of its owner.
 - **`FlowControllerVerify`**: a `Verify` of the dataset, in the account of its owner, with `replay_transform` of the
   configuration.
+- **`FlowControllerPush`**: a `SyncTo` of the dataset, in the account of its owner, with the destination and options
+  of the configuration. The node creates it, yet it may not use what the node has access to
+  ([`SyncFrom`](task-resources.md#syncfrom)): whoever started the flow, it sends only the credentials it names.
 - **`FlowControllerWebhookDeliver`**: a `WebhookDelivery` to the subscription, in the account of the
   owner of its dataset. The flow of a subscription without a dataset, or of a deleted one, stays in the
   legacy task system.
@@ -941,6 +949,7 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
 | `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the replayed transforms, also of transforms replaced since, readable by the caller. A root has nothing to replay |
+| `runs.triggerPushFlow(pushConfigInput)` | same | a network address of the destination; each set that `auth` names is in the account of the dataset's owner and usable by the caller, whose references become handles in the configuration (`resolve_push_destination`) |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
 | `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
@@ -949,8 +958,8 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `configs.setCompactionConfig(compactionConfigInput, retryPolicyInput?)` | same | root, config validated |
 
 A manual run passes the given configuration as a forced snapshot ([§6](#6-scheduling)); the stored
-configuration is untouched. Reset and verify configurations can only be passed this way — there is no
-setter.
+configuration is untouched. Reset, verify and push configurations can only be passed this way — there is no
+setter, and a push flow takes no trigger.
 Retry policies are set only together with an ingest or compaction configuration. Webhook flows are
 driven by subscription mutations in the webhooks domain, which reach flows through
 `FlowWebhooksEventBridge` ([§10](#webhook-delivery)).
@@ -973,14 +982,14 @@ alike. A verification with a replay checks the inputs that the replay reads inst
 | --- | --- | --- |
 | `Flow` | `queries/flows/flow.rs` | `FlowState`, built in batches by `Flow::build_batch` |
 | `FlowStatus` | `scalars/flow_scalars.rs` | `WAITING`, `RUNNING`, `RETRYING`, `FINISHED` |
-| `FlowDescription` union | `queries/flows/flow_description.rs` | per scope and flow type: polling ingest, push ingest, transform, hard compaction, reset, reset to metadata, verify, unknown; system GC; webhook deliver (target URL, label, event type). Successful task results appear here ([task-system.md](task-system.md#11-graphql-api)) |
+| `FlowDescription` union | `queries/flows/flow_description.rs` | per scope and flow type: polling ingest, push ingest, transform, hard compaction, reset, reset to metadata, verify, push, unknown; system GC; webhook deliver (target URL, label, event type). Successful task results appear here ([task-system.md](task-system.md#11-graphql-api)) |
 | `FlowOutcome` union | `queries/flows/flow_outcome.rs` | `Success`, `Failed { reason: TaskFailureReason }`, `Aborted` |
 | `FlowEvent` interface | `queries/flows/flow_event.rs` | one per domain event; `TaskScheduled`, `TaskRunning` and `TaskFinished` fold into `FlowEventTaskChanged { taskStatus, nextAttemptAt, task }` ([task details](#task-details-in-the-history)); `FlowEventCompleted.downstreamFlows` lists the flows the completion activated |
 | `FlowDownstreamLink` | `queries/flows/flow_downstream_link.rs` | an activation link ([§9](#flow-activation-links)), also reachable as `Flow.downstreamFlows`: `flowId`, `activatedAt`, `datasetId` from the downstream scope, `dataset` as a `DatasetAccessResult` (`NotAccessible { id }` when deleted or unreadable), and `flow`, null unless the caller can read the dataset — and, for a webhook delivery, which exposes the target URL, maintain it |
 | `FlowActivationCause` union | `queries/flows/flow_activation_cause.rs` | `Manual { initiator }`, `AutoPolling`, `DatasetUpdate { datasetId, dataset, source }`, `IterationFinished`; `dataset` is null when deleted or unreadable |
 | `FlowStartCondition` union | `queries/flows/flow_start_condition.rs` | `Schedule`, `Throttling`, `Reactive` (batching rule, deadline, accumulated records, watermark change), `Executor { taskId }` |
 | `FlowTrigger`, `FlowTriggerRuleInput`, `FlowTriggerStopPolicyInput` | `scalars/flow_trigger.rs` | schedule (`timeDelta` or `cron5ComponentExpression`) or reactive (`forNewData`: `immediate` / `buffering`; `forBreakingChange`: `NO_ACTION` / `RECOVER`); stop policy `never` / `afterConsecutiveFailures` |
-| `FlowConfiguration`, `FlowConfigRule`, config inputs | `scalars/flow_configuration.rs` | ingest, compaction, reset (`custom { newHeadHash }` or `toSeed`, plus `oldHeadHash`), verify (`replayTransform`) |
+| `FlowConfiguration`, `FlowConfigRule`, config inputs | `scalars/flow_configuration.rs`, `scalars/flow_config_push_input.rs` | ingest, compaction, reset (`custom { newHeadHash }` or `toSeed`, plus `oldHeadHash`), verify (`replayTransform`), push (destination URL and `auth` by set type, name and key; `force`; `createIfNotExists`) |
 | `FlowRetryPolicy`, `FlowRetryPolicyInput` | `scalars/flow_retry_policy.rs` | max attempts, minimum delay, backoff type |
 | `FlowProcessSummary`, `FlowProcessGroupRollup` | `scalars/flow_process_summary.rs`, `scalars/flow_process_group_rollup.rs` | `FlowProcessState`, rollups |
 

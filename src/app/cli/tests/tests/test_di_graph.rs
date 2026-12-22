@@ -18,6 +18,7 @@ use kamu_adapter_flight_sql::SessionId;
 use kamu_adapter_flow_dataset::{
     FLOW_TYPE_DATASET_COMPACT,
     FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_PUSH,
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
@@ -278,6 +279,7 @@ fn test_di_server_background_catalog_has_every_flow_controller(
     let flow_types = [
         FLOW_TYPE_DATASET_COMPACT,
         FLOW_TYPE_DATASET_INGEST,
+        FLOW_TYPE_DATASET_PUSH,
         FLOW_TYPE_DATASET_RESET,
         FLOW_TYPE_DATASET_RESET_TO_METADATA,
         FLOW_TYPE_DATASET_TRANSFORM,

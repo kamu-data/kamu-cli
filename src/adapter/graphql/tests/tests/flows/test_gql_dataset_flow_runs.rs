@@ -22,6 +22,13 @@ use kamu_adapter_flow_dataset::{
 };
 use kamu_adapter_graphql::schema_quiet;
 use kamu_adapter_task_dataset::*;
+use kamu_configuration::{
+    ConfigValueNotFoundError,
+    ConfigValueResolver,
+    GetConfigValueError,
+    ResolveValueHandleError,
+    SecretSetResource,
+};
 use kamu_core::{
     CompactionResult,
     PollingIngestResultUpToDate,
@@ -37,10 +44,12 @@ use kamu_datasets::{
     DatasetRegistryExt,
 };
 use kamu_flow_system::*;
+use kamu_resources::ResourceSchemaProvider;
 use kamu_task_system::{self as ts, TaskError};
 use odf::dataset::MetadataChainIncrementInterval;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
+use secrecy::SecretString;
 use serde_json::json;
 
 use crate::utils::{
@@ -5005,6 +5014,132 @@ async fn test_verify_flow_of_a_root_accepts_a_replay() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_history_shows_where_a_push_flow_pushed_and_what() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let new_head = odf::Multihash::from_digest_sha3_256(b"head");
+    let input = value!({
+        "destination": { "url": FlowRunsHarness::PUSH_URL },
+        "force": true,
+    });
+
+    for (sync_result, push_result) in [
+        (
+            Some(SyncResultPayload {
+                old_block_hash: None,
+                new_block_hash: new_head.clone(),
+                num_blocks: 2,
+                num_records: 5,
+                new_watermark: None,
+            }),
+            json!({
+                "__typename": "FlowDescriptionPushResultSuccess",
+                "oldHead": null,
+                "newHead": new_head.to_string(),
+                "numBlocks": 2,
+                "numRecords": 5,
+            }),
+        ),
+        (
+            None,
+            json!({ "__typename": "FlowDescriptionReorganizationNothingToDo" }),
+        ),
+    ] {
+        let flow_id = harness
+            .run_push_flow(
+                &foo_id,
+                &input,
+                ts::TaskOutcome::Success(TaskResultDatasetPush { sync_result }.into_task_result()),
+            )
+            .await;
+
+        let flow = harness.get_flow(&foo_id, &flow_id).await;
+        assert_eq!(
+            flow["configSnapshot"],
+            json!({
+                "destinationUrl": FlowRunsHarness::PUSH_URL,
+                "force": true,
+                "createIfNotExists": true,
+            })
+        );
+        assert_eq!(
+            flow["description"],
+            json!({
+                "__typename": "FlowDescriptionDatasetPush",
+                "destinationUrl": FlowRunsHarness::PUSH_URL,
+                "pushResult": push_result,
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The flow runs for the dataset's owner, so whoever starts it may push to
+/// network addresses only
+#[test_log::test(tokio::test)]
+async fn test_push_flow_to_a_local_address_is_refused() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+
+    let response = harness
+        .trigger_push_flow(
+            &foo_id,
+            &value!({ "destination": { "url": "file:///var/lib/kamu/foo/" } }),
+            &harness.catalog_authorized,
+        )
+        .await;
+
+    assert_eq!(response["__typename"], "FlowPreconditionsNotMet");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap()
+            .contains("only an administrator may sync with a 'file' URL"),
+        "{response:#}"
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A set is looked up in the account of the dataset's owner, and only who may
+/// use it may name it: a maintainer may not send the owner's token anywhere
+#[test_log::test(tokio::test)]
+async fn test_push_flow_names_a_set_of_the_owner_that_the_caller_may_use() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
+    let input = value!({
+        "destination": {
+            "url": FlowRunsHarness::PUSH_URL,
+            "auth": {
+                "bearer": {
+                    "token": { "type": "SECRET_SET", "name": "remotes", "path": "TOKEN" }
+                }
+            },
+        },
+    });
+
+    let by_owner = harness
+        .trigger_push_flow(&foo_id, &input, &harness.catalog_authorized)
+        .await;
+    let by_maintainer = harness
+        .trigger_push_flow(&foo_id, &input, &maintainer_catalog)
+        .await;
+
+    assert_eq!(by_owner["__typename"], "TriggerFlowSuccess", "{by_owner:#}");
+    assert_eq!(
+        by_maintainer,
+        json!({
+            "__typename": "FlowPreconditionsNotMet",
+            "message": "Flow didn't meet preconditions: 'SecretSet 'remotes' not found'",
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseGQLFlowRunsHarness, base_gql_flow_runs_harness)]
 struct FlowRunsHarness {
     base_gql_flow_runs_harness: BaseGQLFlowRunsHarness,
@@ -5177,6 +5312,41 @@ impl FlowRunsHarness {
         .await
     }
 
+    const PUSH_URL: &str = "odf+https://remote.example/foo";
+
+    async fn run_push_flow(
+        &self,
+        dataset_id: &odf::DatasetID,
+        input: &async_graphql::Value,
+        task_outcome: ts::TaskOutcome,
+    ) -> String {
+        self.run_triggered_flow(
+            self.trigger_push_flow_mutation(dataset_id, input),
+            "triggerPushFlow",
+            task_outcome,
+        )
+        .await
+    }
+
+    /// Returns the `triggerPushFlow` result, run with `catalog` and secret
+    /// sets that only the owner of the dataset may use
+    async fn trigger_push_flow(
+        &self,
+        dataset_id: &odf::DatasetID,
+        input: &async_graphql::Value,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        let catalog = dill::CatalogBuilder::new_chained(catalog)
+            .add::<OwnersSecretSets>()
+            .build();
+        self.execute_flow_trigger(
+            self.trigger_push_flow_mutation(dataset_id, input),
+            "triggerPushFlow",
+            &catalog,
+        )
+        .await
+    }
+
     /// Returns the `triggerVerifyFlow` result, run with `catalog`
     async fn trigger_verify_flow(
         &self,
@@ -5238,10 +5408,27 @@ impl FlowRunsHarness {
                                                         replayedTransform
                                                     }
                                                 }
+                                                ... on FlowDescriptionDatasetPush {
+                                                    destinationUrl
+                                                    pushResult {
+                                                        __typename
+                                                        ... on FlowDescriptionPushResultSuccess {
+                                                            oldHead
+                                                            newHead
+                                                            numBlocks
+                                                            numRecords
+                                                        }
+                                                    }
+                                                }
                                             }
                                             configSnapshot {
                                                 ... on FlowConfigRuleVerify {
                                                     replayTransform
+                                                }
+                                                ... on FlowConfigRulePush {
+                                                    destinationUrl
+                                                    force
+                                                    createIfNotExists
                                                 }
                                             }
                                             outcome {
@@ -5906,6 +6093,48 @@ impl TaskTimes {
             "cancellationRequestedAt": cancellation_requested_at.map(|at| at.to_rfc3339()),
             "finishedAt": self.finished_at.to_rfc3339(),
         })
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Secret sets of which only the default account, which owns the test's
+/// datasets, may use any
+#[dill::component]
+#[dill::interface(dyn ConfigValueResolver)]
+struct OwnersSecretSets {}
+
+#[async_trait::async_trait]
+impl ConfigValueResolver for OwnersSecretSets {
+    async fn resolve_value_handle(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        value_ref: &odf::metadata::config::ValueRef,
+        _default_account_id: &odf::AccountID,
+    ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
+        let name = value_ref.name.clone().unwrap();
+        if principal.name.as_str() != DEFAULT_ACCOUNT_NAME_STR {
+            return Err(ConfigValueNotFoundError {
+                description: format!("SecretSet '{name}'"),
+            }
+            .into());
+        }
+        let owner = odf::ResourceOwnerHandle::new_test(DEFAULT_ACCOUNT_NAME_STR);
+        Ok(odf::metadata::config::ValueHandle {
+            r#type: SecretSetResource::type_uri().clone(),
+            id: owner.id,
+            account: owner,
+            name,
+            path: value_ref.path.clone(),
+        })
+    }
+
+    async fn get_value(
+        &self,
+        _principal: &odf::metadata::auth::PrincipalHandle,
+        _value_handle: &odf::metadata::config::ValueHandle,
+    ) -> Result<SecretString, GetConfigValueError> {
+        unreachable!("A flow mutation reads no value")
     }
 }
 

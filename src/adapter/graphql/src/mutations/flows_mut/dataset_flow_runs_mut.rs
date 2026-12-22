@@ -18,6 +18,7 @@ use super::{
     check_if_flow_belongs_to_dataset,
     ensure_flow_preconditions,
     ensure_transforms_can_be_replayed,
+    resolve_push_destination,
 };
 use crate::mutations::ensure_flow_applied_to_expected_dataset_kind;
 use crate::prelude::*;
@@ -373,6 +374,58 @@ impl<'a> DatasetFlowRunsMut<'a> {
                 &flow_binding,
                 logged_account.did,
                 Some(afs::FlowConfigRuleVerify { replay_transform }.into_flow_config()),
+            )
+            .await
+            .int_err()?;
+
+        Ok(TriggerFlowResult::Success(TriggerFlowSuccess {
+            flow: Flow::build_batch(vec![flow_state], ctx)
+                .await?
+                .pop()
+                .unwrap(),
+        }))
+    }
+
+    /// Manually triggers a flow that pushes the dataset to a remote one, with
+    /// credentials from sets of the dataset's owner that the caller may use
+    #[tracing::instrument(level = "info", name = DatasetFlowRunsMut_trigger_push_flow, skip_all)]
+    #[graphql(guard = "LoggedInGuard::new()")]
+    pub async fn trigger_push_flow(
+        &self,
+        ctx: &Context<'_>,
+        push_config_input: FlowConfigPushInput,
+    ) -> Result<TriggerFlowResult> {
+        // No constraints on dataset kind for push flows
+
+        let destination = match resolve_push_destination(
+            ctx,
+            self.dataset_request_state,
+            push_config_input.destination,
+        )
+        .await?
+        {
+            Ok(destination) => destination,
+            Err(e) => return Ok(TriggerFlowResult::PreconditionsNotMet(e)),
+        };
+
+        let flow_run_service = from_catalog_n!(ctx, dyn fs::FlowRunService);
+        let logged_account = utils::get_logged_account(ctx);
+
+        let flow_binding = afs::push_dataset_binding(self.dataset_request_state.dataset_id());
+
+        let flow_state = flow_run_service
+            .run_flow_manually(
+                utils::system_time_now(ctx),
+                &flow_binding,
+                logged_account.did,
+                Some(
+                    afs::FlowConfigRulePush {
+                        destination,
+                        force: push_config_input.force,
+                        create_if_not_exists: push_config_input.create_if_not_exists,
+                    }
+                    .into_flow_config(),
+                ),
             )
             .await
             .int_err()?;

@@ -1575,6 +1575,38 @@ enum CompressionFormat {
 }
 
 """
+Type of a set of configuration values
+"""
+enum ConfigSetType {
+	"""
+	Set of secret values
+	"""
+	SECRET_SET
+	"""
+	Set of plain values
+	"""
+	VARIABLE_SET
+}
+
+"""
+Value of a set of the dataset's owner
+"""
+input ConfigValueRefInput {
+	"""
+	Type of the set
+	"""
+	type: ConfigSetType!
+	"""
+	Name of the set
+	"""
+	name: String!
+	"""
+	Key of the value in the set
+	"""
+	path: String!
+}
+
+"""
 Access token was not created: the account already has a token with this name
 """
 type CreateAccessTokenResultDuplicate implements CreateTokenResult {
@@ -2642,6 +2674,11 @@ type DatasetFlowRunsMut {
 	"""
 	triggerVerifyFlow(verifyConfigInput: FlowConfigVerifyInput): TriggerFlowResult!
 	"""
+	Manually triggers a flow that pushes the dataset to a remote one, with
+	credentials from sets of the dataset's owner that the caller may use
+	"""
+	triggerPushFlow(pushConfigInput: FlowConfigPushInput!): TriggerFlowResult!
+	"""
 	Cancels a scheduled or running flow of this dataset
 	"""
 	cancelFlowRun(flowId: FlowID!): CancelFlowRunResult!
@@ -2713,6 +2750,10 @@ enum DatasetFlowType {
 	Checks the integrity of a dataset
 	"""
 	VERIFY
+	"""
+	Pushes the dataset to a remote one
+	"""
+	PUSH
 }
 
 """
@@ -4048,6 +4089,24 @@ input FlowConfigInputResetPropagationModeToSeed {
 }
 
 """
+Settings of a push flow
+"""
+input FlowConfigPushInput {
+	"""
+	Remote dataset to push to
+	"""
+	destination: SyncEndpointInput!
+	"""
+	Whether to replace a remote history that diverged
+	"""
+	force: Boolean! = false
+	"""
+	Whether to create the remote dataset when it does not exist
+	"""
+	createIfNotExists: Boolean! = true
+}
+
+"""
 Settings of a reset flow
 """
 input FlowConfigResetInput {
@@ -4091,7 +4150,7 @@ type FlowConfigResetPropagationModeToSeed {
 """
 Settings specific to the flow type
 """
-union FlowConfigRule = FlowConfigRuleIngest | FlowConfigRuleCompaction | FlowConfigRuleReset | FlowConfigRuleVerify
+union FlowConfigRule = FlowConfigRuleIngest | FlowConfigRuleCompaction | FlowConfigRuleReset | FlowConfigRuleVerify | FlowConfigRulePush
 
 """
 Settings of a compaction flow
@@ -4120,6 +4179,24 @@ type FlowConfigRuleIngest {
 	data
 	"""
 	fetchNextIteration: Boolean!
+}
+
+"""
+Settings of a push flow
+"""
+type FlowConfigRulePush {
+	"""
+	URL of the remote dataset
+	"""
+	destinationUrl: String!
+	"""
+	Whether the push may replace a remote history that diverged
+	"""
+	force: Boolean!
+	"""
+	Whether the push may create the remote dataset
+	"""
+	createIfNotExists: Boolean!
 }
 
 """
@@ -4216,7 +4293,7 @@ type FlowConnection {
 """
 What a flow does, with its result once it succeeded
 """
-union FlowDescription = FlowDescriptionUnknown | FlowDescriptionDatasetPollingIngest | FlowDescriptionDatasetPushIngest | FlowDescriptionDatasetExecuteTransform | FlowDescriptionDatasetHardCompaction | FlowDescriptionDatasetReset | FlowDescriptionDatasetResetToMetadata | FlowDescriptionDatasetVerify | FlowDescriptionSystemGC | FlowDescriptionWebhookDeliver
+union FlowDescription = FlowDescriptionUnknown | FlowDescriptionDatasetPollingIngest | FlowDescriptionDatasetPushIngest | FlowDescriptionDatasetExecuteTransform | FlowDescriptionDatasetHardCompaction | FlowDescriptionDatasetReset | FlowDescriptionDatasetResetToMetadata | FlowDescriptionDatasetVerify | FlowDescriptionDatasetPush | FlowDescriptionSystemGC | FlowDescriptionWebhookDeliver
 
 """
 Flow that runs the transformation of a derivative dataset
@@ -4254,6 +4331,20 @@ type FlowDescriptionDatasetPollingIngest {
 	Polling source the data is fetched from
 	"""
 	pollingSource: SetPollingSource!
+}
+
+"""
+Flow that pushes a dataset to a remote one
+"""
+type FlowDescriptionDatasetPush {
+	"""
+	URL of the remote dataset
+	"""
+	destinationUrl: String!
+	"""
+	Result of the push, null until the flow succeeds
+	"""
+	pushResult: FlowDescriptionPushResult
 }
 
 """
@@ -4307,6 +4398,34 @@ type FlowDescriptionDatasetVerify {
 	Result of the verification, null until the flow succeeds
 	"""
 	verifyResult: FlowDescriptionVerifyResult
+}
+
+"""
+Result of a push flow
+"""
+union FlowDescriptionPushResult = FlowDescriptionReorganizationNothingToDo | FlowDescriptionPushResultSuccess
+
+"""
+Dataset was pushed to the remote one
+"""
+type FlowDescriptionPushResultSuccess {
+	"""
+	Head of the remote dataset before the push, null for a remote without
+	the dataset
+	"""
+	oldHead: Multihash
+	"""
+	Head of the remote dataset after the push
+	"""
+	newHead: Multihash!
+	"""
+	Number of metadata blocks pushed
+	"""
+	numBlocks: Int!
+	"""
+	Number of data records pushed
+	"""
+	numRecords: Int!
 }
 
 """
@@ -8976,6 +9095,96 @@ type StartUploadVersionSuccess implements StartUploadVersionResult {
 	Always empty
 	"""
 	message: String!
+}
+
+"""
+AWS credentials of an S3 endpoint
+"""
+input SyncAuthAwsInput {
+	"""
+	Endpoint of an S3-compatible storage, AWS when null
+	"""
+	endpoint: String
+	"""
+	Region of the bucket
+	"""
+	region: String
+	"""
+	Access key, given together with the secret key; anonymous access when
+	both are null
+	"""
+	accessKey: ConfigValueRefInput
+	"""
+	Secret key, given together with the access key
+	"""
+	secretKey: ConfigValueRefInput
+}
+
+"""
+Bearer token in the `Authorization` header
+"""
+input SyncAuthBearerInput {
+	"""
+	The token
+	"""
+	token: ConfigValueRefInput!
+}
+
+"""
+HTTP header
+"""
+input SyncAuthHeaderInput {
+	"""
+	Name of the header
+	"""
+	name: String!
+	"""
+	Value of the header
+	"""
+	value: ConfigValueRefInput!
+}
+
+"""
+HTTP headers
+"""
+input SyncAuthHeadersInput {
+	"""
+	The headers, each with its value
+	"""
+	headers: [SyncAuthHeaderInput!]!
+}
+
+"""
+Credentials of a remote dataset, as values of sets of the dataset's owner
+"""
+input SyncAuthInput @oneOf {
+	"""
+	Bearer token in the `Authorization` header
+	"""
+	bearer: SyncAuthBearerInput
+	"""
+	HTTP headers
+	"""
+	headers: SyncAuthHeadersInput
+	"""
+	AWS credentials of an S3 endpoint
+	"""
+	aws: SyncAuthAwsInput
+}
+
+"""
+Remote dataset, with the credentials to reach it
+"""
+input SyncEndpointInput {
+	"""
+	URL of the remote dataset, without a user name, password, query or
+	fragment
+	"""
+	url: String!
+	"""
+	Credentials to send, none when null
+	"""
+	auth: SyncAuthInput
 }
 
 """

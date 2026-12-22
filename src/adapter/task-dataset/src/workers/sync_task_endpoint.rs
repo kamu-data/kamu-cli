@@ -32,9 +32,10 @@ pub(crate) struct SyncTaskEndpoint {
 
 impl SyncTaskEndpoint {
     /// Checks the endpoint again, as the identity may have lost the
-    /// administrator role since the task was applied. Only a task that the
-    /// node created, or one that runs as an administrator, may use the
-    /// node's own credentials; any other one without `auth` uses none
+    /// administrator role since the task was applied. Only a pull that the
+    /// node created, or a task that runs as an administrator, may use the
+    /// node's own credentials; any other one without `auth` uses none. A push
+    /// that the node created for a flow never does, whoever started the flow
     pub(crate) async fn resolve(
         execution: &TaskExecution,
         endpoint: &odf::metadata::tasks::SyncEndpoint,
@@ -50,6 +51,7 @@ impl SyncTaskEndpoint {
                     execution,
                     account_authorization_helper.as_ref(),
                     &principal,
+                    direction,
                 )
                 .await?;
                 Self::checked(
@@ -117,11 +119,12 @@ impl SyncTaskEndpoint {
         execution: &TaskExecution,
         account_authorization_helper: &dyn AccountAuthorizationHelper,
         principal: &Principal,
+        direction: SyncDirection,
     ) -> Result<bool, InternalError> {
         let provenance =
             CreationProvenance::from_conditions(&execution.state().status().conditions)?;
         if provenance.is_some_and(|provenance| provenance.is_internal()) {
-            return Ok(true);
+            return Ok(direction == SyncDirection::Pull);
         }
         account_authorization_helper.is_admin(principal).await
     }

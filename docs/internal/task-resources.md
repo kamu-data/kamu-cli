@@ -657,8 +657,8 @@ Without `auth`, the credentials depend on the task:
 
 | The task | Uses |
 | --- | --- |
-| Created by the node, such as for a flow, or running as an administrator | What the node has access to: its stored access tokens, its cloud credentials, its disk and IPFS |
-| Any other | No credentials |
+| A pull the node created, such as for a flow, or a task running as an administrator | What the node has access to: its stored access tokens, its cloud credentials, its disk and IPFS |
+| Any other, a push the node created for a flow included: anyone who maintains the dataset may start that flow | No credentials |
 
 Besides the [shared failures](#dataset-operations), where `ExecutionDenied` stands for a local refusal of the target
 or of an input that the pulled blocks activate:

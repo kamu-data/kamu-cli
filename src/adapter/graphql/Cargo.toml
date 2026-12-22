@@ -43,6 +43,7 @@ kamu-adapter-task-dataset = { workspace = true }
 kamu-adapter-task-webhook = { workspace = true }
 kamu-auth-rebac = { workspace = true }
 kamu-auth-web3 = { workspace = true }
+kamu-configuration = { workspace = true }
 kamu-core = { workspace = true }
 kamu-datasets = { workspace = true }
 kamu-flow-system = { workspace = true }
