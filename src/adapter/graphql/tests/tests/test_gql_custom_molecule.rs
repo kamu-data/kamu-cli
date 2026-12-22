@@ -113,6 +113,21 @@ const CREATE_PROJECT: &str = indoc!(
     "#
 );
 
+const PROJECT_QUERY: &str = indoc!(
+    r#"
+    query ($oclId: String!) {
+      molecule {
+        v3 {
+          project(oclId: $oclId) {
+            symbol
+            oclId
+          }
+        }
+      }
+    }
+    "#
+);
+
 const DISABLE_PROJECT: &str = indoc!(
     r#"
     mutation ($oclId: String!) {
@@ -567,6 +582,10 @@ test_gql_custom_molecule!(test_molecule_cannot_recreate_disabled_project_with_sa
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 test_gql_custom_molecule!(test_molecule_create_project_rejects_symbols_of_other_orgs);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+test_gql_custom_molecule!(test_molecule_ocl_id_rejects_non_lowercase);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1453,6 +1472,99 @@ async fn test_molecule_create_project_rejects_symbols_of_other_orgs(
     pretty_assertions::assert_eq!(
         res.data.into_json().unwrap()["molecule"]["v3"]["createProject"]["isSuccess"],
         json!(true),
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn test_molecule_ocl_id_rejects_non_lowercase(
+    search_variant: GraphQLMoleculeHarnessSearchVariant,
+) {
+    let harness = GraphQLMoleculeHarness::builder()
+        .search_variant(search_variant)
+        .tenancy_config(TenancyConfig::MultiTenant)
+        .build()
+        .await;
+
+    harness.create_projects_dataset().await;
+
+    let res = harness
+        .execute_authorized_query(async_graphql::Request::new(CREATE_PROJECT).variables(
+            async_graphql::Variables::from_json(json!({
+                "symbol": "vitafast",
+                "oclId": OCL_ID_1,
+            })),
+        ))
+        .await;
+    assert!(res.is_ok(), "{res:#?}");
+
+    harness.synchronize_agents().await;
+
+    // Hex letters are uppercased, the `0x` prefix is kept
+    let uppercase_ocl_id_1 = format!("0x{}", OCL_ID_1[2..].to_uppercase());
+    let uppercase_ocl_id_2 = format!("0x{}", OCL_ID_2[2..].to_uppercase());
+
+    // `OCL_ID_1` with every other hex letter uppercased, as in a checksummed address
+    const MIXED_CASE_OCL_ID_1: &str =
+        "0x7F3a9C2e1B84d056F2a731C9e40B8d5F6a2C9e1D7b3F8a04C52e9D1b6F3a7C01";
+    assert_eq!(MIXED_CASE_OCL_ID_1.to_lowercase(), OCL_ID_1);
+
+    // Looking up an existing project by a non-lowercase `oclId` fails, it does not match
+    for ocl_id in [uppercase_ocl_id_1.as_str(), MIXED_CASE_OCL_ID_1] {
+        let res = GraphQLQueryRequest::new(
+            PROJECT_QUERY,
+            async_graphql::Variables::from_json(json!({ "oclId": ocl_id })),
+        )
+        .expect_error()
+        .execute(&harness.schema, &harness.catalog_authorized)
+        .await;
+        pretty_assertions::assert_eq!(
+            res.errors[0].message,
+            r#"Failed to parse "OclId": OclId violated the regular expression."#,
+            "{ocl_id}"
+        );
+    }
+
+    // Creating a project with an uppercase `oclId` fails, and nothing is created
+    let res = GraphQLQueryRequest::new(
+        CREATE_PROJECT,
+        async_graphql::Variables::from_json(json!({
+            "symbol": "vitaslow",
+            "oclId": uppercase_ocl_id_2,
+        })),
+    )
+    .expect_error()
+    .execute(&harness.schema, &harness.catalog_authorized)
+    .await;
+    pretty_assertions::assert_eq!(
+        res.errors[0].message,
+        r#"Failed to parse "OclId": OclId violated the regular expression."#
+    );
+
+    let res = harness
+        .execute_authorized_query(async_graphql::Request::new(PROJECT_QUERY).variables(
+            async_graphql::Variables::from_json(json!({ "oclId": OCL_ID_2 })),
+        ))
+        .await;
+    assert!(res.is_ok(), "{res:#?}");
+    pretty_assertions::assert_eq!(
+        res.data.into_json().unwrap()["molecule"]["v3"]["project"],
+        json!(null),
+    );
+
+    // The lowercase `oclId` still finds the project
+    let res = harness
+        .execute_authorized_query(async_graphql::Request::new(PROJECT_QUERY).variables(
+            async_graphql::Variables::from_json(json!({ "oclId": OCL_ID_1 })),
+        ))
+        .await;
+    assert!(res.is_ok(), "{res:#?}");
+    pretty_assertions::assert_eq!(
+        res.data.into_json().unwrap()["molecule"]["v3"]["project"],
+        json!({
+            "symbol": "vitafast",
+            "oclId": OCL_ID_1,
+        }),
     );
 }
 
