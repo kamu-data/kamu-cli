@@ -7,45 +7,55 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::error::Error;
+
 use internal_error::{ErrorIntoInternal, InternalError};
-use kamu_core::{SyncError, SyncRefMovedError};
+use job_hooks::{JobError, JobHookError};
+use kamu_core::{SyncError, SyncFromJobError, SyncRefMovedError, SyncToJobError};
 use kamu_task_system::SyncDirection;
 use odf::metadata::tasks::TaskOutcome;
+use thiserror::Error;
 
-use crate::workers::{
-    JobTaskOutcome,
-    SyncJobError,
-    SyncJobFailure,
-    SyncTaskEndpointError,
-    SyncTaskError,
-};
+use crate::JobTaskOutcome;
+use crate::sync::SyncTaskEndpointError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Builds the outcomes of sync tasks that failed. An error's own message is
-/// not used, as it may name the remote's internals
-pub(crate) struct SyncTaskOutcome;
+/// Why a sync task's run ended without a result: its endpoint, or its job
+#[derive(Debug, Error)]
+pub(crate) enum SyncTaskError<TJobError> {
+    #[error(transparent)]
+    Endpoint(#[from] SyncTaskEndpointError),
 
-impl SyncTaskOutcome {
-    /// The outcome of a failed sync of `target`; an internal error stays one
-    pub(crate) fn failed<TJobError: SyncJobError>(
+    #[error(transparent)]
+    Job(TJobError),
+
+    #[error(transparent)]
+    Internal(#[from] InternalError),
+}
+
+impl<TJobError: SyncJobError> SyncTaskError<TJobError> {
+    /// The outcome of the failed sync of `target`; an internal error stays one.
+    /// An error's own message is not used, as it may name the remote's
+    /// internals
+    pub(crate) fn into_outcome(
+        self,
         target: &odf::DatasetHandle,
-        error: SyncTaskError<TJobError>,
     ) -> Result<TaskOutcome, InternalError> {
-        match &error {
-            SyncTaskError::Endpoint(e) => match Self::failed_by_endpoint(e) {
+        match &self {
+            Self::Endpoint(e) => match Self::failed_by_endpoint(e) {
                 Some(outcome) => Ok(outcome),
-                None => Err(error.int_err()),
+                None => Err(self.int_err()),
             },
-            SyncTaskError::Job(e) => match e.failure() {
+            Self::Job(e) => match e.failure() {
                 SyncJobFailure::LocalDatasetNotFound(e) => {
                     JobTaskOutcome::failed_by_missing_dataset(e, target)
                 }
                 SyncJobFailure::LocalAccess(e) => JobTaskOutcome::failed_by_access(e, target),
                 SyncJobFailure::Sync(e) => Self::failed_by_sync(e, TJobError::DIRECTION),
-                SyncJobFailure::Hook => Err(error.int_err()),
+                SyncJobFailure::Hook => Err(self.int_err()),
             },
-            SyncTaskError::Internal(_) => Err(error.int_err()),
+            Self::Internal(_) => Err(self.int_err()),
         }
     }
 
@@ -117,6 +127,67 @@ impl SyncTaskOutcome {
             message,
             error.is_recoverable(),
         ))
+    }
+}
+
+impl<TJobError: From<JobHookError>> From<JobHookError> for SyncTaskError<TJobError> {
+    fn from(e: JobHookError) -> Self {
+        Self::Job(e.into())
+    }
+}
+
+impl<TJobError: JobError> JobError for SyncTaskError<TJobError> {
+    fn hook_error(&self) -> Option<&JobHookError> {
+        match self {
+            Self::Job(e) => e.hook_error(),
+            Self::Endpoint(_) | Self::Internal(_) => None,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The error of a sync job, sorted the same way for both directions
+pub(crate) trait SyncJobError: Error + Send + Sync + 'static {
+    const DIRECTION: SyncDirection;
+
+    fn failure(&self) -> SyncJobFailure<'_>;
+}
+
+/// What went wrong in a sync job
+pub(crate) enum SyncJobFailure<'a> {
+    /// The local dataset is gone, or the principal may not see it
+    LocalDatasetNotFound(&'a odf::DatasetNotFoundError),
+    /// The principal may not change or read the local dataset
+    LocalAccess(&'a odf::AccessError),
+    Sync(&'a SyncError),
+    /// A hook ended the job
+    Hook,
+}
+
+impl SyncJobError for SyncFromJobError {
+    const DIRECTION: SyncDirection = SyncDirection::Pull;
+
+    fn failure(&self) -> SyncJobFailure<'_> {
+        match self {
+            Self::TargetDeleted(e) => SyncJobFailure::LocalDatasetNotFound(e),
+            Self::Access(e) => SyncJobFailure::LocalAccess(e),
+            Self::Sync(e) => SyncJobFailure::Sync(e),
+            Self::Hook(_) => SyncJobFailure::Hook,
+        }
+    }
+}
+
+impl SyncJobError for SyncToJobError {
+    const DIRECTION: SyncDirection = SyncDirection::Push;
+
+    fn failure(&self) -> SyncJobFailure<'_> {
+        match self {
+            Self::SourceNotFound(e) => SyncJobFailure::LocalDatasetNotFound(e),
+            Self::Access(e) => SyncJobFailure::LocalAccess(e),
+            Self::Sync(e) => SyncJobFailure::Sync(e),
+            Self::Hook(_) => SyncJobFailure::Hook,
+        }
     }
 }
 

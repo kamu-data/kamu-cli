@@ -1614,11 +1614,11 @@ enum TestFlowTask {
 struct TestFlowController {}
 
 impl TestFlowController {
-    fn probe_task(concurrency_key: Option<&str>) -> FlowTaskResource {
+    fn probe_task(concurrency_key: Option<&str>) -> FlowTaskRequest {
         let spec = BaseTaskServiceHarness::probe_spec(
             serde_json::json!({ "concurrencyKey": concurrency_key }),
         );
-        FlowTaskResource {
+        FlowTaskRequest {
             account: odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT),
             spec: serde_json::from_value(spec).unwrap(),
         }
@@ -1641,10 +1641,10 @@ impl FlowController for TestFlowController {
         .into_logical_plan())
     }
 
-    async fn build_task_resource(
+    async fn build_task_request(
         &self,
         flow: &FlowState,
-    ) -> Result<Option<FlowTaskResource>, InternalError> {
+    ) -> Result<Option<FlowTaskRequest>, InternalError> {
         let task = flow
             .flow_binding
             .scope

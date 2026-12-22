@@ -10105,6 +10105,7 @@ dependencies = [
  "event-sourcing",
  "http",
  "internal-error",
+ "kamu-configuration",
  "kamu-resources",
  "messaging-outbox",
  "mockall",

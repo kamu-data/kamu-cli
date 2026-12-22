@@ -70,7 +70,7 @@ impl JobTaskWorker for TransformTaskWorker {
         let hooks = TaskJobHooks::<TransformResultPayload>::new(execution);
         let attempt = TransformJobAttempt {
             operation_id,
-            maybe_stored_plan: Self::stored_plan(execution),
+            maybe_stored_plan: execution.stored_plan(),
             hooks: &hooks,
         };
         transform_job.run(target, None, attempt).await

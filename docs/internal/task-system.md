@@ -532,7 +532,7 @@ as the [`SyncTo` task](task-resources.md#syncto) does with `flowSystem.taskSyste
 | Values that `auth` names | read as the node; the plan holds them as handles, resolved for the caller who asked for the push | read as the identity |
 | A later attempt | plans afresh | follows the stored `SyncToPlan` |
 
-The runner sorts errors through `SyncTaskOutcome::failed` into `TaskError::general` with the same
+The runner sorts errors through `SyncTaskError::into_outcome` into `TaskError::general` with the same
 message and recoverability; an internal error stays empty and recoverable. The success result is
 `TaskResultDatasetPush`, whose `sync_result` is the `SyncResult` of a `SyncTo` task, or none when the remote was at
 the head already.

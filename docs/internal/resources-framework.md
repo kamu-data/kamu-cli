@@ -2307,7 +2307,7 @@ case-insensitive matching and trip the CLI's duplicate-selector check; see
 A resource that needs a configured value, such as the token of a sync task, names it by an ODF
 `ValueRef`: a set by ID, or by type and name with an optional account, and a `path`, the key of the
 entry. `ConfigValueResolver`
-([`config_value_resolver.rs`](/src/domain/configuration/services/src/config_value_resolver.rs))
+([`config_value_resolver_impl.rs`](/src/domain/configuration/services/src/services/config_value_resolver_impl.rs))
 serves both steps for a principal:
 
 | Method | Does |

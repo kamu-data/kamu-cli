@@ -281,7 +281,8 @@ impl WsSmartTransferProtocolClient {
         dst: &SyncFromTarget,
         transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError> {
-        let auth_headers = self.auth_headers(http_src_url, src_access)?;
+        let auth_headers =
+            src_access.headers_for(http_src_url, self.dataset_credential_resolver())?;
 
         let (dst_dataset, dst_head) = match dst {
             SyncFromTarget::Existing {

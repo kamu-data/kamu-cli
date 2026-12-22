@@ -11,7 +11,6 @@ use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::TaskPayload;
 use kamu_task_system_services::{
     OnCancellation,
     TaskExecution,
@@ -20,7 +19,6 @@ use kamu_task_system_services::{
     TaskSpanOutcome,
 };
 use odf::metadata::tasks::TaskOutcome;
-use serde::de::DeserializeOwned;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -51,22 +49,6 @@ pub(crate) trait JobTaskWorker: Sync {
     /// requested in the meantime
     fn on_cancellation(_outcome: &TaskOutcome) -> OnCancellation {
         OnCancellation::Cancel
-    }
-
-    /// The plan an earlier run saved, if it reads as `TPlan`
-    fn stored_plan<TPlan: DeserializeOwned>(execution: &TaskExecution) -> Option<TPlan> {
-        let plan = execution
-            .state()
-            .status()
-            .conditions
-            .get::<odf::metadata::tasks::TaskPlan>()?;
-        match plan.and_then(TaskPayload::from_plan) {
-            Ok(plan) => Some(plan),
-            Err(e) => {
-                tracing::error!(error = ?e, error_msg = %e, "Stored plan could not be read, planning afresh");
-                None
-            }
-        }
     }
 
     /// Runs the job to its end and ends the task as it ended. Records `target`

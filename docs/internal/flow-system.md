@@ -451,7 +451,7 @@ rolls back the whole activation, including the task.
 
 - **A legacy task** comes from `build_task_logical_plan` and names its flow in the metadata
   `METADATA_TASK_FLOW_ID`.
-- **A `Task` resource** comes from `FlowController::build_task_resource`, which gives its spec and account.
+- **A `Task` resource** comes from `FlowController::build_task_request`, which gives its spec and account.
   `None` means that the flow runs only in the legacy task system; which controllers
   build one is in [Flow types](#10-flow-types). `FlowTaskService` applies the resource on behalf of the
   node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. The task [runs with the
@@ -949,8 +949,8 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerCompactionFlow(compactionConfigInput?)` | same | root; config validated |
 | `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
-| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the replayed transforms, also of transforms replaced since, readable by the caller. A root has nothing to replay |
-| `runs.triggerPushFlow(pushConfigInput)` | same | no push flow of the dataset pending, as it would take the trigger in without its destination; a network address of the destination, at most 1 KiB; each set that `auth` names is in the account of the dataset's owner and usable by the caller, whose references become handles in the configuration (`resolve_push_destination`) |
+| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the replayed transforms, also of transforms replaced since, readable by the caller (`TransformInputsAccessChecker::check_replayed_inputs`). A root has nothing to replay |
+| `runs.triggerPushFlow(pushConfigInput)` | same | no push flow of the dataset pending, as it would take the trigger in without its destination; a network address of the destination, at most 1 KiB; each set that `auth` names is in the account of the dataset's owner and usable by the caller, whose references become handles in the configuration (`SyncEndpointResolver`, which applying a task uses too) |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
 | `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
@@ -1068,7 +1068,7 @@ Wakeup channels and their SQLite polling equivalents are in
 4. **Configuration rule**, if the flow needs options: `flow_config_struct!` with a stable
    `TYPE_ID`. `from_flow_config` does not check the type, so check `rule_type` before decoding.
 5. **Controller**: a dill component implementing `FlowController` with `FlowControllerMeta`.
-   `build_task_logical_plan` reads the scope and the config snapshot; `build_task_resource` does the
+   `build_task_logical_plan` reads the scope and the config snapshot; `build_task_request` does the
    same for a task that can run as a `Task` resource ([§7](#activation)), and `map_task_outcome` converts
    its typed results and errors ([§7](#progress-of-a-task)); `propagate_success`
    dispatches to sensors if others depend on this flow. Override `ensure_flow_sensor` if the type

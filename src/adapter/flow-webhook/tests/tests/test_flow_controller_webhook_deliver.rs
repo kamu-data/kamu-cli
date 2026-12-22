@@ -605,7 +605,7 @@ async fn test_delivery_task_resource() {
     let target = harness.dataset_handle(&foo_dataset_id).await;
     let payload = harness.build_webhook_payload(&delivery_flow).await;
 
-    let task = harness.build_task_resource(&delivery_flow).await.unwrap();
+    let task = harness.build_task_request(&delivery_flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, target.account);
     pretty_assertions::assert_eq!(
@@ -642,7 +642,7 @@ async fn test_delivery_without_a_dataset_is_left_to_the_legacy_task_system() {
             )
             .await;
 
-        assert!(harness.build_task_resource(&delivery_flow).await.is_none());
+        assert!(harness.build_task_request(&delivery_flow).await.is_none());
     }
 }
 
@@ -1089,9 +1089,9 @@ impl FlowControllerWebhookDeliverHarness {
         self.controller.build_task_logical_plan(flow_state).await
     }
 
-    async fn build_task_resource(&self, flow_state: &FlowState) -> Option<FlowTaskResource> {
+    async fn build_task_request(&self, flow_state: &FlowState) -> Option<FlowTaskRequest> {
         self.controller
-            .build_task_resource(flow_state)
+            .build_task_request(flow_state)
             .await
             .unwrap()
     }

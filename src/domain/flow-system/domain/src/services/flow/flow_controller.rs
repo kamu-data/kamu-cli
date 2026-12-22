@@ -43,12 +43,12 @@ pub trait FlowController: Send + Sync {
 
     /// The task of the flow as a `Task` resource, or `None` if it can run only
     /// in the legacy task system
-    async fn build_task_resource(
+    async fn build_task_request(
         &self,
         flow: &FlowState,
-    ) -> Result<Option<FlowTaskResource>, InternalError>;
+    ) -> Result<Option<FlowTaskRequest>, InternalError>;
 
-    /// The outcome of a [task built as a resource](Self::build_task_resource)
+    /// The outcome of a [task built as a resource](Self::build_task_request)
     /// as the flow records it. A controller whose tasks have typed results or
     /// errors converts them here
     async fn map_task_outcome(
@@ -81,7 +81,7 @@ pub trait FlowController: Send + Sync {
 
 /// The `Task` resource to create for a flow
 #[derive(Debug, Clone)]
-pub struct FlowTaskResource {
+pub struct FlowTaskRequest {
     /// The account the task belongs to: the one owning its target, for a task
     /// that has a target
     pub account: odf::ResourceOwnerHandle,

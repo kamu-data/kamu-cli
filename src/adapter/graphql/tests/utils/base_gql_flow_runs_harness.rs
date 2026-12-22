@@ -14,8 +14,16 @@ use async_graphql::value;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use indoc::indoc;
 use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
+use kamu_accounts::{CurrentAccountSubject, DEFAULT_ACCOUNT_NAME_STR};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
+use kamu_configuration::{
+    ConfigValueNotFoundError,
+    ConfigValueResolver,
+    GetConfigValueError,
+    ResolveValueHandleError,
+    SecretSetResource,
+};
 use kamu_core::{
     DatasetUpdateKindResolver,
     MockDatasetUpdateKindResolver,
@@ -31,15 +39,17 @@ use kamu_datasets::{
 use kamu_datasets_services::DeleteDatasetUseCaseImpl;
 use kamu_datasets_services::testing::FakeDependencyGraphIndexer;
 use kamu_flow_system::*;
+use kamu_resources::ResourceSchemaProvider;
 use kamu_task_system::*;
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
-use kamu_task_system_services::TaskSchedulerImpl;
+use kamu_task_system_services::{SyncEndpointResolverImpl, TaskSchedulerImpl};
 use kamu_webhooks::*;
 use kamu_webhooks_inmem::{
     InMemoryWebhookSubscriptionEventStore,
     InMemoryWebhookWatermarkRepository,
 };
 use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt};
+use secrecy::SecretString;
 use time_source::{SystemTimeSource, SystemTimeSourceProvider, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerConfig;
 
@@ -147,7 +157,9 @@ impl BaseGQLFlowRunsHarness {
             .add::<PollingIngestPlannerImpl>()
             .add::<TransformPlannerImpl>()
             .add::<FakeDependencyGraphIndexer>()
-            .add::<DeleteDatasetUseCaseImpl>();
+            .add::<DeleteDatasetUseCaseImpl>()
+            .add::<OwnersSecretSets>()
+            .add::<SyncEndpointResolverImpl>();
 
         b.add::<InMemoryWebhookSubscriptionEventStore>()
             .add::<InMemoryWebhookWatermarkRepository>()
@@ -944,6 +956,50 @@ impl BaseGQLFlowRunsHarness {
             )
             .await
             .unwrap();
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Secret sets that exist in the account of the default user, which owns the
+/// test's datasets, and that only this user may use
+#[dill::component]
+#[dill::interface(dyn ConfigValueResolver)]
+pub struct OwnersSecretSets {}
+
+#[async_trait::async_trait]
+impl ConfigValueResolver for OwnersSecretSets {
+    async fn resolve_value_handle(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        value_ref: &odf::metadata::config::ValueRef,
+        default_account_id: &odf::AccountID,
+    ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
+        let name = value_ref.name.clone().unwrap();
+        let is_owners_account =
+            default_account_id == CurrentAccountSubject::new_test().account_id();
+        if !is_owners_account || principal.name.as_str() != DEFAULT_ACCOUNT_NAME_STR {
+            return Err(ConfigValueNotFoundError {
+                description: format!("SecretSet '{name}'"),
+            }
+            .into());
+        }
+        let owner = odf::ResourceOwnerHandle::new_test(DEFAULT_ACCOUNT_NAME_STR);
+        Ok(odf::metadata::config::ValueHandle {
+            r#type: SecretSetResource::type_uri().clone(),
+            id: owner.id,
+            account: owner,
+            name,
+            path: value_ref.path.clone(),
+        })
+    }
+
+    async fn get_value(
+        &self,
+        _principal: &odf::metadata::auth::PrincipalHandle,
+        _value_handle: &odf::metadata::config::ValueHandle,
+    ) -> Result<SecretString, GetConfigValueError> {
+        unreachable!("A flow mutation reads no value")
     }
 }
 

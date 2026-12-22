@@ -18,7 +18,6 @@ use crate::{
     SyncResultPayload,
     SyncTaskEndpoint,
     SyncTaskError,
-    SyncTaskOutcome,
     TaskDefinitionDatasetPush,
     TaskResultDatasetPush,
 };
@@ -90,9 +89,7 @@ impl PushDatasetTaskRunner {
         target: &odf::DatasetHandle,
         error: SyncTaskError<SyncToJobError>,
     ) -> Result<TaskOutcome, InternalError> {
-        let odf::metadata::tasks::TaskOutcome::Failed(failed) =
-            SyncTaskOutcome::failed(target, error)?
-        else {
+        let odf::metadata::tasks::TaskOutcome::Failed(failed) = error.into_outcome(target)? else {
             return Err(InternalError::new("A failed push did not fail"));
         };
         Ok(TaskOutcome::Failed(TaskError::general(

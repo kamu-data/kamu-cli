@@ -99,8 +99,8 @@ added later does not make stored tasks unreadable.
 - It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`) and
   `WebhookCall` (`WebhookEndpoint`).
 - For a `SyncFrom` or a `SyncTo`, it resolves each value of `source.auth` or `destination.auth` to a
-  `ValueHandle` as the applying
-  principal sees it (`ConfigValueResolver`,
+  `ValueHandle` as the applying principal sees it, and checks the URL (`SyncEndpointResolver`, over
+  `ConfigValueResolver`,
   [resources-framework.md](resources-framework.md#values-referenced-by-other-resources)): a name is
   looked up in the task's account, and a set the principal may not use is `ReferencedObjectMissing`.
   A stored spec sent back names its sets by ID, and is resolved the same way, so no one can paste a
@@ -776,7 +776,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskOutcome` | `src/adapter/task-dataset/src/{workers,task_payloads}/` |
+| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskError` | `src/adapter/task-dataset/src/{workers,sync,task_payloads}/` |
 | Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |

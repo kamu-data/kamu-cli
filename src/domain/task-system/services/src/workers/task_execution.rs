@@ -20,8 +20,10 @@ use kamu_task_system::{
     ClaimedTaskQueueEntry,
     ExecutionAttemptsExhausted,
     TaskErrorPayload,
+    TaskPayload,
     TaskResourceState,
 };
+use serde::de::DeserializeOwned;
 use time_source::SystemTimeSource;
 
 use crate::{TaskQueueError, TaskQueueService};
@@ -93,6 +95,22 @@ impl TaskExecution {
     /// saw it
     pub fn state(&self) -> &TaskResourceState {
         &self.state
+    }
+
+    /// The plan an earlier run saved, if it reads as `TPlan`
+    pub fn stored_plan<TPlan: DeserializeOwned>(&self) -> Option<TPlan> {
+        let plan = self
+            .state
+            .status()
+            .conditions
+            .get::<odf::metadata::tasks::TaskPlan>()?;
+        match plan.and_then(TaskPayload::from_plan) {
+            Ok(plan) => Some(plan),
+            Err(e) => {
+                tracing::error!(error = ?e, error_msg = %e, "Stored plan could not be read, planning afresh");
+                None
+            }
+        }
     }
 
     /// Reads the task again, after a write in the caller's transaction was

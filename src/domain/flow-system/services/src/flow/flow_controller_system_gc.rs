@@ -59,10 +59,10 @@ impl FlowController for FlowControllerSystemGC {
         .into_logical_plan())
     }
 
-    async fn build_task_resource(
+    async fn build_task_request(
         &self,
         flow: &FlowState,
-    ) -> Result<Option<FlowTaskResource>, InternalError> {
+    ) -> Result<Option<FlowTaskRequest>, InternalError> {
         Self::ensure_system_scope(flow)?;
 
         let spec = ts::TaskResourceSpec::Probe(ts::TaskSpecProbe {
@@ -74,7 +74,7 @@ impl FlowController for FlowControllerSystemGC {
                 concurrency_key: None,
             },
         });
-        Ok(Some(FlowTaskResource {
+        Ok(Some(FlowTaskRequest {
             account: NODE_RESOURCE_OWNER.clone(),
             spec: ts::TaskResourceSpecInput::Canonical(spec),
         }))

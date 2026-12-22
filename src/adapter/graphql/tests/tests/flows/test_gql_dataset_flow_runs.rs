@@ -13,7 +13,7 @@ use async_graphql::value;
 use chrono::{DateTime, Duration, Utc};
 use futures::TryStreamExt;
 use indoc::indoc;
-use kamu_accounts::{CurrentAccountSubject, DEFAULT_ACCOUNT_NAME_STR};
+use kamu_accounts::DEFAULT_ACCOUNT_NAME_STR;
 use kamu_adapter_flow_dataset::{
     DATASET_RESOURCE_TYPE,
     DatasetResourceUpdateDetails,
@@ -22,13 +22,6 @@ use kamu_adapter_flow_dataset::{
 };
 use kamu_adapter_graphql::schema_quiet;
 use kamu_adapter_task_dataset::*;
-use kamu_configuration::{
-    ConfigValueNotFoundError,
-    ConfigValueResolver,
-    GetConfigValueError,
-    ResolveValueHandleError,
-    SecretSetResource,
-};
 use kamu_core::{
     CompactionResult,
     PollingIngestResultUpToDate,
@@ -44,12 +37,10 @@ use kamu_datasets::{
     DatasetRegistryExt,
 };
 use kamu_flow_system::*;
-use kamu_resources::ResourceSchemaProvider;
 use kamu_task_system::{self as ts, TaskError};
 use odf::dataset::MetadataChainIncrementInterval;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
-use secrecy::SecretString;
 use serde_json::json;
 
 use crate::utils::{
@@ -5407,13 +5398,10 @@ impl FlowRunsHarness {
         input: &async_graphql::Value,
         catalog: &dill::Catalog,
     ) -> serde_json::Value {
-        let catalog = dill::CatalogBuilder::new_chained(catalog)
-            .add::<OwnersSecretSets>()
-            .build();
         self.execute_flow_trigger(
             self.trigger_push_flow_mutation(dataset_id, input),
             "triggerPushFlow",
-            &catalog,
+            catalog,
         )
         .await
     }
@@ -6213,50 +6201,6 @@ impl TaskTimes {
             "cancellationRequestedAt": cancellation_requested_at.map(|at| at.to_rfc3339()),
             "finishedAt": self.finished_at.to_rfc3339(),
         })
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Secret sets that exist in the account of the default user, which owns the
-/// test's datasets, and that only this user may use
-#[dill::component]
-#[dill::interface(dyn ConfigValueResolver)]
-struct OwnersSecretSets {}
-
-#[async_trait::async_trait]
-impl ConfigValueResolver for OwnersSecretSets {
-    async fn resolve_value_handle(
-        &self,
-        principal: &odf::metadata::auth::PrincipalHandle,
-        value_ref: &odf::metadata::config::ValueRef,
-        default_account_id: &odf::AccountID,
-    ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
-        let name = value_ref.name.clone().unwrap();
-        let is_owners_account =
-            default_account_id == CurrentAccountSubject::new_test().account_id();
-        if !is_owners_account || principal.name.as_str() != DEFAULT_ACCOUNT_NAME_STR {
-            return Err(ConfigValueNotFoundError {
-                description: format!("SecretSet '{name}'"),
-            }
-            .into());
-        }
-        let owner = odf::ResourceOwnerHandle::new_test(DEFAULT_ACCOUNT_NAME_STR);
-        Ok(odf::metadata::config::ValueHandle {
-            r#type: SecretSetResource::type_uri().clone(),
-            id: owner.id,
-            account: owner,
-            name,
-            path: value_ref.path.clone(),
-        })
-    }
-
-    async fn get_value(
-        &self,
-        _principal: &odf::metadata::auth::PrincipalHandle,
-        _value_handle: &odf::metadata::config::ValueHandle,
-    ) -> Result<SecretString, GetConfigValueError> {
-        unreachable!("A flow mutation reads no value")
     }
 }
 

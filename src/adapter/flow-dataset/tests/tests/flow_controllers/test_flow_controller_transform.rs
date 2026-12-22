@@ -174,7 +174,7 @@ async fn test_transform_task_resource_belongs_to_the_owner_of_the_dataset() {
         .make_transform_flow(FlowID::new(1), &dataset_id)
         .await;
 
-    let task = harness.build_task_resource(&flow).await.unwrap();
+    let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
     let TaskResourceSpecInput::Canonical(spec) = task.spec else {
@@ -198,7 +198,7 @@ async fn test_transform_flow_of_a_synced_dataset_pulls_from_its_alias() {
         .make_transform_flow(FlowID::new(1), &dataset_id)
         .await;
 
-    let task = harness.build_task_resource(&flow).await.unwrap();
+    let task = harness.build_task_request(&flow).await.unwrap();
 
     DatasetUpdateFlowControllerHarness::assert_sync_from_task(task, &dataset_id);
 }
@@ -214,7 +214,7 @@ async fn test_transform_flow_of_some_synced_datasets_stays_in_the_legacy_task_sy
             .make_transform_flow(FlowID::new(1), &dataset_id)
             .await;
 
-        assert!(harness.build_task_resource(&flow).await.is_none());
+        assert!(harness.build_task_request(&flow).await.is_none());
     }
 }
 
@@ -249,7 +249,7 @@ async fn test_transform_flow_of_a_deleted_dataset_stays_in_the_legacy_task_syste
         .make_transform_flow(FlowID::new(1), &dataset_id)
         .await;
 
-    assert!(harness.build_task_resource(&flow).await.is_none());
+    assert!(harness.build_task_request(&flow).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

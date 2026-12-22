@@ -31,5 +31,8 @@ pub use planners::*;
 mod runners;
 pub use runners::*;
 
+mod sync;
+pub(crate) use sync::*;
+
 mod workers;
 pub use workers::*;

@@ -327,11 +327,11 @@ impl fs::FlowController for FlowControllerWebhookDeliver {
 
     /// A subscription outside of a dataset, or of a deleted one, is left to the
     /// legacy task system
-    #[tracing::instrument(name = "FlowControllerWebhookDeliver::build_task_resource", skip_all)]
-    async fn build_task_resource(
+    #[tracing::instrument(name = "FlowControllerWebhookDeliver::build_task_request", skip_all)]
+    async fn build_task_request(
         &self,
         flow: &fs::FlowState,
-    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+    ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
         let subscription_scope = FlowScopeSubscription::new(&flow.flow_binding.scope);
 
         let Some(dataset_id) = subscription_scope.maybe_dataset_id() else {
@@ -351,7 +351,7 @@ impl fs::FlowController for FlowControllerWebhookDeliver {
             .build_payload(&event_type, Some(&dataset_id), flow)
             .await?;
 
-        Ok(Some(fs::FlowTaskResource {
+        Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
             spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::WebhookDelivery(
                 ts::TaskSpecWebhookDelivery {

@@ -23,13 +23,8 @@ use kamu_task_system_services::{
 use odf::metadata::tasks::TaskOutcome;
 
 use crate::SyncResultPayload;
-use crate::workers::{
-    JobTaskOutcome,
-    JobTaskWorker,
-    SyncTaskEndpoint,
-    SyncTaskError,
-    SyncTaskOutcome,
-};
+use crate::sync::{SyncTaskEndpoint, SyncTaskError};
+use crate::workers::{JobTaskOutcome, JobTaskWorker};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -79,7 +74,7 @@ impl JobTaskWorker for SyncToTaskWorker {
         let hooks = TaskJobHooks::<SyncResultPayload>::new(execution);
         let attempt = SyncToJobAttempt {
             operation_id,
-            maybe_stored_plan: Self::stored_plan(execution),
+            maybe_stored_plan: execution.stored_plan(),
             hooks: &hooks,
         };
         let options = SyncOptions {
@@ -110,7 +105,7 @@ impl JobTaskWorker for SyncToTaskWorker {
                 Ok(Some(TaskPayload::to_success(&payload).int_err()?))
             }
             Ok(SyncResult::UpToDate) => Ok(Some(JobTaskOutcome::no_op())),
-            Err(e) => SyncTaskOutcome::failed(target, e).map(Some),
+            Err(e) => e.into_outcome(target).map(Some),
         }
     }
 

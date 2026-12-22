@@ -35,14 +35,11 @@ impl WsSmartTransferProtocolClient {
         self.dataset_factory.as_ref()
     }
 
-    /// The headers that authenticate requests to the dataset at `url`
-    pub(super) fn auth_headers(
+    /// Finds the node's stored tokens for remote datasets
+    pub(super) fn dataset_credential_resolver(
         &self,
-        url: &Url,
-        access: &odf::dataset::RemoteAccess,
-    ) -> Result<http::HeaderMap, SyncError> {
-        let headers = access.headers_for(url, self.dataset_credential_resolver.as_ref())?;
-        Ok(headers)
+    ) -> &dyn odf::dataset::OdfServerAccessTokenResolver {
+        self.dataset_credential_resolver.as_ref()
     }
 }
 

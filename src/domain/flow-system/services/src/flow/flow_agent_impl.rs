@@ -450,7 +450,7 @@ impl FlowAgentImpl {
 
         let maybe_task_resource = match self.agent_config.task_system {
             FlowTaskSystem::Legacy => None,
-            FlowTaskSystem::New => flow_controller.build_task_resource(flow).await?,
+            FlowTaskSystem::New => flow_controller.build_task_request(flow).await?,
         };
         let (task_id, maybe_task_resource_id) = match maybe_task_resource {
             Some(task_resource) => {

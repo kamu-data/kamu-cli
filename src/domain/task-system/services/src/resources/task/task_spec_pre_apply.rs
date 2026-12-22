@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use internal_error::InternalError;
 use kamu_auth_rebac::RebacService;
-use kamu_configuration::{ConfigValueResolver, ResolveValueHandleError};
 use kamu_datasets::{DatasetEntryService, DatasetPermissionChecker, ResolveDatasetHandleError};
 use kamu_resources::{
     ApplyResourceRejection,
@@ -22,13 +21,13 @@ use kamu_resources::{
     ResourceSpecPreApplyOutcome,
 };
 use kamu_task_system::{
+    ResolveSyncEndpointError,
     SyncDirection,
-    SyncEndpointRules,
+    SyncEndpointResolver,
     TaskManifestSpec,
     TaskResource,
     TaskResourceSpec,
     TaskResourceSpecInput,
-    resolve_sync_auth,
 };
 
 use crate::TaskTargetAccessHelper;
@@ -37,7 +36,7 @@ use crate::TaskTargetAccessHelper;
 
 pub struct TaskSpecPreApply {
     dataset_entry_service: Arc<dyn DatasetEntryService>,
-    config_value_resolver: Arc<dyn ConfigValueResolver>,
+    sync_endpoint_resolver: Arc<dyn SyncEndpointResolver>,
     target_access_helper: TaskTargetAccessHelper,
 }
 
@@ -46,13 +45,13 @@ pub struct TaskSpecPreApply {
 impl TaskSpecPreApply {
     pub fn new(
         dataset_entry_service: Arc<dyn DatasetEntryService>,
-        config_value_resolver: Arc<dyn ConfigValueResolver>,
+        sync_endpoint_resolver: Arc<dyn SyncEndpointResolver>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
             dataset_entry_service,
-            config_value_resolver,
+            sync_endpoint_resolver,
             target_access_helper: TaskTargetAccessHelper::new(
                 dataset_permission_checker,
                 rebac_service,
@@ -177,62 +176,46 @@ impl TaskSpecPreApply {
     }
 
     /// The credentials of a sync endpoint, each value resolved to a handle as
-    /// the applying principal sees it, and checked with the endpoint's URL
+    /// the applying principal sees it, and checked with the endpoint's URL. A
+    /// value the principal may not use is reported missing, the same as one
+    /// that does not exist. A name is looked up in the task's account
     async fn resolve_endpoint_auth(
         &self,
         endpoint: odf::metadata::tasks::SyncEndpointInput,
         direction: SyncDirection,
         context: &ResourceSpecPreApplyContext<'_, TaskResource>,
-    ) -> Result<Option<odf::metadata::tasks::SyncAuth>, SyncAuthResolutionError> {
-        let maybe_auth = match endpoint.auth {
-            Some(auth) => Some(
-                resolve_sync_auth(auth, |value_ref| self.resolve_value(value_ref, context)).await?,
-            ),
-            None => None,
-        };
+    ) -> Result<Result<Option<odf::metadata::tasks::SyncAuth>, ApplyResourceRejection>, InternalError>
+    {
+        use ApplyResourceRejectionCategory as C;
+        use ResolveSyncEndpointError as E;
 
         let is_administrator = self
             .target_access_helper
             .is_administrator(context.principal)
             .await?;
-        SyncEndpointRules::check(
-            &endpoint.url,
-            maybe_auth.as_ref(),
-            is_administrator,
-            direction,
-        )
-        .map_err(|e| {
-            SyncAuthResolutionError::Rejected(ApplyResourceRejection {
-                category: ApplyResourceRejectionCategory::BusinessValidationFailed,
-                message: e.to_string(),
-            })
-        })?;
-        Ok(maybe_auth)
-    }
-
-    /// A value the applying principal may not use is reported missing, the same
-    /// as one that does not exist. A name is looked up in the task's account
-    async fn resolve_value(
-        &self,
-        value_ref: odf::metadata::config::ValueRef,
-        context: &ResourceSpecPreApplyContext<'_, TaskResource>,
-    ) -> Result<odf::metadata::config::ValueHandle, SyncAuthResolutionError> {
-        use ApplyResourceRejectionCategory as C;
-
         let rejected = |category, error: &dyn Error| {
-            SyncAuthResolutionError::Rejected(ApplyResourceRejection {
+            Ok(Err(ApplyResourceRejection {
                 category,
                 message: error.to_string(),
-            })
+            }))
         };
-        self.config_value_resolver
-            .resolve_value_handle(context.principal, &value_ref, context.account_id)
+        match self
+            .sync_endpoint_resolver
+            .resolve(
+                context.principal,
+                endpoint,
+                context.account_id,
+                is_administrator,
+                direction,
+            )
             .await
-            .map_err(|e| match e {
-                ResolveValueHandleError::InvalidRef(e) => rejected(C::BusinessValidationFailed, &e),
-                ResolveValueHandleError::NotFound(e) => rejected(C::ReferencedObjectMissing, &e),
-                ResolveValueHandleError::Internal(e) => SyncAuthResolutionError::Internal(e),
-            })
+        {
+            Ok(endpoint) => Ok(Ok(endpoint.auth)),
+            Err(E::InvalidCredentialRef(e)) => rejected(C::BusinessValidationFailed, &e),
+            Err(E::CredentialNotFound(e)) => rejected(C::ReferencedObjectMissing, &e),
+            Err(E::Rejected(e)) => rejected(C::BusinessValidationFailed, &e),
+            Err(E::Internal(e)) => Err(e),
+        }
     }
 
     /// How a message names the reference: by what resolution matched first
@@ -294,13 +277,10 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
             Some((endpoint, direction)) => {
                 match self
                     .resolve_endpoint_auth(endpoint, direction, &context)
-                    .await
+                    .await?
                 {
                     Ok(maybe_auth) => maybe_auth,
-                    Err(SyncAuthResolutionError::Rejected(rejection)) => {
-                        return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection));
-                    }
-                    Err(SyncAuthResolutionError::Internal(e)) => return Err(e),
+                    Err(rejection) => return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection)),
                 }
             }
             None => None,
@@ -336,20 +316,6 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
             }
             Err(err) => Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
         }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Why the credentials of a sync endpoint could not be resolved
-enum SyncAuthResolutionError {
-    Rejected(ApplyResourceRejection),
-    Internal(InternalError),
-}
-
-impl From<InternalError> for SyncAuthResolutionError {
-    fn from(e: InternalError) -> Self {
-        Self::Internal(e)
     }
 }
 

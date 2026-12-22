@@ -53,7 +53,7 @@ pub enum FlowTaskSystem {
     /// Every task runs in the legacy task system
     Legacy,
     /// A task runs as a `Task` resource if the controller of its flow
-    /// [builds one](crate::FlowController::build_task_resource), otherwise in
+    /// [builds one](crate::FlowController::build_task_request), otherwise in
     /// the legacy task system
     New,
 }

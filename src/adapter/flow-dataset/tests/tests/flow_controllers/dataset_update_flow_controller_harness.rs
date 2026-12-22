@@ -174,9 +174,9 @@ impl DatasetUpdateFlowControllerHarness {
             .unwrap()
     }
 
-    pub async fn build_task_resource(&self, flow_state: &FlowState) -> Option<FlowTaskResource> {
+    pub async fn build_task_request(&self, flow_state: &FlowState) -> Option<FlowTaskRequest> {
         self.controller
-            .build_task_resource(flow_state)
+            .build_task_request(flow_state)
             .await
             .unwrap()
     }
@@ -278,7 +278,7 @@ impl DatasetUpdateFlowControllerHarness {
 
     /// Checks the task of a flow of `dataset_id`, a dataset that
     /// [`Self::synced_from_url`] describes
-    pub fn assert_sync_from_task(task: FlowTaskResource, dataset_id: &odf::DatasetID) {
+    pub fn assert_sync_from_task(task: FlowTaskRequest, dataset_id: &odf::DatasetID) {
         pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
         let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
             odf::metadata::tasks::TaskSpec::SyncFrom(spec),

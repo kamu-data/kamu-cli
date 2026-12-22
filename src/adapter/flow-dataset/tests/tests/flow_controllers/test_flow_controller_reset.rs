@@ -190,7 +190,7 @@ async fn test_reset_task_resource_has_the_heads_of_the_rule() {
         )
         .await;
 
-    let task = harness.build_task_resource(&flow).await.unwrap();
+    let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
     let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
@@ -214,7 +214,7 @@ async fn test_reset_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() 
         .make_reset_flow(FlowID::new(1), &dataset_id, None)
         .await;
 
-    assert!(harness.build_task_resource(&flow).await.is_none());
+    assert!(harness.build_task_request(&flow).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

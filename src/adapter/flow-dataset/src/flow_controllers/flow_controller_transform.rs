@@ -156,11 +156,11 @@ impl fs::FlowController for FlowControllerTransform {
     }
 
     /// A `Transform`, or a `SyncFrom` for a dataset with a pull alias
-    #[tracing::instrument(name = "FlowControllerTransform::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
-    async fn build_task_resource(
+    #[tracing::instrument(name = "FlowControllerTransform::build_task_request", skip_all, fields(flow_id = %flow.flow_id))]
+    async fn build_task_request(
         &self,
         flow: &fs::FlowState,
-    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+    ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
         let target = match self.dataset_update_task_helper.resolve_target(flow).await? {
             Some((target, DatasetUpdateKind::Transform)) => target,
             Some((target, DatasetUpdateKind::SyncFrom { remote_ref })) => {
@@ -171,7 +171,7 @@ impl fs::FlowController for FlowControllerTransform {
             Some((_, DatasetUpdateKind::PollingIngest)) | None => return Ok(None),
         };
 
-        Ok(Some(fs::FlowTaskResource {
+        Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
             spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
                 odf::metadata::tasks::TaskSpec::Transform(

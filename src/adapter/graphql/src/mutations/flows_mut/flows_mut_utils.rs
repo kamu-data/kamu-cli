@@ -9,22 +9,22 @@
 
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
-use kamu_configuration::{ConfigValueResolver, ResolveValueHandleError};
 use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
 use kamu_datasets::{
     CheckTransformInputsError,
     DatasetEntryService,
-    DatasetOperation,
-    DatasetOperationGuard,
-    DatasetOperationRequest,
-    DatasetPermissionError,
     InaccessibleTransformInput,
     InaccessibleTransformInputsError,
     ResolvedDataset,
     TransformInputsAccessChecker,
 };
 use kamu_flow_system as fs;
-use kamu_task_system::{SyncDirection, SyncEndpointRules, TaskResourceSpec, resolve_sync_auth};
+use kamu_task_system::{
+    ResolveSyncEndpointError,
+    SyncDirection,
+    SyncEndpointResolver,
+    TaskResourceSpec,
+};
 
 use super::FlowNotFound;
 use crate::prelude::*;
@@ -263,17 +263,15 @@ pub(crate) async fn ensure_transforms_can_be_replayed(
     ctx: &Context<'_>,
     dataset_request_state: &DatasetRequestState,
 ) -> Result<Option<FlowPreconditionsNotMet>> {
-    use DatasetPermissionError as E;
-
     let target = dataset_request_state.resolved_dataset(ctx).await?;
     if target.get_kind() != odf::DatasetKind::Derivative {
         return Ok(None);
     }
 
-    let (transform_planner, dataset_operation_guard, principal) = from_catalog_n!(
+    let (transform_planner, transform_inputs_access_checker, principal) = from_catalog_n!(
         ctx,
         dyn TransformPlanner,
-        dyn DatasetOperationGuard,
+        dyn TransformInputsAccessChecker,
         Principal
     );
 
@@ -288,36 +286,16 @@ pub(crate) async fn ensure_transforms_can_be_replayed(
         Err(e) => return Err(e.int_err().into()),
     };
 
-    // One request per input, so that every failure is known
-    let requests = replayed_inputs
-        .iter()
-        .map(|input| {
-            DatasetOperationRequest::new(
-                target.get_handle().clone(),
-                DatasetOperation::Verify {
-                    replayed_inputs: vec![input.clone()],
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    let verdicts = dataset_operation_guard
-        .check_operations(&principal, &requests)
-        .await?;
-
-    let mut inaccessible_inputs = Vec::new();
-    for (input, verdict) in replayed_inputs.iter().zip(verdicts) {
-        match verdict {
-            Ok(()) => {}
-            Err(E::NotFound(_) | E::Access(_)) => {
-                inaccessible_inputs.push(input.id.as_local_ref());
-            }
-            Err(E::Internal(e)) => return Err(e.into()),
+    match transform_inputs_access_checker
+        .check_replayed_inputs(&principal, target.get_handle(), &replayed_inputs)
+        .await
+    {
+        Ok(()) => Ok(None),
+        Err(CheckTransformInputsError::InaccessibleInputs(e)) => {
+            Ok(Some(FlowPreconditionsNotMet::new(e.to_string())))
         }
+        Err(CheckTransformInputsError::Internal(e)) => Err(e.into()),
     }
-    Ok(
-        (!inaccessible_inputs.is_empty())
-            .then(|| inaccessible_replayed_inputs(inaccessible_inputs)),
-    )
 }
 
 fn inaccessible_replayed_inputs(inputs: Vec<odf::DatasetRef>) -> FlowPreconditionsNotMet {
@@ -344,45 +322,19 @@ pub(crate) async fn resolve_push_destination(
     dataset_request_state: &DatasetRequestState,
     destination: SyncEndpointInput,
 ) -> Result<std::result::Result<odf::metadata::tasks::SyncEndpoint, FlowPreconditionsNotMet>> {
+    use ResolveSyncEndpointError as E;
+
     let destination = match destination.into_odf() {
         Ok(destination) => destination,
         Err(e) => return Ok(Err(FlowPreconditionsNotMet::new(e))),
     };
-    let maybe_auth = match destination.auth {
-        Some(auth) => match resolve_push_auth(ctx, dataset_request_state, auth).await? {
-            Ok(auth) => Some(auth),
-            Err(e) => return Ok(Err(e)),
-        },
-        None => None,
-    };
-    if let Err(e) = SyncEndpointRules::check(
-        &destination.url,
-        maybe_auth.as_ref(),
-        false,
-        SyncDirection::Push,
-    ) {
-        return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
-    }
     if let Err(e) = TaskResourceSpec::check_push_destination_length(&destination.url) {
         return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
     }
 
-    Ok(Ok(odf::metadata::tasks::SyncEndpoint {
-        url: destination.url,
-        auth: maybe_auth,
-    }))
-}
-
-/// The credentials of a push, each value resolved to a handle for the caller,
-/// in the account of the dataset's owner
-async fn resolve_push_auth(
-    ctx: &Context<'_>,
-    dataset_request_state: &DatasetRequestState,
-    auth: odf::metadata::tasks::SyncAuthInput,
-) -> Result<std::result::Result<odf::metadata::tasks::SyncAuth, FlowPreconditionsNotMet>> {
-    let (config_value_resolver, dataset_entry_service, principal) = from_catalog_n!(
+    let (sync_endpoint_resolver, dataset_entry_service, principal) = from_catalog_n!(
         ctx,
-        dyn ConfigValueResolver,
+        dyn SyncEndpointResolver,
         dyn DatasetEntryService,
         Principal
     );
@@ -393,23 +345,21 @@ async fn resolve_push_auth(
         .int_err()?
         .owner_id;
 
-    let (config_value_resolver, principal, owner_id) =
-        (config_value_resolver.as_ref(), &principal, &owner_id);
-    let resolved = resolve_sync_auth(auth, |value_ref| async move {
-        config_value_resolver
-            .resolve_value_handle(principal, &value_ref, owner_id)
-            .await
-    })
-    .await;
-    match resolved {
-        Ok(auth) => Ok(Ok(auth)),
-        Err(ResolveValueHandleError::InvalidRef(e)) => {
+    match sync_endpoint_resolver
+        .resolve(
+            &principal,
+            destination,
+            &owner_id,
+            false,
+            SyncDirection::Push,
+        )
+        .await
+    {
+        Ok(destination) => Ok(Ok(destination)),
+        Err(e @ (E::InvalidCredentialRef(_) | E::CredentialNotFound(_) | E::Rejected(_))) => {
             Ok(Err(FlowPreconditionsNotMet::new(e.to_string())))
         }
-        Err(ResolveValueHandleError::NotFound(e)) => {
-            Ok(Err(FlowPreconditionsNotMet::new(e.to_string())))
-        }
-        Err(ResolveValueHandleError::Internal(e)) => Err(e.into()),
+        Err(E::Internal(e)) => Err(e.into()),
     }
 }
 

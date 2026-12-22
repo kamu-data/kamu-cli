@@ -56,7 +56,7 @@ async fn test_verify_tasks_replay_the_transform_only_when_the_rule_asks() {
             }
         );
 
-        let task = harness.build_task_resource(&flow).await.unwrap();
+        let task = harness.build_task_request(&flow).await.unwrap();
         assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
         let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
             odf::metadata::tasks::TaskSpec::Verify(spec),
@@ -79,7 +79,7 @@ async fn test_verify_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system()
         .make_verify_flow(FlowID::new(1), &dataset_id, false)
         .await;
 
-    assert!(harness.build_task_resource(&flow).await.is_none());
+    assert!(harness.build_task_request(&flow).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

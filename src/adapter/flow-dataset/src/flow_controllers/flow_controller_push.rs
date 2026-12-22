@@ -60,17 +60,17 @@ impl fs::FlowController for FlowControllerPush {
         .into_logical_plan())
     }
 
-    #[tracing::instrument(name = "FlowControllerPush::build_task_resource", skip_all, fields(flow_id = %flow.flow_id))]
-    async fn build_task_resource(
+    #[tracing::instrument(name = "FlowControllerPush::build_task_request", skip_all, fields(flow_id = %flow.flow_id))]
+    async fn build_task_request(
         &self,
         flow: &fs::FlowState,
-    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+    ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
         let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
             return Ok(None);
         };
         let rule = FlowConfigRulePush::of_flow(flow)?;
 
-        Ok(Some(fs::FlowTaskResource {
+        Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
             spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
                 odf::metadata::tasks::TaskSpec::SyncTo(odf::metadata::tasks::TaskSpecSyncTo {

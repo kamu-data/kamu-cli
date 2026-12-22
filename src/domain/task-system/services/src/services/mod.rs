@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod sync_endpoint_resolver_impl;
 mod task_queue_service;
 
+pub use sync_endpoint_resolver_impl::*;
 pub use task_queue_service::*;

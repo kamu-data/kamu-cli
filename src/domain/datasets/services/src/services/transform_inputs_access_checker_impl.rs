@@ -228,6 +228,54 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
         )
         .await
     }
+
+    async fn check_replayed_inputs(
+        &self,
+        principal: &Principal,
+        target: &odf::DatasetHandle,
+        replayed_inputs: &[odf::DatasetHandle],
+    ) -> Result<(), CheckTransformInputsError> {
+        // One request per input, so that every failure is known
+        let requests = replayed_inputs
+            .iter()
+            .map(|input| {
+                DatasetOperationRequest::new(
+                    target.clone(),
+                    DatasetOperation::Verify {
+                        replayed_inputs: vec![input.clone()],
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let verdicts = self
+            .dataset_operation_guard
+            .check_operations(principal, &requests)
+            .await?;
+
+        let mut inaccessible_inputs = Vec::new();
+        for (input, verdict) in replayed_inputs.iter().zip(verdicts) {
+            match verdict {
+                Ok(()) => {}
+                Err(DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_)) => {
+                    let dataset_ref = input.id.as_local_ref();
+                    inaccessible_inputs.push(InaccessibleTransformInput {
+                        name: dataset_ref.to_string(),
+                        dataset_ref,
+                    });
+                }
+                Err(DatasetPermissionError::Internal(e)) => return Err(e.into()),
+            }
+        }
+
+        if inaccessible_inputs.is_empty() {
+            Ok(())
+        } else {
+            Err(InaccessibleTransformInputsError {
+                inputs: inaccessible_inputs,
+            }
+            .into())
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

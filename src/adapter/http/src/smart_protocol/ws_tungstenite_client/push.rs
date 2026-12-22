@@ -352,7 +352,8 @@ impl WsSmartTransferProtocolClient {
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError> {
-        let auth_headers = self.auth_headers(http_dst_url, dst_access)?;
+        let auth_headers =
+            dst_access.headers_for(http_dst_url, self.dataset_credential_resolver())?;
 
         // A forced push skips the head check that would otherwise reveal a
         // different dataset, so compare the IDs before transferring anything

@@ -29,13 +29,8 @@ use kamu_task_system_services::{
 use odf::metadata::tasks::TaskOutcome;
 
 use crate::SyncResultPayload;
-use crate::workers::{
-    JobTaskOutcome,
-    JobTaskWorker,
-    SyncTaskEndpoint,
-    SyncTaskError,
-    SyncTaskOutcome,
-};
+use crate::sync::{SyncTaskEndpoint, SyncTaskError};
+use crate::workers::{JobTaskOutcome, JobTaskWorker};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -114,7 +109,7 @@ impl JobTaskWorker for SyncFromTaskWorker {
             Err(e) => e,
         };
 
-        SyncTaskOutcome::failed(target, error).map(Some)
+        error.into_outcome(target).map(Some)
     }
 }
 

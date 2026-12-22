@@ -405,6 +405,20 @@ impl From<auth::PrincipalHandle> for resources::ResourceRef {
     }
 }
 
+impl auth::Node {
+    /// Reserved name of the local node (RFC-020, Appendix C)
+    pub const NAME: &'static str = "node";
+
+    /// The resource ID of the node, as a principal and as an owner of
+    /// resources. Seeded from its name, so it is the same on every node
+    pub fn resource_id() -> resources::ResourceID {
+        resources::ResourceID::new(uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            Self::NAME.as_bytes(),
+        ))
+    }
+}
+
 impl auth::PrincipalHandle {
     /// Whether the principal is the node, acting in system work
     pub fn is_node(&self) -> bool {

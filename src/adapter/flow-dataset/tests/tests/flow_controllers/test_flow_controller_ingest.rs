@@ -231,7 +231,7 @@ async fn test_ingest_task_resource_takes_its_options_from_the_configuration() {
             )
             .await;
 
-        let task = harness.build_task_resource(&flow).await.unwrap();
+        let task = harness.build_task_request(&flow).await.unwrap();
 
         pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
         let TaskResourceSpecInput::Canonical(TaskResourceSpec::PollingIngest(spec)) = task.spec
@@ -257,7 +257,7 @@ async fn test_ingest_flow_of_a_synced_dataset_pulls_from_its_alias() {
     let dataset_id = harness.add_root("alice", "foo");
     let flow = harness.make_default_flow(&dataset_id).await;
 
-    let task = harness.build_task_resource(&flow).await.unwrap();
+    let task = harness.build_task_request(&flow).await.unwrap();
 
     DatasetUpdateFlowControllerHarness::assert_sync_from_task(task, &dataset_id);
 }
@@ -271,7 +271,7 @@ async fn test_ingest_flow_of_some_synced_datasets_stays_in_the_legacy_task_syste
         let dataset_id = harness.add_root("alice", "foo");
         let flow = harness.make_default_flow(&dataset_id).await;
 
-        assert!(harness.build_task_resource(&flow).await.is_none());
+        assert!(harness.build_task_request(&flow).await.is_none());
     }
 }
 
@@ -302,7 +302,7 @@ async fn test_ingest_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system()
     let dataset_id = odf::DatasetID::new_seeded_ed25519(b"deleted");
     let flow = harness.make_default_flow(&dataset_id).await;
 
-    assert!(harness.build_task_resource(&flow).await.is_none());
+    assert!(harness.build_task_request(&flow).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

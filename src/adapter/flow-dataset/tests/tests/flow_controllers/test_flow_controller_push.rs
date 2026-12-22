@@ -40,7 +40,7 @@ async fn test_push_tasks_take_the_destination_and_options_of_the_rule() {
         }
     );
 
-    let task = harness.build_task_resource(&flow).await.unwrap();
+    let task = harness.build_task_request(&flow).await.unwrap();
     assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
     let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
         odf::metadata::tasks::TaskSpec::SyncTo(spec),
@@ -63,7 +63,7 @@ async fn test_push_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() {
         .make_push_flow(&odf::DatasetID::new_seeded_ed25519(b"deleted"))
         .await;
 
-    assert!(harness.build_task_resource(&flow).await.is_none());
+    assert!(harness.build_task_request(&flow).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -209,7 +209,7 @@ impl FlowControllerPushHarness {
                 .map_err(|e| format!("{e:?}"))
                 .unwrap_err(),
             self.controller()
-                .build_task_resource(flow)
+                .build_task_request(flow)
                 .await
                 .map(|_| ())
                 .map_err(|e| format!("{e:?}"))

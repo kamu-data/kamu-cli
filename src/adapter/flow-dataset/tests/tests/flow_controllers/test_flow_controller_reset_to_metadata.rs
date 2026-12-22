@@ -172,7 +172,7 @@ async fn test_reset_to_metadata_task_resource_belongs_to_the_owner_of_the_datase
         .make_reset_to_metadata_flow(FlowID::new(1), &dataset_id)
         .await;
 
-    let task = harness.build_task_resource(&flow).await.unwrap();
+    let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
     let TaskResourceSpecInput::Canonical(spec) = task.spec else {
@@ -195,7 +195,7 @@ async fn test_reset_to_metadata_flow_of_a_deleted_dataset_stays_in_the_legacy_ta
         .make_reset_to_metadata_flow(FlowID::new(1), &dataset_id)
         .await;
 
-    assert!(harness.build_task_resource(&flow).await.is_none());
+    assert!(harness.build_task_request(&flow).await.is_none());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

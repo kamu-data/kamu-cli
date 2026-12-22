@@ -81,7 +81,7 @@ impl DatasetUpdateTaskHelper {
         &self,
         target: odf::metadata::datasets::DatasetHandle,
         remote_ref: odf::DatasetRefRemote,
-    ) -> Result<Option<fs::FlowTaskResource>, InternalError> {
+    ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
         let url = match self
             .remote_dataset_url_resolver
             .resolve_dataset_url_without_calls(&remote_ref)
@@ -100,7 +100,7 @@ impl DatasetUpdateTaskHelper {
             return Ok(None);
         }
 
-        Ok(Some(fs::FlowTaskResource {
+        Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
             spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
                 odf::metadata::tasks::TaskSpec::SyncFrom(odf::metadata::tasks::TaskSpecSyncFrom {

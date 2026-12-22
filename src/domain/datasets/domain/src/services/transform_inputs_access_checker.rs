@@ -44,6 +44,16 @@ pub trait TransformInputsAccessChecker: Send + Sync {
         old_head: Option<&odf::Multihash>,
         new_head: &odf::Multihash,
     ) -> Result<(), CheckTransformInputsError>;
+
+    /// Checks that the principal may read every input that a replay of
+    /// `target`'s transforms reads. Names each inaccessible input by its ID:
+    /// the principal may not know what it is called
+    async fn check_replayed_inputs(
+        &self,
+        principal: &Principal,
+        target: &odf::DatasetHandle,
+        replayed_inputs: &[odf::DatasetHandle],
+    ) -> Result<(), CheckTransformInputsError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

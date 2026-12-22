@@ -12,7 +12,7 @@ use std::sync::Arc;
 use dill::component;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::{Principal, RequestOrigin};
-use kamu_flow_system::{FLOW_AGENT_NAME, FlowEventStore, FlowID, FlowTaskResource};
+use kamu_flow_system::{FLOW_AGENT_NAME, FlowEventStore, FlowID, FlowTaskRequest};
 use kamu_resources::{
     ApplyResourceApplicationDecision,
     ApplyResourceParams,
@@ -44,7 +44,7 @@ impl FlowTaskService {
     pub(crate) async fn create_task(
         &self,
         flow_id: FlowID,
-        task: FlowTaskResource,
+        task: FlowTaskRequest,
     ) -> Result<(TaskID, odf::ResourceID), CreateFlowTaskError> {
         let flow_resource_id = self
             .flow_event_store
