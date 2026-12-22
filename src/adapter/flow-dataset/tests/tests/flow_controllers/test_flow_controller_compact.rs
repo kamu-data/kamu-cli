@@ -16,13 +16,7 @@ use kamu_adapter_task_dataset::{
 };
 use kamu_core::CompactionResult;
 use kamu_flow_system::*;
-use kamu_task_system::{
-    LogicalPlan,
-    TaskOutcome,
-    TaskPayload,
-    TaskResourceSpec,
-    TaskResourceSpecInput,
-};
+use kamu_task_system::{LogicalPlan, TaskOutcome, TaskPayload};
 use serde_json::json;
 
 use crate::tests::flow_controllers::DatasetUpdateFlowControllerHarness;
@@ -181,13 +175,12 @@ async fn test_compact_task_resource_has_the_limits_of_the_flow() {
         let task = harness.build_task_request(&flow).await.unwrap();
 
         pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-        let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
-            odf::metadata::tasks::TaskSpec::Compaction(spec),
-        )) = task.spec
+        let odf::metadata::tasks::TaskSpec::Compaction(spec) =
+            DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
         else {
             panic!("Not a canonical compaction: {:?}", task.spec);
         };
-        assert_eq!(spec.target.unwrap().did, dataset_id);
+        assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
         assert_eq!(spec.max_slice_size.map(u64::from), max_slice_size);
         assert_eq!(spec.max_slice_records, max_slice_records);
     }

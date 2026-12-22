@@ -13,7 +13,6 @@ use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError
 use kamu_datasets::{
     CheckTransformInputsError,
     DatasetEntryService,
-    InaccessibleTransformInput,
     InaccessibleTransformInputsError,
     ResolvedDataset,
     TransformInputsAccessChecker,
@@ -282,7 +281,8 @@ pub(crate) async fn ensure_transforms_can_be_replayed(
     {
         Ok(replayed_inputs) => replayed_inputs,
         Err(E::InputNotFound(e)) => {
-            return Ok(Some(inaccessible_replayed_inputs(vec![e.dataset_ref])));
+            let error = InaccessibleTransformInputsError::from_refs([e.dataset_ref]);
+            return Ok(Some(FlowPreconditionsNotMet::new(error.to_string())));
         }
         Err(
             e @ (E::RefNotFound(_)
@@ -308,19 +308,6 @@ pub(crate) async fn ensure_transforms_can_be_replayed(
         }
         Err(CheckTransformInputsError::Internal(e)) => Err(e.into()),
     }
-}
-
-fn inaccessible_replayed_inputs(inputs: Vec<odf::DatasetRef>) -> FlowPreconditionsNotMet {
-    let error = InaccessibleTransformInputsError {
-        inputs: inputs
-            .into_iter()
-            .map(|dataset_ref| InaccessibleTransformInput {
-                name: dataset_ref.to_string(),
-                dataset_ref,
-            })
-            .collect(),
-    };
-    FlowPreconditionsNotMet::new(error.to_string())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

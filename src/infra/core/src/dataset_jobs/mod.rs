@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod compaction_job_impl;
+mod interrupted_commit_retry;
 mod job_target;
 mod polling_ingest_job_impl;
 mod reset_job_impl;
@@ -17,6 +18,7 @@ mod transform_job_impl;
 mod verify_job_impl;
 
 pub use compaction_job_impl::*;
+use interrupted_commit_retry::*;
 use job_target::*;
 pub use polling_ingest_job_impl::*;
 pub use reset_job_impl::*;

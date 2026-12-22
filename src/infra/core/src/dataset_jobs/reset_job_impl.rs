@@ -31,7 +31,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 
-use super::authorize_and_resolve_job_target;
+use super::JobTarget;
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -120,19 +120,18 @@ impl ResetJob for ResetJobImpl {
                                    planner: Arc<dyn ResetPlanner>,
                                    executor: Arc<dyn ResetExecutor>|
          -> Result<ResetResult, ResetError> {
-            let dataset = authorize_and_resolve_job_target::<ResetError>(
-                dataset_operation_guard.as_ref(),
-                dataset_registry.as_ref(),
-                &self.principal,
-                target,
-                DatasetOperation::Reset,
-            )
-            .await?;
+            let dataset = JobTarget::new(dataset_registry.as_ref(), target)
+                .authorize_and_resolve::<ResetError>(
+                    dataset_operation_guard.as_ref(),
+                    &self.principal,
+                    DatasetOperation::Reset,
+                )
+                .await?;
             let plan = planner
                 .plan_reset(dataset.clone(), maybe_new_head, maybe_old_head)
                 .await?;
 
-            let result = ResetResult::from(plan.clone());
+            let result = ResetResult::from(&plan);
             if result.is_unchanged() {
                 return Ok(result);
             }

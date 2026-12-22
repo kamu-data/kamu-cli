@@ -284,6 +284,21 @@ impl ResourceCtx {
         pretty_assertions::assert_eq!(found, expected, "{listing:#}");
     }
 
+    /// The name of a task of the dataset that ended as failed, deleted ones
+    /// included; panics if there is none
+    pub async fn name_of_failed_task_of(&self, dataset: &str) -> String {
+        let listing = self
+            .list_json(&["tasks", "--target", dataset, "--include-deleted"])
+            .await;
+        let failed = listing
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["Outcome"] == "Failed")
+            .unwrap_or_else(|| panic!("No failed task of {dataset}: {listing:#}"));
+        failed["Name"].as_str().unwrap().to_string()
+    }
+
     /// The kind of the task's outcome, once its deletion completed
     pub async fn wait_outcome(&self, name: &str) -> String {
         self.wait_full_outcome(name).await["kind"]

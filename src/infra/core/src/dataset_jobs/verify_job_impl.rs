@@ -32,7 +32,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::resolve_job_target;
+use super::JobTarget;
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -58,8 +58,9 @@ impl VerifyJobImpl {
         self.authorize(dataset_operation_guard, &request.target, Vec::new())
             .await?;
 
-        let target =
-            resolve_job_target::<VerificationError>(dataset_registry, &request.target).await?;
+        let target = JobTarget::new(dataset_registry, &request.target)
+            .resolve::<VerificationError>()
+            .await?;
         let request = VerificationRequest {
             target,
             block_range: request.block_range.clone(),

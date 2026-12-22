@@ -25,7 +25,6 @@ use kamu_task_system as ts;
 
 use crate::{
     DatasetResourceUpdateDetails,
-    DatasetTaskHelper,
     DatasetUpdateTaskHelper,
     FLOW_TYPE_DATASET_INGEST,
     FlowConfigRuleIngest,
@@ -206,7 +205,7 @@ impl fs::FlowController for FlowControllerIngest {
             }
             Outcome::NoOp(_) => ts::TaskOutcome::Success(self.up_to_date_result(flow).await?),
             Outcome::Failed(failed) => {
-                ts::TaskOutcome::Failed(DatasetTaskHelper::map_failure(flow, failed)?)
+                ts::TaskOutcome::Failed(DatasetUpdateTaskHelper::map_failure(flow, failed)?)
             }
             Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
         })

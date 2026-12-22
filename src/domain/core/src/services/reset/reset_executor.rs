@@ -42,11 +42,11 @@ impl ResetResult {
     }
 }
 
-impl From<ResetPlan> for ResetResult {
-    fn from(plan: ResetPlan) -> Self {
+impl From<&ResetPlan> for ResetResult {
+    fn from(plan: &ResetPlan) -> Self {
         Self {
-            old_head: plan.old_head,
-            new_head: plan.new_head,
+            old_head: plan.old_head.clone(),
+            new_head: plan.new_head.clone(),
         }
     }
 }

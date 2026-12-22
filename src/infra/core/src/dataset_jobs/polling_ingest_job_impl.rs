@@ -28,7 +28,7 @@ use kamu_core::{
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
-use super::{authorize_and_resolve_job_target, commit_job_head, retry_interrupted_commit};
+use super::{JobTarget, retry_interrupted_commit};
 use crate::IngestEnvVarsResolver;
 use crate::utils::span_outcome::SpanOutcome;
 
@@ -58,14 +58,13 @@ impl PollingIngestJobImpl {
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn PollingIngestPlanner>,
                           env_vars_resolver: Arc<IngestEnvVarsResolver>| {
-                let target = authorize_and_resolve_job_target::<PollingIngestJobError>(
-                    dataset_operation_guard.as_ref(),
-                    dataset_registry.as_ref(),
-                    &self.principal,
-                    target_handle,
-                    DatasetOperation::PollingIngest,
-                )
-                .await?;
+                let target = JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .authorize_and_resolve::<PollingIngestJobError>(
+                        dataset_operation_guard.as_ref(),
+                        &self.principal,
+                        DatasetOperation::PollingIngest,
+                    )
+                    .await?;
                 let plan = match maybe_continuation {
                     Some(metadata_state) => PollingIngestPlan::new(target_handle, metadata_state)
                         .map_err(PollingIngestPlanError::from)?,
@@ -118,13 +117,9 @@ impl PollingIngestJobImpl {
                     .hooks
                     .on_commit(&transaction_catalog, committing)
                     .await?;
-                commit_job_head::<PollingIngestJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                    Some(old_head),
-                    new_head,
-                )
-                .await
+                JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .commit_head::<PollingIngestJobError>(Some(old_head), new_head)
+                    .await
             })
         })
         .await?;

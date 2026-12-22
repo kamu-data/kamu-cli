@@ -259,7 +259,7 @@ async fn test_ingest_flow_of_a_synced_dataset_pulls_from_its_alias() {
 
     let task = harness.build_task_request(&flow).await.unwrap();
 
-    DatasetUpdateFlowControllerHarness::assert_sync_from_task(task, &dataset_id);
+    DatasetUpdateFlowControllerHarness::assert_sync_from_task(&task, &dataset_id);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

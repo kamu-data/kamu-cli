@@ -34,7 +34,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::{commit_job_head, resolve_job_target, retry_interrupted_commit};
+use super::{JobTarget, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -60,11 +60,9 @@ impl TransformJobImpl {
                           dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn TransformPlanner>| {
-                let target = resolve_job_target::<TransformJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                )
-                .await?;
+                let target = JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .resolve::<TransformJobError>()
+                    .await?;
 
                 // A plan stored by an earlier attempt fixes the heads to process
                 let maybe_rebuilt_plan = match &attempt.maybe_stored_plan {
@@ -146,13 +144,9 @@ impl TransformJobImpl {
                     .hooks
                     .on_commit(&transaction_catalog, committing)
                     .await?;
-                commit_job_head::<TransformJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                    Some(old_head),
-                    new_head,
-                )
-                .await
+                JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .commit_head::<TransformJobError>(Some(old_head), new_head)
+                    .await
             })
         })
         .await?;

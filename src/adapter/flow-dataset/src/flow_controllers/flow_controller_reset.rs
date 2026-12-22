@@ -20,7 +20,7 @@ use kamu_task_system::TaskErrorPayload;
 
 use crate::{
     DatasetResourceUpdateDetails,
-    DatasetTaskHelper,
+    DatasetUpdateTaskHelper,
     FLOW_TYPE_DATASET_RESET,
     FlowConfigRuleReset,
     FlowScopeDataset,
@@ -31,7 +31,7 @@ use crate::{
 pub struct FlowControllerReset {
     catalog: dill::Catalog,
     flow_sensor_dispatcher: Arc<dyn fs::FlowSensorDispatcher>,
-    dataset_task_helper: DatasetTaskHelper,
+    dataset_entry_service: Arc<dyn DatasetEntryService>,
 }
 
 #[dill::component(pub)]
@@ -48,7 +48,7 @@ impl FlowControllerReset {
         Self {
             catalog,
             flow_sensor_dispatcher,
-            dataset_task_helper: DatasetTaskHelper::new(dataset_entry_service),
+            dataset_entry_service,
         }
     }
 }
@@ -100,7 +100,7 @@ impl FlowControllerReset {
                 .into_task_error());
             }
         }
-        DatasetTaskHelper::map_failure(flow, failed)
+        DatasetUpdateTaskHelper::map_failure(flow, failed)
     }
 }
 
@@ -132,7 +132,10 @@ impl fs::FlowController for FlowControllerReset {
         &self,
         flow: &fs::FlowState,
     ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
-        let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
+        let Some(target) = FlowScopeDataset::new(&flow.flow_binding.scope)
+            .resolve_handle(self.dataset_entry_service.as_ref())
+            .await?
+        else {
             return Ok(None);
         };
         let reset_rule = Self::reset_rule(flow)?;

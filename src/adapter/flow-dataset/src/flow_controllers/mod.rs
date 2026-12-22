@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-mod dataset_task_helper;
 mod dataset_update_task_helper;
 mod flow_controller_compact;
 mod flow_controller_constants;
@@ -19,7 +18,6 @@ mod flow_controller_reset_to_metadata;
 mod flow_controller_transform;
 mod flow_controller_verify;
 
-pub(crate) use dataset_task_helper::*;
 pub(crate) use dataset_update_task_helper::*;
 pub use flow_controller_compact::*;
 pub use flow_controller_constants::*;

@@ -78,27 +78,20 @@ impl TaskWorker for WebhookDeliveryTaskWorker {
         execution: &mut TaskExecution,
         shutdown: CancellationToken,
     ) -> Result<TaskExecutionEnd, TaskExecutionError> {
-        let end = self.deliver(execution, shutdown).await;
-        match &end {
-            Ok(span_outcome) => span_outcome.record(),
-            Err(_) => TaskSpanOutcome::Failed.record(),
-        }
-        Ok(match end? {
-            TaskSpanOutcome::ShutDown => TaskExecutionEnd::ShutDown,
-            TaskSpanOutcome::Succeeded
-            | TaskSpanOutcome::NoOp
-            | TaskSpanOutcome::Failed
-            | TaskSpanOutcome::Cancelled => TaskExecutionEnd::Finished,
-        })
+        self.deliver(execution, shutdown)
+            .await
+            .inspect_err(|_| TaskSpanOutcome::Failed.record())
     }
 }
 
 impl WebhookDeliveryTaskWorker {
+    /// Records the span outcome of every end it returns; the caller records a
+    /// failure
     async fn deliver(
         &self,
         execution: &TaskExecution,
         shutdown: CancellationToken,
-    ) -> Result<TaskSpanOutcome, TaskExecutionError> {
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
         let delivery = ClaimedDelivery::of(execution)?;
         tracing::Span::current().record(
             "subscription",
@@ -127,11 +120,13 @@ impl WebhookDeliveryTaskWorker {
                             odf::metadata::tasks::TaskOutcomeNoOp {},
                         );
                         execution.finish(outcome, OnCancellation::Cancel).await?;
-                        return Ok(TaskSpanOutcome::NoOp);
+                        TaskSpanOutcome::NoOp.record();
+                        return Ok(TaskExecutionEnd::Finished);
                     }
                     Preparation::Cancelled => {
                         execution.cancel().await?;
-                        return Ok(TaskSpanOutcome::Cancelled);
+                        TaskSpanOutcome::Cancelled.record();
+                        return Ok(TaskExecutionEnd::Finished);
                     }
                 };
 
@@ -141,7 +136,10 @@ impl WebhookDeliveryTaskWorker {
             let sent = tokio::select! {
                 biased;
 
-                () = shutdown.cancelled() => return Ok(TaskSpanOutcome::ShutDown),
+                () = shutdown.cancelled() => {
+                    TaskSpanOutcome::ShutDown.record();
+                    return Ok(TaskExecutionEnd::ShutDown);
+                }
                 sent = webhook_sender.send_webhook(
                     request.target_url,
                     request.payload_bytes,
@@ -170,7 +168,10 @@ impl WebhookDeliveryTaskWorker {
             Self::record(execution, &delivery, &attempt, sent.maybe_response, &record).await?;
 
             let delay = match record {
-                AttemptRecord::Last(outcome) => return Ok(TaskSpanOutcome::from(&outcome)),
+                AttemptRecord::Last(outcome) => {
+                    TaskSpanOutcome::from(&outcome).record();
+                    return Ok(TaskExecutionEnd::Finished);
+                }
                 AttemptRecord::Retried { progress, delay } => {
                     maybe_progress = Some(progress);
                     delay
@@ -180,10 +181,14 @@ impl WebhookDeliveryTaskWorker {
             tokio::select! {
                 biased;
 
-                () = shutdown.cancelled() => return Ok(TaskSpanOutcome::ShutDown),
+                () = shutdown.cancelled() => {
+                    TaskSpanOutcome::ShutDown.record();
+                    return Ok(TaskExecutionEnd::ShutDown);
+                }
                 () = execution.cancellation_requested() => {
                     execution.cancel().await?;
-                    return Ok(TaskSpanOutcome::Cancelled);
+                    TaskSpanOutcome::Cancelled.record();
+                    return Ok(TaskExecutionEnd::Finished);
                 }
                 () = self.time_source.sleep(delay) => {}
             }

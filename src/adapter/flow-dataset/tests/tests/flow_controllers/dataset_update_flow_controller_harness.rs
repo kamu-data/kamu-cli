@@ -276,17 +276,22 @@ impl DatasetUpdateFlowControllerHarness {
         ]
     }
 
+    /// The ODF spec of a task, which a canonical spec of the task system wraps
+    pub fn odf_spec(spec: &TaskResourceSpecInput) -> &odf::metadata::tasks::TaskSpec {
+        let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(odf_spec)) = spec else {
+            panic!("Not a canonical ODF spec: {spec:?}");
+        };
+        odf_spec
+    }
+
     /// Checks the task of a flow of `dataset_id`, a dataset that
     /// [`Self::synced_from_url`] describes
-    pub fn assert_sync_from_task(task: FlowTaskRequest, dataset_id: &odf::DatasetID) {
+    pub fn assert_sync_from_task(task: &FlowTaskRequest, dataset_id: &odf::DatasetID) {
         pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-        let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
-            odf::metadata::tasks::TaskSpec::SyncFrom(spec),
-        )) = task.spec
-        else {
+        let odf::metadata::tasks::TaskSpec::SyncFrom(spec) = Self::odf_spec(&task.spec) else {
             panic!("Not a canonical pull: {:?}", task.spec);
         };
-        let target = spec.target.unwrap();
+        let target = spec.target.as_ref().unwrap();
         assert_eq!(target.did, *dataset_id);
         assert_eq!(target.account, task.account);
         pretty_assertions::assert_eq!(

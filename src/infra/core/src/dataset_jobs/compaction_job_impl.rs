@@ -27,7 +27,7 @@ use kamu_core::{
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
 
-use super::{authorize_and_resolve_job_target, commit_job_head, retry_interrupted_commit};
+use super::{JobTarget, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -54,14 +54,13 @@ impl CompactionJobImpl {
                           dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn CompactionPlanner>| {
-                let target = authorize_and_resolve_job_target::<CompactionError>(
-                    dataset_operation_guard.as_ref(),
-                    dataset_registry.as_ref(),
-                    &self.principal,
-                    target_handle,
-                    Self::operation(&options),
-                )
-                .await?;
+                let target = JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .authorize_and_resolve::<CompactionError>(
+                        dataset_operation_guard.as_ref(),
+                        &self.principal,
+                        Self::operation(&options),
+                    )
+                    .await?;
                 let plan = planner
                     .plan_compaction(target.clone(), options, Some(listener.clone()))
                     .await?;
@@ -102,13 +101,9 @@ impl CompactionJobImpl {
                     .hooks
                     .on_commit(&transaction_catalog, committing)
                     .await?;
-                commit_job_head::<CompactionError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                    Some(old_head),
-                    new_head,
-                )
-                .await
+                JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .commit_head::<CompactionError>(Some(old_head), new_head)
+                    .await
             })
         })
         .await?;

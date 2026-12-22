@@ -16,12 +16,12 @@ use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
 
-use crate::{DatasetTaskHelper, FLOW_TYPE_DATASET_VERIFY, FlowConfigRuleVerify, FlowScopeDataset};
+use crate::{FLOW_TYPE_DATASET_VERIFY, FlowConfigRuleVerify, FlowScopeDataset};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct FlowControllerVerify {
-    dataset_task_helper: DatasetTaskHelper,
+    dataset_entry_service: Arc<dyn DatasetEntryService>,
 }
 
 #[dill::component(pub)]
@@ -32,7 +32,7 @@ pub struct FlowControllerVerify {
 impl FlowControllerVerify {
     pub fn new(dataset_entry_service: Arc<dyn DatasetEntryService>) -> Self {
         Self {
-            dataset_task_helper: DatasetTaskHelper::new(dataset_entry_service),
+            dataset_entry_service,
         }
     }
 }
@@ -68,7 +68,10 @@ impl fs::FlowController for FlowControllerVerify {
         &self,
         flow: &fs::FlowState,
     ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
-        let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
+        let Some(target) = FlowScopeDataset::new(&flow.flow_binding.scope)
+            .resolve_handle(self.dataset_entry_service.as_ref())
+            .await?
+        else {
             return Ok(None);
         };
 

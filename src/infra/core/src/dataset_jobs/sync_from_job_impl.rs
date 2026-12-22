@@ -41,7 +41,7 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 
-use super::{commit_job_head, resolve_job_target, retry_interrupted_commit};
+use super::{JobTarget, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -209,20 +209,15 @@ impl SyncFromJobImpl {
                     .hooks
                     .on_commit(&transaction_catalog, result)
                     .await?;
-                let dataset =
-                    resolve_job_target::<SyncFromJobError>(dataset_registry.as_ref(), target)
-                        .await?;
+                let job_target = JobTarget::new(dataset_registry.as_ref(), target);
+                let dataset = job_target.resolve::<SyncFromJobError>().await?;
                 transform_inputs_access_checker
                     .check_activated_transform(&self.principal, &dataset, expected_head, new_head)
                     .await
                     .map_err(DatasetPermissionError::from)?;
-                commit_job_head::<SyncFromJobError>(
-                    dataset_registry.as_ref(),
-                    target,
-                    expected_head,
-                    new_head,
-                )
-                .await?;
+                job_target
+                    .commit_head::<SyncFromJobError>(expected_head, new_head)
+                    .await?;
             }
         );
         Ok(())

@@ -40,7 +40,7 @@ impl ResetExecutor for ResetExecutorImpl {
             )
             .await?;
 
-        Ok(plan.into())
+        Ok(ResetResult::from(&plan))
     }
 }
 

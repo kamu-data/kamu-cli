@@ -19,15 +19,7 @@ use kamu_adapter_task_dataset::{
     VerifyResultPayload,
 };
 use kamu_flow_system::*;
-use kamu_task_system::{
-    LogicalPlan,
-    TaskError,
-    TaskErrorPayload,
-    TaskOutcome,
-    TaskPayload,
-    TaskResourceSpec,
-    TaskResourceSpecInput,
-};
+use kamu_task_system::{LogicalPlan, TaskError, TaskErrorPayload, TaskOutcome, TaskPayload};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -58,13 +50,12 @@ async fn test_verify_tasks_replay_the_transform_only_when_the_rule_asks() {
 
         let task = harness.build_task_request(&flow).await.unwrap();
         assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-        let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
-            odf::metadata::tasks::TaskSpec::Verify(spec),
-        )) = task.spec
+        let odf::metadata::tasks::TaskSpec::Verify(spec) =
+            DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
         else {
             panic!("Not a canonical verification: {:?}", task.spec);
         };
-        assert_eq!(spec.target.unwrap().did, dataset_id);
+        assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
         assert_eq!(spec.replay_transform, Some(replay_transform));
     }
 }

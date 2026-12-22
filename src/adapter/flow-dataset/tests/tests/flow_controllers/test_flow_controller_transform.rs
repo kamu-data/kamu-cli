@@ -19,13 +19,7 @@ use kamu_adapter_task_dataset::{
 };
 use kamu_core::{DatasetUpdateKind, PullResultUpToDate};
 use kamu_flow_system::*;
-use kamu_task_system::{
-    LogicalPlan,
-    TaskErrorPayload,
-    TaskOutcome,
-    TaskPayload,
-    TaskResourceSpecInput,
-};
+use kamu_task_system::{LogicalPlan, TaskErrorPayload, TaskOutcome, TaskPayload};
 use odf::dataset::MetadataChainIncrementInterval;
 use serde_json::json;
 
@@ -177,11 +171,12 @@ async fn test_transform_task_resource_belongs_to_the_owner_of_the_dataset() {
     let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-    let TaskResourceSpecInput::Canonical(spec) = task.spec else {
-        panic!("The spec is not canonical: {:?}", task.spec);
+    let odf::metadata::tasks::TaskSpec::Transform(spec) =
+        DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
+    else {
+        panic!("Not a canonical transform: {:?}", task.spec);
     };
-    assert_eq!(spec.kind(), "Transform");
-    let target = spec.target().unwrap();
+    let target = spec.target.as_ref().unwrap();
     assert_eq!(target.did, dataset_id);
     assert_eq!(target.account, task.account);
 }
@@ -200,7 +195,7 @@ async fn test_transform_flow_of_a_synced_dataset_pulls_from_its_alias() {
 
     let task = harness.build_task_request(&flow).await.unwrap();
 
-    DatasetUpdateFlowControllerHarness::assert_sync_from_task(task, &dataset_id);
+    DatasetUpdateFlowControllerHarness::assert_sync_from_task(&task, &dataset_id);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

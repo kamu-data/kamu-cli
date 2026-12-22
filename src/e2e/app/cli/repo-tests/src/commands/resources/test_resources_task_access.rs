@@ -216,17 +216,8 @@ pub async fn test_resources_transform_flow_stops_reading_a_lost_input(
     let bob = harness.login("bob").await;
     bob.assert_dataset_tasks("bob/leaderboard", "Transform", &["Success", "Failed"])
         .await;
-    let tasks = bob.list_json(&["tasks", "--include-deleted"]).await;
-    let failed = tasks
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|task| task["Outcome"] == "Failed")
-        .unwrap();
-    let outcome = bob
-        .wait_full_outcome(failed["Name"].as_str().unwrap())
-        .await;
-    TaskAccessHarness::assert_denied(&outcome, &input_id);
+    let failed = bob.name_of_failed_task_of("bob/leaderboard").await;
+    TaskAccessHarness::assert_denied(&bob.wait_full_outcome(&failed).await, &input_id);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

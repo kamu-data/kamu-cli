@@ -35,7 +35,7 @@ use kamu_datasets::{
 };
 use odf::dataset::MetadataChainExt as _;
 
-use super::resolve_job_target;
+use super::JobTarget;
 use crate::SyncRequestBuilder;
 use crate::utils::span_outcome::SpanOutcome;
 use crate::utils::sync_increment::sync_increment;
@@ -151,8 +151,9 @@ impl SyncToJobImpl {
     ) -> Result<SyncResult, SyncToJobError> {
         let src_dataset = transaction!(
             |dataset_registry: Arc<dyn DatasetRegistry>| -> Result<_, SyncToJobError> {
-                let src_dataset =
-                    resolve_job_target::<SyncToJobError>(dataset_registry.as_ref(), src).await?;
+                let src_dataset = JobTarget::new(dataset_registry.as_ref(), src)
+                    .resolve::<SyncToJobError>()
+                    .await?;
                 src_dataset.detach_from_transaction();
                 Ok(src_dataset)
             }

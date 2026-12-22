@@ -23,16 +23,16 @@ use kamu_core::{
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
-use kamu_task_system::{SyncDirection, SyncEndpointRules};
+use kamu_task_system::{SyncDirection, SyncEndpointRules, TaskErrorPayload};
 use serde::de::DeserializeOwned;
 
-use crate::DatasetTaskHelper;
+use crate::FlowScopeDataset;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// What the controllers share whose `Task` resources update a dataset
 pub(crate) struct DatasetUpdateTaskHelper {
-    dataset_task_helper: DatasetTaskHelper,
+    dataset_entry_service: Arc<dyn DatasetEntryService>,
     dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,
     remote_dataset_url_resolver: Arc<dyn RemoteDatasetUrlResolver>,
 }
@@ -44,7 +44,7 @@ impl DatasetUpdateTaskHelper {
         remote_dataset_url_resolver: Arc<dyn RemoteDatasetUrlResolver>,
     ) -> Self {
         Self {
-            dataset_task_helper: DatasetTaskHelper::new(dataset_entry_service),
+            dataset_entry_service,
             dataset_update_kind_resolver,
             remote_dataset_url_resolver,
         }
@@ -58,7 +58,10 @@ impl DatasetUpdateTaskHelper {
         flow: &fs::FlowState,
     ) -> Result<Option<(odf::metadata::datasets::DatasetHandle, DatasetUpdateKind)>, InternalError>
     {
-        let Some(target) = self.dataset_task_helper.resolve_target(flow).await? else {
+        let Some(target) = FlowScopeDataset::new(&flow.flow_binding.scope)
+            .resolve_handle(self.dataset_entry_service.as_ref())
+            .await?
+        else {
             return Ok(None);
         };
 
@@ -137,6 +140,29 @@ impl DatasetUpdateTaskHelper {
                     .into()
             };
         Ok(update.into_task_result())
+    }
+
+    /// The failure of a task that moves `HEAD`, as the legacy task system records
+    /// it
+    pub(crate) fn map_failure(
+        flow: &fs::FlowState,
+        failed: odf::metadata::tasks::TaskOutcomeFailed,
+    ) -> Result<ts::TaskError, InternalError> {
+        if let Some(error) = &failed.error
+            && let Some(head_moved) = ats::HeadMoved::from_task_error(error)
+        {
+            let head_moved = head_moved.int_err()?;
+            return Ok(
+                ats::TaskErrorDatasetCommit::RefMoved(ats::DatasetRefMovedError {
+                    dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
+                    block_ref: odf::BlockRef::Head,
+                    expected_block_hash: head_moved.expected_head,
+                    actual_block_hash: head_moved.actual_head,
+                })
+                .into_task_error(),
+            );
+        }
+        Ok(failed.into())
     }
 
     /// The result of a `NoOp` task when the dataset of the flow is synced from

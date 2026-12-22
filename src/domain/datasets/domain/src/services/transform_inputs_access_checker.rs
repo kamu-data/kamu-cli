@@ -92,6 +92,17 @@ pub struct InaccessibleTransformInputsError {
 }
 
 impl InaccessibleTransformInputsError {
+    /// Names each input by its reference, keeping the given order: for callers
+    /// that do not know the aliases the transform gives its inputs
+    pub fn from_refs(dataset_refs: impl IntoIterator<Item = odf::DatasetRef>) -> Self {
+        Self {
+            inputs: dataset_refs
+                .into_iter()
+                .map(InaccessibleTransformInput::from_ref)
+                .collect(),
+        }
+    }
+
     fn quoted(inputs: &[InaccessibleTransformInput]) -> String {
         inputs
             .iter()
@@ -108,6 +119,16 @@ pub struct InaccessibleTransformInput {
     pub dataset_ref: odf::DatasetRef,
     /// The alias the transform gives the input, or else its reference
     pub name: String,
+}
+
+impl InaccessibleTransformInput {
+    /// An input named by its reference
+    pub fn from_ref(dataset_ref: odf::DatasetRef) -> Self {
+        Self {
+            name: dataset_ref.to_string(),
+            dataset_ref,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

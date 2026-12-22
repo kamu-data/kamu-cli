@@ -10,13 +10,7 @@
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_task_dataset::{LogicalPlanDatasetPush, SyncResultPayload, TaskResultDatasetPush};
 use kamu_flow_system::*;
-use kamu_task_system::{
-    TaskError,
-    TaskOutcome,
-    TaskPayload,
-    TaskResourceSpec,
-    TaskResourceSpecInput,
-};
+use kamu_task_system::{TaskError, TaskOutcome, TaskPayload};
 use pretty_assertions::assert_eq;
 
 use crate::tests::flow_controllers::DatasetUpdateFlowControllerHarness;
@@ -42,13 +36,12 @@ async fn test_push_tasks_take_the_destination_and_options_of_the_rule() {
 
     let task = harness.build_task_request(&flow).await.unwrap();
     assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-    let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
-        odf::metadata::tasks::TaskSpec::SyncTo(spec),
-    )) = task.spec
+    let odf::metadata::tasks::TaskSpec::SyncTo(spec) =
+        DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
     else {
         panic!("Not a canonical push: {:?}", task.spec);
     };
-    assert_eq!(spec.target.unwrap().did, dataset_id);
+    assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
     assert_eq!(spec.destination, FlowControllerPushHarness::destination());
     assert_eq!(spec.force, Some(true));
     assert_eq!(spec.create_if_not_exists, Some(false));

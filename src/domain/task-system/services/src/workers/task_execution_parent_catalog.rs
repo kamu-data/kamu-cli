@@ -29,8 +29,10 @@ impl TaskExecutionParentCatalog {
         Self(catalog)
     }
 
-    /// For a catalog of work that runs as `principal`
-    // Public only for tests
+    /// Starts a catalog of work that runs as `principal`, which it resolves as
+    /// the `Principal`. Public so that the application's DI graph test can
+    /// validate that the work of the task workers resolves every dependency
+    /// in such a catalog, the way an execution catalog is built
     pub fn builder_as(&self, principal: Principal) -> dill::CatalogBuilder {
         let mut b = dill::CatalogBuilder::new_chained(&self.0);
         b.add_value(principal);

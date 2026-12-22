@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use internal_error::InternalError;
+use kamu_accounts::Principal;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -137,6 +138,10 @@ pub trait RebacServiceExt {
         account_id: &odf::AccountID,
     ) -> Result<bool, GetPropertiesError>;
 
+    /// Whether the principal is an administrator: the node always is, an
+    /// anonymous principal never is
+    async fn is_principal_admin(&self, principal: &Principal) -> Result<bool, GetPropertiesError>;
+
     async fn can_provision_accounts(
         &self,
         account_id: &odf::AccountID,
@@ -151,6 +156,14 @@ impl<T: RebacService + ?Sized> RebacServiceExt for T {
     ) -> Result<bool, GetPropertiesError> {
         let account_properties = self.get_account_properties(account_id).await?;
         Ok(account_properties.is_admin)
+    }
+
+    async fn is_principal_admin(&self, principal: &Principal) -> Result<bool, GetPropertiesError> {
+        match principal {
+            Principal::Node => Ok(true),
+            Principal::Anonymous => Ok(false),
+            Principal::User(account_handle) => self.is_account_admin(&account_handle.did).await,
+        }
     }
 
     async fn can_provision_accounts(

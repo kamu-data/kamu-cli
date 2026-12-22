@@ -20,14 +20,7 @@ use kamu_adapter_task_dataset::{
 };
 use kamu_core::ResetResult;
 use kamu_flow_system::*;
-use kamu_task_system::{
-    LogicalPlan,
-    TaskErrorPayload,
-    TaskOutcome,
-    TaskPayload,
-    TaskResourceSpec,
-    TaskResourceSpecInput,
-};
+use kamu_task_system::{LogicalPlan, TaskErrorPayload, TaskOutcome, TaskPayload};
 use serde_json::json;
 
 use crate::tests::flow_controllers::DatasetUpdateFlowControllerHarness;
@@ -193,13 +186,12 @@ async fn test_reset_task_resource_has_the_heads_of_the_rule() {
     let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-    let TaskResourceSpecInput::Canonical(TaskResourceSpec::Odf(
-        odf::metadata::tasks::TaskSpec::Reset(spec),
-    )) = task.spec
+    let odf::metadata::tasks::TaskSpec::Reset(spec) =
+        DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
     else {
         panic!("Not a canonical reset: {:?}", task.spec);
     };
-    assert_eq!(spec.target.unwrap().did, dataset_id);
+    assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
     assert_eq!(spec.new_block_hash, Some(new_head));
     assert_eq!(spec.old_block_hash, Some(old_head));
 }
