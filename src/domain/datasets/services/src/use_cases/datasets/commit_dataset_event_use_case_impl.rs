@@ -54,8 +54,6 @@ impl CommitDatasetEventUseCaseImpl {
                     )
                     .into());
                 }
-                // The target was resolved for `Write` before
-                Err(E::Target(e)) => return Err(e.int_err().into()),
                 Err(E::Internal(e)) => return Err(e.into()),
             }
         }

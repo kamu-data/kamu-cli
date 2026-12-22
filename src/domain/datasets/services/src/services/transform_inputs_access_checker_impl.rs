@@ -148,7 +148,7 @@ impl TransformInputsAccessCheckerImpl {
         verdicts
             .next()
             .ok_or_else(|| "No verdict on the target".int_err())?
-            .map_err(CheckTransformInputsError::Target)?;
+            .context_int_err("The caller authorizes writing to the target first")?;
 
         let mut inaccessible_inputs = Vec::new();
         for (dataset_ref, name) in inputs {

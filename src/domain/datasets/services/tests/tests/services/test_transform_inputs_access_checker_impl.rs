@@ -17,7 +17,6 @@ use kamu_datasets::{
     ClassifyByAllowanceDatasetPermissionError,
     CreateDatasetResult,
     DatasetPermission,
-    DatasetPermissionError,
     InaccessibleTransformInputsError,
     MockDatasetPermissionChecker,
     ResolvedDataset,
@@ -68,7 +67,7 @@ async fn test_every_inaccessible_input_is_listed_once_in_input_order() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_target_without_write_fails_before_its_inputs() {
+async fn test_target_without_write_is_an_internal_error() {
     let harness = TransformInputsHarness::new(&[
         (DatasetPermission::Write, "baz"),
         (DatasetPermission::Read, "bar"),
@@ -77,12 +76,7 @@ async fn test_target_without_write_fails_before_its_inputs() {
 
     let result = harness.check(&[("bar", None)]).await;
 
-    assert_matches!(
-        result,
-        Err(CheckTransformInputsError::Target(
-            DatasetPermissionError::Access(_)
-        ))
-    );
+    assert_matches!(result, Err(CheckTransformInputsError::Internal(_)));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

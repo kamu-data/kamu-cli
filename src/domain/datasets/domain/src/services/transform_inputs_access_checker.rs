@@ -13,14 +13,16 @@ use crate::{DatasetPermissionError, ResolvedDataset};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Checks whether a principal may make a `SetTransform` the transform of a
-/// dataset: what [`crate::DatasetOperation::Transform`] needs, `Write` on the
-/// target and `Read` on every input. Unlike [`crate::DatasetOperationGuard`],
-/// it reports every input that fails, not only the first.
+/// Checks whether a principal, already authorized to write to a dataset, may
+/// read every input of a `SetTransform` that becomes its transform: the rest
+/// of what [`crate::DatasetOperation::Transform`] needs. Unlike
+/// [`crate::DatasetOperationGuard`], it reports every input that fails, not
+/// only the first.
 #[async_trait::async_trait]
 pub trait TransformInputsAccessChecker: Send + Sync {
-    /// Checks that the principal may write to `target` and read every input of
-    /// the transform. An input the node does not have is inaccessible
+    /// Checks that the principal may read every input of the transform. An
+    /// input the node does not have is inaccessible. The caller authorizes
+    /// `Write` on `target` first: a refusal here is an internal error
     async fn check(
         &self,
         principal: &Principal,
@@ -51,10 +53,6 @@ pub enum CheckTransformInputsError {
     #[error(transparent)]
     InaccessibleInputs(#[from] InaccessibleTransformInputsError),
 
-    /// The principal may not write to the target
-    #[error(transparent)]
-    Target(DatasetPermissionError),
-
     #[error(transparent)]
     Internal(#[from] InternalError),
 }
@@ -68,7 +66,6 @@ impl From<CheckTransformInputsError> for DatasetPermissionError {
             CheckTransformInputsError::InaccessibleInputs(e) => {
                 Self::Access(odf::AccessError::Unauthorized(e.into()))
             }
-            CheckTransformInputsError::Target(e) => e,
             CheckTransformInputsError::Internal(e) => Self::Internal(e),
         }
     }

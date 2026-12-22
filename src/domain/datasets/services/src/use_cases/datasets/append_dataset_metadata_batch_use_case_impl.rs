@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use dill::{component, interface};
-use internal_error::ErrorIntoInternal;
 use kamu_accounts::Principal;
 use kamu_datasets::{
     AppendDatasetMetadataBatchUseCase,
@@ -55,8 +54,6 @@ impl AppendDatasetMetadataBatchUseCaseImpl {
             .await
             .map_err(|e| match e {
                 E::InaccessibleInputs(e) => e.into(),
-                // The caller authorized the principal to write to the target
-                E::Target(e) => e.int_err().into(),
                 E::Internal(e) => e.into(),
             })
     }

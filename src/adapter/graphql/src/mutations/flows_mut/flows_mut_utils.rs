@@ -188,8 +188,6 @@ pub(crate) async fn ensure_flow_preconditions(
                         Err(E::InaccessibleInputs(e)) => {
                             return Ok(Some(FlowPreconditionsNotMet::new(e.to_string())));
                         }
-                        // Flow mutations are reached with `Maintain` on the dataset only
-                        Err(E::Target(e)) => return Err(e.int_err().into()),
                         Err(E::Internal(e)) => return Err(e.into()),
                     }
                 }
