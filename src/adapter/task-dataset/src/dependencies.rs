@@ -44,6 +44,7 @@ pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<TypedTaskKindSpec<GarbageCollectionTaskKind>>();
     catalog_builder.add::<SyncTaskKindSpec<SyncFromTaskKind>>();
     catalog_builder.add::<SyncTaskKindSpec<SyncToTaskKind>>();
+    catalog_builder.add::<SyncEndpointResolverImpl>();
 
     catalog_builder.add::<TransformTaskWorker>();
     catalog_builder.add::<TaskWorkerAgent<TransformTaskWorker>>();

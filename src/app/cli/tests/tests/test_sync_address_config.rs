@@ -8,9 +8,9 @@
 // by the Apache License, Version 2.0.
 
 use kamu::domain::TenancyConfig;
+use kamu_adapter_task_dataset::SyncAddressConfig;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::{WorkspaceStatus, register_config_in_catalog};
-use kamu_task_system::SyncAddressConfig;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

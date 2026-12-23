@@ -35,26 +35,22 @@ macro_rules! odf_task_kind_fields {
         fn read_fields(
             fields: serde_json::Map<String, serde_json::Value>,
         ) -> Result<Self::Spec, serde_json::Error> {
-            kamu_task_system::OdfTaskFields::read::<odf::metadata::serde::yaml::tasks::$proxy>(
-                fields,
-            )
+            type Proxy = odf::metadata::serde::yaml::tasks::$proxy;
+            kamu_task_system::OdfTaskFields::read::<Proxy>(fields)
         }
 
         fn write_fields(
             spec: &Self::Spec,
         ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Error> {
-            kamu_task_system::OdfTaskFields::write::<odf::metadata::serde::yaml::tasks::$proxy>(
-                spec.clone(),
-            )
+            type Proxy = odf::metadata::serde::yaml::tasks::$proxy;
+            kamu_task_system::OdfTaskFields::write::<Proxy>(spec.clone())
         }
 
         fn check_manifest_fields(
             fields: serde_json::Map<String, serde_json::Value>,
         ) -> Result<(), serde_json::Error> {
-            kamu_task_system::OdfTaskFields::read::<
-                                odf::metadata::serde::yaml::tasks::$input_proxy,
-                            >(fields)
-                            .map(|_| ())
+            type InputProxy = odf::metadata::serde::yaml::tasks::$input_proxy;
+            kamu_task_system::OdfTaskFields::read::<InputProxy>(fields).map(|_| ())
         }
     };
 }

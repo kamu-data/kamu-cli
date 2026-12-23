@@ -32,7 +32,7 @@ mod runners;
 pub use runners::*;
 
 mod sync;
-pub(crate) use sync::*;
+pub use sync::*;
 
 mod task_kinds;
 pub use task_kinds::*;

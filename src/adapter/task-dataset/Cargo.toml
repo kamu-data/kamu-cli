@@ -103,3 +103,4 @@ tokio = { version = "1", default-features = false, features = [
     "sync",
     "time",
 ] }
+uuid = { version = "1", default-features = false }

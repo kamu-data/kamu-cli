@@ -18,6 +18,7 @@ use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
 use kamu_accounts::{CurrentAccountSubject, DEFAULT_ACCOUNT_NAME_STR};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
+use kamu_adapter_task_dataset::{SyncAddressConfig, SyncEndpointResolverImpl};
 use kamu_configuration::{
     ConfigValueNotFoundError,
     ConfigValueResolver,
@@ -43,7 +44,7 @@ use kamu_flow_system::*;
 use kamu_resources::ResourceSchemaProvider;
 use kamu_task_system::*;
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
-use kamu_task_system_services::{SyncEndpointResolverImpl, TaskSchedulerImpl};
+use kamu_task_system_services::TaskSchedulerImpl;
 use kamu_webhooks::*;
 use kamu_webhooks_inmem::{
     InMemoryWebhookSubscriptionEventStore,

@@ -12,10 +12,9 @@ use std::error::Error;
 use internal_error::{ErrorIntoInternal, InternalError};
 use job_hooks::{JobError, JobHookError};
 use kamu_core::{SyncError, SyncFromJobError, SyncRefMovedError, SyncToJobError};
-use kamu_task_system::SyncDirection;
 use thiserror::Error;
 
-use crate::{JobTaskOutcome, SyncTaskEndpointError};
+use crate::{JobTaskOutcome, SyncDirection, SyncTaskEndpointError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

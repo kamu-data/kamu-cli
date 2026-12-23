@@ -10,7 +10,8 @@
 use std::sync::Arc;
 
 use kamu_configuration::ConfigValueResolver;
-use kamu_task_system::{
+
+use crate::{
     ResolveSyncEndpointError,
     SyncAddressConfig,
     SyncDirection,

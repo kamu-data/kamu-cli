@@ -8346,6 +8346,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -10101,9 +10102,7 @@ dependencies = [
  "database-common",
  "enum-variants",
  "event-sourcing",
- "http",
  "internal-error",
- "kamu-configuration",
  "kamu-resources",
  "messaging-outbox",
  "mockall",
@@ -10121,7 +10120,6 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
- "url",
  "uuid",
  "wakeup-listener",
 ]

@@ -46,7 +46,6 @@ pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
 pub fn register_task_resource_dependencies(catalog_builder: &mut CatalogBuilder) {
     register_resource_service_layer_without_controller::<TaskResource>(catalog_builder);
     register_task_condition_schema_dispatchers(catalog_builder);
-    catalog_builder.add::<SyncEndpointResolverImpl>();
     catalog_builder.add::<TaskKindRegistry>();
     catalog_builder.add::<TypedTaskKindSpec<ProbeTaskKind>>();
     catalog_builder.add::<TaskSpecPreApply>();

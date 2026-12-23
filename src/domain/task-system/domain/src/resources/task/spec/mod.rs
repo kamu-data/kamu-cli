@@ -9,8 +9,6 @@
 
 mod kamu_task_spec;
 mod probe;
-mod sync_address_config;
-mod sync_endpoint_rules;
 mod task_kind_spec;
 mod task_manifest_spec;
 mod task_resource_spec;
@@ -21,8 +19,6 @@ mod webhook_retry_schedule;
 
 pub use kamu_task_spec::*;
 pub use probe::*;
-pub use sync_address_config::*;
-pub use sync_endpoint_rules::*;
 pub use task_kind_spec::*;
 pub use task_manifest_spec::*;
 pub use task_resource_spec::*;

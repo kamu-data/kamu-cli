@@ -7,7 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_adapter_task_dataset::{SyncFromTaskKind, SyncToTaskKind, register_worker_dependencies};
+use kamu_adapter_task_dataset::{
+    SyncAddressConfig,
+    SyncFromTaskKind,
+    SyncToTaskKind,
+    register_worker_dependencies,
+};
 use kamu_resources::{
     ApplyResourceOutcome,
     ApplyResourceRejectionCategory,
@@ -184,7 +189,10 @@ struct SyncTaskKindHarness {
 impl SyncTaskKindHarness {
     async fn new() -> Self {
         let base = BaseTaskServiceHarness::new_with_opts(BaseTaskServiceHarnessOpts {
-            register_workers: Some(register_worker_dependencies),
+            register_workers: Some(|b| {
+                register_worker_dependencies(b);
+                b.add_value(SyncAddressConfig::default());
+            }),
             ..BaseTaskServiceHarnessOpts::default()
         })
         .await;

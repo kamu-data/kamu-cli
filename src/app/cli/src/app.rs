@@ -1017,7 +1017,7 @@ pub fn register_config_in_catalog(
     ));
 
     // E2E tests sync between local nodes, and must never reach another host
-    catalog_builder.add_value(kamu_task_system::SyncAddressConfig {
+    catalog_builder.add_value(kamu_adapter_task_dataset::SyncAddressConfig {
         loopback_hosts_only: is_e2e_testing,
     });
     //

@@ -21,10 +21,6 @@ use kamu_resources::{
 };
 use kamu_task_system::{
     ConcurrencyKey,
-    ResolveSyncEndpointError,
-    SyncDirection,
-    SyncEndpointResolver,
-    SyncEndpointRights,
     TaskKindSpec,
     TaskManifestSpec,
     TaskResource,
@@ -35,6 +31,7 @@ use kamu_task_system::{
 use url::Url;
 
 use crate::task_kinds::odf_task_kind_fields;
+use crate::{ResolveSyncEndpointError, SyncDirection, SyncEndpointResolver, SyncEndpointRights};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

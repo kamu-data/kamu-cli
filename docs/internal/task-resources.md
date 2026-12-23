@@ -803,20 +803,21 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 
 | Concern | Path |
 | --- | --- |
-| Spec forms, conditions, payloads, status rules, list columns; `SyncEndpointRules`, `SyncAddressConfig`, `WebhookRetrySchedule` | `src/domain/task-system/domain/src/resources/task/` |
+| Spec forms, `TaskKindSpec`, `TypedTaskKind`, `Probe`, conditions, payloads, status rules, list columns; `WebhookRetrySchedule` | `src/domain/task-system/domain/src/resources/task/` |
 | Schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
 | `TaskQueueRepository`, `TaskWorkerWakeupSource` | `src/domain/task-system/domain/src/repos/` |
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |
 | `TaskWorkerDescriptor`, `TaskWorkersConfig` | `src/domain/task-system/domain/src/workers/` |
-| Pre-apply, placement, guard | `src/domain/task-system/services/src/resources/task/` |
+| Pre-apply, `TaskKindRegistry`, `TypedTaskKindSpec`, placement, guard | `src/domain/task-system/services/src/resources/task/` |
 | Condition schemas | `src/domain/task-system/services/src/resource_extension_schemas/` |
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
-| `SyncEndpointResolver` | `src/domain/task-system/domain/src/services/` |
-| `TaskQueueService`, `SyncEndpointResolverImpl` | `src/domain/task-system/services/src/services/` |
+| `TaskQueueService` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `JobTaskWorker`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| Plug-ins of the dataset kinds | `src/adapter/task-dataset/src/task_kinds/` |
+| `SyncEndpointRules`, `SyncAddressConfig`, `SyncEndpointResolver` and its implementation | `src/adapter/task-dataset/src/sync/` |
 | Workers of dataset tasks and their payloads: `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskError` | `src/adapter/task-dataset/src/{workers,sync,task_payloads}/` |
-| Worker of webhook deliveries and its payloads | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
+| Plug-in, worker and payloads of webhook deliveries | `src/adapter/task-webhook/src/{task_kinds,workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue and wakeup test suites | `src/infra/task-system/repo-tests/src/{task_queue_repository,task_worker_wakeup_source}_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |

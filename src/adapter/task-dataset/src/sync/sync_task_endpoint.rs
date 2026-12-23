@@ -15,17 +15,18 @@ use kamu_accounts::Principal;
 use kamu_accounts_services::utils::AccountAuthorizationHelper;
 use kamu_configuration::{ConfigValueNotFoundError, ConfigValueResolver, GetConfigValueError};
 use kamu_resources::{CreationProvenance, DeclarativeResourceState};
-use kamu_task_system::{
+use kamu_task_system_services::TaskExecution;
+use secrecy::{ExposeSecret, SecretString};
+use thiserror::Error;
+use url::Url;
+
+use crate::{
     SyncAddressConfig,
     SyncDirection,
     SyncEndpointRejection,
     SyncEndpointRights,
     SyncEndpointRules,
 };
-use kamu_task_system_services::TaskExecution;
-use secrecy::{ExposeSecret, SecretString};
-use thiserror::Error;
-use url::Url;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

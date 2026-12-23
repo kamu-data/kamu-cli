@@ -9,7 +9,13 @@
 
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
-use kamu_adapter_task_dataset::SyncToTaskKind;
+use kamu_adapter_task_dataset::{
+    ResolveSyncEndpointError,
+    SyncDirection,
+    SyncEndpointResolver,
+    SyncEndpointRights,
+    SyncToTaskKind,
+};
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
 use kamu_datasets::{
@@ -20,12 +26,6 @@ use kamu_datasets::{
     TransformInputsAccessChecker,
 };
 use kamu_flow_system as fs;
-use kamu_task_system::{
-    ResolveSyncEndpointError,
-    SyncDirection,
-    SyncEndpointResolver,
-    SyncEndpointRights,
-};
 
 use super::FlowNotFound;
 use crate::prelude::*;

@@ -18,6 +18,7 @@ use dill::CatalogBuilder;
 use kamu::*;
 use kamu_adapter_task_dataset::{
     HeadMoved,
+    SyncAddressConfig,
     SyncFromTaskKind,
     SyncToTaskKind,
     register_worker_dependencies,
@@ -65,7 +66,10 @@ impl JobTaskWorkerHarness {
                 b.add_value(TaskQueueScript::default());
                 b.add::<ScriptedTaskQueueRepository>();
             },
-            register_workers: Some(register_worker_dependencies),
+            register_workers: Some(|b| {
+                register_worker_dependencies(b);
+                b.add_value(SyncAddressConfig::default());
+            }),
             register_additional_dependencies: Some(register_job),
             workers_config,
             transactional: true,

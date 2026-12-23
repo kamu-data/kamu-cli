@@ -11,7 +11,7 @@ use background_agent_host::CancellationToken;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt, SyncToJobError};
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{SyncDirection, TaskPayload, TypedTaskKind};
+use kamu_task_system::{TaskPayload, TypedTaskKind};
 use kamu_task_system_services::{
     JobTaskWorker,
     OnCancellation,
@@ -22,7 +22,14 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{JobTaskOutcome, SyncResultPayload, SyncTaskEndpoint, SyncTaskError, SyncToTaskKind};
+use crate::{
+    JobTaskOutcome,
+    SyncDirection,
+    SyncResultPayload,
+    SyncTaskEndpoint,
+    SyncTaskError,
+    SyncToTaskKind,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
