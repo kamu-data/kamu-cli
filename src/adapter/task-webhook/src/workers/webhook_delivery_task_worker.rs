@@ -26,6 +26,7 @@ use kamu_task_system::{
 };
 use kamu_task_system_services::{
     OnCancellation,
+    RunUntilStopped,
     TaskContinuation,
     TaskExecution,
     TaskExecutionEnd,
@@ -146,18 +147,14 @@ impl WebhookDeliveryTaskWorker {
             // A cancellation does not interrupt the sending, which the sender
             // limits in time: the task would not know whether the receiver got
             // the event
-            let sent = tokio::select! {
-                biased;
-
-                () = shutdown.cancelled() => {
-                    TaskSpanOutcome::ShutDown.record();
-                    return Ok(TaskExecutionEnd::ShutDown);
-                }
-                sent = webhook_sender.send_webhook(
-                    request.target_url,
-                    request.payload_bytes,
-                    request.headers,
-                ) => sent,
+            let sending = webhook_sender.send_webhook(
+                request.target_url,
+                request.payload_bytes,
+                request.headers,
+            );
+            let sent = match TaskExecution::run_until_shutdown(&shutdown, sending).await {
+                RunUntilStopped::Done(sent) => sent,
+                RunUntilStopped::Stopped(end) => return Ok(end),
             };
 
             let attempt = delivery.attempt(&progress);
@@ -191,19 +188,11 @@ impl WebhookDeliveryTaskWorker {
                 }
             };
             tracing::info!(attempt = attempt.number, %delay, "Waiting to send again");
-            tokio::select! {
-                biased;
-
-                () = shutdown.cancelled() => {
-                    TaskSpanOutcome::ShutDown.record();
-                    return Ok(TaskExecutionEnd::ShutDown);
-                }
-                () = execution.cancellation_requested() => {
-                    execution.cancel().await?;
-                    TaskSpanOutcome::Cancelled.record();
-                    return Ok(TaskExecutionEnd::Finished);
-                }
-                () = self.time_source.sleep(delay) => {}
+            let waited = execution
+                .run_until_stopped(&shutdown, self.time_source.sleep(delay))
+                .await?;
+            if let RunUntilStopped::Stopped(end) = waited {
+                return Ok(end);
             }
         }
     }

@@ -10,6 +10,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use background_agent_host::CancellationToken;
 use chrono::TimeDelta;
 use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
@@ -27,7 +28,14 @@ use kamu_task_system::{
 use serde::de::DeserializeOwned;
 use time_source::SystemTimeSource;
 
-use crate::{TaskExecutionParentCatalog, TaskQueueError, TaskQueueService, TaskWorkerMetrics};
+use crate::{
+    TaskExecutionEnd,
+    TaskExecutionParentCatalog,
+    TaskQueueError,
+    TaskQueueService,
+    TaskSpanOutcome,
+    TaskWorkerMetrics,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -195,6 +203,48 @@ impl TaskExecution {
                     );
                 }
             }
+        }
+    }
+
+    /// Runs `work` until it ends, `shutdown` stops the agent or cancellation of
+    /// the task is requested. A requested cancellation cancels the task. A
+    /// shutdown or a cancellation is recorded as the outcome of the current
+    /// span
+    pub async fn run_until_stopped<T>(
+        &self,
+        shutdown: &CancellationToken,
+        work: impl Future<Output = T>,
+    ) -> Result<RunUntilStopped<T>, TaskExecutionError> {
+        tokio::select! {
+            biased;
+
+            () = shutdown.cancelled() => {
+                TaskSpanOutcome::ShutDown.record();
+                Ok(RunUntilStopped::Stopped(TaskExecutionEnd::ShutDown))
+            }
+            () = self.cancellation_requested() => {
+                self.cancel().await?;
+                TaskSpanOutcome::Cancelled.record();
+                Ok(RunUntilStopped::Stopped(TaskExecutionEnd::Finished))
+            }
+            done = work => Ok(RunUntilStopped::Done(done)),
+        }
+    }
+
+    /// [`Self::run_until_stopped`] for work that a cancellation must not cut
+    /// short: only `shutdown` stops it
+    pub async fn run_until_shutdown<T>(
+        shutdown: &CancellationToken,
+        work: impl Future<Output = T>,
+    ) -> RunUntilStopped<T> {
+        tokio::select! {
+            biased;
+
+            () = shutdown.cancelled() => {
+                TaskSpanOutcome::ShutDown.record();
+                RunUntilStopped::Stopped(TaskExecutionEnd::ShutDown)
+            }
+            done = work => RunUntilStopped::Done(done),
         }
     }
 
@@ -407,6 +457,17 @@ impl TaskExecution {
         })
         .await?
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How work raced against a shutdown and a cancellation ended
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunUntilStopped<T> {
+    /// The work ended, with its output
+    Done(T),
+    /// The work was cut short; the worker returns the end
+    Stopped(TaskExecutionEnd),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

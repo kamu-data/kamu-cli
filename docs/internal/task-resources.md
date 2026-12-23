@@ -479,7 +479,9 @@ the work through it, and the agent ends the claim when the worker did not
 | `save_conditions_in`, `finish_in` | The same in a transaction that also holds changes of the operation, such as a dataset's new `HEAD`: both are kept or lost together. With `OnCancellation::Cancel`, `finish_in` writes nothing when cancellation was requested; the caller rolls back and calls `cancel` |
 | `redo_interrupted` | Runs a transaction that calls the `_in` methods again when another writer interrupted it, as the guards below describe |
 | `cancel` | `finish` with `Cancelled` |
-| `cancellation_requested` | A future to race against long work; it reads the task every 5 seconds |
+| `run_until_stopped` | Runs long work until it ends, the agent shuts down or cancellation is requested. A requested cancellation cancels the task. A shutdown or cancellation is recorded as the span's outcome and returned as the end the worker returns |
+| `run_until_shutdown` | The same for work that a cancellation must not cut short, such as sending a webhook |
+| `cancellation_requested` | The future `run_until_stopped` races; it reads the task every 5 seconds |
 | `attempt_id` | The identity an attempt stages its output under, so that a retry never uses what an abandoned attempt left |
 
 **For the agent:**
@@ -506,14 +508,14 @@ task and then panic: what it recorded stands.
 **Lock order.** A transaction changes a queue entry that others can see before its task. A claim can
 only lock them in that order, and the opposite one deadlocks with it on Postgres.
 
-**Cancelling a running task** is its deletion. The worker notices it at a write or through
-`cancellation_requested`, and calls `cancel`, or finishes normally when its changes can no longer be
-taken back. Either way the controller then completes the deletion ([§3](#3-task-controller)).
+**Cancelling a running task** is its deletion. `run_until_stopped` cancels the task itself.
+A worker that notices it at a write calls `cancel`, or finishes normally when its changes can no
+longer be taken back. Either way the controller then completes the deletion ([§3](#3-task-controller)).
 
 **Adding a worker:**
 
-1. Implement `TaskWorker` with the kind's queue name (`TaskResourceSpec::task_kind`). Race long work
-   against the shutdown token and `cancellation_requested`, and end with `finish` or `cancel`.
+1. Implement `TaskWorker` with the kind's queue name (`TaskResourceSpec::task_kind`). Run long work
+   through `run_until_stopped`, and end with `finish` or `cancel`.
    `ProbeTaskWorker` is the smallest example.
 2. Return `Finished` after ending the claim and `ShutDown` on a shutdown. Pass on the errors of
    `TaskExecution`, `ClaimLost` included.

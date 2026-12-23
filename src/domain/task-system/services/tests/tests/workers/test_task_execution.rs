@@ -189,6 +189,25 @@ async fn test_a_probe_ending_before_the_next_cancellation_check_is_cancelled() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_a_shutdown_stops_a_running_probe_with_its_claim_released() {
+    let harness = TaskExecutionHarness::with_probe_worker().await;
+    let id = harness.apply(json!({"duration": "24h"})).await;
+    let agent = harness.start_agent();
+    harness
+        .wait_status(&id, odf::metadata::tasks::TaskStatus::Running)
+        .await;
+
+    agent.stop().await.unwrap();
+
+    assert_eq!(
+        harness.status(&id).await,
+        odf::metadata::tasks::TaskStatus::Queued
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_a_task_being_deleted_is_not_claimed() {
     let harness = TaskExecutionHarness::with_scripted_worker(1).await;
     let deleted = harness.apply(json!({})).await;

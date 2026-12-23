@@ -13,6 +13,7 @@ use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system_services::{
     OnCancellation,
+    RunUntilStopped,
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
@@ -69,17 +70,12 @@ pub(crate) trait JobTaskWorker: Sync {
         let mut run = 1;
         let result = loop {
             let operation_id = format!("{}-{run}", execution.attempt_id());
-            let result = tokio::select! {
-                biased;
-
-                () = shutdown.cancelled() => {
-                    TaskSpanOutcome::ShutDown.record();
-                    return Ok(TaskExecutionEnd::ShutDown);
-                }
-                () = execution.cancellation_requested() => {
-                    Err(JobHookError::Stopped.into())
-                }
-                result = self.run_job(execution, &target, operation_id) => result,
+            let result = match execution
+                .run_until_stopped(&shutdown, self.run_job(execution, &target, operation_id))
+                .await?
+            {
+                RunUntilStopped::Done(result) => result,
+                RunUntilStopped::Stopped(end) => return Ok(end),
             };
 
             // Another writer changed the task, such as its labels
@@ -97,8 +93,8 @@ pub(crate) trait JobTaskWorker: Sync {
         if let Err(e) = &result
             && let Some(JobHookError::Stopped) = e.hook_error()
         {
-            TaskSpanOutcome::Cancelled.record();
             execution.cancel().await?;
+            TaskSpanOutcome::Cancelled.record();
             return Ok(TaskExecutionEnd::Finished);
         }
 

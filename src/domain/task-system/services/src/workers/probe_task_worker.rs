@@ -17,7 +17,14 @@ use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::{ProbeOutcome, ProbeParams, TaskResourceSpec};
 use time_source::SystemTimeSource;
 
-use crate::{OnCancellation, TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
+use crate::{
+    OnCancellation,
+    RunUntilStopped,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskWorker,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -46,16 +53,14 @@ impl TaskWorker for ProbeTaskWorker {
             None => TimeDelta::zero(),
         };
 
-        tokio::select! {
-            biased;
-
-            () = shutdown.cancelled() => return Ok(TaskExecutionEnd::ShutDown),
-            () = execution.cancellation_requested() => execution.cancel().await?,
-            () = self.time_source.sleep(duration) => {
-                let outcome = Self::outcome(&spec.params);
-                execution.finish(outcome, OnCancellation::Cancel).await?;
-            }
+        let waited = execution
+            .run_until_stopped(&shutdown, self.time_source.sleep(duration))
+            .await?;
+        if let RunUntilStopped::Stopped(end) = waited {
+            return Ok(end);
         }
+        let outcome = Self::outcome(&spec.params);
+        execution.finish(outcome, OnCancellation::Cancel).await?;
         Ok(TaskExecutionEnd::Finished)
     }
 }
