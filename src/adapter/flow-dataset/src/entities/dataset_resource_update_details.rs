@@ -29,8 +29,8 @@ pub struct DatasetResourceUpdateDetails {
 }
 
 impl DatasetResourceUpdateDetails {
-    /// The cause a successful flow of a dataset activates the flows downstream
-    /// of that dataset with
+    /// The cause with which a successful flow of a dataset activates the flows
+    /// downstream of that dataset
     pub fn upstream_flow_cause(
         flow: &fs::FlowState,
         changes: fs::ResourceChanges,

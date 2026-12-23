@@ -151,7 +151,7 @@ impl FlowHarness {
                     .unwrap(),
             })
             .add_value(WakeupListenerConfig {
-                // In-memory stores used to ignore it: keep test timings unchanged
+                // No debounce, so that the scenarios keep their timings
                 min_debounce_interval: std::time::Duration::ZERO,
                 // Scenarios run on virtual time: wall-clock fallback timeouts must never fire,
                 // or they add polls at random moments and reorder same-moment events

@@ -1155,7 +1155,7 @@ pub async fn test_flow_keeps_its_resource_id(catalog: &Catalog) {
     }
     assert_ne!(flows[0].1, flows[1].1);
 
-    // Later events of a flow do not change it
+    // Later events of a flow keep its resource ID
     flow_generator.start_running_flow(flows[0].0).await;
 
     for (flow_id, resource_id) in flows {

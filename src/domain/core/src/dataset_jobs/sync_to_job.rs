@@ -19,14 +19,15 @@ use crate::{SyncError, SyncListener, SyncOptions, SyncResult, SyncToPlanPayload}
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Pushes one local dataset to a remote destination. In a short transaction
-/// it authorizes reading the dataset for the acting principal and resolves
-/// the source and the destination; it transfers with no transaction open, and
+/// it authorizes the push for the acting principal and resolves the source;
+/// it resolves the destination and transfers with no transaction open, and
 /// the destination commits by a compare-and-swap of its head where it
 /// supports one.
 ///
 /// It follows the stored plan of `attempt`: it pushes the head of that plan,
 /// reports a push that an earlier attempt completed as its own, and fails when
-/// the destination is at any other head than planned. The `on_planned` hook runs
+/// the destination is at another head than planned, other than the `Seed` an
+/// interrupted first push left there. The `on_planned` hook runs
 /// before the transfer, in a transaction of its own, unless the destination
 /// already has the head. `on_commit` is never called, as no transaction of this
 /// node covers the commit

@@ -35,7 +35,7 @@ impl WsSmartTransferProtocolClient {
         self.dataset_factory.as_ref()
     }
 
-    /// Finds the node's stored tokens for remote datasets
+    /// Resolver of the tokens the node stores for remote datasets
     pub(super) fn dataset_credential_resolver(
         &self,
     ) -> &dyn odf::dataset::OdfServerAccessTokenResolver {

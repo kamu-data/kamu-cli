@@ -34,7 +34,7 @@ pub(crate) enum SyncTaskError<TJobError> {
 
 impl<TJobError: SyncJobError> SyncTaskError<TJobError> {
     /// The outcome of the failed sync of `target`; an internal error stays one.
-    /// An error's own message is not used, as it may name the remote's
+    /// The message of a sync error is not used, as it may name the remote's
     /// internals
     pub(crate) fn into_outcome(
         self,
@@ -147,7 +147,7 @@ impl<TJobError: JobError> JobError for SyncTaskError<TJobError> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The error of a sync job, sorted the same way for both directions
+/// The error of a sync job, sorted into the failures both directions share
 pub(crate) trait SyncJobError: Error + Send + Sync + 'static {
     const DIRECTION: SyncDirection;
 

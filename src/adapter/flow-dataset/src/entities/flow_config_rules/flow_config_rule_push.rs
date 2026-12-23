@@ -11,7 +11,7 @@
 
 kamu_flow_system::flow_config_struct! {
     /// Where a push flow pushes the dataset. The values that `auth` names are
-    /// held as handles to sets of the dataset's owner
+    /// held as handles to secret and variable sets of the dataset's owner
     #[serde_with::serde_as]
     pub struct FlowConfigRulePush {
         #[serde_as(as = "odf::metadata::serde::yaml::tasks::SyncEndpoint")]

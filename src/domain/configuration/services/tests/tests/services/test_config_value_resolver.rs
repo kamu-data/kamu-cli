@@ -235,7 +235,7 @@ async fn test_references_that_name_no_set() {
 
     for missing in [
         ConfigValueResolverHarness::named("VariableSet", "others", "REGION"),
-        // Another type than the set with the ID has
+        // The ID names a set of another type
         odf::metadata::config::ValueRef {
             id: Some(variables_id),
             ..ConfigValueResolverHarness::named("SecretSet", "vars", "REGION")

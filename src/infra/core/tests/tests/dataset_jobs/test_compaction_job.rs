@@ -218,7 +218,7 @@ async fn test_compact_dataset_fails_when_every_commit_is_interrupted() {
         .compact_dataset_with_hooks(&foo, CompactionOptions::default(), &hooks)
         .await;
 
-    // Not an interruption, after which the caller would run the job again
+    // Not an interruption, so that the caller does not run the job again
     assert_matches!(result, Err(CompactionError::Internal(_)));
     assert_eq!(hooks.committed().len(), MAX_INTERRUPTED_TRIES);
     assert_eq!(harness.get_head(&foo).await, foo.head);

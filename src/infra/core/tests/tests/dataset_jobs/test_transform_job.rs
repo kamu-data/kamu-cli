@@ -68,7 +68,7 @@ async fn test_transform_fails_when_every_commit_is_interrupted() {
     let hooks = RecordingHooks::interrupting_commits(usize::MAX);
     let result = harness.run(None, &hooks).await;
 
-    // Not an interruption, after which the caller would run the job again
+    // Not an interruption, so that the caller does not run the job again
     assert_matches!(result, Err(TransformJobError::Internal(_)));
     assert_eq!(harness.executed().len(), 1);
     assert_eq!(harness.get_head(&harness.bar).await, old_head);

@@ -14,9 +14,10 @@ use url::Url;
 
 /// Which remote datasets and credentials a sync task may use. Every reader of
 /// a task sees its spec, so the URL holds no secret. An administrator may use
-/// any address the node supports; anyone else only those of other servers,
-/// as the others reach what only the node may use, such as its disk, and only
-/// at the network addresses of [`SyncAddressConfig`](crate::SyncAddressConfig).
+/// any address the node supports. Anyone else may use only HTTP and S3
+/// addresses, as other schemes may reach what only the node may use, such as
+/// its disk, and only at the network addresses of
+/// [`SyncAddressConfig`](crate::SyncAddressConfig).
 /// No task pushes to IPFS: an `ipns` push publishes under a key of the node,
 /// and an `ipfs` address changes with every update
 pub struct SyncEndpointRules;
@@ -28,8 +29,9 @@ impl SyncEndpointRules {
     const S3_SCHEMES: [&str; 3] = ["s3", "s3+http", "s3+https"];
     const IPFS_SCHEMES: [&str; 2] = ["ipfs", "ipns"];
 
-    /// The URL of an endpoint that its principal may use. `may_use_node_addresses`
-    /// allows the addresses that reach what only the node may use
+    /// Parses `url`, refusing an endpoint its principal may not use; the hosts
+    /// are left to [`Self::check_hosts`]. `may_use_node_addresses` allows the
+    /// schemes that reach what only the node may use
     pub fn check(
         url: &str,
         maybe_auth: Option<&odf::metadata::tasks::SyncAuth>,

@@ -144,10 +144,8 @@ impl TaskSpecPreApply {
         }
     }
 
-    /// The credentials of a sync endpoint, each value resolved to a handle as
-    /// the applying principal sees it, and checked with the endpoint's URL. A
-    /// value the principal may not use is reported missing, the same as one
-    /// that does not exist. A name is looked up in the task's account
+    /// The credentials of a sync endpoint, resolved by `SyncEndpointResolver`
+    /// as the applying principal, with names looked up in the task's account
     async fn resolve_endpoint_auth(
         &self,
         endpoint: odf::metadata::tasks::SyncEndpointInput,

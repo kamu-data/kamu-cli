@@ -122,7 +122,7 @@ async fn test_polling_ingest_fails_when_every_commit_is_interrupted() {
     let hooks = RecordingHooks::interrupting_commits(usize::MAX);
     let result = harness.run(&hooks).await;
 
-    // Not an interruption, after which the caller would run the job again
+    // Not an interruption, so that the caller does not run the job again
     assert_matches!(result, Err(PollingIngestJobError::Internal(_)));
     assert_eq!(hooks.committed().len(), MAX_INTERRUPTED_TRIES);
     assert_eq!(harness.get_head(&harness.foo).await, old_head);

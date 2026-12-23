@@ -52,10 +52,9 @@ impl TaskExecution {
     /// How often [`Self::cancellation_requested`] reads the task
     pub const CANCELLATION_CHECK_INTERVAL: TimeDelta = TimeDelta::seconds(5);
 
-    /// Starts the run of a task just claimed, with what its work is resolved
-    /// from: the catalog of [`TaskExecutionParentCatalog`] as `catalog`
-    /// resolves it. `state` is the task as the claim recorded it. `catalog`
-    /// opens the transactions of the task's own changes
+    /// Starts the run of a task just claimed. `catalog` opens the transactions
+    /// of the task's own changes and holds the [`TaskExecutionParentCatalog`]
+    /// its work is resolved from. `state` is the task as the claim recorded it
     pub(crate) fn start(
         catalog: dill::Catalog,
         time_source: Arc<dyn SystemTimeSource>,

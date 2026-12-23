@@ -399,7 +399,6 @@ struct VerifyTaskWorkerHarness {
 }
 
 impl VerifyTaskWorkerHarness {
-    /// The head of `bar` is the block of its only transform
     /// `bar` was never transformed
     async fn with_input_data() -> Self {
         Self {
@@ -408,6 +407,7 @@ impl VerifyTaskWorkerHarness {
         }
     }
 
+    /// The head of `bar` is the block of its only transform
     async fn with_transformed_data() -> Self {
         let Self { base } = Self::with_input_data().await;
         let id = base

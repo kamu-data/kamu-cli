@@ -644,7 +644,7 @@ pub async fn test_aborted_flow_stops_running(catalog: &Catalog) {
         .await
         .unwrap();
     let state = load_state().await.unwrap();
-    // The abort of an earlier flow
+    // An abort older than the run is of an earlier flow
     assert_eq!(state.running_since(), Some(event_time));
 
     flow_process_repository

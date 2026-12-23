@@ -129,8 +129,8 @@ impl DatasetFactoryImpl {
         )
     }
 
-    /// Opens the dataset at `base_url`, every request of which goes to its
-    /// host, at an address of `addresses`
+    /// Opens the dataset at `base_url`, connecting only to addresses of
+    /// `addresses`, also after a redirect
     #[cfg(feature = "http")]
     fn get_http(
         base_url: &Url,

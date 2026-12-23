@@ -38,11 +38,12 @@ pub(crate) struct SyncTaskEndpoint {
 
 impl SyncTaskEndpoint {
     /// Checks the endpoint again, as the identity may have lost the
-    /// administrator role since the task was applied. Only a pull that the
-    /// node created, or a task that runs as an administrator, may use the
-    /// node's own credentials; any other one without `auth` uses none. A push
-    /// that the node created for a flow never does, whoever started the flow,
-    /// and reaches any network address only when it runs as an administrator
+    /// administrator role since the task was applied:
+    /// - a pull that the node created may use the node's own credentials and reach any network
+    ///   address;
+    /// - a task that runs as an administrator may reach any network address, and use the node's own
+    ///   credentials unless the node created it;
+    /// - any other task without `auth` uses no credentials.
     pub(crate) async fn resolve(
         execution: &TaskExecution,
         endpoint: &odf::metadata::tasks::SyncEndpoint,

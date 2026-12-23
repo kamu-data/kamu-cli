@@ -414,7 +414,7 @@ mod tests {
         flow.on_task_finished(at(3), task_id, outcome).unwrap()
     }
 
-    /// Neither a run nor a finish of the task is recorded any more
+    /// A late report that the task ran or finished changes nothing
     fn assert_past(flow: &mut Flow, task_id: TaskID, status: FlowStatus) {
         let timing = flow.timing;
         assert!(!flow.on_task_running(at(9), task_id).unwrap());

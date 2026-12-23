@@ -87,7 +87,8 @@ impl PushDatasetTaskRunner {
         ))
     }
 
-    /// Sorts the error as the worker of `SyncTo` tasks does
+    /// Maps the error to the message and recoverability the worker of `SyncTo`
+    /// tasks gives it
     fn failed_outcome(
         target: &odf::DatasetHandle,
         error: SyncTaskError<SyncToJobError>,

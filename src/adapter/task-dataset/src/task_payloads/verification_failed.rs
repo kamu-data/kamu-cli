@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The dataset is inconsistent, so verifying it again finds the same
+/// The dataset is inconsistent, so verifying it again finds the same problem
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct VerificationFailed {

@@ -32,8 +32,8 @@ use crate::{
 /// one; see `docs/internal/database-transactions.md`, "Who owns a transaction".
 ///
 /// It calls the hooks of `attempt` in both transactions. It always plans at the
-/// current head, whether or not `attempt` has a stored plan, and what it stages
-/// is kept apart without the operation ID
+/// current head, whether or not `attempt` has a stored plan, and does not use
+/// the operation ID of `attempt`
 #[async_trait::async_trait]
 pub trait CompactionJob: Send + Sync {
     async fn run(

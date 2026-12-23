@@ -484,7 +484,7 @@ impl SyncFromTaskWorkerHarness {
         }
     }
 
-    /// Of [`Self::REMOTE_URL`], without credentials
+    /// A spec of [`Self::REMOTE_URL`], without credentials
     fn remote_spec() -> serde_json::Value {
         Self::spec(Self::REMOTE_URL, None)
     }
@@ -511,7 +511,7 @@ impl SyncFromTaskWorkerHarness {
 #[derive(Clone)]
 enum Transfer {
     UpToDate,
-    /// Up to a block already stored
+    /// Ends at a block already stored
     To(odf::Multihash),
     Fail(fn() -> SyncError),
 }

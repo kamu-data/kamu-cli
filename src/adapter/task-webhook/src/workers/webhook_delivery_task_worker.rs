@@ -333,8 +333,7 @@ impl WebhookDeliveryTaskWorker {
             .await
     }
 
-    /// The same outcome as of a task of a dataset job that may not use its
-    /// dataset
+    /// Fails the task as a dataset job that may not use its dataset does
     fn denied_outcome(
         dataset_id: odf::DatasetID,
     ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {

@@ -184,7 +184,7 @@ impl PollingIngestServiceImpl {
             .await;
 
         // The prepared data is removed, while the fetched data and its savepoint
-        // stay, in case user wants to iterate on the dataset
+        // stay, in case the user wants to iterate on the dataset
         drop(prepare_result);
 
         match stage_result? {

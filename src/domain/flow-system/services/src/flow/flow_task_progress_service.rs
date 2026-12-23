@@ -100,7 +100,7 @@ impl FlowTaskProgressService {
                 .await?;
         }
 
-        // Last, as a failure above rolls the completion back
+        // Last, as a failure of an earlier step rolls the completion back
         self.completion_metrics.on_flow_finished(flow);
         Ok(())
     }

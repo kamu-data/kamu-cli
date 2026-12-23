@@ -145,7 +145,7 @@ async fn test_di_server_background_catalog_has_every_flow_controller() {
         assert_eq!(controller.flow_type(), flow_type);
     }
 
-    // A new controller belongs in the list above
+    // A new controller belongs in `flow_types`
     let controllers = background_catalog
         .get::<dill::AllOf<dyn FlowController>>()
         .unwrap();

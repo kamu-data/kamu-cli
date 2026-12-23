@@ -688,7 +688,7 @@ impl MessageConsumerT<TaskProgressMessage> for FlowAgentImpl {
             TaskProgressMessage::Running(message) => &message.task_metadata,
             TaskProgressMessage::Finished(message) => &message.task_metadata,
         };
-        // Is this a task associated with flows?
+        // Not every task belongs to a flow
         let Some(flow_id) = Self::flow_id_from_task_metadata(task_metadata)? else {
             return Ok(());
         };

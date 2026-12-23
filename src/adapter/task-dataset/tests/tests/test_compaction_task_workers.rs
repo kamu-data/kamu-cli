@@ -233,7 +233,7 @@ async fn test_compaction_tasks_run_the_job_with_their_options() {
 async fn test_compaction_task_failures() {
     type MakeError = fn() -> CompactionError;
 
-    // No message stands for a denial
+    // A case without a message expects a denial
     let cases: [(&str, MakeError, Option<&str>); 4] = [
         (
             "not found",
@@ -634,7 +634,7 @@ struct CompactionJobScript {
 }
 
 impl CompactionJobScript {
-    /// Those of every run
+    /// The options of every run so far
     fn options(&self) -> Vec<CompactionOptions> {
         self.options.lock().unwrap().clone()
     }

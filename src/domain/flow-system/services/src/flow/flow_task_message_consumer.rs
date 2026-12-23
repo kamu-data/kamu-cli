@@ -310,8 +310,6 @@ impl FlowTaskMessageConsumer {
         )
     }
 
-    /// Whether the task needs no cancellation: it has finished, or its deletion
-    /// was requested already
     fn is_finished_or_being_deleted(task: &ResourceSnapshot) -> Result<bool, InternalError> {
         use odf::metadata::tasks::TaskStatus as S;
 

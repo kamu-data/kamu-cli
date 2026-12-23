@@ -15,8 +15,8 @@ use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 /// Runs a job's commit, each call of `commit` in a transaction of its own,
 /// again while its hook reports [`JobHookError::Interrupted`]. After
 /// [`MAX_INTERRUPTED_TRIES`] interrupted commits the job fails with an internal
-/// error, not an interruption, after which the caller would run the whole job
-/// again
+/// error rather than an interruption, so that its caller does not run the whole
+/// job again
 pub(crate) async fn retry_interrupted_commit<E, F, Fut>(mut commit: F) -> Result<(), E>
 where
     E: JobError + From<InternalError>,

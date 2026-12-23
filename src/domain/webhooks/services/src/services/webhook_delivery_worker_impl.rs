@@ -36,7 +36,6 @@ impl WebhookDeliveryWorker for WebhookDeliveryWorkerImpl {
     ) -> Result<(), WebhookDeliveryError> {
         let attempt = WebhookDeliveryAttempt::only(webhook_delivery_id);
 
-        // Record the delivery and prepare its headers
         let request = transaction!(
             |webhook_delivery_service: Arc<dyn WebhookDeliveryService>| {
                 webhook_delivery_service
@@ -45,14 +44,13 @@ impl WebhookDeliveryWorker for WebhookDeliveryWorkerImpl {
             }
         );
 
-        // Send the webhook, with no transaction open
+        // No transaction is open while the webhook is sent
         let target_url = request.target_url.clone();
         let webhook_response = self
             .webhook_sender
             .send_webhook(request.target_url, request.payload_bytes, request.headers)
             .await?;
 
-        // Write the response back to the database
         let response_status = webhook_response.status_code;
         transaction!(
             |webhook_delivery_service: Arc<dyn WebhookDeliveryService>| {
@@ -68,7 +66,6 @@ impl WebhookDeliveryWorker for WebhookDeliveryWorkerImpl {
             }
         );
 
-        // Fail delivery, unless the response is successful
         if response_status.is_success() {
             Ok(())
         } else {

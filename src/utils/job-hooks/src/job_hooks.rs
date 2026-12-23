@@ -21,8 +21,9 @@ use thiserror::Error;
 /// `TPlan` is the stored form of the job's plan, `TResult` the job's result
 #[async_trait::async_trait]
 pub trait JobHooks<TPlan, TResult>: Send + Sync {
-    /// Runs last in the transaction that made the plan, also when it is the
-    /// stored plan of the attempt
+    /// Runs when the job has a plan, also the stored plan of the attempt: last
+    /// in the transaction that made it, or in one of its own when the job plans
+    /// with no transaction open. A job whose doc says so does not call it
     async fn on_planned(
         &self,
         transaction_catalog: &dill::Catalog,

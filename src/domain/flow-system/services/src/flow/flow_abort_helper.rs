@@ -52,7 +52,7 @@ impl FlowAbortHelper {
                     self.task_scheduler.cancel_task(task_id).await.int_err()?;
                 }
 
-                // Last, as a failure above rolls the abort back
+                // Last, as a failure of an earlier step rolls the abort back
                 self.completion_metrics.on_flow_finished(flow);
             }
             FlowStatus::Finished => {

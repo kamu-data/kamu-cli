@@ -302,7 +302,7 @@ kamu_cli_run_api_server_e2e_test!(
     storage = sqlite,
     fixture =
         kamu_cli_e2e_repo_tests::test_transform_trigger_recovers_from_input_reset_with_new_data_as_task_resources,
-    // No frozen time, for the same reason as above
+    // No frozen time: a frozen clock never ends the throttling of the rebuild transform
     options = Options::default().with_kamu_config(&KAMU_CONFIG_WITH_NEW_TASK_SYSTEM),
     extra_test_groups = "containerized, engine, transform, datafusion"
 );

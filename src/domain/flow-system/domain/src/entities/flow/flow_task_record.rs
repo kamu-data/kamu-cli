@@ -26,10 +26,10 @@ pub struct FlowTaskRecord {
 }
 
 impl FlowTaskRecord {
-    /// The `Task` resources named by all events of one flow, in their order;
-    /// tasks of the legacy task system are left out. A flow does not follow its
-    /// task once it is aborted, so a task unfinished by then counts as cancelled
-    /// at that moment
+    /// Records, by task ID, of the `Task` resources that the events of one flow
+    /// name, given in their order; legacy tasks are left out. A flow does not
+    /// follow its task once it is aborted, so a task unfinished by then counts
+    /// as cancelled at that moment
     pub fn from_flow_events<'a>(
         events: impl IntoIterator<Item = &'a FlowEvent>,
     ) -> HashMap<ts::TaskID, Self> {

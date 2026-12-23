@@ -20,8 +20,8 @@ use crate::{OnCancellation, TaskContinuation, TaskExecution, TaskQueueError, Tas
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Records the progress of a job on the task that runs it: its plan when it is
-/// made, and its success together with what the job commits. Stops the job when cancellation of the
-/// task was requested or its claim was lost.
+/// made, and its success together with what the job commits. Stops the job
+/// when cancellation of the task was requested or its claim was lost.
 ///
 /// `TResultPayload` is the stored form of the job's result
 pub struct TaskJobHooks<'a, TResultPayload> {

@@ -363,7 +363,7 @@ impl Projection for FlowState {
                                 last_attempt_finished_at: Some(event_time),
                                 ..s.timing
                             };
-                            // Still set if the task never ran
+                            // The start condition is still set if the task never ran
                             let s = FlowState {
                                 start_condition: None,
                                 ..s

@@ -707,7 +707,7 @@ mod tests {
             json!({"kind": "https://kamu.dev/schemas/tasks/v1alpha1/Probe", "target": "Dataset:foo"}),
             json!({"target": "Dataset:foo"}),
             json!({"kind": "Transform", "target": "Storage:alice/foo"}),
-            // A value reference has no string form yet
+            // A value reference is an object, with no string shorthand
             json!({
                 "kind": "SyncFrom",
                 "target": "Dataset:foo",

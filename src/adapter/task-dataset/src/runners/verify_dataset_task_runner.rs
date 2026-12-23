@@ -60,7 +60,7 @@ impl VerifyDatasetTaskRunner {
         outcome
     }
 
-    /// Sorts the error as the worker of `Verify` tasks does
+    /// Maps the error to the outcome the worker of `Verify` tasks gives it
     fn failed_outcome(
         target: &odf::DatasetHandle,
         error: VerificationError,

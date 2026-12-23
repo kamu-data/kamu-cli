@@ -256,8 +256,7 @@ impl<'a> DatasetFlowRunsMut<'a> {
         Self::run_manually(ctx, &flow_binding, None).await
     }
 
-    /// Manually triggers a flow that checks the integrity of the dataset,
-    /// without a replay of its transformation unless asked for
+    /// Manually triggers a flow that checks the integrity of the dataset
     #[tracing::instrument(level = "info", name = DatasetFlowRunsMut_trigger_verify_flow, skip_all)]
     #[graphql(guard = "LoggedInGuard::new()")]
     pub async fn trigger_verify_flow(

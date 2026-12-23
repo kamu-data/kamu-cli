@@ -65,7 +65,8 @@ impl JobTaskOutcome {
         Self::denied(error, dataset_id)
     }
 
-    /// The same for both: the task does not tell whether a dataset exists
+    /// A missing dataset fails the task as a denied one does, so the task does not
+    /// tell whether a dataset exists
     fn denied(
         error: &impl Error,
         dataset_id: &odf::DatasetID,

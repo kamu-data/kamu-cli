@@ -22,7 +22,8 @@ use crate::{DatasetPermissionError, ResolvedDataset};
 pub trait TransformInputsAccessChecker: Send + Sync {
     /// Checks that the principal may read every input of the transform. An
     /// input the node does not have is inaccessible. The caller authorizes
-    /// `Write` on `target` first: a refusal here is an internal error
+    /// `Write` on `target` first: a refusal of `target` itself is an internal
+    /// error
     async fn check(
         &self,
         principal: &Principal,

@@ -60,8 +60,8 @@ impl FlowControllerReset {
     }
 
     /// The result of a reset that found `HEAD` at the new head already. The
-    /// outcome of its task has no heads. A rule without a new head, for the
-    /// `Seed`, has the expected head, which is then the same block
+    /// outcome of its task carries no heads, so they come from the rule: a
+    /// reset to the `Seed` has no new head, and its expected head is that block
     fn unchanged_result(flow: &fs::FlowState) -> Result<ResetResult, InternalError> {
         let rule = Self::reset_rule(flow)?;
         let head = rule

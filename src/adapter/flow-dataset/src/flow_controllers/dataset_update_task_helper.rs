@@ -30,7 +30,7 @@ use crate::FlowScopeDataset;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// What the controllers share whose `Task` resources update a dataset
+/// Shared by the controllers whose `Task` resources update a dataset
 pub(crate) struct DatasetUpdateTaskHelper {
     dataset_entry_service: Arc<dyn DatasetEntryService>,
     dataset_update_kind_resolver: Arc<dyn DatasetUpdateKindResolver>,

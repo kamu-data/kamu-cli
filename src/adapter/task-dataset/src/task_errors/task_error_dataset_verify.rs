@@ -15,7 +15,7 @@ use crate::VerificationFailed;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 kamu_task_system::task_error_enum! {
-    /// The dataset is inconsistent, so verifying it again finds the same
+    /// The dataset is inconsistent, so verifying it again finds the same problem
     pub enum TaskErrorDatasetVerify {
         Inconsistent(DatasetInconsistency),
     }

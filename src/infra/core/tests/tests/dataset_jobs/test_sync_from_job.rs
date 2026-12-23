@@ -171,7 +171,7 @@ async fn test_sync_stopped_or_interrupted_too_often_commits_nothing() {
         Err(SyncFromJobError::Hook(JobHookError::Stopped))
     );
 
-    // Not an interruption, after which the caller would run the job again
+    // Not an interruption, so that the caller does not run the job again
     let hooks = RecordingHooks::interrupting_commits(usize::MAX);
     assert_matches!(
         harness.pull_with(target, &hooks).await,

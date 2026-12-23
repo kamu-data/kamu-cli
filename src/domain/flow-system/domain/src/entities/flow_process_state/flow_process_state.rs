@@ -473,7 +473,7 @@ impl FlowProcessState {
     /// An aborted flow neither succeeded nor failed: it only stops running.
     /// Returns whether it was running.
     ///
-    /// Takes no event ID: it is compared by time, so that an abort delivered out
+    /// Ordered by time rather than by event ID, so that an abort delivered out
     /// of order with other events is not an error
     pub fn on_aborted(&mut self, current_time: DateTime<Utc>, aborted_at: DateTime<Utc>) -> bool {
         let was_running = self
