@@ -296,12 +296,14 @@ jobs:
           curl -fsS 'http://127.0.0.1:9200/_cat/nodes?v&h=name,ip,disk.used_percent,disk.avail,disk.total'
 
           # Run ES related tests
-          cargo nextest run ${{ matrix.nextest-flags }} -E 'test(::elasticsearch::)' ${{ matrix.nextest-exclusions-elasticsearch-set-part }}
+          # Tests that also need Postgres run in the Postgres step, which has both URLs
+          cargo nextest run ${{ matrix.nextest-flags }} -E 'test(::elasticsearch::) & !test(::postgres::)' ${{ matrix.nextest-exclusions-elasticsearch-set-part }}
 
       - name: Postgres database tests
         if: matrix.database
         env:
           DATABASE_URL: postgres://root:root@127.0.0.1:5432/kamu-test
+          ELASTICSEARCH_URL: http://127.0.0.1:9200
         run: cargo nextest run ${{ matrix.nextest-flags }} -E 'test(::postgres::) ${{ matrix.nextest-exclusions-database-set-part }}'
 
       # Note: Not running on windows due to line ending differences
