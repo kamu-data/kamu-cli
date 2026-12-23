@@ -488,7 +488,7 @@ async fn test_failed_object_download_is_recoverable() {
         let import_result = dataset_import_object_file(
             test_case.dataset.as_ref(),
             pull_strategy_missing_slice,
-            odf::dataset::RemoteAddresses::Any,
+            odf::storage::RemoteAddresses::Any,
         )
         .await;
 

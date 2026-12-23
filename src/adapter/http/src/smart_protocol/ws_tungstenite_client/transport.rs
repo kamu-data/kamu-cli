@@ -44,11 +44,9 @@ impl WsSmartTransferProtocolClient {
         access: &RemoteRequestAccess,
     ) -> Result<TungsteniteStream, SyncError> {
         let ws_url = Self::generate_ws_url(http_dataset_url, flow);
-        access
-            .addresses
-            .check_host(&ws_url)
-            .await
-            .map_err(|e| e.into_unsupported(http_dataset_url))?;
+        access.addresses.check_host(&ws_url).await.map_err(|e| {
+            odf::dataset::UnsupportedProtocolError::refused_address(http_dataset_url, &e)
+        })?;
 
         tracing::debug!(%ws_url, flow, "Connecting smart protocol web socket");
 

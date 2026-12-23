@@ -10,7 +10,6 @@
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_task_dataset::{
     DatasetInconsistency,
-    ExecutionDenied,
     LogicalPlanDatasetVerify,
     TaskErrorDatasetVerify,
     TaskResultDatasetVerify,
@@ -19,7 +18,14 @@ use kamu_adapter_task_dataset::{
     VerifyResultPayload,
 };
 use kamu_flow_system::*;
-use kamu_task_system::{LogicalPlan, TaskError, TaskErrorPayload, TaskOutcome, TaskPayload};
+use kamu_task_system::{
+    ExecutionDenied,
+    LogicalPlan,
+    TaskError,
+    TaskErrorPayload,
+    TaskOutcome,
+    TaskPayload,
+};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 

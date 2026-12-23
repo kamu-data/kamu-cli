@@ -256,7 +256,7 @@ pub async fn prepare_push_object_transfer_strategy(
 pub async fn dataset_import_object_file(
     dataset: &dyn odf::Dataset,
     object_transfer_strategy: PullObjectTransferStrategy,
-    addresses: odf::dataset::RemoteAddresses,
+    addresses: odf::storage::RemoteAddresses,
 ) -> Result<(), SyncError> {
     match object_transfer_strategy.pull_strategy {
         ObjectPullStrategy::HttpDownload => {}
@@ -265,9 +265,12 @@ pub async fn dataset_import_object_file(
     let object_file_reference = &object_transfer_strategy.object_file;
 
     let download_url = &object_transfer_strategy.download_from.url;
-    addresses
-        .check_ip_host(download_url)
-        .map_err(|e| e.into_unsupported(&url_without_query(download_url)))?;
+    addresses.check_ip_host(download_url).map_err(|e| {
+        odf::dataset::UnsupportedProtocolError::refused_address(
+            &url_without_query(download_url),
+            &e,
+        )
+    })?;
     let client = http_client_for(&http::HeaderMap::new(), addresses);
 
     let response = client
@@ -336,7 +339,7 @@ pub async fn dataset_import_object_file(
 pub(crate) async fn dataset_export_object_file(
     dataset: &dyn odf::Dataset,
     object_transfer_strategy: PushObjectTransferStrategy,
-    addresses: odf::dataset::RemoteAddresses,
+    addresses: odf::storage::RemoteAddresses,
 ) -> Result<(), SyncError> {
     let upload_to = match object_transfer_strategy.push_strategy {
         ObjectPushStrategy::SkipUpload => {
@@ -352,9 +355,12 @@ pub(crate) async fn dataset_export_object_file(
             .ok_or_else(|| "The server sent no URL to upload the object to".int_err())?,
     };
 
-    addresses
-        .check_ip_host(&upload_to.url)
-        .map_err(|e| e.into_unsupported(&url_without_query(&upload_to.url)))?;
+    addresses.check_ip_host(&upload_to.url).map_err(|e| {
+        odf::dataset::UnsupportedProtocolError::refused_address(
+            &url_without_query(&upload_to.url),
+            &e,
+        )
+    })?;
 
     let object_file_reference = &object_transfer_strategy.object_file;
 

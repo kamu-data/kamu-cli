@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 mod compaction_result_payload;
-mod execution_denied;
 mod head_moved;
 mod input_dataset_compacted;
 mod polling_ingest_result_payload;
@@ -25,7 +24,6 @@ mod verify_result_payload;
 mod schema_documents_tests;
 
 pub use compaction_result_payload::*;
-pub use execution_denied::*;
 pub use head_moved::*;
 pub use input_dataset_compacted::*;
 pub use polling_ingest_result_payload::*;

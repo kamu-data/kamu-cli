@@ -133,7 +133,7 @@ async fn test_restricted_access_refuses_an_s3_store_outside_its_addresses() {
         ),
     ] {
         assert_matches!(
-            RemoteAccessHarness::open(&url, &access.within(odf::dataset::RemoteAddresses::Public))
+            RemoteAccessHarness::open(&url, &access.within(odf::storage::RemoteAddresses::Public))
                 .await
                 .map(|_| ()),
             Err(odf::dataset::BuildDatasetError::UnsupportedProtocol(_))
@@ -195,7 +195,7 @@ async fn test_credentials_never_follow_a_redirect_to_another_server() {
         (
             odf::dataset::RemoteAccess::bearer("s3cret")
                 .unwrap()
-                .within(odf::dataset::RemoteAddresses::Loopback),
+                .within(odf::storage::RemoteAddresses::Loopback),
             Credentials::authorization("Bearer s3cret"),
         ),
     ] {
@@ -227,7 +227,7 @@ async fn test_credentials_never_follow_a_redirect_to_another_server() {
 /// URL names it, a host name resolves to it, or a redirect leads to it
 #[test_log::test(tokio::test)]
 async fn test_restricted_access_reaches_only_its_addresses() {
-    use odf::dataset::RemoteAddresses::{Loopback, Public};
+    use odf::storage::RemoteAddresses::{Loopback, Public};
 
     let server = CapturingServer::start().await;
     let other = CapturingServer::start().await;
@@ -322,7 +322,7 @@ async fn test_restricted_access_refuses_a_server_supplied_upload_url_outside_its
             .smart_push(
                 &dataset_url,
                 &odf::dataset::RemoteAccess::anonymous()
-                    .within(odf::dataset::RemoteAddresses::Loopback),
+                    .within(odf::storage::RemoteAddresses::Loopback),
             )
             .await,
         Err(SyncError::UnsupportedProtocol(_))
@@ -506,7 +506,7 @@ impl RemoteAccessHarness {
                 expires_at: None,
             },
         };
-        dataset_import_object_file(dataset, strategy, odf::dataset::RemoteAddresses::Public).await
+        dataset_import_object_file(dataset, strategy, odf::storage::RemoteAddresses::Public).await
     }
 
     fn api_key(value: &str) -> (HeaderName, String) {

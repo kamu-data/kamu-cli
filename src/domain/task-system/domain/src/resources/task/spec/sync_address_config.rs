@@ -23,13 +23,13 @@ pub struct SyncAddressConfig {
 }
 
 impl SyncAddressConfig {
-    pub fn addresses(&self, rights: SyncEndpointRights) -> odf::dataset::RemoteAddresses {
+    pub fn addresses(&self, rights: SyncEndpointRights) -> odf::storage::RemoteAddresses {
         if rights.any_address {
-            odf::dataset::RemoteAddresses::Any
+            odf::storage::RemoteAddresses::Any
         } else if self.loopback_hosts_only {
-            odf::dataset::RemoteAddresses::Loopback
+            odf::storage::RemoteAddresses::Loopback
         } else {
-            odf::dataset::RemoteAddresses::Public
+            odf::storage::RemoteAddresses::Public
         }
     }
 }
@@ -38,7 +38,7 @@ impl SyncAddressConfig {
 
 #[cfg(test)]
 mod tests {
-    use odf::dataset::RemoteAddresses::{Any, Loopback, Public};
+    use odf::storage::RemoteAddresses::{Any, Loopback, Public};
     use pretty_assertions::assert_eq;
 
     use super::*;

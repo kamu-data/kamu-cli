@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
+use odf_storage::RemoteAddressRefusedError;
 use url::Url;
 
 use crate::{Dataset, RemoteAccess};
@@ -61,6 +62,16 @@ pub enum BuildDatasetError {
 pub struct UnsupportedProtocolError {
     pub message: Option<String>,
     pub url: Url,
+}
+
+impl UnsupportedProtocolError {
+    /// The sync may not reach the address of `url`
+    pub fn refused_address(url: &Url, error: &RemoteAddressRefusedError) -> Self {
+        Self {
+            message: Some(error.to_string()),
+            url: url.clone(),
+        }
+    }
 }
 
 impl std::fmt::Display for UnsupportedProtocolError {

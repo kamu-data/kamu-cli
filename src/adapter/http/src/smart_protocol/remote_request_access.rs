@@ -12,7 +12,7 @@
 /// What the requests to one remote send, and the addresses they may reach
 pub(crate) struct RemoteRequestAccess {
     pub headers: http::HeaderMap,
-    pub addresses: odf::dataset::RemoteAddresses,
+    pub addresses: odf::storage::RemoteAddresses,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

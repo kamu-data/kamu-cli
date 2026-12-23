@@ -16,12 +16,12 @@ use std::time::Duration;
 use background_agent_host::CancellationToken;
 use dill::CatalogBuilder;
 use kamu::*;
-use kamu_adapter_task_dataset::{ExecutionDenied, HeadMoved, register_worker_dependencies};
+use kamu_adapter_task_dataset::{HeadMoved, register_worker_dependencies};
 use kamu_core::*;
 use kamu_datasets::{DatasetRegistry, DatasetRegistryExt};
 use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{TaskPayload, TaskWorkersConfig};
+use kamu_task_system::{ExecutionDenied, TaskPayload, TaskWorkersConfig};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,

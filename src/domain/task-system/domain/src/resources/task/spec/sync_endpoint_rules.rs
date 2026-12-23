@@ -98,7 +98,7 @@ impl SyncEndpointRules {
     pub async fn check_hosts(
         url: &Url,
         maybe_auth: Option<&odf::metadata::tasks::SyncAuth>,
-        addresses: odf::dataset::RemoteAddresses,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncEndpointRejection> {
         use odf::metadata::tasks::SyncAuth;
 
@@ -343,7 +343,7 @@ mod tests {
     async fn host_reason(
         url: &str,
         auth: Option<&odf::metadata::tasks::SyncAuth>,
-        addresses: odf::dataset::RemoteAddresses,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Option<String> {
         SyncEndpointRules::check_hosts(&Url::parse(url).unwrap(), auth, addresses)
             .await
@@ -362,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_restricted_endpoints_reach_public_addresses_only() {
-        use odf::dataset::RemoteAddresses::{Any, Public};
+        use odf::storage::RemoteAddresses::{Any, Public};
 
         for (url, auth) in [
             ("odf+https://10.0.0.5/foo", None),

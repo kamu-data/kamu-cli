@@ -30,7 +30,6 @@ kamu-datasets = { workspace = true }
 kamu-webhooks = { workspace = true }
 messaging-outbox = { workspace = true }
 odf = { workspace = true }
-time-source = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
 base64 = { version = "0.23", default-features = false }

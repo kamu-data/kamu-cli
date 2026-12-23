@@ -18,7 +18,6 @@ use database_common::PaginationOpts;
 use database_common::testing::in_committed_transaction;
 use dill::CatalogBuilder;
 use internal_error::InternalError;
-use kamu_adapter_task_dataset::ExecutionDenied;
 use kamu_adapter_task_webhook::{
     WebhookDeliveryFailed,
     WebhookDeliveryFailureReason,
@@ -28,7 +27,13 @@ use kamu_adapter_task_webhook::{
 };
 use kamu_datasets::DatasetPermission;
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{ClaimToken, KamuTaskKind, TaskQueueRepository, WebhookDeliveryProgress};
+use kamu_task_system::{
+    ClaimToken,
+    ExecutionDenied,
+    KamuTaskKind,
+    TaskQueueRepository,
+    WebhookDeliveryProgress,
+};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,

@@ -546,7 +546,7 @@ async fn test_sync_pulls_with_the_nodes_access() {
         harness.sync_accesses().as_slice(),
         [odf::dataset::RemoteAccess {
             credentials: odf::dataset::RemoteCredentials::Node,
-            addresses: odf::dataset::RemoteAddresses::Any,
+            addresses: odf::storage::RemoteAddresses::Any,
         }]
     );
 }

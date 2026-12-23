@@ -312,15 +312,15 @@ async fn test_sync_from_task_without_credentials_uses_the_nodes_only_when_allowe
         [
             (
                 odf::dataset::RemoteCredentials::Node,
-                odf::dataset::RemoteAddresses::Any
+                odf::storage::RemoteAddresses::Any
             ),
             (
                 odf::dataset::RemoteCredentials::Node,
-                odf::dataset::RemoteAddresses::Any
+                odf::storage::RemoteAddresses::Any
             ),
             (
                 odf::dataset::RemoteCredentials::Anonymous,
-                odf::dataset::RemoteAddresses::Public
+                odf::storage::RemoteAddresses::Public
             ),
         ]
     );

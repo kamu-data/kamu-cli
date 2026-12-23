@@ -194,7 +194,7 @@ impl WsSmartTransferProtocolClient {
         dst: &dyn odf::Dataset,
         object_files: Vec<ObjectFileReference>,
         max_parallel_transfers: usize,
-        addresses: odf::dataset::RemoteAddresses,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncError> {
         // TODO: analyze sizes and split on stages
         let object_files_transfer_plan = if object_files.is_empty() {

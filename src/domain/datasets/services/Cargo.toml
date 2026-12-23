@@ -12,14 +12,11 @@ include = { workspace = true }
 edition = { workspace = true }
 publish = { workspace = true }
 
-
 [lints]
 workspace = true
 
-
 [lib]
 doctest = false
-
 
 [features]
 default = [
@@ -32,7 +29,6 @@ s3 = [
 testing = [
     "dep:mockall",
 ]
-
 
 [dependencies]
 common-macros = { workspace = true }
@@ -69,16 +65,12 @@ datafusion = { version = "55", default-features = false, features = [
 ] }
 dill = { version = "0.18", default-features = false }
 futures = { version = "0.3", default-features = false }
-itertools = { version = "0.15", default-features = false }
 nutype = { version = "0.8", default-features = false }
 petgraph = { version = "0.8", default-features = false, features = [
     "stable_graph",
 ] }
 secrecy = "0.10"
-serde = { version = "1", default-features = false }
 serde_json = { version = "1", default-features = false }
-sha3 = { version = "0.12", default-features = false, features = [
-] }
 thiserror = { version = "2", default-features = false }
 tokio = { version = "1", default-features = false }
 tokio-stream = { version = "0.1", default-features = false }
@@ -87,7 +79,6 @@ url = { version = "2", default-features = false }
 urlencoding = { version = "2", default-features = false, features = [
 ] }
 uuid = { version = "1", default-features = false }
-
 
 [dev-dependencies]
 kamu = { workspace = true, features = [
@@ -123,6 +114,7 @@ kamu-wakeup-listener-inmem = { workspace = true }
 odf = { workspace = true, features = [
     "testing",
 ] }
+serde = { version = "1", default-features = false }
 test-utils = { workspace = true }
 wakeup-listener = { workspace = true }
 

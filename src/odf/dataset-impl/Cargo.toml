@@ -12,14 +12,11 @@ include = { workspace = true }
 edition = { workspace = true }
 publish = { workspace = true }
 
-
 [lints]
 workspace = true
 
-
 [lib]
 doctest = false
-
 
 [features]
 default = [
@@ -36,7 +33,6 @@ s3 = [
 ]
 testing = [
 ]
-
 
 [dependencies]
 common-macros = { workspace = true }
@@ -68,10 +64,8 @@ reqwest = { version = "0.12", default-features = false }
 secrecy = { version = "0.10", default-features = false }
 thiserror = { version = "2", default-features = false }
 tokio = { version = "1", default-features = false }
-tokio-stream = { version = "0.1", default-features = false }
 tracing = "0.1"
 url = { version = "2", default-features = false }
-
 
 [dev-dependencies]
 odf = { workspace = true, features = [
@@ -82,6 +76,7 @@ odf = { workspace = true, features = [
     "testing",
 ] }
 test-utils = { workspace = true }
+tokio-stream = { version = "0.1", default-features = false }
 
 arrow = { version = "59", default-features = false }
 futures = "0.3"

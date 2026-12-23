@@ -11,8 +11,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use url::{Host, Url};
 
-use crate::UnsupportedProtocolError;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// The network addresses at which a remote dataset, and every server it sends
@@ -219,17 +217,6 @@ impl RemoteAddresses {
 pub struct RemoteAddressRefusedError {
     message: String,
 }
-
-impl RemoteAddressRefusedError {
-    pub fn into_unsupported(self, url: &Url) -> UnsupportedProtocolError {
-        UnsupportedProtocolError {
-            message: Some(self.to_string()),
-            url: url.clone(),
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[cfg(test)]
 mod tests {

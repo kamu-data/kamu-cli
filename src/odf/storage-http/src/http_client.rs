@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use http::HeaderMap;
-use odf_dataset::RemoteAddresses;
+use odf_storage::RemoteAddresses;
 use reqwest::Client;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;

@@ -138,7 +138,7 @@ impl WsSmartTransferProtocolClient {
         src_head: &odf::Multihash,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
-        addresses: odf::dataset::RemoteAddresses,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncError> {
         let missing_objects = collect_object_references_from_interval(
             src,
@@ -229,7 +229,7 @@ impl WsSmartTransferProtocolClient {
         push_objects_response: DatasetPushObjectsTransferAccepted,
         src: &dyn odf::Dataset,
         transfer_options: TransferOptions,
-        addresses: odf::dataset::RemoteAddresses,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncError> {
         let uploaded_files_counter = AtomicI32::new(0);
 

@@ -20,6 +20,7 @@ use odf_storage::{
     MetadataBlockRepositoryCachingInMem,
     MetadataBlockRepositoryImpl,
     ReferenceRepositoryImpl,
+    RemoteAddresses,
 };
 #[cfg(feature = "http")]
 use odf_storage_http::*;
@@ -138,7 +139,7 @@ impl DatasetFactoryImpl {
     ) -> Result<impl Dataset + use<>, UnsupportedProtocolError> {
         addresses
             .check_ip_host(base_url)
-            .map_err(|e| e.into_unsupported(base_url))?;
+            .map_err(|e| UnsupportedProtocolError::refused_address(base_url, &e))?;
 
         // When joining url without trailing '/', last path part is being dropped
         let mut base_url = base_url.clone();
@@ -283,7 +284,7 @@ impl DatasetFactoryImpl {
                 .addresses
                 .check_host(&store_url)
                 .await
-                .map_err(|e| e.into_unsupported(base_url)),
+                .map_err(|e| UnsupportedProtocolError::refused_address(base_url, &e)),
             None => Ok(()),
         }
     }

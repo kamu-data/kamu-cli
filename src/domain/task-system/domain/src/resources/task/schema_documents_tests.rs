@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::testing::assert_error_document_matches;
 use crate::{
     ExecutionAttemptsExhausted,
+    ExecutionDenied,
     KamuTaskKind,
     ProbeOutcome,
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
@@ -319,6 +320,11 @@ fn test_error_payload_documents_match() {
             last_error: "panicked".to_string(),
         },
         include_str!("../../../../schemas/tasks/v1alpha1/ExecutionAttemptsExhausted.json"),
+        &[],
+    );
+    assert_error_document_matches(
+        &ExecutionDenied::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
+        include_str!("../../../../schemas/tasks/v1alpha1/ExecutionDenied.json"),
         &[],
     );
 }

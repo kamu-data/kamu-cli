@@ -14,10 +14,10 @@ use chrono::TimeDelta;
 use database_common::transaction;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
-use kamu_adapter_task_dataset::ExecutionDenied;
 use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionError};
 use kamu_resources::{CreationProvenance, DeclarativeResourceState, ResourceConditionsPatch};
 use kamu_task_system::{
+    ExecutionDenied,
     TaskErrorPayload,
     TaskPayload,
     TaskResourceSpec,

@@ -177,7 +177,7 @@ async fn test_push_to_a_private_address_needs_an_administrator_to_start_it() {
         harness.last_transfer_access(),
         Some(odf::dataset::RemoteAccess {
             credentials: odf::dataset::RemoteCredentials::Anonymous,
-            addresses: odf::dataset::RemoteAddresses::Any,
+            addresses: odf::storage::RemoteAddresses::Any,
         })
     );
 }

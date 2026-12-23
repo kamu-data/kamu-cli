@@ -10,15 +10,11 @@
 use http::header::{AUTHORIZATION, InvalidHeaderValue};
 use http::{HeaderMap, HeaderName, HeaderValue};
 use internal_error::ResultIntoInternal;
+use odf_storage::RemoteAddresses;
 use secrecy::SecretString;
 use url::Url;
 
-use crate::{
-    BuildDatasetError,
-    OdfServerAccessTokenResolver,
-    RemoteAddresses,
-    UnsupportedProtocolError,
-};
+use crate::{BuildDatasetError, OdfServerAccessTokenResolver, UnsupportedProtocolError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
