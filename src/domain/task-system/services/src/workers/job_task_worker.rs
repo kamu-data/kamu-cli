@@ -11,7 +11,8 @@ use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use job_hooks::{JobError, JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system_services::{
+
+use crate::{
     OnCancellation,
     RunUntilStopped,
     TaskExecution,
@@ -24,11 +25,11 @@ use kamu_task_system_services::{
 
 /// A worker whose tasks run the job of a dataset operation
 #[async_trait::async_trait]
-pub(crate) trait JobTaskWorker: Sync {
+pub trait JobTaskWorker: Sync {
     type JobResult: Send;
     type JobError: JobError + Send;
 
-    /// Runs the job with [`TaskJobHooks`](kamu_task_system_services::TaskJobHooks).
+    /// Runs the job with [`TaskJobHooks`](crate::TaskJobHooks).
     /// The run stages everything under `operation_id`
     async fn run_job(
         &self,

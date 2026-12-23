@@ -230,7 +230,7 @@ impl SyncTaskEndpoint {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Error)]
-pub(crate) enum SyncTaskEndpointError {
+pub enum SyncTaskEndpointError {
     /// The identity may not use the endpoint
     #[error(transparent)]
     Rejected(#[from] SyncEndpointRejection),

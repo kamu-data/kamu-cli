@@ -20,6 +20,7 @@ use kamu_core::{
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::TaskResourceSpec;
 use kamu_task_system_services::{
+    JobTaskWorker,
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
@@ -27,7 +28,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{HeadMoved, JobTaskOutcome, JobTaskWorker, ResetHeadNotFound, ResetResultPayload};
+use crate::{HeadMoved, JobTaskOutcome, ResetHeadNotFound, ResetResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

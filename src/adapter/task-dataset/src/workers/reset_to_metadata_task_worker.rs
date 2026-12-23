@@ -10,9 +10,15 @@
 use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use kamu_core::{CompactionError, CompactionOptions, CompactionResult};
-use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
+use kamu_task_system_services::{
+    JobTaskWorker,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskWorker,
+};
 
-use crate::{CompactionTaskHelper, JobTaskWorker, ResetToMetadataResultPayload};
+use crate::{CompactionTaskHelper, ResetToMetadataResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

@@ -21,7 +21,7 @@ use crate::{JobTaskOutcome, SyncTaskEndpointError};
 
 /// Why a sync task's run ended without a result: its endpoint, or its job
 #[derive(Debug, Error)]
-pub(crate) enum SyncTaskError<TJobError> {
+pub enum SyncTaskError<TJobError> {
     #[error(transparent)]
     Endpoint(#[from] SyncTaskEndpointError),
 
@@ -32,14 +32,17 @@ pub(crate) enum SyncTaskError<TJobError> {
     Internal(#[from] InternalError),
 }
 
-impl<TJobError: SyncJobError> SyncTaskError<TJobError> {
+impl<TJobError> SyncTaskError<TJobError> {
     /// The outcome of the failed sync of `target`; an internal error stays one.
     /// The message of a sync error is not used, as it may name the remote's
     /// internals
     pub(crate) fn into_outcome(
         self,
         target: &odf::DatasetHandle,
-    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
+    ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError>
+    where
+        TJobError: SyncJobError,
+    {
         match &self {
             Self::Endpoint(e) => match Self::failed_by_endpoint(e) {
                 Some(outcome) => Ok(outcome),

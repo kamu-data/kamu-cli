@@ -21,13 +21,18 @@ use kamu_core::{
 };
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::{TaskPayload, TaskResourceSpec};
-use kamu_task_system_services::{TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
+use kamu_task_system_services::{
+    JobTaskWorker,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskWorker,
+};
 use thiserror::Error;
 
 use crate::{
     InputDatasetCompacted,
     JobTaskOutcome,
-    JobTaskWorker,
     VerificationFailed,
     VerificationProblem,
     VerifyResultPayload,
@@ -216,7 +221,7 @@ impl VerifyTaskWorker {
 /// How a run of the job ended without a result. The job takes no hooks, so only
 /// the worker stops it
 #[derive(Debug, Error)]
-pub(crate) enum VerifyTaskError {
+pub enum VerifyTaskError {
     #[error(transparent)]
     Verification(#[from] VerificationError),
 

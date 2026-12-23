@@ -805,8 +805,8 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
 | `SyncEndpointResolver` | `src/domain/task-system/domain/src/services/` |
 | `TaskQueueService`, `SyncEndpointResolverImpl` | `src/domain/task-system/services/src/services/` |
-| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
-| Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskError` | `src/adapter/task-dataset/src/{workers,sync,task_payloads}/` |
+| `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `JobTaskWorker`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
+| Workers of dataset tasks and their payloads: `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskError` | `src/adapter/task-dataset/src/{workers,sync,task_payloads}/` |
 | Worker of webhook deliveries and its payloads | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue and wakeup test suites | `src/infra/task-system/repo-tests/src/{task_queue_repository,task_worker_wakeup_source}_test_suite.rs` |

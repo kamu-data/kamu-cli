@@ -18,6 +18,7 @@ use kamu_core::{
     TransformResult,
 };
 use kamu_task_system_services::{
+    JobTaskWorker,
     TaskExecution,
     TaskExecutionEnd,
     TaskExecutionError,
@@ -25,7 +26,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{InputDatasetCompacted, JobTaskOutcome, JobTaskWorker, TransformResultPayload};
+use crate::{InputDatasetCompacted, JobTaskOutcome, TransformResultPayload};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

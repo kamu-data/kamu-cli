@@ -13,6 +13,7 @@ use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt, SyncToJobE
 use kamu_resources::DeclarativeResourceState;
 use kamu_task_system::{SyncDirection, TaskPayload, TaskResourceSpec};
 use kamu_task_system_services::{
+    JobTaskWorker,
     OnCancellation,
     TaskExecution,
     TaskExecutionEnd,
@@ -21,7 +22,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{JobTaskOutcome, JobTaskWorker, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
+use crate::{JobTaskOutcome, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
