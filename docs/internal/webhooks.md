@@ -329,8 +329,11 @@ triggered when nothing changed since the watermark reports `old_hash` equal to `
 | --- | --- |
 | `webhook_subscription_events` | the event store: `event_id`, `subscription_id`, `created_at`, `event_type`, `event_payload` |
 | `webhook_subscriptions` | a projection for lookups: `dataset_id`, `event_types`, `status`, `label`, `last_event_id` |
-| `webhook_deliveries` | one row per attempt: request payload and headers, `requested_at`, and the nullable response code, body, headers and `response_at`. Each row has an ID of its own; the stored headers name the delivery and the attempt |
+| `webhook_deliveries` | one row per attempt: request payload and headers, `requested_at`, and the nullable response code, body, headers and `response_at` |
 | `webhook_watermarks` | one row per (subscription, event type) with a watermark ([§8](#8-flow-integration)): the opaque `watermark` JSON |
+
+Each `webhook_deliveries` row has an ID of its own; the stored headers name the delivery and the
+attempt.
 
 | Rule | Where |
 | --- | --- |
@@ -387,7 +390,11 @@ position the receiver answered with 2xx:
 | Update, event type disabled | removed |
 | Pause, resume, mark unreachable, reactivate | kept, so activation catches up from it |
 | Remove the subscription, by the use case or with its dataset | removed; subscription rows are kept with status `REMOVED`, so this is not a cascade |
-| Delivery answered 2xx | set to the watermark the task carries, in the transaction that records the response. A delivery still running when its event type is disabled or its subscription removed sets it again; nothing reads it then, and enabling the event type replaces it with a starting value |
+| Delivery answered 2xx | set to the watermark the task carries, in the transaction that records the response |
+
+A delivery still running when its event type is disabled or its subscription removed sets the
+watermark again; nothing reads it then, and enabling the event type replaces it with a starting
+value.
 
 The deliver controller puts the new watermark (`{ "head": new_hash }`) into the task next
 to the payload, and `WebhookDeliveryService::record_response` stores it once the receiver accepts the
@@ -490,8 +497,16 @@ The startup checks are in `src/app/cli/src/app.rs`; the full reference is genera
 | Flow agent running delivery flows: activation by push and by an upstream ingest flow, batching, retries, stop policy, breaking changes, catch-up at startup and on resume | `src/domain/flow-system/services/tests/tests/test_flow_agent/test_webhook_delivery.rs` |
 | GraphQL subscription management | `src/adapter/graphql/tests/tests/test_gql_webhook_subscriptions.rs` |
 | GraphQL view of delivery flows: description, failure reasons, history, unreachable and reactivated subscriptions | `src/adapter/graphql/tests/tests/flows/test_gql_webhook_flow_runs.rs` |
-| End to end against a local `wiremock` receiver: signed delivery, tampering rejected, secret rotation, failure reasons, retry, unreachable and reactivated subscriptions, external targets rejected; the main scenarios run in both task systems | `src/e2e/app/cli/repo-tests/src/test_webhooks.rs`, wired in `src/e2e/app/cli/{sqlite,postgres}/tests/tests/test_webhooks.rs` |
+| End to end against a local `wiremock` receiver (scenarios listed below); the main scenarios run in both task systems | `src/e2e/app/cli/repo-tests/src/test_webhooks.rs`, wired in `src/e2e/app/cli/{sqlite,postgres}/tests/tests/test_webhooks.rs` |
 | Receiver-side verification, as a customer implements it from [§6](#6-delivery), checked against a real recorded delivery | `src/e2e/app/cli/repo-tests/src/webhook_receiver/` |
+
+The end-to-end scenarios cover:
+
+- signed delivery, and tampering rejected;
+- secret rotation;
+- failure reasons and retry;
+- unreachable and reactivated subscriptions;
+- external targets rejected.
 
 ### Behaviour by design
 

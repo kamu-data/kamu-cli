@@ -237,9 +237,20 @@ the events.
 | `RetryPolicyModified` | Replaces the retry policy after a configuration change. Rejected once the flow has a task |
 | `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time. Also names the `Task` resource that runs the task, or none for a task of the legacy task system |
 | `TaskRunning` | Sets `running_since`, clears the start condition. Recorded once per task |
-| `TaskFinished` | Clears the start condition. Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed`. Rejected unless a task awaits or has an executor |
-| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes. Also ends a flow with a `Failed` outcome while it awaits no task, when the task of its next attempt is refused (`Flow::fail_before_task`); this clears the planned activation time, and the stores drop the flow from the due ones |
+| `TaskFinished` | Clears the start condition; sets the outcome or a retry (below). Rejected unless a task awaits or has an executor |
+| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes. Also ends a flow whose next task is refused (below) |
 | `Aborted` | Outcome `Aborted`; idempotent; rejected after success |
+
+What `TaskFinished` does, by how the task finished:
+
+- success: outcome `Success`;
+- cancelled: outcome `Aborted`;
+- failure with `next_attempt_at`: back to waiting, with that activation time (`Retrying`);
+- failure without it: outcome `Failed`.
+
+`Completed` also ends a flow with a `Failed` outcome while it awaits no task, when the task of its next
+attempt is refused (`Flow::fail_before_task`). This clears the planned activation time, and the stores
+drop the flow from the due ones.
 
 `Flow::on_task_finished` computes `next_attempt_at` from the retry policy only for
 **recoverable** failures, with the attempt number equal to the number of tasks so far — so
@@ -451,15 +462,17 @@ rolls back the whole activation, including the task.
 
 - **A legacy task** comes from `build_task_logical_plan` and names its flow in the metadata
   `METADATA_TASK_FLOW_ID`.
-- **A `Task` resource** comes from `FlowController::build_task_request`, which gives its spec and account.
-  `None` means that the flow runs only in the legacy task system; which controllers
-  build one is in [Flow types](#10-flow-types). `FlowTaskService` applies the resource on behalf of the
-  node, with the [flow's resource ID](#resource-id-of-a-flow) in its owner references. The task [runs with the
-  permissions](task-resources.md#whom-a-task-runs-as) of that account, so a flow fails once the owner of its dataset
-  loses access to an input. Its numeric task ID
-  comes from the sequence of the legacy tasks, so one history can hold both. Apply would refuse the same task
-  again, so a refusal fails the flow for good, with the refusal as an unrecoverable error, such as when a secret set
-  that a push names was deleted after the trigger.
+- **A `Task` resource:**
+  - Its spec and account come from `FlowController::build_task_request`. `None` means that the flow runs
+    only in the legacy task system; which controllers build one is in [Flow types](#10-flow-types).
+  - `FlowTaskService` applies the resource on behalf of the node.
+  - Its owner references hold the [flow's resource ID](#resource-id-of-a-flow).
+  - The task [runs with the permissions](task-resources.md#whom-a-task-runs-as) of that account, so a
+    flow fails once the owner of its dataset loses access to an input.
+  - Its numeric task ID comes from the sequence of the legacy tasks, so one history can hold both.
+  - A refusal to apply fails the flow for good, with the refusal as an unrecoverable error, since apply
+    would refuse the same task again. An example is a secret set that a push names, deleted after the
+    trigger.
 
 ### Progress of a task
 
@@ -547,17 +560,21 @@ its deletion, which cancels it, unless it already finished.
 
 | Started by | Effect on the other side |
 | --- | --- |
-| Abort of the flow (`FlowAbortHelper::abort_flow`) | Cancels the task the flow still waits for (`FlowState::awaited_task_id`). Earlier tasks have finished |
+| Abort of the flow (`FlowAbortHelper::abort_flow`) | Cancels the unfinished task of the flow, as the next table says for each task system |
 | Deletion of the `Task` resource | Once the task finishes as `Cancelled`, the flow is aborted and its active schedule paused, as if the flow was cancelled. If the worker completes its work anyway, the flow takes that outcome and the schedule goes on |
 
-A legacy task is cancelled in the transaction that aborts the flow. For a `Task` resource, the abort
-only says what happened to the flow: the projector of the [process state](#projector-reactions) posts
-`FlowProcessLifecycleMessage::FlowAborted`, and `FlowTaskMessageConsumer` requests the deletion of the
-flow's latest task (`FlowState::last_task_resource_id`). It leaves alone a task that has finished, such as the
-attempt of a flow aborted while waiting for its retry, or whose deletion was requested already: the snapshot of
-the resource says both. A worker may be writing to the resource at that
-moment: the consumer retries on such a conflict, while a conflict inside the abort would roll the abort
-back, and stop a consumer that started it.
+How an abort of the flow reaches its task:
+
+| | Legacy task | `Task` resource |
+| --- | --- | --- |
+| When | In the transaction that aborts the flow | Later: the abort only says what happened to the flow |
+| How | Cancelled directly | The projector of the [process state](#projector-reactions) posts `FlowProcessLifecycleMessage::FlowAborted`; `FlowTaskMessageConsumer` requests the deletion of the task |
+| Which task | The one the flow waits for (`FlowState::awaited_task_id`), which can only be its latest | The flow's latest task (`FlowState::last_task_resource_id`) |
+| Left alone | — | A finished task, such as the attempt of a flow aborted while waiting for its retry, or one whose deletion was requested already |
+| A worker writing to the resource at that moment | — | The consumer retries on the conflict |
+
+The snapshot of the resource says whether its task finished or its deletion was requested. The deletion is not requested inside the abort, as a conflict there would roll the abort back,
+and stop a consumer that started it.
 
 ### Consumed messages
 
@@ -956,14 +973,26 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerCompactionFlow(compactionConfigInput?)` | same | root; config validated |
 | `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
-| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: every input of the replayed transforms, also of transforms replaced since, readable by the caller (`TransformInputsAccessChecker::check_replayed_inputs`). A root has nothing to replay |
-| `runs.triggerPushFlow(pushConfigInput)` | same | no push flow of the dataset pending, as it would take the trigger in without its destination; a network address of the destination, at most 1 KiB; each set that `auth` names is in the account of the dataset's owner and usable by the caller, whose references become handles in the configuration (`SyncEndpointResolver`, which applying a task uses too) |
+| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: the replayed inputs are readable by the caller (below) |
+| `runs.triggerPushFlow(pushConfigInput)` | same | no pending push flow; the destination's address; the sets that `auth` names (below) |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
 | `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
 | `triggers.resumeFlow(type)` / `resumeFlows` | `resume_flow_trigger` / `resume_flow_triggers_for_scopes` | flow preconditions of each trigger it resumes, which for `resumeFlow` includes a trigger of a [removed scope](#11-scope-removal-and-external-events) it revives; `resumeFlows` resumes none if one fails |
 | `configs.setIngestConfig(ingestConfigInput, retryPolicyInput?)` | `FlowConfigurationService::set_configuration` | root, flow preconditions |
 | `configs.setCompactionConfig(compactionConfigInput, retryPolicyInput?)` | same | root, config validated |
+
+`triggerVerifyFlow` with `replayTransform` checks that the caller can read every input of the replayed
+transforms, also of transforms replaced since (`TransformInputsAccessChecker::check_replayed_inputs`). A
+root has nothing to replay.
+
+`triggerPushFlow` checks:
+
+- no push flow of the dataset is pending, as it would take the trigger in without its destination;
+- the destination has a network address, of at most 1 KiB;
+- each set that `auth` names is in the account of the dataset's owner and usable by the caller. Its
+  references become handles in the configuration (`SyncEndpointResolver`, which applying a task uses
+  too).
 
 A manual run passes the given configuration as a forced snapshot ([§6](#6-scheduling)); the stored
 configuration is untouched. Reset, verify and push configurations can only be passed this way — there is no

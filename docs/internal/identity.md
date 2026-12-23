@@ -136,11 +136,14 @@ flowchart TD
 - It lives for the whole of `app::run`. A `CatalogWeakRef` falls back to the next live catalog in
   its chain, which holds no principal.
 
-**A `Task` is the exception: its worker runs as the task's own identity.** The agent that claims it and records its
-progress stays in the background catalog, while the work is resolved from a catalog of its own for each execution. That one
-is another sibling on the same parent, which the background catalog holds as `TaskExecutionParentCatalog`. A singleton
-that keeps a `CatalogWeakRef` must therefore not be first resolved by a job: its later work would lose its principal with
-the execution. The agents are, by the start of the server; nothing else a job reaches keeps one.
+**A `Task` is the exception: its worker runs as the task's own identity.**
+
+- The agent that claims the task and records its progress resolves its components from the background catalog.
+- The task's work resolves them from a catalog of its own for each execution: another sibling on the same parent,
+  which the background catalog holds as `TaskExecutionParentCatalog`.
+
+A singleton that keeps a `CatalogWeakRef` must not be first resolved by a job: its later work would lose its principal
+with the execution. The agents are first resolved by the start of the server; nothing else a job reaches keeps one.
 
 The command itself still resolves from the CLI catalog and runs as the caller.
 

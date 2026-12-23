@@ -670,16 +670,17 @@ nothing new ends the task as `NoOp`.
 
 Before each run, the worker checks the source again (`SyncEndpointRules`), as the identity of the task may have lost
 the administrator role since apply, and reads the values that `auth` names as that identity (`SyncTaskEndpoint`).
-Without `auth`, the credentials depend on the task:
+Without `auth`, the credentials depend on who created the task:
 
-| The task | Uses |
-| --- | --- |
-| A pull the node created, such as for a flow, or a task running as an administrator | What the node has access to: its stored access tokens, its cloud credentials, its disk and IPFS |
-| Any other, a push the node created for a flow included: anyone who maintains the dataset may start that flow | No credentials |
+| Created by | The task | Uses |
+| --- | --- | --- |
+| The node | A pull, such as for a flow | What the node has access to: its stored access tokens, its cloud credentials, its disk and IPFS |
+| A user | One running as an administrator | What the node has access to, as above |
+| The node | A push, such as for a flow: anyone who maintains the dataset may start that flow | No credentials |
+| A user | One running as anyone else | No credentials |
 
 Unless the node created a pull, or the identity is an administrator, the remote and every server it sends the
-transfer to must be at a public address ([dataset-sync.md](dataset-sync.md#4-sync-requests)). A push the node created
-for a flow may reach any address only when its identity, the dataset's owner, is an administrator. Such a refusal
+transfer to must be at a public address ([dataset-sync.md](dataset-sync.md#credentials-and-addresses)). Such a refusal
 fails the task as a broken rule of apply.
 
 Besides the [shared failures](#dataset-operations), where `ExecutionDenied` stands for a local refusal of the target
@@ -698,11 +699,13 @@ or of an input that the pulled blocks activate:
 ### SyncTo
 
 `SyncToTaskWorker` pushes a local dataset to a remote one through `SyncToJob`, the job of `kamu push`, with the
-endpoint and its credentials checked and read as for a [`SyncFrom`](#syncfrom). `force` lets the push replace a
-remote history that has diverged, and `createIfNotExists`, `true` unless set, lets it create the remote dataset.
+endpoint and its credentials checked and read as for a [`SyncFrom`](#syncfrom). A push the node created for a flow
+runs as the dataset's owner, so it may reach any address only when the owner is an administrator. `force` lets the
+push replace a remote history that has diverged, and `createIfNotExists`, `true` unless set, lets it create the remote
+dataset.
 
 The saved plan, a `SyncToPlan`, holds the head it pushes and the remote head it replaces, and a later attempt
-[follows it](dataset-sync.md#4-sync-requests): it pushes the same head, takes a remote already at that head for its
+[follows it](dataset-sync.md#push-to-a-remote): it pushes the same head, takes a remote already at that head for its
 own success, and fails if the remote moved anywhere else. The result is a `SyncResult`, recorded once the remote has
 committed; a remote at the head already ends the task as `NoOp`.
 

@@ -99,6 +99,8 @@ the repository model and both protocols. This page does not restate them; read t
 
 ## 4. Sync requests
 
+### Credentials and addresses
+
 A dataset behind a URL is a `SyncRefRemote`: opened through `DatasetFactory` as an `odf::Dataset`
 over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its `RemoteAccess` names
 (`RemoteCredentials`):
@@ -129,6 +131,8 @@ chooses. The WebSocket host and an S3-compatible store's host are checked once b
 change between the check and the connection can evade. A refusal is `UnsupportedProtocol`. A proxy set in the
 environment resolves names itself, so the filter does not apply behind one.
 
+### Request types
+
 | Request | Source | Destination | Run by |
 | --- | --- | --- | --- |
 | `SyncToRequest` (push) | `ResolvedDataset`: a dataset of this node, and the head to push | `SyncRefRemote`: a dataset behind a URL, and the head it is expected at | `SyncToJob`: `SyncService::sync_to`, which also moves the destination's `HEAD` |
@@ -152,7 +156,9 @@ the reference carries an alias.
   its two halves apart: `resolve_sync_source` in its transaction, and `resolve_sync_destination`,
   which may call the remote, after it. Each also reads the head of its side.
 
-**Pull into a local dataset** (`SyncFromJob`) reads the target, transfers, then commits:
+### Pull into a local dataset
+
+`SyncFromJob` reads the target, transfers, then commits:
 
 | Step | Transaction | Does |
 | --- | --- | --- |
@@ -169,7 +175,9 @@ writes nothing to the database: database-backed storage only needs one to build 
 is detached before the transaction ends. Storage takes over a unit left without `HEAD` by an
 earlier failed pull, so the next pull continues into it.
 
-**Push to a remote** (`SyncToJob`) reads both heads before the transfer and passes them on, so an
+### Push to a remote
+
+`SyncToJob` reads both heads before the transfer and passes them on, so an
 attempt sends exactly that snapshot, however the source moves during it. The destination commits, in
 no transaction of this node. Every attempt first authorizes `SyncTo` on the source. A caller that
 stored the plan of an earlier attempt (`SyncToPlanPayload`) gets the push of that plan, decided by
@@ -192,6 +200,8 @@ reset away from it, the attempt fails with `RefMoved` and the next one plans aga
 A push to IPNS publishes the dataset directory as it is stored and compares the heads itself
 ([§6.3](#63-ipfs)), so the heads of its request are not used.
 
+### Runners and errors
+
 `kamu push` and the `SyncTo` task ([task-resources.md](task-resources.md#syncto)) run `SyncToJob`. It reports a
 source that the principal may not read, or that does not exist, as `SyncToJobError::SourceNotFound`, another local
 refusal as `SyncToJobError::Access`, and the remote's missing dataset and refusal as `SyncError`s.
@@ -202,6 +212,8 @@ refusal as `SyncToJobError::Access`, and the remote's missing dataset and refusa
 target or of an input that the pulled blocks activate, as `SyncFromJobError::Access`, and a refusal by the remote as
 `SyncError::Access`. Listeners follow the
 rule in [dataset-pull.md](dataset-pull.md#63-listeners).
+
+### Options and results
 
 `SyncOptions`:
 

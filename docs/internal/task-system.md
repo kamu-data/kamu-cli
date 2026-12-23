@@ -527,10 +527,16 @@ as the [`SyncTo` task](task-resources.md#syncto) does with `flowSystem.taskSyste
 | | Push task | `SyncTo` task |
 | --- | --- | --- |
 | Runs as | the node | its identity |
-| Credentials without `auth` | none | the node's, for a task an administrator applied; none for one a push flow created ([rules](task-resources.md#syncfrom)) |
-| Addresses | network ones only; any network address if an administrator started the flow (`started_by_administrator`, recorded at the trigger), public ones otherwise | any but IPFS for a task an administrator applied; public network ones otherwise |
+| Credentials without `auth`, started by an administrator | none | the node's ([rules](task-resources.md#syncfrom)) |
+| Credentials without `auth`, otherwise | none | none |
+| Addresses, started by an administrator | any network address | any but IPFS |
+| Addresses, otherwise | public network ones | public network ones |
 | Values that `auth` names | read as the node; the plan holds them as handles, resolved for the caller who asked for the push | read as the identity |
 | A later attempt | plans afresh | follows the stored `SyncToPlan` |
+
+"Started by an administrator" means, for a push task, that an administrator started the flow
+(`started_by_administrator`, recorded at the trigger), and for a `SyncTo` task, that an administrator
+applied it.
 
 The runner sorts errors through `SyncTaskError::into_outcome` into `TaskError::general` with the same
 message and recoverability; an internal error stays empty and recoverable. The success result is

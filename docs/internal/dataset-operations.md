@@ -77,17 +77,8 @@ flowchart LR
   each time (the shared steps are in
   [`job_target.rs`](../../src/infra/core/src/dataset_jobs/job_target.rs)). Jobs own these transactions; nothing above them opens one around an operation
   ([database-transactions.md](database-transactions.md#31-who-owns-a-transaction)).
-- **Job hooks** (`JobHooks`, taken by every job except `VerifyJob`) let a caller that records progress write
-  it in the job's own transactions: the plan in the first, the result in the one that moves `HEAD`.
-  A hook that fails rolls its transaction back and ends the job. Only a commit that another writer interrupted is
-  redone, alone and with at most 3 tries in all: it takes no second engine run, nor a second fetch, which could lose
-  the data of a source that delivers it once, such as MQTT, nor a second transfer of a pull. A moved `HEAD` is no
-  interruption: the work is based on the old one, so the job fails. `ResetJob` has a single transaction and no plan to report: interrupted, it ends, and
-  its caller may run it again. The workers of `Task` resources use them
-  (`TaskJobHooks`); `kamu pull` and the task runners pass `JobAttempt::untracked()`, whose hooks do nothing.
-  `SyncToJob` reports only its plan, before the transfer, as the remote commits
-  ([dataset-sync.md](dataset-sync.md#4-sync-requests)).
-  `VerifyJob` takes none: it commits nothing, and an interrupted verification starts over at the head of that moment.
+- **Job hooks** let a caller that records progress write it in the job's own transactions
+  ([below](#job-hooks)).
 - **Use cases** that cover several operations (`PullDatasetUseCase`, `PushDatasetUseCase`) plan
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,
   `kamu reset` and `kamu verify` run their one job directly. `PushIngestDataUseCase` is not a job:
@@ -99,6 +90,27 @@ flowchart LR
   ([`span_outcome.rs`](../../src/infra/core/src/utils/span_outcome.rs)). `dataset_deleted` also
   covers a dataset the principal can no longer read, which the guard reports as not found;
   `stopped` is a job that a hook of its caller ended.
+
+### Job hooks
+
+A caller that records progress passes hooks (`JobHooks`) that write it in the job's own
+transactions: the plan in the first, the result in the one that moves `HEAD`. Every job takes them
+except `VerifyJob`. The workers of `Task` resources use them (`TaskJobHooks`); `kamu pull` and the
+task runners pass `JobAttempt::untracked()`, whose hooks do nothing.
+
+A hook that fails rolls its transaction back and ends the job. A moved `HEAD` is no interruption:
+the work is based on the old one, so the job fails.
+
+| Job | Reports through its hooks | Commit interrupted |
+| --- | --- | --- |
+| `PollingIngestJob`, `TransformJob`, `SyncFromJob`, `CompactionJob` | its plan, then its result | the commit is redone, see below |
+| `ResetJob` | its result only: a single transaction and no plan to report | it ends, and its caller may run it again |
+| `SyncToJob` | its plan only, before the transfer, as the remote commits ([dataset-sync.md](dataset-sync.md#push-to-a-remote)) | no commit of this node to interrupt |
+| `VerifyJob` | nothing: it takes no hooks and commits nothing | an interrupted verification starts over at the head of that moment |
+
+Only a commit that another writer interrupted is redone, alone and with at most 3 tries in all. It
+takes no second engine run, nor a second fetch, which could lose the data of a source that delivers
+it once, such as MQTT, nor a second transfer of a pull.
 
 ---
 

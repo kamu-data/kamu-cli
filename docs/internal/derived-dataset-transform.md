@@ -334,9 +334,9 @@ A successful run leaves nothing behind ([§10](#10-local-files)).
 | `kamu pull <derivative>` | `PullCommand` → `PullDatasetUseCaseImpl` → `PullTransformJob` → `TransformJob` → planner, executor | per pull ([dataset-pull.md](dataset-pull.md#7-authorization)) | pull planning in one transaction per pull; per job, the rule of [§4.4](#44-transactions) ([dataset-pull.md](dataset-pull.md#62-per-job-runners)) | after each job |
 | Transform flow, legacy task | `DerivedDatasetFlowSensor` → `FlowControllerTransform` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner::run_transform_update` → `TransformJob` | `Transform` in the job, which always passes for `Principal::Node`, as which the task runs; the GraphQL mutations that configure or trigger the flow check access ([flow-system.md](flow-system.md#12-graphql-api)) | the rule of [§4.4](#44-transactions), when the task runs | once |
 | `Transform` task resource, applied directly or created by the transform flow in the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) | `TransformTaskWorker` → `TransformJob` ([task-resources.md](task-resources.md#transform)) | `Transform` in the job, for [the task's identity](task-resources.md#whom-a-task-runs-as); applied directly, also Maintain [at apply](task-resources.md#2-task-resource) | the rule of [§4.4](#44-transactions), with the task's changes in the same transactions | once |
-| `kamu verify <derivative>` | `VerifyCommand` → `VerifyJob` → `VerificationPlan::build` → `build_transform_verification_plan`; then `VerificationServiceImpl` → `execute_verify_transform` | Read on the target; with replay, also Read on every input the replay reads (`get_verification_inputs`), checked before replaying (`Verify` through [`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs)) | the job's: authorization and the replay plan in one, the replay with none open; a replay that cannot be planned fails after the integrity checks, which explain a damaged chain better | never |
-| `Verify` task resource with `replayTransform`, applied directly or created by the verify flow in the `New` mode of `flowSystem.taskSystem` | `VerifyTaskWorker` → `VerifyJob` ([task-resources.md](task-resources.md#verify)) | as `kamu verify`, for [the task's identity](task-resources.md#whom-a-task-runs-as); applied directly, also Maintain [at apply](task-resources.md#2-task-resource) | the job's, as for `kamu verify`; the task records its outcome in one of its own | never |
-| Verify flow with `replayTransform`, legacy task | `FlowControllerVerify` → `VerifyDatasetTaskRunner` → `VerifyJob` ([task-system.md](task-system.md#76-verification)) | the task runs as `Principal::Node`; the mutation that starts the flow checks Maintain on the target and Read on the inputs that the replay reads ([flow-system.md](flow-system.md#mutations)) | the job's, as for `kamu verify` | never |
+| `kamu verify <derivative>` | `VerifyCommand` → `VerifyJob` → `VerificationPlan::build` → `build_transform_verification_plan`; then `VerificationServiceImpl` → `execute_verify_transform` | Read on the target; with replay, also on its inputs (see **Verify authorization**) | the job's: authorization and the replay plan in one, the replay with none open; a replay that cannot be planned fails after the integrity checks, which explain a damaged chain better | never |
+| `Verify` task resource with `replayTransform`, applied directly or created by the verify flow in the `New` mode of `flowSystem.taskSystem` | `VerifyTaskWorker` → `VerifyJob` ([task-resources.md](task-resources.md#verify)) | as `kamu verify`, for the task's identity; applied directly, also Maintain at apply | the job's, as for `kamu verify`; the task records its outcome in one of its own | never |
+| Verify flow with `replayTransform`, legacy task | `FlowControllerVerify` → `VerifyDatasetTaskRunner` → `VerifyJob` ([task-system.md](task-system.md#76-verification)) | the mutation that starts the flow; the task runs as `Principal::Node` | the job's, as for `kamu verify` | never |
 
 **`kamu pull`.** Planning, depth ordering, concurrency and authorization belong to pull
 ([dataset-pull.md](dataset-pull.md)). What matters for transforms: a transform at depth 1 sees
@@ -358,6 +358,15 @@ live here:
   the derivative; how it maps a diverged or never-pulled input to its outcome is owned by
   [task-system.md](task-system.md#71-update-dataset), and for the task resource by
   [task-resources.md](task-resources.md#transform).
+
+**Verify authorization.** `kamu verify` needs Read on the target; with replay, also Read on every
+input the replay reads (`get_verification_inputs`), checked before replaying (`Verify` through
+[`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs)).
+A `Verify` task resource is checked the same way, for
+[the task's identity](task-resources.md#whom-a-task-runs-as); one applied directly also needs
+Maintain [at apply](task-resources.md#2-task-resource). A legacy verify task runs as
+`Principal::Node`; the mutation that starts the flow checks Maintain on the target and Read on
+the inputs that the replay reads ([flow-system.md](flow-system.md#mutations)).
 
 **Verify.** `build_transform_verification_plan` collects the `ExecuteTransform` blocks in the
 requested range and rebuilds a request for each from the block's own inputs, offsets, checkpoint
