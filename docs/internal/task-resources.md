@@ -145,7 +145,9 @@ prepares it, its concurrency key, and whether reading a task takes `Maintain`. M
 The spec is immutable: `validate_spec_change` refuses every change, so a changed spec is rejected in
 plan and apply, and an identical one is a no-op.
 
-**Conditions.** All are scoped to the `Task` type, with these size limits:
+**Conditions.** All are scoped to the `Task` type (`TaskResource::CONDITION_APPLICATIONS`), with these
+size limits. The crate of a kind registers the conditions only its worker writes, as task-webhook does
+`WebhookDeliveryProgress`:
 
 | Condition | Owner | Writers | Carried | Limit |
 | --- | --- | --- | --- | --- |
@@ -803,7 +805,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 
 | Concern | Path |
 | --- | --- |
-| Spec forms, `TaskKindSpec`, `TypedTaskKind`, `Probe`, conditions, payloads, status rules, list columns; `WebhookRetrySchedule` | `src/domain/task-system/domain/src/resources/task/` |
+| Spec forms, `TaskKindSpec`, `TypedTaskKind`, `Probe`, conditions, payloads, status rules, list columns | `src/domain/task-system/domain/src/resources/task/` |
 | Schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
 | `TaskQueueRepository`, `TaskWorkerWakeupSource` | `src/domain/task-system/domain/src/repos/` |
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
@@ -817,7 +819,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | Plug-ins of the dataset kinds | `src/adapter/task-dataset/src/task_kinds/` |
 | `SyncEndpointRules`, `SyncAddressConfig`, `SyncEndpointResolver` and its implementation | `src/adapter/task-dataset/src/sync/` |
 | Workers of dataset tasks and their payloads: `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskError` | `src/adapter/task-dataset/src/{workers,sync,task_payloads}/` |
-| Plug-in, worker and payloads of webhook deliveries | `src/adapter/task-webhook/src/{task_kinds,workers,task_payloads}/` |
+| Plug-in, `WebhookRetrySchedule`, the `WebhookDeliveryProgress` condition and its schema, worker and payloads of webhook deliveries | `src/adapter/task-webhook/src/{task_kinds,task_conditions,resource_extension_schemas,workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
 | Queue and wakeup test suites | `src/infra/task-system/repo-tests/src/{task_queue_repository,task_worker_wakeup_source}_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |

@@ -15,7 +15,6 @@ mod task_resource_spec;
 mod task_resource_spec_input;
 mod task_spec_canonicalization_error;
 mod task_spec_common;
-mod webhook_retry_schedule;
 
 pub use kamu_task_spec::*;
 pub use probe::*;
@@ -25,4 +24,3 @@ pub use task_resource_spec::*;
 pub use task_resource_spec_input::*;
 pub use task_spec_canonicalization_error::*;
 pub use task_spec_common::*;
-pub use webhook_retry_schedule::*;

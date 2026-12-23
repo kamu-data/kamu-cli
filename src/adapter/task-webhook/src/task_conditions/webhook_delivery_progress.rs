@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 pub const TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI: &str =
     "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDeliveryProgress";
-pub const TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC: &str =
-    include_str!("../../../../../schemas/tasks/v1alpha1/WebhookDeliveryProgress.json");
+pub const TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC: &str = include_str!(
+    "../../../../domain/task-system/schemas/tasks/v1alpha1/WebhookDeliveryProgress.json"
+);
 
 /// How often a `WebhookDelivery` task has sent its event. Written before each
 /// attempt, so that a worker taking over knows which attempts may have reached
@@ -46,5 +47,46 @@ impl odf::metadata::resources::ResourceExtensionType for WebhookDeliveryProgress
 }
 
 impl odf::metadata::resources::ResourceConditionType for WebhookDeliveryProgress {}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use pretty_assertions::assert_eq;
+    use serde_json::Value;
+
+    use super::*;
+
+    fn keys(object: &Value) -> BTreeSet<String> {
+        object.as_object().unwrap().keys().cloned().collect()
+    }
+
+    #[test]
+    fn test_the_document_requires_every_field_of_the_progress() {
+        let progress = serde_json::to_value(WebhookDeliveryProgress {
+            attempt: 2,
+            attempt_id: Uuid::from_u128(1),
+            failed_attempts: 1,
+        })
+        .unwrap();
+        let document: Value =
+            serde_json::from_str(TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC).unwrap();
+
+        assert_eq!(
+            document["$id"],
+            Value::from(TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI)
+        );
+        assert_eq!(keys(&document["properties"]), keys(&progress));
+        let required: BTreeSet<String> = document["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(required, keys(&progress));
+    }
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

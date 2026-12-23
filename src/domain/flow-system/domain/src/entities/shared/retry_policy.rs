@@ -25,7 +25,6 @@ pub struct RetryPolicy {
 
 impl RetryPolicy {
     pub fn new(max_attempts: u32, min_delay_seconds: u32, backoff_type: RetryBackoffType) -> Self {
-        // Validation?
         Self {
             max_attempts,
             min_delay_seconds,

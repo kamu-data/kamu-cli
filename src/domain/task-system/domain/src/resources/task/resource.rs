@@ -15,6 +15,8 @@ use kamu_resources::{
     DeclarativeResource,
     ResourceConditions,
     ResourceEventStore,
+    ResourceExtensionApplicationMeta,
+    ResourceExtensionScopeMeta,
     ResourceListColumnValueView,
     ResourcePresentation,
     ResourcePresentationDefinition,
@@ -55,6 +57,19 @@ impl ResourceSchemaProvider for TaskResource {
             LazyLock::new(|| TypeUri::new_unchecked(TaskResource::SCHEMA_STR));
         &TASK_SCHEMA
     }
+}
+
+impl TaskResource {
+    /// Where a condition of tasks applies: to resources of this type only, as
+    /// every condition of the task system and of the crates of its kinds
+    pub const CONDITION_APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        &[ResourceExtensionApplicationMeta {
+            scope: ResourceExtensionScopeMeta::ResourceType {
+                schema: Self::SCHEMA_STR,
+            },
+            preferred_name: None,
+            aliases: &[],
+        }];
 }
 
 impl DeclarativeResource for TaskResource {

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use dill::CatalogBuilder;
+use kamu_resources_services::ResourceExtensionSchemaDispatcherImpl;
 use kamu_task_system_services::{TaskWorkerAgent, TypedTaskKindSpec};
 
 use super::*;
@@ -27,6 +28,8 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
 /// worker's agent
 pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<TypedTaskKindSpec<WebhookDeliveryTaskKind>>();
+    catalog_builder
+        .add::<ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>>();
     catalog_builder.add::<WebhookDeliveryTaskWorker>();
     catalog_builder.add::<TaskWorkerAgent<WebhookDeliveryTaskWorker>>();
 }

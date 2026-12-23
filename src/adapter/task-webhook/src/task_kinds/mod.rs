@@ -8,5 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod webhook_delivery;
+mod webhook_retry_schedule;
 
 pub use webhook_delivery::*;
+pub use webhook_retry_schedule::*;

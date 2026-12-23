@@ -21,6 +21,7 @@ use internal_error::InternalError;
 use kamu_adapter_task_webhook::{
     WebhookDeliveryFailed,
     WebhookDeliveryFailureReason,
+    WebhookDeliveryProgress,
     WebhookDeliveryResultPayload,
     WebhookDeliveryTaskKind,
     WebhookDeliveryTaskWorker,
@@ -28,13 +29,7 @@ use kamu_adapter_task_webhook::{
 };
 use kamu_datasets::DatasetPermission;
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{
-    ClaimToken,
-    ExecutionDenied,
-    TaskQueueRepository,
-    TypedTaskKind,
-    WebhookDeliveryProgress,
-};
+use kamu_task_system::{ClaimToken, ExecutionDenied, TaskQueueRepository, TypedTaskKind};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,

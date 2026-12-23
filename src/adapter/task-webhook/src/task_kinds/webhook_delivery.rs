@@ -15,11 +15,12 @@ use kamu_task_system::{
     TaskSpecCommon,
     TaskSpecCommonInput,
     TypedTaskKind,
-    WebhookRetrySchedule,
 };
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use uuid::Uuid;
+
+use crate::WebhookRetrySchedule;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

@@ -12,8 +12,6 @@ use kamu_resources::{
     ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
-    ResourceExtensionScopeMeta,
-    ResourceSchemaProvider,
 };
 use kamu_resources_services::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 use kamu_task_system::{
@@ -21,12 +19,9 @@ use kamu_task_system::{
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_URI,
     TASK_CONDITION_TIMING_SCHEMA_DOC,
     TASK_CONDITION_TIMING_SCHEMA_URI,
-    TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC,
-    TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI,
     TaskExecutionIdentity,
     TaskResource,
     TaskTiming,
-    WebhookDeliveryProgress,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -38,15 +33,6 @@ const TASK_CONDITION_OUTCOME_SCHEMA_URI: &str =
 const TASK_CONDITION_PLAN_SCHEMA_URI: &str =
     "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan";
 
-const TASK_CONDITION_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::ResourceType {
-            schema: TaskResource::SCHEMA_STR,
-        },
-        preferred_name: None,
-        aliases: &[],
-    }];
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskStatusConditionSchema;
@@ -57,7 +43,8 @@ impl ResourceExtensionSchemaSpec for TaskStatusConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_STATUS_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: Some(1024),
@@ -75,7 +62,8 @@ impl ResourceExtensionSchemaSpec for TaskOutcomeConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_OUTCOME_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: None,
@@ -94,7 +82,8 @@ impl ResourceExtensionSchemaSpec for TaskPlanConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_PLAN_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: false,
         max_serialized_size: Some(64 * 1024),
@@ -111,7 +100,8 @@ impl ResourceExtensionSchemaSpec for TaskTimingConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_TIMING_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = Some(TASK_CONDITION_TIMING_SCHEMA_DOC);
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: Some(1024),
@@ -128,29 +118,11 @@ impl ResourceExtensionSchemaSpec for TaskExecutionIdentityConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = Some(TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC);
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: Some(4 * 1024),
-    });
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Not carried in messages, as [`TaskPlanConditionSchema`]
-pub struct WebhookDeliveryProgressConditionSchema;
-
-impl ResourceExtensionSchemaSpec for WebhookDeliveryProgressConditionSchema {
-    type Value = WebhookDeliveryProgress;
-
-    const SCHEMA_ID: &'static str = TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI;
-    const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
-    const DOCUMENT: Option<&'static str> =
-        Some(TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC);
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
-        carried: false,
-        max_serialized_size: Some(1024),
     });
 }
 
@@ -163,8 +135,6 @@ pub(crate) fn register_task_condition_schema_dispatchers(catalog_builder: &mut C
     catalog_builder.add::<ResourceExtensionSchemaDispatcherImpl<TaskTimingConditionSchema>>();
     catalog_builder
         .add::<ResourceExtensionSchemaDispatcherImpl<TaskExecutionIdentityConditionSchema>>();
-    catalog_builder
-        .add::<ResourceExtensionSchemaDispatcherImpl<WebhookDeliveryProgressConditionSchema>>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

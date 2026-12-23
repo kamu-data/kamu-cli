@@ -12,21 +12,17 @@ include = { workspace = true }
 edition = { workspace = true }
 publish = { workspace = true }
 
-
 [lints]
 workspace = true
 
-
 [lib]
 doctest = false
-
 
 [features]
 default = [
 ]
 testing = [
 ]
-
 
 [dependencies]
 background-agent-host = { workspace = true }
@@ -36,10 +32,12 @@ internal-error = { workspace = true }
 kamu-accounts = { workspace = true }
 kamu-datasets = { workspace = true }
 kamu-resources = { workspace = true }
+kamu-resources-services = { workspace = true }
 kamu-task-system = { workspace = true }
 kamu-task-system-services = { workspace = true }
 kamu-webhooks = { workspace = true }
 odf = { workspace = true }
+retry-backoff = { workspace = true }
 time-source = { workspace = true }
 
 async-trait = { version = "0.1", default-features = false }
@@ -62,7 +60,6 @@ url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false, features = [
     "v4",
 ] }
-
 
 [dev-dependencies]
 database-common = { workspace = true, features = [
