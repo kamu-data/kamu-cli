@@ -227,7 +227,7 @@ impl MoleculeViewGlobalActivitiesUseCaseImpl {
             .view_global_announcements_uc
             .execute(
                 molecule_subject,
-                MoleculeViewGlobalAnnouncementsMode::LatestSource,
+                MoleculeReadMode::LatestSource,
                 filters.map(|filters| MoleculeAnnouncementsFilters {
                     by_tags: filters.by_tags,
                     by_categories: filters.by_categories,
@@ -339,17 +339,17 @@ impl MoleculeViewGlobalActivitiesUseCase for MoleculeViewGlobalActivitiesUseCase
     async fn execute(
         &self,
         molecule_subject: &AccountHandle,
-        mode: MoleculeViewGlobalActivitiesMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalActivityListing, MoleculeViewGlobalActivitiesError> {
         match mode {
-            MoleculeViewGlobalActivitiesMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.global_activities_from_source(molecule_subject, filters, pagination)
                     .await
             }
 
-            MoleculeViewGlobalActivitiesMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.global_activities_from_search(molecule_subject, filters, pagination)
                     .await
             }

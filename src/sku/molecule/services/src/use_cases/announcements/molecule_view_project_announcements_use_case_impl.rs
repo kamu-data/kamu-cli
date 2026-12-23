@@ -173,17 +173,17 @@ impl MoleculeViewProjectAnnouncementsUseCase for MoleculeViewProjectAnnouncement
         &self,
         molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
-        mode: MoleculeViewProjectAnnouncementsMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectAnnouncementListing, MoleculeViewProjectAnnouncementsError> {
         match mode {
-            MoleculeViewProjectAnnouncementsMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.project_announcements_from_source(molecule_project, filters, pagination)
                     .await
             }
 
-            MoleculeViewProjectAnnouncementsMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.project_announcements_from_search(
                     molecule_subject,
                     molecule_project,

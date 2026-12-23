@@ -12,7 +12,7 @@ use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     MoleculeProject,
-    MoleculeViewProjectsMode,
+    MoleculeReadMode,
     MoleculeViewProjectsUseCase,
     OclId,
     Symbol,
@@ -113,11 +113,7 @@ pub(crate) async fn index_projects(
 
     // Load all projects for the organization account
     let projects_listing = molecule_view_projects_uc
-        .execute(
-            organization_account,
-            MoleculeViewProjectsMode::LatestSource,
-            None,
-        )
+        .execute(organization_account, MoleculeReadMode::LatestSource, None)
         .await
         .int_err()?;
 

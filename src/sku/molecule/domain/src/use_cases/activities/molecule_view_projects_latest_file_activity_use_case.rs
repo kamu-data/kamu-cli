@@ -13,20 +13,18 @@ use chrono::{DateTime, Utc};
 use internal_error::InternalError;
 use kamu_accounts::AccountHandle;
 
-use crate::{MoleculeViewGlobalActivitiesMode, OclId};
+use crate::{MoleculeReadMode, OclId};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[async_trait::async_trait]
 pub trait MoleculeViewProjectsLatestFileActivityUseCase: Send + Sync {
     /// Returns the event time of the latest data room file activity of each
-    /// given project; projects without file activity are absent.
-    ///
-    /// Reads the same data as the global activity listing, hence its mode.
+    /// given project; projects without file activity are absent
     async fn execute(
         &self,
         molecule_subject: &AccountHandle,
-        mode: MoleculeViewGlobalActivitiesMode,
+        mode: MoleculeReadMode,
         ocl_ids: &[OclId],
     ) -> Result<HashMap<OclId, DateTime<Utc>>, MoleculeViewProjectsLatestFileActivityError>;
 }

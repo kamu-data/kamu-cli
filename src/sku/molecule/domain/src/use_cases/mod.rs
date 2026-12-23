@@ -10,6 +10,7 @@
 mod activities;
 mod announcements;
 mod data_rooms;
+mod molecule_read_mode;
 mod projects;
 mod search;
 mod versioned_files;
@@ -17,6 +18,7 @@ mod versioned_files;
 pub use activities::*;
 pub use announcements::*;
 pub use data_rooms::*;
+pub use molecule_read_mode::*;
 pub use projects::*;
 pub use search::*;
 pub use versioned_files::*;

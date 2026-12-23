@@ -141,7 +141,7 @@ impl MoleculeMutV3 {
         let maybe_project_entity = find_project_uc
             .execute(
                 &molecule_subject,
-                MoleculeViewProjectsMode::LatestSource,
+                MoleculeReadMode::LatestSource,
                 ocl_id.into(),
             )
             .await

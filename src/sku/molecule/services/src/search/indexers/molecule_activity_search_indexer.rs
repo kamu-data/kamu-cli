@@ -15,7 +15,7 @@ use kamu_molecule_domain::{
     MoleculeDataRoomActivity,
     MoleculeDataRoomActivityPayloadRecord,
     MoleculeGlobalActivity,
-    MoleculeViewGlobalActivitiesMode,
+    MoleculeReadMode,
     MoleculeViewGlobalActivitiesUseCase,
     molecule_activity_search_schema as activity_schema,
     molecule_search_schema_common as molecule_schema,
@@ -117,7 +117,7 @@ pub(crate) async fn index_activities(
         let activities_listing = molecule_view_global_activities_uc
             .execute(
                 organization_account,
-                MoleculeViewGlobalActivitiesMode::LatestSource,
+                MoleculeReadMode::LatestSource,
                 None, /* no filters */
                 Some(PaginationOpts {
                     limit: BULK_SIZE,

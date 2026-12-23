@@ -11,7 +11,12 @@ use database_common::{EntityPageListing, PaginationOpts};
 use internal_error::InternalError;
 use kamu_accounts::AccountHandle;
 
-use crate::{MoleculeAnnouncement, MoleculeAnnouncementsFilters, MoleculeProject};
+use crate::{
+    MoleculeAnnouncement,
+    MoleculeAnnouncementsFilters,
+    MoleculeProject,
+    MoleculeReadMode,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -21,18 +26,10 @@ pub trait MoleculeViewProjectAnnouncementsUseCase: Send + Sync {
         &self,
         molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
-        mode: MoleculeViewProjectAnnouncementsMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectAnnouncementListing, MoleculeViewProjectAnnouncementsError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub enum MoleculeViewProjectAnnouncementsMode {
-    LatestProjection,
-    LatestSource,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

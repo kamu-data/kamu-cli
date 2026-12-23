@@ -296,7 +296,7 @@ impl MoleculeViewProjectActivitiesUseCaseImpl {
             .execute(
                 molecule_subject,
                 molecule_project,
-                MoleculeViewProjectAnnouncementsMode::LatestSource,
+                MoleculeReadMode::LatestSource,
                 filters.map(|filters| MoleculeAnnouncementsFilters {
                     by_tags: filters.by_tags,
                     by_categories: filters.by_categories,
@@ -418,12 +418,12 @@ impl MoleculeViewProjectActivitiesUseCase for MoleculeViewProjectActivitiesUseCa
         &self,
         molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
-        mode: MoleculeViewProjectActivitiesMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectActivityListing, MoleculeViewDataRoomActivitiesError> {
         match mode {
-            MoleculeViewProjectActivitiesMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.project_activities_from_source(
                     molecule_subject,
                     molecule_project,
@@ -433,7 +433,7 @@ impl MoleculeViewProjectActivitiesUseCase for MoleculeViewProjectActivitiesUseCa
                 .await
             }
 
-            MoleculeViewProjectActivitiesMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.project_activities_from_search(
                     molecule_subject,
                     molecule_project,

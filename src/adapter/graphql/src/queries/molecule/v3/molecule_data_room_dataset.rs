@@ -404,7 +404,7 @@ impl MoleculeDataRoomEntry {
             .execute(
                 &molecule_subject,
                 &self.project.entity,
-                molecule_config.view_project_activities_mode(),
+                molecule_config.read_mode(),
                 Some(MoleculeActivitiesFilters {
                     by_tags: None,
                     by_categories: None,

@@ -174,16 +174,16 @@ impl MoleculeViewGlobalAnnouncementsUseCase for MoleculeViewGlobalAnnouncementsU
     async fn execute(
         &self,
         molecule_subject: &kamu_accounts::AccountHandle,
-        mode: MoleculeViewGlobalAnnouncementsMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalAnnouncementListing, MoleculeViewGlobalAnnouncementsError> {
         match mode {
-            MoleculeViewGlobalAnnouncementsMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.global_announcements_from_source(molecule_subject, filters, pagination)
                     .await
             }
-            MoleculeViewGlobalAnnouncementsMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.global_announcements_from_search(molecule_subject, filters, pagination)
                     .await
             }
