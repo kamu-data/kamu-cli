@@ -238,7 +238,7 @@ the events.
 | `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time. Also names the `Task` resource that runs the task, or none for a task of the legacy task system |
 | `TaskRunning` | Sets `running_since`, clears the start condition. Recorded once per task |
 | `TaskFinished` | Clears the start condition. Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed`. Rejected unless a task awaits or has an executor |
-| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes. Also ends a flow with a `Failed` outcome before it has a task, when its task is refused (`Flow::fail_before_task`); this clears the planned activation time, and the stores drop the flow from the due ones |
+| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes. Also ends a flow with a `Failed` outcome while it awaits no task, when the task of its next attempt is refused (`Flow::fail_before_task`); this clears the planned activation time, and the stores drop the flow from the due ones |
 | `Aborted` | Outcome `Aborted`; idempotent; rejected after success |
 
 `Flow::on_task_finished` computes `next_attempt_at` from the retry policy only for
@@ -577,8 +577,7 @@ aborts the flow via `FlowAbortHelper::abort_flow` (`Aborted`, and [cancellation]
 unfinished task) and, if the binding has an active schedule, **pauses** the trigger as a user pause
 (`FlowTriggerService::pause_active_schedule`).
 
-`FlowQueryServiceImpl` is a thin read wrapper over `FlowEventStore`: list all flows with an order,
-list scoped flows with filters (type, status, initiator) and order, list initiators, filter scopes
+`FlowQueryServiceImpl` is a thin read wrapper over `FlowEventStore`: list scoped flows with filters (type, status, initiator) and order, list initiators, filter scopes
 that have flows, get one flow or several by ID (missing ones are skipped with a warning). It also
 returns a flow's downstream activation links from `FlowActivationLinkRepository`.
 
@@ -620,7 +619,7 @@ trigger; batching itself happens in scheduling ([§6](#reactive-batching)), not 
 
 ### Propagation
 
-When a flow succeeds with a non-empty result, the flow agent calls the controller's
+When a flow succeeds with a non-empty result, `FlowTaskProgressService` calls the controller's
 `propagate_success`. A concurrent change of a downstream flow comes back as `SaveError::ConcurrentModification`,
 through the sensors (`FlowSensorSensitizationError::ConcurrentModification`) and `RunFlowError`, so that the
 consumer of a `Task` resource's progress can [process the message again](#progress-of-a-task). Dataset controllers turn the task result into a `ResourceUpdate` cause whose
@@ -728,7 +727,7 @@ Of `FlowProcessLifecycleMessage`, this repository consumes only `FlowAborted`
 
 ### Queries
 
-`FlowProcessStateQuery`: `try_get_process_state`, `has_any_process_states`, `list_processes`
+`FlowProcessStateQuery`: `try_get_process_state`, `list_processes`
 (filter by scope query, flow types, effective states, last-attempt window, last failure, next planned window, minimum failures;
 ordered by last attempt, next planned, last failure, failures, state or type) and `rollup` (counts
 per effective state and the worst failure streak).
@@ -922,12 +921,12 @@ verification any.
 | --- | --- | --- |
 | `Dataset.flows.configs.byType(datasetFlowType)` | `queries/datasets/dataset_flow_configs.rs` | `FlowConfigurationService::find_configuration` |
 | `Dataset.flows.triggers.byType(datasetFlowType)` | `queries/datasets/dataset_flow_triggers.rs` | `FlowTriggerService::find_trigger` |
-| `Dataset.flows.runs.getFlow(flowId)` | `queries/datasets/dataset_flow_runs.rs` | `FlowQueryService::get_flow`, after checking the flow's scope is this dataset; otherwise `FlowNotFound`. A push flow without `Maintain` is `FlowNotFound` too, as it shows where the dataset is pushed |
-| `Dataset.flows.runs.listFlows(page, perPage, filters, order)` | same | `FlowQueryService::list_scoped_flows`, without push flows for a caller without `Maintain` (`flow_types_visible_without_maintain`) |
+| `Dataset.flows.runs.getFlow(flowId)` | `queries/datasets/dataset_flow_runs.rs` | `FlowQueryService::get_flow`, after checking the flow's scope is this dataset; otherwise `FlowNotFound`. A push or webhook delivery flow is `FlowNotFound` without `Maintain` too, as it shows a destination |
+| `Dataset.flows.runs.listFlows(page, perPage, filters, order)` | same | `FlowQueryService::list_scoped_flows`, without push and webhook delivery flows for a caller without `Maintain` (`flow_types_visible_without_maintain`) |
 | `Dataset.flows.runs.listFlowInitiators` | same | `list_scoped_flow_initiators` + `AccountService` |
 | `Dataset.flows.processes.primary` | `queries/datasets/dataset_flow_processes.rs` | `FlowProcessStateQuery::try_get_process_state` for the ingest (root) or transform (derivative) binding; synthesizes an `Unconfigured` state if none |
 | `Dataset.flows.processes.webhooks { rollup, subprocesses }` | `queries/webhooks/webhook_flow_subprocess_group.rs` | `FlowProcessStateQuery::rollup` / `list_processes` over the dataset's subscription scopes |
-| `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets; push flows only for the account itself or an administrator |
+| `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets. `Account.flows` is open only to the account itself or an administrator, so every flow type shows |
 | `Account.flows.runs.listDatasetsWithFlow` | same | `FlowQueryService::list_flow_scopes_matching_scope_query` with the scope query `listFlows` uses unfiltered |
 | `Account.flows.processes.{primaryRollup, webhookRollup, fullRollup}` | `queries/accounts/account_flow_processes.rs` | `FlowProcessStateQuery::rollup` |
 | `Account.flows.processes.{primaryCards, webhookCards, allCards}` | same | `FlowProcessStateQuery::list_processes`; `allCards` returns the union `AccountFlowProcessCard = Dataset \| Webhook` |

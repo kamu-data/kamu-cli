@@ -99,7 +99,7 @@ heartbeat ([housekeeping.md](housekeeping.md#3-the-agent)).
 
 `plan_type` is `LogicalPlan::plan_type` (e.g. `UpdateDataset`, `HardCompactDataset`, `ResetDataset`,
 `DeliverWebhook`, `Probe`); label sets are pre-created at startup for every registered planner.
-`executor` is always `main` for now: the task agent runs one task at a time in-process. The label
+`executor` is `main`: the task agent runs one task at a time in-process. The label
 is reserved for clustered deployments running tasks on several execution nodes.
 
 ### Task workers
@@ -124,20 +124,21 @@ by `TaskDatasetOperationAuditor`; the log names the task, the identity, the oper
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `flow_agent_activations_total` | counter | `flow_type`, `outcome` = `activated` / `refused` / `skipped` / `failed` | Activation attempts of due flows. `refused`: apply refused the flow's task, so the flow failed for good. `skipped`: the flow changed concurrently, re-read next pass. `failed`: retried after `flowSystem.awaitingStepSecs` |
-| `flow_agent_activation_delay_seconds` | histogram | — | Time from a flow's scheduled activation moment to its activation |
+| `flow_agent_activation_delay_seconds` | histogram | — | Time from a flow's scheduled activation moment to its activation; observed for `activated` only |
 
 `flow_type` is the flow binding's type (e.g. `dev.kamu.flow.dataset.ingest`); label sets are
 pre-created at startup for every registered flow controller.
 
 ### Flow completion
 
-A flow completes once its final outcome is known: when its task finishes and no retry is left, or
-when it is aborted. Recorded by `FlowTaskProgressService` (task finished) and `FlowAbortHelper` (abort).
+A flow completes once its final outcome is known: when its task finishes and no retry is left, when
+apply refuses its task, or when it is aborted. Recorded by `FlowTaskProgressService` (task finished),
+the flow agent (task refused) and `FlowAbortHelper` (abort).
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `flow_system_flow_duration_seconds` | histogram | `flow_type`, `outcome` = `success` / `failed` | Time from the flow's first activation (its first task scheduled) to its completion, across all its tasks and retry backoff. Its `_count` is the number of completed flows |
-| `flow_system_flow_retries` | histogram (buckets `0, 1, 2, 3, 5, 10`) | `flow_type`, `outcome` = `success` / `failed` | Retried task attempts of a completed flow: a flakiness indicator |
+| `flow_system_flow_duration_seconds` | histogram | `flow_type`, `outcome` = `success` / `failed` | Time from the flow's first activation (its first task scheduled) to its completion, across all its tasks and retry backoff. A flow refused before its first task has no such time |
+| `flow_system_flow_retries` | histogram (buckets `0, 1, 2, 3, 5, 10`) | `flow_type`, `outcome` = `success` / `failed` | Retried task attempts of a completed flow: a flakiness indicator. Its `_count` is the number of completed flows |
 | `flow_system_flows_aborted_total` | counter | `flow_type` | Flows aborted: by a user, or by removing their trigger or dataset |
 
 A retried failure is not a completion: `failed` counts only flows that failed after exhausting
@@ -224,7 +225,7 @@ embedding kamu that pass it to `S3Context` do.
   fast failures, timeouts and cancellations would otherwise distort the percentiles of real runs.
 - **Counts come from histograms.** A histogram's `_count` already counts its events, so there is no
   separate counter for them (finished tasks are `task_agent_task_duration_seconds_count`, completed
-  flows `flow_system_flow_duration_seconds_count`). Fewer metrics to keep consistent, and alerts on
+  flows `flow_system_flow_retries_count`). Fewer metrics to keep consistent, and alerts on
   one metric.
 - **Recorded on save, not on commit.** Flow completions and projector states are recorded inside
   their transaction (only the projector instance built there knows its name), so a rolled back
@@ -269,7 +270,7 @@ Thresholds are starting points; tune them to the deployment (longest normal inge
 | Alert | Expression | Why |
 | --- | --- | --- |
 | Task failure rate | `sum by (plan_type) (increase(task_agent_task_duration_seconds_count{outcome="failed"}[30m])) / sum by (plan_type) (increase(task_agent_task_duration_seconds_count[30m])) > 0.2` and at least a few failures | Failing ingests / transforms, by kind |
-| Flow failure rate | `sum by (flow_type) (increase(flow_system_flow_duration_seconds_count{outcome="failed"}[30m])) / sum by (flow_type) (increase(flow_system_flow_duration_seconds_count[30m])) > 0.2` and at least a few failures | Failures after retries — what users see. A spike points at configuration or an external dependency |
+| Flow failure rate | `sum by (flow_type) (increase(flow_system_flow_retries_count{outcome="failed"}[30m])) / sum by (flow_type) (increase(flow_system_flow_retries_count[30m])) > 0.2` and at least a few failures | Failures after retries — what users see. A spike points at configuration or an external dependency |
 | Flow activations failing | `increase(flow_agent_activations_total{outcome="failed"}[15m]) > 0` | A failed flow is retried every `awaitingStepSecs`; a lasting increase means a flow stuck in retries |
 | Scheduler lagging | `histogram_quantile(0.95, rate(flow_agent_activation_delay_seconds_bucket[10m])) > 60`, `for: 15m` | Slow database, exhausted connection pool, or a burst of due flows |
 | Task worker failing to claim | `increase(task_worker_loop_errors_total[15m]) > 0`, `for: 15m` | The kind's agent keeps failing to claim or read the queue, usually the database: its queue does not move. It is not restarted, so "Agent restarting" stays quiet |

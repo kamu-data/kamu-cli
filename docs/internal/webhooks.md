@@ -16,7 +16,7 @@ to an https URL whenever something happens to a dataset. The only user-facing ev
 subscription is an event-sourced aggregate owned by the webhooks domain; it does not deliver
 anything itself. Enabling a subscription posts an outbox message, and the flow system turns it into
 a reactive trigger for the **webhook deliver flow** of that (subscription, event type). When the
-dataset updates, that flow runs a task whose runner calls the **delivery worker**: it signs the
+dataset updates, that flow runs a **deliver task** ([§6](#6-delivery)): it signs the
 payload with the subscription's secret (HMAC-SHA256 over an RFC 9421-style signature base), sends
 it, and records the request and response. Failed deliveries follow the flow's retry policy
 ([flow-system.md](flow-system.md#webhook-delivery)); after too many consecutive failures the flow
@@ -79,7 +79,7 @@ Out of scope, each with its own owner:
 | Label | Free text, at most 100 characters, trimmed; may be empty. Unique among a dataset's non-removed subscriptions when not empty | `WebhookSubscriptionLabel` |
 | Target URL | Where deliveries go; must be `https` and must not resolve to a loopback address ([§4](#4-subscription-lifecycle)) | `url::Url` |
 | Secret | The HMAC key a receiver shares with Kamu to verify signatures ([§5](#5-secrets)) | `WebhookSubscriptionSecret` |
-| Delivery | One HTTP attempt: the request sent and, if one came back, the response | `WebhookDelivery`, ID `WebhookDeliveryID` |
+| Delivery | One event sent to a receiver, in one or more HTTP attempts ([§6](#6-delivery)) | ID `WebhookDeliveryID`; each attempt is stored as a `WebhookDelivery` with the request and any response |
 
 A subscription always belongs to a dataset. The aggregate allows a dataset-less "system"
 subscription, but the create and update use cases reach `unimplemented!()` for it.
@@ -91,11 +91,11 @@ subscription, but the create and update use cases reach `unimplemented!()` for i
 | Crate | Path | Holds |
 | --- | --- | --- |
 | `kamu-webhooks` | `src/domain/webhooks/domain` | aggregates, entities, repository traits, use case and service traits, outbox messages, `WebhooksConfig` |
-| `kamu-webhooks-services` | `src/domain/webhooks/services` | use cases, secret generator, signer, sender, delivery worker, query service, dataset removal handler |
+| `kamu-webhooks-services` | `src/domain/webhooks/services` | use cases, secret generator, signer, sender, delivery service, delivery worker of legacy tasks, query service, dataset removal handler |
 | `kamu-webhooks-inmem` / `-postgres` / `-sqlite` | `src/infra/webhooks/*` | subscription event store, delivery repository and watermark repository |
 | `kamu-webhooks-repo-tests` | `src/infra/webhooks/repo-tests` | shared repository test suites |
 | `kamu-adapter-flow-webhook` | `src/adapter/flow-webhook` | flow scope, deliver controller, sensor, payload, event bridge, startup recovery job |
-| `kamu-adapter-task-webhook` | `src/adapter/task-webhook` | deliver task planner and runner |
+| `kamu-adapter-task-webhook` | `src/adapter/task-webhook` | worker of `WebhookDelivery` tasks; planner and runner of legacy deliver tasks |
 | `kamu-adapter-graphql` | `src/adapter/graphql/src/{queries,mutations}/webhooks*` | subscription queries and mutations |
 
 ```mermaid
@@ -107,7 +107,7 @@ flowchart LR
     DS["dataset HEAD moves"] --> SEN["DatasetUpdatedWebhookSensor"]
     SEN --> FT
     FT --> TASK["deliver task<br/>(task-webhook)"]
-    TASK --> W["WebhookDeliveryWorker"]
+    TASK --> W["task worker or runner,<br/>WebhookDeliveryService"]
     W --> DR[("delivery<br/>repository")]
     W -- "signed POST" --> RCV["receiver"]
     FT -- "stopped automatically" --> BR
@@ -197,16 +197,16 @@ The encryption key is passed to the domain whenever it is configured, whatever
 ## 6. Delivery
 
 The task of a deliver flow runs in one of two [task systems](flow-system.md#activation). Both take
-the same three steps. `WebhookDeliveryService` does the first and the last, in the caller's
-transactions:
+the same three steps. `WebhookDeliveryService` does the first and the last, each in a transaction
+the caller opens:
 
-1. **Prepare** (own transaction): load the subscription, serialize the payload once, build the
+1. **Prepare** (a transaction): load the subscription, serialize the payload once, build the
    headers and signature over those exact bytes, and insert a `WebhookDelivery` with the request.
 2. **Send** (no transaction): `WebhookSenderImpl` posts the bytes.
-3. **Record** (own transaction): store the response status, headers and body on the delivery, and
+3. **Record** (another transaction): store the response status, headers and body on the attempt's `WebhookDelivery`, and
    on a 2xx status the watermark the task carries ([§8](#8-flow-integration)). Any send error
-   (connect, timeout or other) skips this step, leaving a request-only delivery. A body that
-   cannot be read is recorded as empty. A non-2xx status fails the task.
+   (connect, timeout or other) skips this step, leaving a request-only record. A body that
+   cannot be read is recorded as empty. A non-2xx status is a failed send, as is any send error.
 
 The callers differ in what they add:
 
@@ -217,6 +217,7 @@ The callers differ in what they add:
 | A delivery a user applied | Sends only while its identity maintains the dataset | Users apply none |
 | Delivery ID | The task's ID | New for each task |
 | A send cut off by a shutdown or a crash | Sent again as the next attempt of the same delivery | The task runs again, as a new delivery |
+| A failed send | Sent again within the task under the spec's `retryPolicy`, which deliver flows leave unset; else the task fails | The task fails |
 | Flow retry | A new task, so a new delivery | The same |
 
 **At least once.** A receiver can get one event twice: when Kamu stops after the receiver answered
@@ -390,11 +391,11 @@ position the receiver answered with 2xx:
 
 The deliver controller puts the new watermark (`{ "head": new_hash }`) into the task next
 to the payload, and `WebhookDeliveryService::record_response` stores it once the receiver accepts the
-delivery. Plans and tasks created before watermarks existed carry none and leave it unchanged.
+delivery. A plan or task without a watermark leaves it unchanged.
 
-Subscriptions created before watermarks existed got one from the backfill migration: the `new_hash`
-(or version 1 `newHash`) of their newest 2xx delivery, else the dataset's current head; removed
-subscriptions and datasets without a head got none.
+A backfill migration gives each existing subscription the `new_hash` (or version 1 `newHash`) of
+its newest 2xx delivery, else the dataset's current head; removed subscriptions and datasets
+without a head get none.
 
 **Catching up.** Dataset updates reach the sensor only while it is registered, so updates made
 before it is (right after a subscription is created, while it is paused or unreachable, while the
@@ -483,7 +484,7 @@ The startup checks are in `src/app/cli/src/app.rs`; the full reference is genera
 | --- | --- |
 | Use cases, with a shared harness | `src/domain/webhooks/services/tests/tests/use_cases/` (`webhook_subscription_use_case_harness.rs`) |
 | Delivery service and the worker of legacy tasks (mocked sender, watermark on 2xx), signer test vector, dataset removal handler | `src/domain/webhooks/services/tests/tests/services/` |
-| Worker of `Task` resources (mocked sender): outcomes, resending after a shutdown, retries, cancellation, unwanted events | `src/adapter/task-webhook/tests/tests/` |
+| Worker of `Task` resources (mocked sender): outcomes, resending after a shutdown, retries, cancellation, unwanted events, a lost `Maintain` | `src/adapter/task-webhook/tests/tests/` |
 | Event store, delivery and watermark repository suites, run against every backend | `src/infra/webhooks/repo-tests/src/`, invoked from `src/infra/webhooks/{inmem,postgres,sqlite}/tests/` |
 | Sensor (including catch-up), dataset watermark provider, deliver controller (payload shape, the `Task` resource and its outcomes), event bridge, recovery job | `src/adapter/flow-webhook/tests/tests/` |
 | Flow agent running delivery flows: activation by push and by an upstream ingest flow, batching, retries, stop policy, breaking changes, catch-up at startup and on resume | `src/domain/flow-system/services/tests/tests/test_flow_agent/test_webhook_delivery.rs` |

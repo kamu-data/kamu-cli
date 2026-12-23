@@ -260,6 +260,7 @@ legacy tasks and GraphQL, by [task-system.md](task-system.md#73-reset). Reset to
 | Planner and executor: drop the last block, reset to the current head, unknown block, old-head mismatch, default `Seed` | [`test_reset_service_impl.rs`](../../src/infra/core/tests/tests/test_reset_service_impl.rs) |
 | Job: authorization, an older transform, a missing dataset, the commit hook | [`test_reset_job.rs`](../../src/infra/core/tests/tests/dataset_jobs/test_reset_job.rs) |
 | Worker of `Reset` resources: results, failures, cancellation, a lost claim | [`test_reset_task_worker.rs`](../../src/adapter/task-dataset/tests/tests/test_reset_task_worker.rs) |
+| Worker of `ResetToMetadata` resources, with the compaction worker | [`test_compaction_task_workers.rs`](../../src/adapter/task-dataset/tests/tests/test_compaction_task_workers.rs) |
 | Metadata-only compaction; transform status after an input reset | `test_compaction_services_impl.rs` (`test_dataset_keep_metadata_only_compact`), `test_transform_services_impl.rs` |
 | Flow controllers, sensor recovery, flow agent | `test_flow_controller_reset.rs`, `test_flow_controller_reset_to_metadata.rs`, `test_derived_dataset_flow_sensor.rs`, `test_flow_agent/test_manual_triggers.rs` |
 | GraphQL triggers | `test_gql_dataset_flow_runs.rs` |

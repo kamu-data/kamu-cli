@@ -56,7 +56,7 @@ Out of scope, each with its own owner:
 | Push sources, where a client sends the data | [push-ingest.md](push-ingest.md) |
 | When an ingest flow runs: schedules, retries, batching, `fetch_next_iteration` | [flow-system.md](flow-system.md) |
 | How `kamu pull` plans, orders and authorizes ingest jobs among others | [dataset-pull.md](dataset-pull.md) |
-| How the update task is queued, planned and run | [task-system.md](task-system.md) |
+| How the ingest task is queued and run | [task-resources.md](task-resources.md#pollingingest) for a `PollingIngest` resource, [task-system.md](task-system.md) for the legacy update task |
 | How `DatasetReferenceMessage` and other outbox messages are delivered | [outbox.md](outbox.md) |
 
 ---
@@ -91,7 +91,7 @@ The concepts the writer builds on are listed in
 
 ## 4. Call sequence
 
-`PollingIngestJob` runs one iteration per run, for `kamu pull` and the update task alike, through
+`PollingIngestJob` runs one iteration per run, for `kamu pull` and both task systems alike, through
 the plan, execute and commit steps every operation shares
 ([dataset-operations.md](dataset-operations.md#2-plan-execute-commit)). Specific to polling:
 
@@ -228,7 +228,7 @@ A source that yields data in batches (glob, container, EVM) reports `has_more`. 
 | Entry point | Path | Authorization | Transaction scope | Moves `HEAD` | Messages |
 | --- | --- | --- | --- | --- | --- |
 | `kamu pull <root>` | `PullCommand` → `PullDatasetUseCaseImpl` → `PullIngestLoop` → `PollingIngestJob` → `PollingIngestService` | Write, per pull iteration ([dataset-pull.md](dataset-pull.md#7-authorization)) | pull planning in its own; then [§4](#4-call-sequence) per ingest iteration | after each iteration | `DatasetReferenceMessage` from the ref update |
-| Ingest flow | `FlowControllerIngest` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner` → `PollingIngestJob` → `PollingIngestService` (one iteration) | `PollingIngest` in the job, which always passes for `Principal::Node`, as which the task runs | [§4](#4-call-sequence), when the task runs | once | `DatasetReferenceMessage`; task and flow progress messages |
+| Ingest flow, legacy task | `FlowControllerIngest` → `LogicalPlanDatasetUpdate` → `UpdateDatasetTaskPlanner` → `UpdateDatasetTaskRunner` → `PollingIngestJob` → `PollingIngestService` (one iteration) | `PollingIngest` in the job, which always passes for `Principal::Node`, as which the task runs | [§4](#4-call-sequence), when the task runs | once | `DatasetReferenceMessage`; task and flow progress messages |
 | `PollingIngest` task resource, applied directly or created by the ingest flow in the `New` mode of [`flowSystem.taskSystem`](flow-system.md#activation) | `PollingIngestTaskWorker` → `PollingIngestJob` → `PollingIngestService` (one iteration; [task-resources.md](task-resources.md#pollingingest)) | `PollingIngest` in the job, for [the task's identity](task-resources.md#whom-a-task-runs-as); applied directly, also Maintain [at apply](task-resources.md#2-task-resource) | [§4](#4-call-sequence), with the task's changes in the same transactions | once | `DatasetReferenceMessage`; status messages of the task |
 
 Flow-side options reach ingest through `FlowConfigRuleIngest`: `fetch_uncacheable` becomes
@@ -311,8 +311,8 @@ hours. A long-running server does not evict while it runs.
   `fetchNextIteration` and `fetchUncacheable` also run with the flow's tasks as `Task` resources. With the system time
   frozen, a follow-up flow waits out its throttling period only when the test advances the time.
 - The pull loop (`exhaust_sources`, `IngestStopped`, head moved) is tested in
-  `test_pull_dataset_use_case.rs`; the update task runner in
-  `src/adapter/task-dataset/tests/`, including a real planner and service over a `file://` source
+  `test_pull_dataset_use_case.rs`; the update task runner and the worker of `PollingIngest` tasks in
+  `src/adapter/task-dataset/tests/`, the runner's tests including a real planner and service over a `file://` source
   (`BaseRepoHarness::create_root_dataset_polling_csv`).
 - `MockPollingIngestService` (helpers in `src/domain/core/src/testing/mock_polling_ingest_service.rs`)
   stands in for the polling service where a test needs no fetching;

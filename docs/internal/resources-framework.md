@@ -2390,8 +2390,8 @@ security boundary: nothing validates the label value on write, so any account ma
 DID on a resource it owns, and an unscoped lookup would let a stranger inject variables into someone
 else's ingest — or shadow them with a `SecretSet`, which overrides variables regardless of age. The
 query is served by the `resource_labels_projection` covering index
-([label filtering](resources-label-filtering.md#resource_labels_projection-index)), so it is as cheap
-as the association table it replaced.
+([label filtering](resources-label-filtering.md#resource_labels_projection-index)), so it reads
+only that index.
 
 **Ordering.** The binding table had an explicit `binding_order` column. The label has no such field,
 so ties are broken by `created_at ASC, resource_id ASC` — oldest wins within each kind, and secrets

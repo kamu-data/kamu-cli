@@ -98,14 +98,16 @@ added later does not make stored tasks unreadable.
 - It refuses `serviceAccount` until service accounts exist.
 - It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`) and
   `WebhookCall` (`WebhookEndpoint`).
-- For a `SyncFrom` or a `SyncTo`, it resolves each value of `source.auth` or `destination.auth` to a
-  `ValueHandle` as the applying principal sees it, and checks the URL (`SyncEndpointResolver`, over
+- For a `SyncFrom` or a `SyncTo`, it resolves the endpoint (`SyncEndpointResolver`, which the
+  [push mutation](flow-system.md#mutations) uses too). Each value of `source.auth` or
+  `destination.auth` becomes a `ValueHandle` as the applying principal sees it (over
   `ConfigValueResolver`,
   [resources-framework.md](resources-framework.md#values-referenced-by-other-resources)): a name is
   looked up in the task's account, and a set the principal may not use is `ReferencedObjectMissing`.
   A stored spec sent back names its sets by ID, and is resolved the same way, so no one can paste a
   handle of another account's set.
-- It checks a sync's URL and credentials (`SyncEndpointRules`, which the worker applies again):
+- The same resolver checks the URL and the credentials (`SyncEndpointRules`, which the worker
+  applies again):
 
   | Rule | Applies to |
   | --- | --- |
@@ -114,8 +116,17 @@ added later does not make stored tasks unreadable.
   | `Bearer` and `Headers` fit only HTTP URLs, `Aws` only S3 ones; `Aws` takes both keys or neither, and an `endpoint` only for an `s3://` URL; header names are valid | everyone |
   | No push to `ipfs` or `ipns` URLs: an `ipns` push publishes under a key of the node, and an `ipfs` address changes with every update | everyone |
   | No push to plain `http(s)` URLs, which are read-only; `odf+http(s)` ones push | everyone |
-  | An S3 URL names its host: the bucket for `s3://`, which takes no port, the store for `s3+http(s)://`. An `endpoint` is an `http(s)` address and nothing more. Other forms would stop the worker | everyone |
-  | The URL's host, and an S3 `endpoint`'s, is at a public address: not loopback, private, link-local, shared (`100.64.0.0/10`), unspecified, nor an IPv6 address embedding one. A host name is resolved, and one that does not resolve passes, as the transfer's own resolver refuses it (`SyncEndpointRules::check_hosts`). In E2E mode (`SyncAddressConfig::loopback_hosts_only`) only loopback addresses pass, and a name that does not resolve is refused | everyone but administrators |
+  | A well-formed S3 URL and `endpoint`, as below; other forms would stop the worker | everyone |
+  | The host is at a public address, as below | everyone but administrators |
+
+  An S3 URL names its host: the bucket for `s3://`, which takes no port, the store for
+  `s3+http(s)://`. An `endpoint` is an `http(s)` address and nothing more.
+
+  The host checked is the URL's, or for an `s3://` URL its `endpoint`'s (`SyncEndpointRules::check_hosts`). A public address is none of loopback, private, link-local,
+  shared (`100.64.0.0/10`), unspecified, nor an IPv6 address embedding one. A host name is
+  resolved, and one that does not resolve passes, as the transfer's own resolver refuses it. In E2E
+  mode (`SyncAddressConfig::loopback_hosts_only`) only loopback addresses pass instead, and a name
+  that does not resolve is refused.
 - It fills every declared default, and caps a `Probe`'s `duration` at a day: values near the limit
   of the duration format do not read back once written. It also caps a `Probe`'s `concurrencyKey` at
   256 characters, since the queue indexes the key and an index entry has a size limit, and for the same
@@ -778,7 +789,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 
 | Concern | Path |
 | --- | --- |
-| Spec forms, conditions, payloads, status rules, list columns | `src/domain/task-system/domain/src/resources/task/` |
+| Spec forms, conditions, payloads, status rules, list columns; `SyncEndpointRules`, `SyncAddressConfig`, `WebhookRetrySchedule` | `src/domain/task-system/domain/src/resources/task/` |
 | Schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
 | `TaskQueueRepository`, `TaskWorkerWakeupSource` | `src/domain/task-system/domain/src/repos/` |
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
@@ -787,12 +798,13 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | Pre-apply, placement, guard | `src/domain/task-system/services/src/resources/task/` |
 | Condition schemas | `src/domain/task-system/services/src/resource_extension_schemas/` |
 | `TaskController` | `src/domain/task-system/services/src/controllers/` |
-| `TaskQueueService` | `src/domain/task-system/services/src/services/` |
+| `SyncEndpointResolver` | `src/domain/task-system/domain/src/services/` |
+| `TaskQueueService`, `SyncEndpointResolverImpl` | `src/domain/task-system/services/src/services/` |
 | `TaskWorker`, `TaskExecution`, `TaskWorkerAgent`, its slots and metrics, `TaskWorkerRegistry`, `TaskJobHooks`, `ProbeTaskWorker` | `src/domain/task-system/services/src/workers/` |
 | Workers of dataset tasks and their payloads: `JobTaskWorker`, `TransformTaskWorker`, `PollingIngestTaskWorker`, `CompactionTaskWorker`, `ResetToMetadataTaskWorker`, `ResetTaskWorker`, `VerifyTaskWorker`, `SyncFromTaskWorker` and `SyncToTaskWorker` with `SyncTaskEndpoint` and `SyncTaskError` | `src/adapter/task-dataset/src/{workers,sync,task_payloads}/` |
-| Worker of webhook deliveries, its payloads and retry schedule | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
+| Worker of webhook deliveries and its payloads | `src/adapter/task-webhook/src/{workers,task_payloads}/` |
 | Queue and wakeup source per backend | `src/infra/task-system/{inmem,postgres,sqlite}/src/` |
-| Queue test suite | `src/infra/task-system/repo-tests/src/task_queue_repository_test_suite.rs` |
+| Queue and wakeup test suites | `src/infra/task-system/repo-tests/src/{task_queue_repository,task_worker_wakeup_source}_test_suite.rs` |
 | Test harness; tests, in the folders of the code they cover | `src/domain/task-system/services/src/testing/`; `src/domain/task-system/services/tests/tests/` |
 | Queue tables | `migrations/{postgres,sqlite}/*_task_queue.sql` |
 | App wiring | `src/app/cli/src/app.rs`, `src/app/cli/src/database.rs` |

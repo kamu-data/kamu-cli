@@ -100,9 +100,10 @@ the repository model and both protocols. This page does not restate them; read t
 ## 4. Sync requests
 
 A dataset behind a URL is a `SyncRefRemote`: opened through `DatasetFactory` as an `odf::Dataset`
-over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its `RemoteAccess` names:
+over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its `RemoteAccess` names
+(`RemoteCredentials`):
 
-| `RemoteAccess` | HTTP and the Smart protocol | S3 | `file://`, IPFS |
+| `RemoteCredentials` | HTTP and the Smart protocol | S3 | `file://`, IPFS |
 | --- | --- | --- | --- |
 | `Node` (`get_dataset`) | the node's token for the server (`OdfServerAccessTokenResolver`) | the node's AWS credentials chain | opened |
 | `Anonymous` | no `Authorization` | unsigned requests | refused |
@@ -117,9 +118,10 @@ refused for requests with any header (`http_client_for`): `reqwest` drops only `
 when the host or the port changes. One that stays on the server and only upgrades `http` to `https` is
 followed.
 
-A `RemoteAccess` also names the addresses it may reach (`RemoteAddresses`: `Any`, `Public`, `Loopback`). Only
-`SyncTaskEndpoint` restricts them, for syncs that run without the node's credentials and without an administrator
-behind them; `kamu pull`, `kamu push` and the update task reach any address. A restricted HTTP client
+A `RemoteAccess` also names the addresses it may reach (`odf::storage::RemoteAddresses`: `Any`, `Public`,
+`Loopback`). Only sync tasks and push flows restrict them (`SyncTaskEndpoint`), to the public addresses that
+`SyncAddressConfig` gives, or to loopback ones in E2E tests, when [their rules](task-resources.md#syncfrom) do not allow
+any address; `kamu pull`, `kamu push` and the update task reach any address. A restricted HTTP client
 (`http_client_for`) resolves host names through a resolver that drops refused addresses, and refuses a redirect to a
 refused IP literal. Each caller checks the IP literal of the URL it requests (`RemoteAddresses::check_ip_host`): the
 dataset factory for the dataset's base URL, and the Smart protocol client for every upload and download URL the server
@@ -176,9 +178,12 @@ where the remote is now:
 | Remote head | The job |
 | --- | --- |
 | The planned source head | reports the push as done: an earlier attempt completed it |
-| The expected head, or still none | transfers the planned snapshot |
-| The source's `Seed`, where the plan expected none | the same, on top of that `Seed`: the Smart protocol creates a dataset from its `Seed` in a transaction of its own, so a first push that stopped may leave only that ([§7.2](#72-push-flow)). The plan is saved again with the `Seed` as the expected head |
+| The planned expected head, none included | transfers the planned snapshot |
+| The source's `Seed`, where the plan expected none | saves the plan again with the `Seed` as the expected head, and transfers on top of it |
 | Any other | fails with `RefMoved`, also with `force` |
+
+The `Seed` case is a first push that stopped early: the Smart protocol server creates the dataset from its `Seed` in a
+transaction of its own ([§7.2](#72-push-flow)).
 
 Unless the remote is at the planned head already, a later attempt follows the plan only while the
 planned head is still under the source's `HEAD`: it is that `HEAD` or one of its ancestors. After a
@@ -345,7 +350,8 @@ The client is `WsSmartTransferProtocolClient`; the server is `AxumServerPullProt
 `AxumServerPushProtocolInstance`, started by `GET {dataset}/pull` and `GET {dataset}/push` WebSocket
 upgrades. The client sends `x-odf-smtp-version` on the upgrade request, and the server rejects a
 missing or incompatible version before upgrading. The client authenticates with the headers of the
-sync's `RemoteAccess` ([§4](#4-sync-requests)): for `Node`, `Authorization: Bearer` with the token
+sync's `RemoteAccess` ([§4](#4-sync-requests)), which it carries with the allowed addresses
+(`RemoteRequestAccess`): for `Node`, `Authorization: Bearer` with the token
 `OdfServerAccessTokenResolver` finds for the server URL (from `kamu login`). Messages are
 JSON; a response that can fail is a `Result` of the success type and a typed error. Field names are
 the Rust ones (snake_case), not the camelCase of the ODF AsyncAPI specification.
@@ -584,8 +590,9 @@ nothing themselves; the sync jobs own authorization.
 
 Who may write to a derivative may not be allowed to read every dataset of the node, and later transforms run with
 other rights than those of the person who wrote the query. So whoever makes a `SetTransform` the active one must be
-allowed to run it: `TransformInputsAccessChecker::check_activated_transform` checks `Write` on the target and `Read` on
-each input for the principal that moves `HEAD`, in the transaction of the move.
+allowed to run it: `TransformInputsAccessChecker::check_activated_transform` checks `Read` on each input for the
+principal that moves `HEAD`, in the transaction of the move. The caller has authorized `Write` on the target before, so
+a refusal of the target there is an internal error.
 
 | Case | Result |
 | --- | --- |
@@ -595,7 +602,7 @@ each input for the principal that moves `HEAD`, in the transaction of the move.
 
 - **The refusal says that a dataset with a known ID exists on the node.** That is accepted: refusing missing inputs as well
   would break ordinary pushes and pulls.
-- **Not covered:** a transform that was active before the check existed, and an input that arrives on the node later.
+- **Not covered:** a transform that a node without this check made active, and an input that arrives on the node later.
 - **A refused first push** leaves the new dataset with its `Seed`, as any push that fails after the dataset is created.
 - **Hints are followed only from the current `HEAD`:** they know only the blocks under it, so the new blocks of an
   append are read one by one. A move back to an earlier block reads only the blocks it drops; when none is a
@@ -618,7 +625,7 @@ snapshot gives them. A compaction keeps the active transform, so it checks none.
 
 | Writer | Validation of incoming blocks | `HEAD` update |
 | --- | --- | --- |
-| Simple protocol, local source (push) | none, hashes not recomputed, unless `trust_source` is off | CAS on the remote head read at the start |
+| Simple protocol, local source (push) | none, hashes not recomputed, unless `trust_source` is off | CAS on the remote head `SyncToJob` read before the transfer |
 | Simple protocol, remote source (pull) | full, hashes recomputed | CAS on `expected_head`, read just before the transfer |
 | Smart pull client | full | CAS on `expected_head`, read just before the transfer, with or without `force` |
 | Smart push server | full | CAS on the first new block's `prevBlockHash`; with `force`, on the request's `current_head` (the `Seed` for a dataset the push created) |
@@ -671,7 +678,9 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   first pull during the transfer, on local FS and S3: `test_sync_service_local_commit.rs`; a
   remote head moved during a push: `test_sync_service_remote_ref_moved.rs`; IPNS:
   `test_sync_service_ipns_push.rs`. The credentials each `RemoteAccess` sends, over HTTP, the Smart
-  protocol and S3, and the refused redirects: `src/adapter/http/tests/tests/test_remote_access.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
+  protocol and S3, the refused redirects and the restricted addresses:
+  `src/adapter/http/tests/tests/test_remote_access.rs`; the loopback switch of E2E tests:
+  `src/app/cli/tests/tests/test_sync_address_config.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
   through `SyncFromJob`; the races run from a `SyncListener` while the transfer is in progress.
 - Hooks and stored plans of the jobs: `test_sync_from_job.rs` and `test_sync_to_job.rs` in
   `src/infra/core/tests/tests/dataset_jobs/`.
