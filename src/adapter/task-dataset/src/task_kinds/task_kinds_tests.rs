@@ -290,10 +290,6 @@ fn test_unknown_fields_and_a_service_account_are_refused() {
 #[test]
 fn test_the_documents_of_the_kamu_kinds_match_their_specs() {
     assert_kind_documents_match::<PollingIngestTaskKind>(
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngest.json"),
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestInput.json"
-        ),
         &json!({
             "kind": PollingIngestTaskKind::KIND,
             "name": "n",
@@ -307,10 +303,6 @@ fn test_the_documents_of_the_kamu_kinds_match_their_specs() {
         &[],
     );
     assert_kind_documents_match::<ResetToMetadataTaskKind>(
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/ResetToMetadata.json"),
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/ResetToMetadataInput.json"
-        ),
         &json!({
             "kind": ResetToMetadataTaskKind::KIND,
             "name": "n",

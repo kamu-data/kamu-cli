@@ -10,6 +10,7 @@
 use kamu_task_system::{
     ConcurrencyKey,
     KamuTaskSpec,
+    TaskKindDocuments,
     TaskResourceSpec,
     TaskSpecCanonicalizationError,
     TaskSpecCommon,
@@ -84,6 +85,10 @@ impl TypedTaskKind for WebhookDeliveryTaskKind {
     const KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery";
     const HAS_TARGET: bool = true;
 
+    const DOCUMENTS: Option<TaskKindDocuments> = Some(TaskKindDocuments {
+        stored: include_str!("../../schemas/tasks/v1alpha1/WebhookDelivery.json"),
+        input: include_str!("../../schemas/tasks/v1alpha1/WebhookDeliveryInput.json"),
+    });
     type Spec = TaskSpecWebhookDelivery;
 
     fn read_fields(
@@ -197,12 +202,6 @@ mod tests {
     #[test]
     fn test_the_documents_of_a_delivery_match_its_spec() {
         assert_kind_documents_match::<WebhookDeliveryTaskKind>(
-            include_str!(
-                "../../../../domain/task-system/schemas/tasks/v1alpha1/WebhookDelivery.json"
-            ),
-            include_str!(
-                "../../../../domain/task-system/schemas/tasks/v1alpha1/WebhookDeliveryInput.json"
-            ),
             &json!({
                 "kind": WebhookDeliveryTaskKind::KIND,
                 "name": "n",

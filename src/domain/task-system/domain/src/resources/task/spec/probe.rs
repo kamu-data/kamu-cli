@@ -15,6 +15,7 @@ use setty::types::DurationString;
 use crate::{
     ConcurrencyKey,
     KamuTaskSpec,
+    TaskKindDocuments,
     TaskResourceSpec,
     TaskSpecCanonicalizationError,
     TaskSpecCommon,
@@ -38,6 +39,10 @@ impl TypedTaskKind for ProbeTaskKind {
     const KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/Probe";
     const HAS_TARGET: bool = false;
 
+    const DOCUMENTS: Option<TaskKindDocuments> = Some(TaskKindDocuments {
+        stored: include_str!("../../../../../schemas/tasks/v1alpha1/Probe.json"),
+        input: include_str!("../../../../../schemas/tasks/v1alpha1/ProbeInput.json"),
+    });
     type Spec = TaskSpecProbe;
 
     fn read_fields(

@@ -11,7 +11,6 @@
 //! write the same JSON
 
 use std::collections::BTreeSet;
-use std::iter;
 
 use chrono::DateTime;
 use pretty_assertions::assert_eq;
@@ -34,7 +33,6 @@ use crate::{
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const KAMU: &str = "https://kamu.dev/schemas/tasks/v1alpha1/";
-const ODF: &str = "https://opendatafabric.org/schemas/tasks/v1alpha1/";
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -45,12 +43,8 @@ impl SchemaDocument {
     fn load(name: &str) -> Self {
         let text = match name {
             "Task" => include_str!("../../../../schemas/tasks/v1alpha1/Task.json"),
-            "TaskSpec" => include_str!("../../../../schemas/tasks/v1alpha1/TaskSpec.json"),
-            "TaskSpecInput" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/TaskSpecInput.json")
-            }
-            "Probe" => include_str!("../../../../schemas/tasks/v1alpha1/Probe.json"),
-            "ProbeInput" => include_str!("../../../../schemas/tasks/v1alpha1/ProbeInput.json"),
+            "Probe" => ProbeTaskKind::DOCUMENTS.unwrap().stored,
+            "ProbeInput" => ProbeTaskKind::DOCUMENTS.unwrap().input,
             "TaskTiming" => TASK_CONDITION_TIMING_SCHEMA_DOC,
             "TaskExecutionIdentity" => TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
             _ => panic!("no schema document '{name}'"),
@@ -89,8 +83,6 @@ fn keys(object: &Value) -> BTreeSet<String> {
 #[test]
 fn test_probe_documents_match_its_spec() {
     assert_kind_documents_match::<ProbeTaskKind>(
-        include_str!("../../../../schemas/tasks/v1alpha1/Probe.json"),
-        include_str!("../../../../schemas/tasks/v1alpha1/ProbeInput.json"),
         &json!({
             "kind": ProbeTaskKind::KIND,
             "name": "n",
@@ -109,21 +101,7 @@ fn test_probe_documents_match_its_spec() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
-fn test_spec_documents_add_every_kamu_kind_to_odfs() {
-    for (name, suffix) in [("TaskSpec", ""), ("TaskSpecInput", "Input")] {
-        let refs: Vec<Value> = iter::once(json!({"$ref": format!("{ODF}{name}")}))
-            .chain(
-                [
-                    "PollingIngest",
-                    "ResetToMetadata",
-                    "WebhookDelivery",
-                    "Probe",
-                ]
-                .map(|kind| json!({"$ref": format!("{KAMU}{kind}{suffix}")})),
-            )
-            .collect();
-        assert_eq!(SchemaDocument::load(name).0["oneOf"], json!(refs));
-    }
+fn test_a_task_takes_the_spec_input_of_every_kind() {
     assert_eq!(
         SchemaDocument::load("Task").property("spec")["$ref"],
         json!(format!("{KAMU}TaskSpecInput"))

@@ -9,6 +9,7 @@
 
 use kamu_task_system::{
     KamuTaskSpec,
+    TaskKindDocuments,
     TaskSpecCanonicalizationError,
     TaskSpecCommon,
     TaskSpecCommonInput,
@@ -69,6 +70,10 @@ impl TypedTaskKind for PollingIngestTaskKind {
     const KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest";
     const HAS_TARGET: bool = true;
 
+    const DOCUMENTS: Option<TaskKindDocuments> = Some(TaskKindDocuments {
+        stored: include_str!("../../schemas/tasks/v1alpha1/PollingIngest.json"),
+        input: include_str!("../../schemas/tasks/v1alpha1/PollingIngestInput.json"),
+    });
     type Spec = TaskSpecPollingIngest;
 
     fn read_fields(

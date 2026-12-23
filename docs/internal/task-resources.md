@@ -209,10 +209,13 @@ reader may get each other task by its ID.
   which makes `--target` work and puts the search in the accounts of the datasets' owners.
 - A task in another account is found by its ID, not by its name.
 
-**Schemas.** The documents are in `src/domain/task-system/schemas/tasks/v1alpha1/`. Each Kamu kind
-has a stored and an input schema. Both inherit the common fields from ODF's kind definitions and
-add only their own fields. Kamu's `TaskSpec`, `TaskSpecInput` and `Task` add the Kamu kinds to
-ODF's, and every spec valid against ODF's schema stays valid against Kamu's. RFC-019 names a custom
+**Schemas.** Each document sits in the `schemas/tasks/v1alpha1/` folder of the crate that owns its
+type: the task system keeps `Task`, `Probe`, its conditions and the shared errors, and each kind's
+crate the documents of its kind, plans, results and errors. Each Kamu kind has a stored and an input
+schema (`TaskKindSpec::documents`). Both inherit the common fields from ODF's kind definitions and add
+only their own fields. Kamu's `TaskSpec` and `TaskSpecInput` add the Kamu kinds to ODF's; they are
+generated into `resources/schemas/tasks/` from the registered kinds (`make resources`). `Task` takes
+`TaskSpecInput` as its spec, and every spec valid against ODF's schema stays valid against Kamu's. RFC-019 names a custom
 kind by its schema URI, but ODF's `TaskSpecInput` lists only ODF's kinds, so a manifest of a Kamu
 kind validates against Kamu's `Task.json`, not the ODF schema its `$schema` names. Tests keep each
 document in step with its Rust type.
@@ -806,7 +809,7 @@ A delay is kept in memory only. After a restart the next attempt is sent at once
 | Concern | Path |
 | --- | --- |
 | Spec forms, `TaskKindSpec`, `TypedTaskKind`, `Probe`, conditions, payloads, status rules, list columns | `src/domain/task-system/domain/src/resources/task/` |
-| Schema documents | `src/domain/task-system/schemas/tasks/v1alpha1/` |
+| Schema documents | `schemas/tasks/v1alpha1/` of `src/domain/task-system/`, `src/adapter/task-dataset/` and `src/adapter/task-webhook/`; the generated `TaskSpec` and `TaskSpecInput` in `resources/schemas/tasks/` |
 | `TaskQueueRepository`, `TaskWorkerWakeupSource` | `src/domain/task-system/domain/src/repos/` |
 | Queue entry and its row | `src/domain/task-system/domain/src/entities/task_queue/` |
 | Queue values (`TaskKind`, `ConcurrencyKey`, `ClaimToken`, …) | `src/domain/task-system/domain/src/values/` |

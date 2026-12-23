@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::path::Path;
+use std::{fs, iter};
 
 use background_agent_host::{BackgroundAgent, BackgroundAgentHost};
 use database_common::{DatabaseConnectionSettings, SqlitePoolOptions, TransactionRef};
@@ -42,7 +43,7 @@ use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
 use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
-use kamu_task_system::TaskKind;
+use kamu_task_system::{TaskKind, TaskKindDocuments, TaskKindSpec};
 use kamu_task_system_services::{
     ProbeTaskWorker,
     TaskExecutionParentCatalog,
@@ -338,6 +339,36 @@ fn test_di_task_executions_run_as_their_own_principal(
 
 #[test_group::group(resourcegen)]
 #[test_log::test(tokio::test)]
+async fn update_task_spec_documents() {
+    let harness = DiGraphHarness::new(TenancyConfig::MultiTenant, RepositoriesConfig::InMemory);
+    let kind_documents = harness.task_kind_documents();
+
+    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.push("../../../resources/schemas/tasks");
+    fs::create_dir_all(&path).unwrap();
+
+    let stored_ids = kind_documents.iter().map(|documents| documents.stored);
+    let input_ids = kind_documents.iter().map(|documents| documents.input);
+    for (name, document) in [
+        (
+            "TaskSpec",
+            DiGraphHarness::task_spec_document("TaskSpec", stored_ids),
+        ),
+        (
+            "TaskSpecInput",
+            DiGraphHarness::task_spec_document("TaskSpecInput", input_ids),
+        ),
+    ] {
+        let mut text = serde_json::to_string_pretty(&document).unwrap();
+        text.push('\n');
+        fs::write(path.join(format!("{name}.json")), text).unwrap();
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(resourcegen)]
+#[test_log::test(tokio::test)]
 async fn update_di_graph() {
     let harness = DiGraphHarness::new(TenancyConfig::MultiTenant, RepositoriesConfig::Sqlite);
 
@@ -424,6 +455,53 @@ impl DiGraphHarness {
                 transaction_ref.register(b);
             }
         }
+    }
+
+    /// The published documents of every registered Kamu kind, in the order of
+    /// their IDs
+    fn task_kind_documents(&self) -> Vec<TaskKindDocuments> {
+        let mut documents: Vec<_> = self
+            .cli_catalog_builder()
+            .build()
+            .get::<dill::AllOf<dyn TaskKindSpec>>()
+            .unwrap()
+            .iter()
+            .filter_map(|kind| kind.documents())
+            .collect();
+        documents.sort_by_key(|documents| Self::document_id(documents.stored));
+        documents
+    }
+
+    fn document_id(document: &str) -> String {
+        let document: serde_json::Value = serde_json::from_str(document).unwrap();
+        document["$id"].as_str().unwrap().to_string()
+    }
+
+    /// ODF's document `name` with the Kamu kinds added. Every spec valid against
+    /// ODF's document is valid against it
+    fn task_spec_document<'a>(
+        name: &str,
+        kind_documents: impl Iterator<Item = &'a str>,
+    ) -> serde_json::Value {
+        let refs: Vec<_> = iter::once(format!(
+            "https://opendatafabric.org/schemas/tasks/v1alpha1/{name}"
+        ))
+        .chain(kind_documents.map(Self::document_id))
+        .map(|id| serde_json::json!({"$ref": id}))
+        .collect();
+        let mut document = serde_json::json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": format!("https://kamu.dev/schemas/tasks/v1alpha1/{name}"),
+            "description": format!(
+                "ODF's {name} with Kamu's task kinds added, named by URI. Every spec valid \
+                 against ODF's schema is valid here."
+            ),
+            "oneOf": refs,
+        });
+        if name == "TaskSpecInput" {
+            document["canonicalType"] = "https://kamu.dev/schemas/tasks/v1alpha1/TaskSpec".into();
+        }
+        document
     }
 
     /// The catalog a CLI command runs in

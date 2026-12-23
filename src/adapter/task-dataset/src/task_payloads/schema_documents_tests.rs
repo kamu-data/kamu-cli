@@ -40,7 +40,7 @@ fn test_transform_plan_document_matches() {
 
     assert_payload_document_matches(
         "TransformPlan",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformPlan.json"),
+        include_str!("../../schemas/tasks/v1alpha1/TransformPlan.json"),
         &serde_json::to_value(plan).unwrap(),
         &[],
     );
@@ -61,7 +61,7 @@ fn test_transform_result_document_matches() {
 
     assert_payload_document_matches(
         "TransformResult",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/TransformResult.json"),
+        include_str!("../../schemas/tasks/v1alpha1/TransformResult.json"),
         &serde_json::to_value(result).unwrap(),
         &["newOffsetInterval", "newWatermark"],
     );
@@ -84,9 +84,7 @@ fn test_polling_ingest_plan_document_matches() {
 
     assert_payload_document_matches(
         "PollingIngestPlan",
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestPlan.json"
-        ),
+        include_str!("../../schemas/tasks/v1alpha1/PollingIngestPlan.json"),
         &serde_json::to_value(plan).unwrap(),
         &["prevOffset", "prevSourceState"],
     );
@@ -107,9 +105,7 @@ fn test_polling_ingest_result_document_matches() {
 
     assert_payload_document_matches(
         "PollingIngestResult",
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/PollingIngestResult.json"
-        ),
+        include_str!("../../schemas/tasks/v1alpha1/PollingIngestResult.json"),
         &serde_json::to_value(result).unwrap(),
         &["newWatermark"],
     );
@@ -128,7 +124,7 @@ fn test_compaction_plan_document_matches() {
 
     assert_payload_document_matches(
         "CompactionPlan",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/CompactionPlan.json"),
+        include_str!("../../schemas/tasks/v1alpha1/CompactionPlan.json"),
         &serde_json::to_value(plan).unwrap(),
         &[],
     );
@@ -147,7 +143,7 @@ fn test_rewritten_chain_documents_match() {
 
     assert_payload_document_matches(
         "CompactionResult",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/CompactionResult.json"),
+        include_str!("../../schemas/tasks/v1alpha1/CompactionResult.json"),
         &serde_json::to_value(CompactionResultPayload {
             chain: chain.clone(),
         })
@@ -156,9 +152,7 @@ fn test_rewritten_chain_documents_match() {
     );
     assert_payload_document_matches(
         "ResetToMetadataResult",
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/ResetToMetadataResult.json"
-        ),
+        include_str!("../../schemas/tasks/v1alpha1/ResetToMetadataResult.json"),
         &serde_json::to_value(ResetToMetadataResultPayload { chain }).unwrap(),
         &[],
     );
@@ -175,7 +169,7 @@ fn test_reset_result_document_matches() {
 
     assert_payload_document_matches(
         "ResetResult",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/ResetResult.json"),
+        include_str!("../../schemas/tasks/v1alpha1/ResetResult.json"),
         &serde_json::to_value(result).unwrap(),
         &[],
     );
@@ -192,7 +186,7 @@ fn test_verify_result_document_matches() {
 
     assert_payload_document_matches(
         "VerifyResult",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/VerifyResult.json"),
+        include_str!("../../schemas/tasks/v1alpha1/VerifyResult.json"),
         &serde_json::to_value(result).unwrap(),
         &[],
     );
@@ -208,7 +202,7 @@ fn test_sync_from_plan_document_matches() {
 
     assert_payload_document_matches(
         "SyncFromPlan",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncFromPlan.json"),
+        include_str!("../../schemas/tasks/v1alpha1/SyncFromPlan.json"),
         &serde_json::to_value(plan).unwrap(),
         &["expectedHead"],
     );
@@ -225,7 +219,7 @@ fn test_sync_to_plan_document_matches() {
 
     assert_payload_document_matches(
         "SyncToPlan",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncToPlan.json"),
+        include_str!("../../schemas/tasks/v1alpha1/SyncToPlan.json"),
         &serde_json::to_value(plan).unwrap(),
         &["expectedRemoteHead"],
     );
@@ -247,7 +241,7 @@ fn test_sync_result_document_matches() {
     assert_eq!(result["kind"], SyncResultPayload::KIND);
     assert_payload_document_matches(
         "SyncResult",
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/SyncResult.json"),
+        include_str!("../../schemas/tasks/v1alpha1/SyncResult.json"),
         &result,
         &["oldBlockHash", "newWatermark"],
     );
@@ -257,9 +251,7 @@ fn test_sync_result_document_matches() {
 
 #[test]
 fn test_verification_failed_document_matches() {
-    let document = include_str!(
-        "../../../../domain/task-system/schemas/tasks/v1alpha1/VerificationFailed.json"
-    );
+    let document = include_str!("../../schemas/tasks/v1alpha1/VerificationFailed.json");
     assert_error_document_matches(
         &VerificationFailed {
             problem: VerificationProblem::BlockMalformed,
@@ -283,23 +275,19 @@ fn test_error_payload_documents_match() {
             expected_head: Some(odf::Multihash::from_digest_sha3_256(b"expected")),
             actual_head: None,
         },
-        include_str!("../../../../domain/task-system/schemas/tasks/v1alpha1/HeadMoved.json"),
+        include_str!("../../schemas/tasks/v1alpha1/HeadMoved.json"),
         &[],
     );
     assert_error_document_matches(
         &InputDatasetCompacted::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/InputDatasetCompacted.json"
-        ),
+        include_str!("../../schemas/tasks/v1alpha1/InputDatasetCompacted.json"),
         &[],
     );
     assert_error_document_matches(
         &ResetHeadNotFound {
             new_block_hash: odf::Multihash::from_digest_sha3_256(b"new"),
         },
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/ResetHeadNotFound.json"
-        ),
+        include_str!("../../schemas/tasks/v1alpha1/ResetHeadNotFound.json"),
         &[],
     );
 }

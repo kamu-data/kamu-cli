@@ -217,7 +217,7 @@ change invalidates what it says.
 | `scripts/agents/README.md` | How the agent harness is built: hooks, their limitations, how to add a skill or change a hook. |
 | `CHANGELOG.md` | Written at finalization only (see [Changelog review context](#changelog-review-context)). |
 | `resources/schema.gql` | Generated — `make resources-graphql-schema`. |
-| `resources/openapi*.json`, `resources/config-*`, `resources/cli-reference.md`, `resources/di.puml` | Generated — `make resources`. |
+| `resources/openapi*.json`, `resources/config-*`, `resources/cli-reference.md`, `resources/di.puml`, `resources/schemas/` | Generated — `make resources`. |
 | `**/.sqlx/` | Generated — `make sqlx-prepare`. |
 | `.spec/` | Gitignored local working material; nothing else tracked links to or cites it. |
 

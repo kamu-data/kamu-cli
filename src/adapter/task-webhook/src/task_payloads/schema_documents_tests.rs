@@ -22,9 +22,8 @@ use super::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-const FAILED_DOCUMENT: &str = include_str!(
-    "../../../../domain/task-system/schemas/tasks/v1alpha1/WebhookDeliveryFailed.json"
-);
+const FAILED_DOCUMENT: &str =
+    include_str!("../../schemas/tasks/v1alpha1/WebhookDeliveryFailed.json");
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -37,9 +36,7 @@ fn test_webhook_delivery_result_document_matches() {
 
     assert_payload_document_matches(
         "WebhookDeliveryResult",
-        include_str!(
-            "../../../../domain/task-system/schemas/tasks/v1alpha1/WebhookDeliveryResult.json"
-        ),
+        include_str!("../../schemas/tasks/v1alpha1/WebhookDeliveryResult.json"),
         &serde_json::to_value(result).unwrap(),
         &[],
     );

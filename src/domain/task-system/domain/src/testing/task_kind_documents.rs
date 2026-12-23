@@ -18,15 +18,11 @@ use crate::{TaskManifestSpec, TypedTaskKind};
 /// Checks the published documents of a kind, its stored form and its input,
 /// against what the kind's spec reads. `full_manifest` gives every field a
 /// manifest accepts; `stored_only` are the fields only the node sets
-pub fn assert_kind_documents_match<K: TypedTaskKind>(
-    stored_document: &str,
-    input_document: &str,
-    full_manifest: &Value,
-    stored_only: &[&str],
-) {
+pub fn assert_kind_documents_match<K: TypedTaskKind>(full_manifest: &Value, stored_only: &[&str]) {
     let name = K::KIND.rsplit('/').next().unwrap();
-    let stored_document = KindDocument::parse(name, stored_document);
-    let input_document = KindDocument::parse(&format!("{name}Input"), input_document);
+    let documents = K::DOCUMENTS.unwrap_or_else(|| panic!("{name} publishes no documents"));
+    let stored_document = KindDocument::parse(name, documents.stored);
+    let input_document = KindDocument::parse(&format!("{name}Input"), documents.input);
     let check = |manifest: &Value| {
         serde_json::from_value::<TaskManifestSpec>(manifest.clone())
             .is_ok_and(|manifest| K::check_manifest(&manifest).is_ok())

@@ -39,7 +39,8 @@
         "resources/config-schema.json",
         "resources/config-reference.md",
         "resources/cli-reference.md",
-        "resources/di.puml"
+        "resources/di.puml",
+        "resources/schemas/**"
       ],
       "command": "make resources"
     },

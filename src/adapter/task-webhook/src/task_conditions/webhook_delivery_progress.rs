@@ -14,9 +14,8 @@ use uuid::Uuid;
 
 pub const TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_URI: &str =
     "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDeliveryProgress";
-pub const TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC: &str = include_str!(
-    "../../../../domain/task-system/schemas/tasks/v1alpha1/WebhookDeliveryProgress.json"
-);
+pub const TASK_CONDITION_WEBHOOK_DELIVERY_PROGRESS_SCHEMA_DOC: &str =
+    include_str!("../../schemas/tasks/v1alpha1/WebhookDeliveryProgress.json");
 
 /// How often a `WebhookDelivery` task has sent its event. Written before each
 /// attempt, so that a worker taking over knows which attempts may have reached

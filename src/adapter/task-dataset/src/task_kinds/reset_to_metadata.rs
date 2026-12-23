@@ -7,7 +7,13 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_task_system::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput, TypedTaskKind};
+use kamu_task_system::{
+    KamuTaskSpec,
+    TaskKindDocuments,
+    TaskSpecCommon,
+    TaskSpecCommonInput,
+    TypedTaskKind,
+};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
@@ -57,6 +63,10 @@ impl TypedTaskKind for ResetToMetadataTaskKind {
     const KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata";
     const HAS_TARGET: bool = true;
 
+    const DOCUMENTS: Option<TaskKindDocuments> = Some(TaskKindDocuments {
+        stored: include_str!("../../schemas/tasks/v1alpha1/ResetToMetadata.json"),
+        input: include_str!("../../schemas/tasks/v1alpha1/ResetToMetadataInput.json"),
+    });
     type Spec = TaskSpecResetToMetadata;
 
     fn read_fields(

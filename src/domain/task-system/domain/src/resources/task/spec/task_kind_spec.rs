@@ -61,6 +61,21 @@ pub trait TaskKindSpec: Send + Sync {
     fn read_needs_maintain(&self) -> bool {
         false
     }
+
+    /// The published documents of a Kamu kind; an ODF kind has none of its
+    /// own, as ODF's documents describe it
+    fn documents(&self) -> Option<TaskKindDocuments> {
+        None
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The JSON Schema documents of a kind: of its stored spec and of its input
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskKindDocuments {
+    pub stored: &'static str,
+    pub input: &'static str,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -76,6 +91,9 @@ pub trait TypedTaskKind: Send + Sync + 'static {
 
     /// Whether reading a task of the kind takes `Maintain` on its target
     const READ_NEEDS_MAINTAIN: bool = false;
+
+    /// The published documents of a Kamu kind
+    const DOCUMENTS: Option<TaskKindDocuments> = None;
 
     /// The stored spec, typed
     type Spec: Send;

@@ -18,6 +18,7 @@ use kamu_resources::{
 };
 use kamu_task_system::{
     ConcurrencyKey,
+    TaskKindDocuments,
     TaskKindSpec,
     TaskManifestSpec,
     TaskResource,
@@ -71,6 +72,10 @@ impl<K: TypedTaskKind> TaskKindSpec for TypedTaskKindSpec<K> {
 
     fn read_needs_maintain(&self) -> bool {
         K::READ_NEEDS_MAINTAIN
+    }
+
+    fn documents(&self) -> Option<TaskKindDocuments> {
+        K::DOCUMENTS
     }
 }
 
