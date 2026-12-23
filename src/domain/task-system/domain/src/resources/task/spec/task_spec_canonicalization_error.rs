@@ -7,8 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use setty::types::DurationString;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Why a task spec has no stored form on this node
@@ -18,19 +16,24 @@ pub enum TaskSpecCanonicalizationError {
     ServiceAccountNotSupported,
 
     #[error("task kind '{kind}' is not supported yet")]
-    KindNotSupported { kind: &'static str },
+    KindNotSupported { kind: String },
 
-    #[error("a reset of the reference '{reference}' is not supported, only of 'head'")]
-    ResetReferenceNotSupported { reference: String },
+    /// A rule of the kind; the message names it
+    #[error("{0}")]
+    Refused(String),
+}
 
-    #[error("a probe's duration must be at most {max}")]
-    ProbeDurationTooLong { max: DurationString },
+impl TaskSpecCanonicalizationError {
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self::Refused(message.into())
+    }
+}
 
-    #[error("a probe's concurrencyKey must be at most {max_chars} characters")]
-    ProbeConcurrencyKeyTooLong { max_chars: usize },
-
-    #[error("the destination URL of a push must be at most {max_bytes} bytes")]
-    PushDestinationTooLong { max_bytes: usize },
+/// Fields that do not read as the kind's
+impl From<serde_json::Error> for TaskSpecCanonicalizationError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Refused(error.to_string())
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -18,9 +18,12 @@ use kamu_adapter_flow_webhook::*;
 use kamu_adapter_task_webhook::{
     LogicalPlanWebhookDeliver,
     TaskErrorWebhookDelivery,
+    TaskSpecWebhookDelivery,
     WebhookDeliveryFailed,
     WebhookDeliveryFailureReason,
+    WebhookDeliveryParams,
     WebhookDeliveryResultPayload,
+    WebhookDeliveryTaskKind,
 };
 use kamu_datasets::{
     DatasetEntry,
@@ -37,12 +40,10 @@ use kamu_task_system::{
     TaskErrorPayload,
     TaskOutcome,
     TaskPayload,
-    TaskResourceSpec,
     TaskResourceSpecInput,
     TaskResult,
     TaskSpecCommon,
-    TaskSpecWebhookDelivery,
-    WebhookDeliveryParams,
+    TypedTaskKind,
 };
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use kamu_webhooks::{
@@ -610,8 +611,8 @@ async fn test_delivery_task_resource() {
     pretty_assertions::assert_eq!(task.account, target.account);
     pretty_assertions::assert_eq!(
         task.spec,
-        TaskResourceSpecInput::Canonical(TaskResourceSpec::WebhookDelivery(
-            TaskSpecWebhookDelivery {
+        TaskResourceSpecInput::Canonical(
+            WebhookDeliveryTaskKind::spec(&TaskSpecWebhookDelivery {
                 common: TaskSpecCommon::default(),
                 params: WebhookDeliveryParams {
                     target: Some(target),
@@ -621,8 +622,9 @@ async fn test_delivery_task_resource() {
                     watermark: Some(json!({ "head": head_1.to_string() })),
                     retry_policy: None,
                 },
-            }
-        ))
+            })
+            .unwrap()
+        )
     );
 }
 

@@ -18,7 +18,7 @@ use kamu_core::{
     ResetResult,
 };
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::TaskResourceSpec;
+use kamu_task_system::TypedTaskKind;
 use kamu_task_system_services::{
     JobTaskWorker,
     TaskExecution,
@@ -28,7 +28,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{HeadMoved, JobTaskOutcome, ResetHeadNotFound, ResetResultPayload};
+use crate::{HeadMoved, JobTaskOutcome, ResetHeadNotFound, ResetResultPayload, ResetTaskKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -63,11 +63,7 @@ impl JobTaskWorker for ResetTaskWorker {
         target: &odf::DatasetHandle,
         operation_id: String,
     ) -> Result<ResetResult, ResetError> {
-        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::Reset(spec)) =
-            execution.state().spec()
-        else {
-            return Err(InternalError::new("The task is not a reset").into());
-        };
+        let spec = ResetTaskKind::read(execution.state().spec())?;
         let reset_job = execution.catalog().get_one::<dyn ResetJob>().int_err()?;
         let hooks = TaskJobHooks::<ResetResultPayload>::new(execution);
         let attempt = ResetJobAttempt {

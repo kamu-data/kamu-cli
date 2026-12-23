@@ -46,7 +46,7 @@ use messaging_outbox::{
 };
 use time_source::SystemTimeSource;
 
-use crate::{TaskQueueError, TaskQueueService, TaskWorkerRegistry};
+use crate::{TaskKindRegistry, TaskQueueError, TaskQueueService, TaskWorkerRegistry};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -241,7 +241,8 @@ impl TaskController {
         let now = self.time_source.now();
         transaction!(
             |lifecycle_service: Arc<dyn ResourceLifecycleService<TaskResource>>,
-             task_queue_service: Arc<TaskQueueService>|
+             task_queue_service: Arc<TaskQueueService>,
+             task_kind_registry: Arc<TaskKindRegistry>|
              -> Result<_, TaskQueueError> {
                 match decision {
                     AdmissionDecision::AlreadyAdmitted => {
@@ -250,7 +251,12 @@ impl TaskController {
                             .await?;
                     }
                     AdmissionDecision::Admit(identity) => {
-                        let queued = task_queue_service.enqueue(&started, identity, now).await?;
+                        let concurrency_key = task_kind_registry
+                            .get(started.spec().kind())
+                            .and_then(|kind| kind.concurrency_key(started.spec()));
+                        let queued = task_queue_service
+                            .enqueue(&started, identity, concurrency_key, now)
+                            .await?;
                         lifecycle_service
                             .complete_reconciliation(&id, ResourceVersion::from(queued.headers()))
                             .await?;

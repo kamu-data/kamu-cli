@@ -14,6 +14,7 @@ use internal_error::InternalError;
 use kamu_flow_system::*;
 use kamu_resources::NODE_RESOURCE_OWNER;
 use kamu_task_system as ts;
+use kamu_task_system::TypedTaskKind as _;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -65,7 +66,7 @@ impl FlowController for FlowControllerSystemGC {
     ) -> Result<Option<FlowTaskRequest>, InternalError> {
         Self::ensure_system_scope(flow)?;
 
-        let spec = ts::TaskResourceSpec::Probe(ts::TaskSpecProbe {
+        let spec = ts::ProbeTaskKind::spec(&ts::TaskSpecProbe {
             common: ts::TaskSpecCommon::default(),
             params: ts::ProbeParams {
                 duration: Some(Self::PLACEHOLDER_DURATION.into()),
@@ -73,7 +74,7 @@ impl FlowController for FlowControllerSystemGC {
                 recoverable: None,
                 concurrency_key: None,
             },
-        });
+        })?;
         Ok(Some(FlowTaskRequest {
             account: NODE_RESOURCE_OWNER.clone(),
             spec: ts::TaskResourceSpecInput::Canonical(spec),

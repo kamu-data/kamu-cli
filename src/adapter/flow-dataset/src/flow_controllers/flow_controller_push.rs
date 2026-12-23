@@ -12,9 +12,11 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_adapter_task_dataset::SyncToTaskKind;
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TypedTaskKind as _;
 
 use crate::{FLOW_TYPE_DATASET_PUSH, FlowConfigRulePush, FlowScopeDataset};
 
@@ -84,8 +86,8 @@ impl fs::FlowController for FlowControllerPush {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
-                odf::metadata::tasks::TaskSpec::SyncTo(odf::metadata::tasks::TaskSpecSyncTo {
+            spec: ts::TaskResourceSpecInput::Canonical(SyncToTaskKind::spec(
+                &odf::metadata::tasks::TaskSpecSyncTo {
                     name: None,
                     target: Some(target),
                     service_account: None,
@@ -94,8 +96,8 @@ impl fs::FlowController for FlowControllerPush {
                     destination: rule.destination,
                     force: Some(rule.force),
                     create_if_not_exists: Some(rule.create_if_not_exists),
-                }),
-            )),
+                },
+            )?),
         }))
     }
 

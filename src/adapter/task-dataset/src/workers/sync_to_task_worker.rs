@@ -11,7 +11,7 @@ use background_agent_host::CancellationToken;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt, SyncToJobError};
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{SyncDirection, TaskPayload, TaskResourceSpec};
+use kamu_task_system::{SyncDirection, TaskPayload, TypedTaskKind};
 use kamu_task_system_services::{
     JobTaskWorker,
     OnCancellation,
@@ -22,7 +22,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{JobTaskOutcome, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
+use crate::{JobTaskOutcome, SyncResultPayload, SyncTaskEndpoint, SyncTaskError, SyncToTaskKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -60,11 +60,7 @@ impl JobTaskWorker for SyncToTaskWorker {
         target: &odf::DatasetHandle,
         operation_id: String,
     ) -> Result<SyncResult, SyncToTaskError> {
-        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::SyncTo(spec)) =
-            execution.state().spec()
-        else {
-            return Err(InternalError::new("The task is not a push").into());
-        };
+        let spec = SyncToTaskKind::read(execution.state().spec())?;
         let endpoint =
             SyncTaskEndpoint::resolve(execution, &spec.destination, SyncDirection::Push).await?;
 

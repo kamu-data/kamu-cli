@@ -26,6 +26,7 @@ use kamu_task_system::{
     ClaimToken,
     ClaimedTaskQueueEntry,
     CompleteTaskError,
+    ConcurrencyKey,
     EnqueueTaskError,
     NewTaskQueueEntry,
     RemoveTaskError,
@@ -72,12 +73,14 @@ impl TaskQueueService {
         }
     }
 
-    /// Queues the task to run under `identity`: `Queued`, its queue time and
-    /// its execution identity are recorded with the entry
+    /// Queues the task to run under `identity`, behind the tasks of
+    /// `concurrency_key`: `Queued`, its queue time and its execution identity
+    /// are recorded with the entry
     pub async fn enqueue(
         &self,
         task: &TaskResourceState,
         identity: TaskExecutionIdentity,
+        concurrency_key: Option<ConcurrencyKey>,
         now: DateTime<Utc>,
     ) -> Result<TaskResourceState, TaskQueueError> {
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
@@ -85,11 +88,10 @@ impl TaskQueueService {
             .update_conditions(task, &conditions.queued(identity, now))
             .await?;
 
-        let spec = task.spec();
         let entry = NewTaskQueueEntry {
             task_id: *task.id(),
-            task_kind: spec.task_kind(),
-            concurrency_key: spec.concurrency_key(),
+            task_kind: task.spec().task_kind(),
+            concurrency_key,
         };
         self.task_queue_repository.enqueue(entry, now).await?;
         Ok(queued)

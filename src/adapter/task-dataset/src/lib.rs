@@ -34,5 +34,8 @@ pub use runners::*;
 mod sync;
 pub(crate) use sync::*;
 
+mod task_kinds;
+pub use task_kinds::*;
+
 mod workers;
 pub use workers::*;

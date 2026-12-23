@@ -12,9 +12,11 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_adapter_task_dataset::VerifyTaskKind;
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TypedTaskKind as _;
 
 use crate::{FLOW_TYPE_DATASET_VERIFY, FlowConfigRuleVerify, FlowScopeDataset};
 
@@ -77,13 +79,13 @@ impl fs::FlowController for FlowControllerVerify {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
-                odf::metadata::tasks::TaskSpec::Verify(odf::metadata::tasks::TaskSpecVerify {
+            spec: ts::TaskResourceSpecInput::Canonical(VerifyTaskKind::spec(
+                &odf::metadata::tasks::TaskSpecVerify {
                     target: Some(target),
                     replay_transform: Some(Self::verify_rule(flow)?.replay_transform),
                     ..odf::metadata::tasks::TaskSpecVerify::default()
-                }),
-            )),
+                },
+            )?),
         }))
     }
 

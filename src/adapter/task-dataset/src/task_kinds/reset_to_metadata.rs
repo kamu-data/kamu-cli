@@ -7,37 +7,32 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use kamu_task_system::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput, TypedTaskKind};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
-use crate::{KamuTaskSpec, TaskSpecCommon, TaskSpecCommonInput};
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Fetches data from the dataset's polling source and appends it; one task is
-/// one iteration.
+/// Drops all data of a dataset and keeps its metadata, so a derivative can be
+/// recomputed from scratch.
 ///
-/// The same operation as ODF's `Ingest`, which names the source as a `Source`
-/// resource instead. Kamu has no such resource: a source is defined in the
-/// dataset's metadata.
-pub type TaskSpecPollingIngest = KamuTaskSpec<TaskSpecCommon, PollingIngestParams>;
+/// Not ODF's `Reset`: that moves a reference back to an earlier block and
+/// drops the metadata after it too, while this rewrites the chain without its
+/// data blocks.
+pub type TaskSpecResetToMetadata = KamuTaskSpec<TaskSpecCommon, ResetToMetadataParams>;
 
-pub type TaskSpecInputPollingIngest = KamuTaskSpec<TaskSpecCommonInput, PollingIngestInputParams>;
+pub type TaskSpecInputResetToMetadata =
+    KamuTaskSpec<TaskSpecCommonInput, ResetToMetadataInputParams>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct PollingIngestParams {
+pub struct ResetToMetadataParams {
     #[serde_as(as = "Option<odf::metadata::serde::yaml::datasets::DatasetHandle>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<odf::DatasetHandle>,
-    /// Fetch even when the source gives no caching information
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fetch_uncacheable: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_records_per_slice: Option<u64>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -45,26 +40,41 @@ pub struct PollingIngestParams {
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct PollingIngestInputParams {
+pub struct ResetToMetadataInputParams {
     #[serde_as(
         as = "Option<odf::metadata::serde::yaml::StructOrString<odf::metadata::serde::yaml::datasets::DatasetRef>>"
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<odf::metadata::datasets::DatasetRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fetch_uncacheable: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_records_per_slice: Option<u64>,
 }
 
-impl PollingIngestInputParams {
-    /// The stored form, before the target is resolved
-    pub(crate) fn into_unresolved(self) -> PollingIngestParams {
-        PollingIngestParams {
-            target: None,
-            fetch_uncacheable: self.fetch_uncacheable,
-            target_records_per_slice: self.target_records_per_slice,
-        }
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Kamu's `ResetToMetadata`
+pub struct ResetToMetadataTaskKind;
+
+impl TypedTaskKind for ResetToMetadataTaskKind {
+    const KIND: &'static str = "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata";
+    const HAS_TARGET: bool = true;
+
+    type Spec = TaskSpecResetToMetadata;
+
+    fn read_fields(
+        fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self::Spec, serde_json::Error> {
+        TaskSpecResetToMetadata::from_fields(fields)
+    }
+
+    fn write_fields(
+        spec: &Self::Spec,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Error> {
+        spec.to_fields()
+    }
+
+    fn check_manifest_fields(
+        fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), serde_json::Error> {
+        TaskSpecInputResetToMetadata::from_fields(fields).map(|_| ())
     }
 }
 

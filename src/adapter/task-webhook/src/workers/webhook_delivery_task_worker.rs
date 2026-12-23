@@ -20,7 +20,7 @@ use kamu_task_system::{
     ExecutionDenied,
     TaskErrorPayload,
     TaskPayload,
-    TaskResourceSpec,
+    TypedTaskKind,
     WebhookDeliveryProgress,
     WebhookRetrySchedule,
 };
@@ -54,7 +54,12 @@ use kamu_webhooks::{
 use time_source::SystemTimeSource;
 use uuid::Uuid;
 
-use crate::{WebhookDeliveryFailed, WebhookDeliveryFailureReason, WebhookDeliveryResultPayload};
+use crate::{
+    WebhookDeliveryFailed,
+    WebhookDeliveryFailureReason,
+    WebhookDeliveryResultPayload,
+    WebhookDeliveryTaskKind,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -379,9 +384,7 @@ struct ClaimedDelivery {
 
 impl ClaimedDelivery {
     fn of(execution: &TaskExecution) -> Result<Self, InternalError> {
-        let TaskResourceSpec::WebhookDelivery(spec) = execution.state().spec() else {
-            return Err(InternalError::new("The task is not a webhook delivery"));
-        };
+        let spec = WebhookDeliveryTaskKind::read(execution.state().spec())?;
         // Automatic deliveries go on from the cursor, so nobody else moves it
         let is_by_node =
             CreationProvenance::from_conditions(&execution.state().status().conditions)?

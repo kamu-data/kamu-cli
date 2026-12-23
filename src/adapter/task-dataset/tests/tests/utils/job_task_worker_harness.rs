@@ -16,12 +16,17 @@ use std::time::Duration;
 use background_agent_host::CancellationToken;
 use dill::CatalogBuilder;
 use kamu::*;
-use kamu_adapter_task_dataset::{HeadMoved, register_worker_dependencies};
+use kamu_adapter_task_dataset::{
+    HeadMoved,
+    SyncFromTaskKind,
+    SyncToTaskKind,
+    register_worker_dependencies,
+};
 use kamu_core::*;
 use kamu_datasets::{DatasetRegistry, DatasetRegistryExt};
 use kamu_datasets_services::testing::{DatasetReferenceRace, RacingDatasetLfsBuilder};
 use kamu_resources::{DeclarativeResourceState, ResourceID};
-use kamu_task_system::{ExecutionDenied, TaskPayload, TaskWorkersConfig};
+use kamu_task_system::{ExecutionDenied, TaskPayload, TaskWorkersConfig, TypedTaskKind};
 use kamu_task_system_services::testing::{
     BaseTaskServiceHarness,
     BaseTaskServiceHarnessOpts,
@@ -72,6 +77,52 @@ impl JobTaskWorkerHarness {
             base.add_dataset(Self::OWNER, name).await;
         }
         Self { base }
+    }
+
+    /// A `SyncFrom` spec of `target` from `url`, with credentials when given
+    pub fn sync_from_spec(
+        target: impl Into<serde_json::Value>,
+        url: &str,
+        maybe_auth: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        Self::sync_spec(
+            SyncFromTaskKind::KIND,
+            "source",
+            &target.into(),
+            url,
+            maybe_auth,
+        )
+    }
+
+    /// A `SyncTo` spec of `target` to `url`, with credentials when given
+    pub fn sync_to_spec(
+        target: impl Into<serde_json::Value>,
+        url: &str,
+        maybe_auth: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        Self::sync_spec(
+            SyncToTaskKind::KIND,
+            "destination",
+            &target.into(),
+            url,
+            maybe_auth,
+        )
+    }
+
+    fn sync_spec(
+        kind: &str,
+        endpoint_field: &str,
+        target: &serde_json::Value,
+        url: &str,
+        maybe_auth: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        let mut endpoint = serde_json::json!({"url": url});
+        if let Some(auth) = maybe_auth {
+            endpoint["auth"] = auth;
+        }
+        let mut spec = serde_json::json!({"kind": kind, "target": target});
+        spec[endpoint_field] = endpoint;
+        spec
     }
 
     pub fn register_datasets(b: &mut CatalogBuilder) {

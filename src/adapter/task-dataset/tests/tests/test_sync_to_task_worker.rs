@@ -20,7 +20,6 @@ use kamu_core::*;
 use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_resources::{ResourceConditionsPatch, ResourceID};
 use kamu_task_system::TaskPayload;
-use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::assert_eq;
 use url::Url;
 
@@ -251,7 +250,7 @@ impl SyncToTaskWorkerHarness {
     }
 
     fn spec(url: &str) -> serde_json::Value {
-        BaseTaskServiceHarness::sync_to_spec("Dataset:alice/foo", url, None)
+        JobTaskWorkerHarness::sync_to_spec("Dataset:alice/foo", url, None)
     }
 
     /// A push to the remote directory, applied by an administrator

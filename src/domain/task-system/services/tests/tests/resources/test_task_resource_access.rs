@@ -23,7 +23,6 @@ use kamu_task_system::{TaskResource, TaskResourceSpecInput};
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
-use uuid::Uuid;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -62,8 +61,8 @@ impl Outcome {
 #[tokio::test]
 async fn test_maintainers_of_the_target_create_tasks() {
     let specs = [
-        json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
-        BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
+        BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
+        BaseTaskServiceHarness::fake_maintained_spec("Dataset:alice/foo"),
     ];
 
     let harness = TaskAccessHarness::new().await;
@@ -116,7 +115,10 @@ async fn test_an_unreadable_target_is_reported_as_missing() {
     harness.add_dataset("alice", "foo").await;
 
     for (dataset, account) in [("foo", None), ("missing", None), ("foo", Some("alice"))] {
-        let spec = json!({"kind": "Transform", "target": format!("Dataset:alice/{dataset}")});
+        let spec = BaseTaskServiceHarness::fake_dataset_spec(
+            format!("Dataset:alice/{dataset}"),
+            json!({}),
+        );
         let expected = (
             ApplyResourceRejectionCategory::ReferencedObjectMissing,
             format!("target dataset 'alice/{dataset}' not found"),
@@ -153,7 +155,7 @@ async fn test_explicit_account_other_than_the_targets_owner_is_rejected() {
             ADMIN,
             Some("bob"),
             None,
-            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         )
         .await
         .unwrap();
@@ -178,17 +180,20 @@ async fn test_access_to_a_task_follows_access_to_its_target() {
     ];
 
     let harness = TaskAccessHarness::new().await;
-    let transform = harness
-        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+    let applied = harness
+        .apply_task_as_admin(BaseTaskServiceHarness::fake_dataset_spec(
+            "Dataset:alice/foo",
+            json!({}),
+        ))
         .await;
-    let webhook_delivery = harness
+    let applied_by_node = harness
         .apply_task_as_node(
             "alice",
-            BaseTaskServiceHarness::webhook_delivery_spec("alice/foo", Uuid::new_v4()),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         )
         .await;
 
-    for task in [&transform, &webhook_delivery] {
+    for task in [&applied, &applied_by_node] {
         let account = &task.headers().account;
         let kind = task.spec().kind();
         let new_spec = TaskResourceSpecInput::Canonical(task.spec().clone());
@@ -216,40 +221,36 @@ async fn test_access_to_a_task_follows_access_to_its_target() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_syncs_are_hidden_from_those_who_do_not_maintain_the_target() {
+async fn test_tasks_of_a_kind_for_maintainers_are_hidden_from_those_who_do_not_maintain_the_target()
+{
     use Outcome::{Allowed, Denied, Hidden};
 
-    // Read and delete of a transform, a `SyncFrom` and a `SyncTo`
+    // Read and delete of a task of a kind anyone with `Read` sees, and of one
+    // only maintainers see
     let cases = [
-        ("alice", [[Allowed; 2]; 3]),
-        ("maintainer", [[Allowed; 2]; 3]),
-        ("editor", [[Allowed, Denied], [Hidden; 2], [Hidden; 2]]),
-        ("reader", [[Allowed, Denied], [Hidden; 2], [Hidden; 2]]),
-        (ADMIN, [[Allowed; 2]; 3]),
+        ("alice", [[Allowed; 2]; 2]),
+        ("maintainer", [[Allowed; 2]; 2]),
+        ("editor", [[Allowed, Denied], [Hidden; 2]]),
+        ("reader", [[Allowed, Denied], [Hidden; 2]]),
+        (ADMIN, [[Allowed; 2]; 2]),
     ];
 
     let harness = TaskAccessHarness::new().await;
-    let transform = harness
-        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
-        .await;
-    let sync_from = harness
-        .apply_task_as_admin(BaseTaskServiceHarness::sync_from_spec(
+    let readable = harness
+        .apply_task_as_admin(BaseTaskServiceHarness::fake_dataset_spec(
             "Dataset:alice/foo",
-            "https://example.com/foo/",
-            None,
+            json!({}),
         ))
         .await;
-    let sync_to = harness
-        .apply_task_as_admin(BaseTaskServiceHarness::sync_to_spec(
+    let maintained = harness
+        .apply_task_as_admin(BaseTaskServiceHarness::fake_maintained_spec(
             "Dataset:alice/foo",
-            "odf+https://example.com/foo/",
-            None,
         ))
         .await;
 
     for (actor, expected) in &cases {
         let mut outcomes = Vec::new();
-        for task in [&transform, &sync_from, &sync_to] {
+        for task in [&readable, &maintained] {
             let mut task_outcomes = Vec::new();
             for operation in [
                 ResourceOperation::Read { resource: task },
@@ -310,7 +311,7 @@ async fn test_listing_tasks_of_a_dataset_is_for_its_maintainers() {
     let unreadable = targets(&[dataset], false);
     let both = targets(&[dataset, &other], true);
 
-    // A search may return syncs, which readers do not see
+    // A search may return tasks that only maintainers read
     for (actor, targets, expected) in [
         ("maintainer", &readable, Outcome::Allowed),
         ("maintainer", &unreadable, Outcome::Denied),

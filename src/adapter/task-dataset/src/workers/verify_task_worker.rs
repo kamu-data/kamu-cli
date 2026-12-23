@@ -20,7 +20,7 @@ use kamu_core::{
     VerifyTransformPlanError,
 };
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{TaskPayload, TaskResourceSpec};
+use kamu_task_system::{TaskPayload, TypedTaskKind};
 use kamu_task_system_services::{
     JobTaskWorker,
     TaskExecution,
@@ -36,6 +36,7 @@ use crate::{
     VerificationFailed,
     VerificationProblem,
     VerifyResultPayload,
+    VerifyTaskKind,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -99,11 +100,7 @@ impl JobTaskWorker for VerifyTaskWorker {
 
 impl VerifyTaskWorker {
     fn options(execution: &TaskExecution) -> Result<VerificationOptions, InternalError> {
-        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::Verify(spec)) =
-            execution.state().spec()
-        else {
-            return Err(InternalError::new("The task is not a verification"));
-        };
+        let spec = VerifyTaskKind::read(execution.state().spec())?;
         Ok(VerificationOptions {
             check_integrity: true,
             check_logical_hashes: true,

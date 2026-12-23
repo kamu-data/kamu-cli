@@ -12,10 +12,12 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_adapter_task_dataset::CompactionTaskKind;
 use kamu_core::CompactionResult;
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TypedTaskKind as _;
 
 use crate::{
     DatasetResourceUpdateDetails,
@@ -94,20 +96,16 @@ impl fs::FlowController for FlowControllerCompact {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
-                odf::metadata::tasks::TaskSpec::Compaction(
-                    odf::metadata::tasks::TaskSpecCompaction {
-                        target: Some(target),
-                        max_slice_size: maybe_rule
-                            .as_ref()
-                            .map(|rule| rule.max_slice_size().into()),
-                        max_slice_records: maybe_rule
-                            .as_ref()
-                            .map(FlowConfigRuleCompact::max_slice_records),
-                        ..odf::metadata::tasks::TaskSpecCompaction::default()
-                    },
-                ),
-            )),
+            spec: ts::TaskResourceSpecInput::Canonical(CompactionTaskKind::spec(
+                &odf::metadata::tasks::TaskSpecCompaction {
+                    target: Some(target),
+                    max_slice_size: maybe_rule.as_ref().map(|rule| rule.max_slice_size().into()),
+                    max_slice_records: maybe_rule
+                        .as_ref()
+                        .map(FlowConfigRuleCompact::max_slice_records),
+                    ..odf::metadata::tasks::TaskSpecCompaction::default()
+                },
+            )?),
         }))
     }
 

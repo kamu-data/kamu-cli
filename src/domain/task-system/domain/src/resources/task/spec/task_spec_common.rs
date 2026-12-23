@@ -33,30 +33,42 @@ pub struct TaskSpecCommon {
 }
 
 impl TaskSpecCommon {
-    pub(crate) fn canonicalized(mut self) -> Result<Self, TaskSpecCanonicalizationError> {
-        Self::check_no_service_account(self.service_account.is_some())?;
-        Self::fill_defaults(&mut self.on_no_op, &mut self.on_failure);
+    /// The names of the common fields, as a spec writes them
+    pub(crate) const FIELDS: [&'static str; 4] = ["name", "serviceAccount", "onNoOp", "onFailure"];
+
+    /// Refuses a service account, which cannot be resolved yet, and fills the
+    /// defaults
+    pub fn canonicalized(mut self) -> Result<Self, TaskSpecCanonicalizationError> {
+        if self.service_account.is_some() {
+            return Err(TaskSpecCanonicalizationError::ServiceAccountNotSupported);
+        }
+        self.on_no_op
+            .get_or_insert(odf::metadata::tasks::NoOpBehavior::Continue);
+        self.on_failure
+            .get_or_insert(odf::metadata::tasks::FailureBehavior::Fail);
         Ok(self)
     }
 
-    /// The stored service account: none, as none can be resolved yet
-    pub(crate) fn check_no_service_account(
-        given: bool,
-    ) -> Result<Option<odf::metadata::auth::PrincipalHandle>, TaskSpecCanonicalizationError> {
-        if given {
-            Err(TaskSpecCanonicalizationError::ServiceAccountNotSupported)
-        } else {
-            Ok(None)
-        }
+    /// Whether [`Self::canonicalized`] would change nothing
+    pub(crate) fn is_canonical(&self) -> bool {
+        self.clone().canonicalized().as_ref() == Ok(self)
     }
 
-    /// Fills the defaults of the fields every task kind has
-    pub(crate) fn fill_defaults(
-        on_no_op: &mut Option<odf::metadata::tasks::NoOpBehavior>,
-        on_failure: &mut Option<odf::metadata::tasks::FailureBehavior>,
-    ) {
-        on_no_op.get_or_insert(odf::metadata::tasks::NoOpBehavior::Continue);
-        on_failure.get_or_insert(odf::metadata::tasks::FailureBehavior::Fail);
+    /// Takes the common fields out of the fields of a spec and reads them
+    pub(crate) fn take_from(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(serde_json::Value::Object(Self::take_fields(fields)))
+    }
+
+    /// Takes the common fields out of the fields of a spec, in either form
+    pub(crate) fn take_fields(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        Self::FIELDS
+            .into_iter()
+            .filter_map(|key| fields.remove(key).map(|value| (key.to_string(), value)))
+            .collect()
     }
 }
 
@@ -84,19 +96,31 @@ pub struct TaskSpecCommonInput {
 
 impl TaskSpecCommonInput {
     /// The stored form, before its defaults are filled
-    pub(crate) fn into_unresolved(self) -> Result<TaskSpecCommon, TaskSpecCanonicalizationError> {
+    pub fn into_unresolved(self) -> Result<TaskSpecCommon, TaskSpecCanonicalizationError> {
         let Self {
             name,
             service_account,
             on_no_op,
             on_failure,
         } = self;
+        if service_account.is_some() {
+            return Err(TaskSpecCanonicalizationError::ServiceAccountNotSupported);
+        }
         Ok(TaskSpecCommon {
             name,
-            service_account: TaskSpecCommon::check_no_service_account(service_account.is_some())?,
+            service_account: None,
             on_no_op,
             on_failure,
         })
+    }
+
+    /// Takes the common fields out of the fields of a manifest and reads them
+    pub(crate) fn take_from(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(serde_json::Value::Object(TaskSpecCommon::take_fields(
+            fields,
+        )))
     }
 }
 

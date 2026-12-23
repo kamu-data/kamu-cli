@@ -62,7 +62,7 @@ use kamu_resources_services::testing::{
     BaseResourceServiceHarnessOpts,
 };
 use kamu_task_system::{
-    KamuTaskKind,
+    ProbeTaskKind,
     SyncAddressConfig,
     TaskErrorPayload,
     TaskExecutionIdentityMode,
@@ -76,6 +76,7 @@ use kamu_task_system::{
     TaskResourceState,
     TaskWorkerDescriptor,
     TaskWorkersConfig,
+    TypedTaskKind,
     WorkerId,
 };
 use kamu_task_system_inmem::{
@@ -86,7 +87,12 @@ use kamu_task_system_inmem::{
 use serde::de::DeserializeOwned;
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 
-use crate::testing::{FakeTaskWorkerDescriptor, TaskQueueScript};
+use crate::testing::{
+    FakeDatasetTaskKind,
+    FakeMaintainedTaskKind,
+    FakeTaskWorkerDescriptor,
+    TaskQueueScript,
+};
 use crate::{
     TaskExecution,
     TaskExecutionEnd,
@@ -95,6 +101,7 @@ use crate::{
     TaskQueueService,
     TaskWorker,
     TaskWorkerMetrics,
+    TypedTaskKindSpec,
     register_task_resource_dependencies,
     register_worker_runtime_dependencies,
 };
@@ -198,6 +205,8 @@ impl BaseTaskServiceHarness {
                 b.add_value(SecretsEncryptionConfig::sample());
                 b.add_value(SyncAddressConfig::default());
                 register_task_resource_dependencies(b);
+                b.add::<TypedTaskKindSpec<FakeDatasetTaskKind>>();
+                b.add::<TypedTaskKindSpec<FakeMaintainedTaskKind>>();
 
                 if let Some(register_additional) = opts.register_additional_dependencies {
                     register_additional(b);
@@ -501,55 +510,36 @@ impl BaseTaskServiceHarness {
             .state
     }
 
-    /// A `WebhookDelivery` spec for a subscription of `dataset`, `owner/name`
-    pub fn webhook_delivery_spec(dataset: &str, subscription: Uuid) -> serde_json::Value {
-        serde_json::json!({
-            "kind": KamuTaskKind::WebhookDelivery.uri(),
-            "target": format!("Dataset:{dataset}"),
-            "subscription": subscription,
-            "eventType": "DATASET.REF.UPDATED",
-            "payload": {"key": "value"},
-        })
+    /// A spec of [`FakeDatasetTaskKind`] on `target` with the given fields
+    pub fn fake_dataset_spec(
+        target: impl Into<serde_json::Value>,
+        fields: serde_json::Value,
+    ) -> serde_json::Value {
+        Self::fake_spec(FakeDatasetTaskKind::KIND, target, fields)
+    }
+
+    /// A spec of [`FakeMaintainedTaskKind`] on `target`
+    pub fn fake_maintained_spec(target: impl Into<serde_json::Value>) -> serde_json::Value {
+        Self::fake_spec(FakeMaintainedTaskKind::KIND, target, serde_json::json!({}))
+    }
+
+    fn fake_spec(
+        kind: &str,
+        target: impl Into<serde_json::Value>,
+        fields: serde_json::Value,
+    ) -> serde_json::Value {
+        let serde_json::Value::Object(mut spec) = fields else {
+            panic!("the fields of a spec must form an object");
+        };
+        spec.insert("kind".to_string(), kind.into());
+        spec.insert("target".to_string(), target.into());
+        serde_json::Value::Object(spec)
     }
 
     /// A `Probe` spec with the given fields
     pub fn probe_spec(fields: serde_json::Value) -> serde_json::Value {
         let mut spec = fields;
-        spec["kind"] = KamuTaskKind::Probe.uri().into();
-        spec
-    }
-
-    /// A `SyncFrom` spec of `target` from `url`, with credentials when given
-    pub fn sync_from_spec(
-        target: impl Into<serde_json::Value>,
-        url: &str,
-        maybe_auth: Option<serde_json::Value>,
-    ) -> serde_json::Value {
-        Self::sync_spec("SyncFrom", "source", &target.into(), url, maybe_auth)
-    }
-
-    /// A `SyncTo` spec of `target` to `url`, with credentials when given
-    pub fn sync_to_spec(
-        target: impl Into<serde_json::Value>,
-        url: &str,
-        maybe_auth: Option<serde_json::Value>,
-    ) -> serde_json::Value {
-        Self::sync_spec("SyncTo", "destination", &target.into(), url, maybe_auth)
-    }
-
-    fn sync_spec(
-        kind: &str,
-        endpoint_field: &str,
-        target: &serde_json::Value,
-        url: &str,
-        maybe_auth: Option<serde_json::Value>,
-    ) -> serde_json::Value {
-        let mut endpoint = serde_json::json!({"url": url});
-        if let Some(auth) = maybe_auth {
-            endpoint["auth"] = auth;
-        }
-        let mut spec = serde_json::json!({"kind": kind, "target": target});
-        spec[endpoint_field] = endpoint;
+        spec["kind"] = ProbeTaskKind::KIND.into();
         spec
     }
 

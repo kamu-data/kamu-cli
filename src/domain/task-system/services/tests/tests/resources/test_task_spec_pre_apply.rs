@@ -14,8 +14,8 @@ use kamu_resources::{
     ApplyResourceRejectionCategory,
     DeclarativeResourceState,
 };
-use kamu_task_system::TaskResourceSpec;
-use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use kamu_task_system::{ProbeTaskKind, TypedTaskKind};
+use kamu_task_system_services::testing::{BaseTaskServiceHarness, FakeDatasetTaskKind};
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 
@@ -37,7 +37,10 @@ async fn test_target_is_resolved_from_every_reference_form() {
 
     for reference in references {
         let state = harness
-            .apply_task_as_admin(json!({"kind": "Transform", "target": reference}))
+            .apply_task_as_admin(BaseTaskServiceHarness::fake_dataset_spec(
+                reference.clone(),
+                json!({}),
+            ))
             .await;
 
         assert_eq!(state.spec().target(), Some(&dataset), "{reference}");
@@ -56,7 +59,7 @@ async fn test_missing_target_dataset_is_rejected() {
             ADMIN,
             None,
             None,
-            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         )
         .await
         .unwrap();
@@ -78,12 +81,34 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
 
     let cases = [
         (
-            json!({"kind": "Transform"}),
-            "a task of kind 'Transform' needs a target",
+            json!({"kind": FakeDatasetTaskKind::KIND}),
+            format!(
+                "a task of kind '{}' needs a target",
+                FakeDatasetTaskKind::KIND
+            ),
         ),
         (
-            json!({"kind": "Transform", "target": "Dataset:alice/foo", "serviceAccount": "User:bot"}),
-            "serviceAccount is not supported yet",
+            BaseTaskServiceHarness::fake_dataset_spec(
+                "Dataset:alice/foo",
+                json!({"serviceAccount": "User:bot"}),
+            ),
+            "serviceAccount is not supported yet".to_string(),
+        ),
+        (
+            json!({"kind": "Teleport"}),
+            "task kind 'Teleport' is not supported yet".to_string(),
+        ),
+        (
+            json!({"kind": "Ingest", "target": "Dataset:alice/foo"}),
+            "task kind 'Ingest' is not supported yet".to_string(),
+        ),
+        (
+            BaseTaskServiceHarness::probe_spec(json!({"target": "Dataset:alice/foo"})),
+            "unknown field `target`".to_string(),
+        ),
+        (
+            BaseTaskServiceHarness::probe_spec(json!({"speed": 1})),
+            "unknown field `speed`".to_string(),
         ),
     ];
 
@@ -95,7 +120,11 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
             rejection.category,
             ApplyResourceRejectionCategory::BusinessValidationFailed
         );
-        assert_eq!(rejection.message, expected_message);
+        assert!(
+            rejection.message.starts_with(&expected_message),
+            "{}",
+            rejection.message
+        );
     }
 }
 
@@ -109,12 +138,15 @@ async fn test_identical_reapply_changes_nothing() {
     for (name, spec) in [
         (
             "t1",
-            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         ),
-        // Not a whole number of tenths of a larger unit
         (
             "t2",
-            json!({"kind": "Compaction", "target": "Dataset:alice/foo", "maxSliceSize": "300MB"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({"value": 1})),
+        ),
+        (
+            "t3",
+            BaseTaskServiceHarness::probe_spec(json!({"duration": "1s"})),
         ),
     ] {
         let first = harness
@@ -144,12 +176,13 @@ async fn test_changed_spec_is_rejected_in_plan_and_apply() {
             ADMIN,
             None,
             Some("t1"),
-            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         )
         .await
         .unwrap()
         .expect_applied();
-    let changed = json!({"kind": "Compaction", "target": "Dataset:alice/foo"});
+    let changed =
+        BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({"value": 1}));
 
     assert_matches!(
         harness.plan_task(ADMIN, None, Some("t1"), changed.clone()).await.unwrap(),
@@ -178,7 +211,7 @@ async fn test_reference_by_identity_keeps_matching_after_rename() {
     let cases = references.iter().enumerate().flat_map(|(i, reference)| {
         [None, Some("alice")].map(|account| {
             let name = format!("t{i}-{}", account.unwrap_or("default"));
-            let spec = json!({"kind": "Transform", "target": reference});
+            let spec = BaseTaskServiceHarness::fake_dataset_spec(reference.clone(), json!({}));
             (name, account, spec)
         })
     });
@@ -214,199 +247,9 @@ async fn test_defaults_are_stored() {
 
     let state = harness.apply_probe_as_admin().await;
 
-    assert_matches!(
-        state.spec(),
-        TaskResourceSpec::Probe(probe)
-            if probe.params.outcome.is_some() && probe.common.on_failure.is_some()
-    );
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_sync_credentials_are_stored_as_handles_and_reapplied_unchanged() {
-    let harness = BaseTaskServiceHarness::new().await;
-    let dataset = harness.add_dataset("alice", "foo").await;
-    let secrets_id = harness
-        .add_secret_set("alice", "remotes", [("TOKEN", "s3cr3t")])
-        .await;
-    let url = "odf+https://node.example.com/acme/foo";
-
-    for (name, spec) in [
-        (
-            "pull",
-            SyncSpec::pull(url, Some(SyncSpec::bearer("remotes"))),
-        ),
-        (
-            "push",
-            SyncSpec::push(url, Some(SyncSpec::bearer("remotes"))),
-        ),
-    ] {
-        let state = harness
-            .apply_task("alice", None, Some(name), spec)
-            .await
-            .unwrap()
-            .expect_applied()
-            .state;
-
-        let (target, endpoint) = SyncSpec::stored_endpoint(state.spec());
-        assert_eq!(target, Some(&dataset));
-        assert_matches!(
-            &endpoint.auth,
-            Some(odf::metadata::tasks::SyncAuth::Bearer(bearer))
-                if bearer.token.id == secrets_id
-                    && bearer.token.account == dataset.account
-                    && bearer.token.path.as_deref() == Some("TOKEN")
-        );
-
-        let stored_json = serde_json::to_value(state.spec()).unwrap();
-        let reapplied = harness
-            .apply_task("alice", None, Some(name), stored_json)
-            .await
-            .unwrap()
-            .expect_applied();
-        assert_eq!(reapplied.outcome, ApplyResourceOutcome::Untouched, "{name}");
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
-    use ApplyResourceRejectionCategory as C;
-
-    let harness = BaseTaskServiceHarness::new().await;
-    harness.add_dataset("alice", "foo").await;
-    harness.add_dataset("bob", "foo").await;
-    harness
-        .add_secret_set("alice", "remotes", [("TOKEN", "of-alice")])
-        .await;
-    harness
-        .add_secret_set("bob", "remotes", [("TOKEN", "of-bob")])
-        .await;
-    let bob_task = harness
-        .apply_task(
-            "bob",
-            None,
-            None,
-            SyncSpec::pull(
-                "https://example.com/foo/",
-                Some(SyncSpec::bearer("remotes")),
-            ),
-        )
-        .await
-        .unwrap()
-        .expect_applied()
-        .state;
-    let mut with_handle_of_bob = serde_json::to_value(bob_task.spec()).unwrap();
-    with_handle_of_bob["target"] = json!("Dataset:alice/foo");
-
-    for (spec, category, expected_message) in [
-        (
-            SyncSpec::pull("file:///var/lib/kamu/foo/", None),
-            C::BusinessValidationFailed,
-            "a 'file' URL may reach what only the node may use",
-        ),
-        (
-            SyncSpec::pull(
-                "https://example.com/foo/",
-                Some(
-                    json!({"kind": "Bearer", "token": {"type": "SecretSet", "name": "remotes", "path": "TOKEN", "account": {"name": "bob"}}}),
-                ),
-            ),
-            C::ReferencedObjectMissing,
-            "SecretSet 'remotes' not found",
-        ),
-        (
-            with_handle_of_bob,
-            C::ReferencedObjectMissing,
-            "SecretSet '",
-        ),
-        (
-            SyncSpec::pull("http://169.254.169.254/latest/", None),
-            C::BusinessValidationFailed,
-            "169.254.169.254 is not a public address",
-        ),
-    ] {
-        let decision = harness.apply_task("alice", None, None, spec).await.unwrap();
-
-        let rejection = BaseTaskServiceHarness::expect_rejected(decision);
-        assert_eq!(rejection.category, category, "{expected_message}");
-        assert!(
-            rejection.message.starts_with(expected_message),
-            "{}",
-            rejection.message
-        );
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_an_administrator_may_sync_with_addresses_of_this_node() {
-    let harness = BaseTaskServiceHarness::new().await;
-    harness.add_dataset("alice", "foo").await;
-
-    for mut spec in [
-        SyncSpec::pull("file:///var/lib/kamu/foo/", None),
-        SyncSpec::push("file:///var/lib/kamu/foo/", None),
-        SyncSpec::push("odf+http://127.0.0.1:8080/acme/foo", None),
-    ] {
-        spec["target"] = json!("Dataset:alice/foo");
-        let state = harness.apply_task_as_admin(spec).await;
-
-        assert_matches!(
-            state.spec(),
-            TaskResourceSpec::Odf(
-                odf::metadata::tasks::TaskSpec::SyncFrom(_)
-                    | odf::metadata::tasks::TaskSpec::SyncTo(_)
-            )
-        );
-    }
-
-    // An IPNS push publishes under a key of the node
-    let mut spec = SyncSpec::push("ipns://k51/", None);
-    spec["target"] = json!("Dataset:alice/foo");
-    let decision = harness.apply_task(ADMIN, None, None, spec).await.unwrap();
-    assert_eq!(
-        BaseTaskServiceHarness::expect_rejected(decision).message,
-        "a task cannot push to a 'ipns' URL"
-    );
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Helpers
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Manifests of sync tasks of the actor's dataset `foo`, and what apply stores
-/// of them
-struct SyncSpec;
-
-impl SyncSpec {
-    fn pull(url: &str, maybe_auth: Option<serde_json::Value>) -> serde_json::Value {
-        BaseTaskServiceHarness::sync_from_spec(json!({"name": "foo"}), url, maybe_auth)
-    }
-
-    fn push(url: &str, maybe_auth: Option<serde_json::Value>) -> serde_json::Value {
-        BaseTaskServiceHarness::sync_to_spec(json!({"name": "foo"}), url, maybe_auth)
-    }
-
-    fn bearer(secret_set: &str) -> serde_json::Value {
-        json!({"kind": "Bearer", "token": {"type": "SecretSet", "name": secret_set, "path": "TOKEN"}})
-    }
-
-    /// The target and the remote endpoint of a stored sync task
-    fn stored_endpoint(
-        spec: &TaskResourceSpec,
-    ) -> (
-        Option<&odf::metadata::datasets::DatasetHandle>,
-        &odf::metadata::tasks::SyncEndpoint,
-    ) {
-        let (endpoint, _) = spec
-            .sync_endpoint()
-            .unwrap_or_else(|| panic!("Not a sync task: {spec:?}"));
-        (spec.target(), endpoint)
-    }
+    let probe = ProbeTaskKind::read(state.spec()).unwrap();
+    assert!(probe.params.outcome.is_some());
+    assert!(probe.common.on_failure.is_some());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

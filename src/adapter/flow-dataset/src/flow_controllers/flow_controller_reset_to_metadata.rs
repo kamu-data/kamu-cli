@@ -12,10 +12,16 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_adapter_task_dataset::{
+    ResetToMetadataParams,
+    ResetToMetadataTaskKind,
+    TaskSpecResetToMetadata,
+};
 use kamu_core::CompactionResult;
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TypedTaskKind as _;
 
 use crate::{
     DatasetResourceUpdateDetails,
@@ -80,14 +86,14 @@ impl fs::FlowController for FlowControllerResetToMetadata {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::ResetToMetadata(
-                ts::TaskSpecResetToMetadata {
+            spec: ts::TaskResourceSpecInput::Canonical(ResetToMetadataTaskKind::spec(
+                &TaskSpecResetToMetadata {
                     common: ts::TaskSpecCommon::default(),
-                    params: ts::ResetToMetadataParams {
+                    params: ResetToMetadataParams {
                         target: Some(target),
                     },
                 },
-            )),
+            )?),
         }))
     }
 

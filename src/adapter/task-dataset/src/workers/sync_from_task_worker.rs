@@ -18,7 +18,7 @@ use kamu_core::{
     SyncResult,
 };
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{SyncDirection, TaskResourceSpec};
+use kamu_task_system::{SyncDirection, TypedTaskKind};
 use kamu_task_system_services::{
     JobTaskWorker,
     TaskExecution,
@@ -28,7 +28,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{JobTaskOutcome, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
+use crate::{JobTaskOutcome, SyncFromTaskKind, SyncResultPayload, SyncTaskEndpoint, SyncTaskError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -64,11 +64,7 @@ impl JobTaskWorker for SyncFromTaskWorker {
         target: &odf::DatasetHandle,
         operation_id: String,
     ) -> Result<SyncResult, SyncFromTaskError> {
-        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::SyncFrom(spec)) =
-            execution.state().spec()
-        else {
-            return Err(InternalError::new("The task is not a pull").into());
-        };
+        let spec = SyncFromTaskKind::read(execution.state().spec())?;
         let endpoint =
             SyncTaskEndpoint::resolve(execution, &spec.source, SyncDirection::Pull).await?;
 

@@ -37,6 +37,7 @@ internal-error = { workspace = true }
 job-hooks = { workspace = true }
 kamu-accounts = { workspace = true }
 kamu-accounts-services = { workspace = true }
+kamu-auth-rebac = { workspace = true }
 kamu-configuration = { workspace = true }
 kamu-core = { workspace = true }
 kamu-datasets = { workspace = true }
@@ -57,6 +58,9 @@ serde = { version = "1", features = [
 ] }
 serde_json = { version = "1", default-features = false }
 serde_with = { version = "3", default-features = false }
+setty = { version = "1", default-features = false, features = [
+    "types-bytesize",
+] }
 strum = { version = "0.28", features = [
     "derive",
 ] }

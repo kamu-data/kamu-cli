@@ -13,17 +13,12 @@ use kamu_adapter_flow_dataset::*;
 use kamu_adapter_task_dataset::{
     LogicalPlanDatasetUpdate,
     PollingIngestResultPayload,
+    PollingIngestTaskKind,
     TaskResultDatasetUpdate,
 };
 use kamu_core::{DatasetUpdateKind, PollingIngestResultUpToDate, PullResultUpToDate};
 use kamu_flow_system::*;
-use kamu_task_system::{
-    LogicalPlan,
-    TaskOutcome,
-    TaskPayload,
-    TaskResourceSpec,
-    TaskResourceSpecInput,
-};
+use kamu_task_system::{LogicalPlan, TaskOutcome, TaskPayload};
 use odf::dataset::MetadataChainIncrementInterval;
 use serde_json::json;
 
@@ -234,10 +229,8 @@ async fn test_ingest_task_resource_takes_its_options_from_the_configuration() {
         let task = harness.build_task_request(&flow).await.unwrap();
 
         pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-        let TaskResourceSpecInput::Canonical(TaskResourceSpec::PollingIngest(spec)) = task.spec
-        else {
-            panic!("Not a canonical polling ingest: {:?}", task.spec);
-        };
+        let spec =
+            DatasetUpdateFlowControllerHarness::read_spec::<PollingIngestTaskKind>(&task.spec);
         let target = spec.params.target.unwrap();
         assert_eq!(target.did, dataset_id);
         assert_eq!(target.account, task.account);

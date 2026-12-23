@@ -25,8 +25,8 @@ use kamu_resources::{
     ResourcePhase,
 };
 use kamu_task_system::{
-    KamuTaskKind,
     NewTaskQueueEntry,
+    ProbeTaskKind,
     TaskErrorPayload,
     TaskExecutionIdentity,
     TaskKind,
@@ -34,10 +34,15 @@ use kamu_task_system::{
     TaskQueueRepository,
     TaskResource,
     TaskResourceState,
+    TypedTaskKind,
     UnsupportedTaskKind,
 };
 use kamu_task_system_services::TaskController;
-use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
+use kamu_task_system_services::testing::{
+    BaseTaskServiceHarness,
+    BaseTaskServiceHarnessOpts,
+    FakeDatasetTaskKind,
+};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -103,16 +108,13 @@ async fn test_a_kind_no_worker_serves_is_rejected_and_deleted() {
     assert!(lifecycle.timing.finished_at.is_some());
     assert_eq!(lifecycle.timing.cancellation_requested_at, None);
     let expected_error = UnsupportedTaskKind {
-        task_kind: KamuTaskKind::Probe.uri().to_string(),
+        task_kind: ProbeTaskKind::KIND.to_string(),
     };
     assert_eq!(
         lifecycle.outcome,
         Some(odf::metadata::tasks::TaskOutcome::Failed(
             odf::metadata::tasks::TaskOutcomeFailed {
-                message: format!(
-                    "No worker serves tasks of kind '{}'",
-                    KamuTaskKind::Probe.uri()
-                ),
+                message: format!("No worker serves tasks of kind '{}'", ProbeTaskKind::KIND),
                 recoverable: false,
                 error: Some(expected_error.to_task_error().unwrap()),
             }
@@ -129,12 +131,18 @@ async fn test_list_columns_show_how_far_the_task_got() {
     harness.add_dataset("alice", "foo").await;
 
     let transform = harness
-        .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+        .apply_task_as_admin(BaseTaskServiceHarness::fake_dataset_spec(
+            "Dataset:alice/foo",
+            json!({}),
+        ))
         .await;
     assert_eq!(
         TaskControllerHarness::list_columns(&transform),
         [
-            "kind: Transform".to_string(),
+            format!(
+                "kind: {}",
+                FakeDatasetTaskKind::KIND.rsplit('/').next().unwrap()
+            ),
             "target: alice/foo".to_string(),
             format!("createdAt: {}", transform.headers().created_at),
             "taskStatus: Pending".to_string(),
@@ -161,13 +169,19 @@ async fn test_list_columns_show_how_far_the_task_got() {
     assert_eq!(
         TaskControllerHarness::list_columns(&transform),
         [
-            "kind: Transform".to_string(),
+            format!(
+                "kind: {}",
+                FakeDatasetTaskKind::KIND.rsplit('/').next().unwrap()
+            ),
             "target: alice/foo".to_string(),
             format!("createdAt: {}", transform.headers().created_at),
             "taskStatus: Finished".to_string(),
             "outcome: Failed".to_string(),
             format!("finishedAt: {}", timing.finished_at.unwrap()),
-            "error: UnsupportedTaskKind: No worker serves tasks of kind 'Transform'".to_string(),
+            format!(
+                "error: UnsupportedTaskKind: No worker serves tasks of kind '{}'",
+                FakeDatasetTaskKind::KIND
+            ),
         ]
     );
 }

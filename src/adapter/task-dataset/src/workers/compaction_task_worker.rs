@@ -11,7 +11,7 @@ use background_agent_host::CancellationToken;
 use internal_error::InternalError;
 use kamu_core::{CompactionError, CompactionOptions, CompactionResult};
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::TaskResourceSpec;
+use kamu_task_system::TypedTaskKind;
 use kamu_task_system_services::{
     JobTaskWorker,
     TaskExecution,
@@ -20,7 +20,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{CompactionResultPayload, CompactionTaskHelper};
+use crate::{CompactionResultPayload, CompactionTaskHelper, CompactionTaskKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -75,11 +75,7 @@ impl JobTaskWorker for CompactionTaskWorker {
 
 impl CompactionTaskWorker {
     fn options(execution: &TaskExecution) -> Result<CompactionOptions, InternalError> {
-        let TaskResourceSpec::Odf(odf::metadata::tasks::TaskSpec::Compaction(spec)) =
-            execution.state().spec()
-        else {
-            return Err(InternalError::new("The task is not a compaction"));
-        };
+        let spec = CompactionTaskKind::read(execution.state().spec())?;
         Ok(CompactionOptions {
             max_slice_size: spec.max_slice_size.map(Into::into),
             max_slice_records: spec.max_slice_records,

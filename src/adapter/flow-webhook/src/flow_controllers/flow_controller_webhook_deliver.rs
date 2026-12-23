@@ -16,7 +16,7 @@ use kamu_adapter_task_webhook as atw;
 use kamu_datasets::{DatasetEntryService, DatasetIncrementQueryService, DatasetReferenceService};
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
-use kamu_task_system::TaskErrorPayload;
+use kamu_task_system::{TaskErrorPayload, TypedTaskKind as _};
 use kamu_webhooks::{
     WebhookEventType,
     WebhookEventTypeCatalog,
@@ -354,10 +354,10 @@ impl fs::FlowController for FlowControllerWebhookDeliver {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::WebhookDelivery(
-                ts::TaskSpecWebhookDelivery {
+            spec: ts::TaskResourceSpecInput::Canonical(atw::WebhookDeliveryTaskKind::spec(
+                &atw::TaskSpecWebhookDelivery {
                     common: ts::TaskSpecCommon::default(),
-                    params: ts::WebhookDeliveryParams {
+                    params: atw::WebhookDeliveryParams {
                         target: Some(target),
                         subscription: *subscription_scope.subscription_id().as_ref(),
                         event_type: event_type.to_string(),
@@ -367,7 +367,7 @@ impl fs::FlowController for FlowControllerWebhookDeliver {
                         retry_policy: None,
                     },
                 },
-            )),
+            )?),
         }))
     }
 

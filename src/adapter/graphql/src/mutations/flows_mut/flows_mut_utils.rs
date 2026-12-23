@@ -9,6 +9,7 @@
 
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
+use kamu_adapter_task_dataset::SyncToTaskKind;
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
 use kamu_datasets::{
@@ -24,7 +25,6 @@ use kamu_task_system::{
     SyncDirection,
     SyncEndpointResolver,
     SyncEndpointRights,
-    TaskResourceSpec,
 };
 
 use super::FlowNotFound;
@@ -330,7 +330,7 @@ pub(crate) async fn resolve_push_rule(
         Ok(destination) => destination,
         Err(e) => return Ok(Err(FlowPreconditionsNotMet::new(e))),
     };
-    if let Err(e) = TaskResourceSpec::check_push_destination_length(&destination.url) {
+    if let Err(e) = SyncToTaskKind::check_destination_length(&destination.url) {
         return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
     }
 

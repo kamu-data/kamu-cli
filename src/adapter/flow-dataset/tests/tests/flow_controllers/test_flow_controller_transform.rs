@@ -16,6 +16,7 @@ use kamu_adapter_task_dataset::{
     TaskErrorDatasetUpdate,
     TaskResultDatasetUpdate,
     TransformResultPayload,
+    TransformTaskKind,
 };
 use kamu_core::{DatasetUpdateKind, PullResultUpToDate};
 use kamu_flow_system::*;
@@ -171,11 +172,7 @@ async fn test_transform_task_resource_belongs_to_the_owner_of_the_dataset() {
     let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-    let odf::metadata::tasks::TaskSpec::Transform(spec) =
-        DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
-    else {
-        panic!("Not a canonical transform: {:?}", task.spec);
-    };
+    let spec = DatasetUpdateFlowControllerHarness::read_spec::<TransformTaskKind>(&task.spec);
     let target = spec.target.as_ref().unwrap();
     assert_eq!(target.did, dataset_id);
     assert_eq!(target.account, task.account);

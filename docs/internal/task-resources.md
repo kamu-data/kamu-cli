@@ -85,6 +85,13 @@ spec that apply would store: in the stored form, canonical (the target set where
 nothing left for canonicalization to change) and valid. Loading one checks only the form, so a rule
 added later does not make stored tasks unreadable.
 
+**Kinds are plug-ins.** The task system knows a kind only through its `TaskKindSpec`, registered by
+the crate that runs it, and collected by `TaskKindRegistry`: what its manifest accepts, how apply
+prepares it, its concurrency key, and whether reading a task takes `Maintain`. Most kinds implement
+`TypedTaskKind` instead, a typed form of the spec that workers read and flows build, which the generic
+`TypedTaskKindSpec<K>` plugs in. `Probe` is the task system's own kind; the dataset kinds are in
+`kamu-adapter-task-dataset` (`task_kinds/`), `WebhookDelivery` in `kamu-adapter-task-webhook`.
+
 **Apply** (`TaskSpecPreApply`) canonicalizes the spec once, before anything is stored:
 
 - It resolves the target through `DatasetEntryService::resolve_dataset_handle`, in the account the
@@ -96,9 +103,10 @@ added later does not make stored tasks unreadable.
   guard).
 - It requires `target` for every kind that has one, since no flow run supplies it.
 - It refuses `serviceAccount` until service accounts exist.
-- It refuses the kinds whose other references the node cannot resolve yet: `Ingest` (`Source`) and
-  `WebhookCall` (`WebhookEndpoint`).
-- For a `SyncFrom` or a `SyncTo`, it resolves the endpoint (`SyncEndpointResolver`, which the
+- It refuses a kind no plug-in serves, among them those whose other references the node cannot
+  resolve yet: `Ingest` (`Source`) and `WebhookCall` (`WebhookEndpoint`).
+- The rest is the kind's plug-in's (`TaskKindSpec::prepare`), as below.
+- For a `SyncFrom` or a `SyncTo`, the plug-in resolves the endpoint (`SyncEndpointResolver`, which the
   [push mutation](flow-system.md#mutations) uses too). Each value of `source.auth` or
   `destination.auth` becomes a `ValueHandle` as the applying principal sees it (over
   `ConfigValueResolver`,
@@ -231,7 +239,7 @@ task deleted. Each step reads the task anew; a step another writer interrupts is
    the task not reconciled.
 2. Decide and record, in one transaction:
    - **Admit**, when a worker serves the kind (`TaskWorkerRegistry`): the queue entry (kind and
-     concurrency key from the spec), `TaskStatus: Queued` with `queuedAt` and `TaskExecutionIdentity`,
+     concurrency key from the kind's plug-in), `TaskStatus: Queued` with `queuedAt` and `TaskExecutionIdentity`,
      then `Ready`. The identity is the creator's principal from `CreationProvenance`. A task that the
      node created, such as one of a flow, gets the account that owns it, or the node when the node
      owns it. The queue's own wakeup reaches the workers.
@@ -522,8 +530,9 @@ longer be taken back. Either way the controller then completes the deletion ([§
 3. For an operation of a dataset, implement `JobTaskWorker` as well ([below](#dataset-operations)): it needs only a
    run of the job with `TaskJobHooks`, which saves the plan and finishes the task in the job's own
    transactions, and the outcomes of a job that committed nothing. `TransformTaskWorker` is the example.
-4. Add the worker and its `TaskWorkerAgent` to the `register_worker_dependencies` of its crate. Admission then accepts
-   the kind, in CLI commands too.
+4. Add the worker, its `TaskWorkerAgent` and the kind's plug-in (`TypedTaskKindSpec<K>` over a
+   `TypedTaskKind`) to the `register_worker_dependencies` of its crate. Apply then accepts the kind and
+   admission queues it, in CLI commands too.
 
 `Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `SyncFrom`, `SyncTo`,
 `WebhookDelivery` and `Probe` are the kinds with a worker.

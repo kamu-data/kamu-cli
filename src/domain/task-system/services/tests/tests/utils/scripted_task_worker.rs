@@ -42,11 +42,12 @@ impl ScriptedTaskKind for ProbeKind {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct TransformKind;
+/// The kind of [`FakeDatasetTaskKind`](kamu_task_system_services::testing::FakeDatasetTaskKind)
+pub struct FakeDatasetKind;
 
-impl ScriptedTaskKind for TransformKind {
-    const KIND: &'static str = "Transform";
-    const AGENT_NAME: &'static str = "test.TaskWorker.Transform";
+impl ScriptedTaskKind for FakeDatasetKind {
+    const KIND: &'static str = "FakeDataset";
+    const AGENT_NAME: &'static str = "test.TaskWorker.FakeDataset";
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

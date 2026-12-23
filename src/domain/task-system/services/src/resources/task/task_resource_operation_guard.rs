@@ -25,15 +25,16 @@ use kamu_resources::{
     ResourceOperationRequest,
 };
 use kamu_resources_services::DefaultResourceOperationGuard;
-use kamu_task_system::{TaskResource, TaskResourceState};
+use kamu_task_system::{TaskKindSpec, TaskResource, TaskResourceState};
 
-use crate::{TaskTargetAccessHelper, TaskTargetCheck};
+use crate::{TaskKindRegistry, TaskTargetAccessHelper, TaskTargetCheck};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskResourceOperationGuard {
     default_guard: Arc<DefaultResourceOperationGuard>,
     dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+    task_kind_registry: Arc<TaskKindRegistry>,
     target_access_helper: TaskTargetAccessHelper,
 }
 
@@ -43,10 +44,12 @@ impl TaskResourceOperationGuard {
     pub fn new(
         default_guard: Arc<DefaultResourceOperationGuard>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+        task_kind_registry: Arc<TaskKindRegistry>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
             default_guard,
+            task_kind_registry,
             target_access_helper: TaskTargetAccessHelper::new(
                 dataset_permission_checker.clone(),
                 rebac_service,
@@ -94,7 +97,7 @@ impl TaskResourceOperationGuard {
             TaskTargetCheck::Allowed => Ok(()),
             TaskTargetCheck::Hidden => Err(Self::hidden(resource)),
             TaskTargetCheck::MissingPermission => {
-                if Self::permission_to_read(resource) == DatasetPermission::Read {
+                if self.permission_to_read(resource) == DatasetPermission::Read {
                     Err(Self::permission_missing(target, permission))
                 } else {
                     Err(Self::hidden(resource))
@@ -103,10 +106,14 @@ impl TaskResourceOperationGuard {
         }
     }
 
-    /// What reading the task takes on its target: `Maintain` for a sync, whose
-    /// spec names the remote and the secret sets it uses, else `Read`
-    fn permission_to_read(resource: &TaskResourceState) -> DatasetPermission {
-        if resource.spec().sync_endpoint().is_some() {
+    /// What reading the task takes on its target: `Maintain` for a kind whose
+    /// spec names what only maintainers may see, else `Read`
+    fn permission_to_read(&self, resource: &TaskResourceState) -> DatasetPermission {
+        if self
+            .task_kind_registry
+            .get(resource.spec().kind())
+            .is_some_and(TaskKindSpec::read_needs_maintain)
+        {
             DatasetPermission::Maintain
         } else {
             DatasetPermission::Read
@@ -226,7 +233,7 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
                 match self.uses_account(principal, request.account).await? {
                     Ok(()) => Ok(()),
                     Err(_) => {
-                        let permission = Self::permission_to_read(resource);
+                        let permission = self.permission_to_read(resource);
                         self.check_target(principal, resource, permission).await
                     }
                 }

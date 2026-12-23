@@ -22,7 +22,7 @@ use kamu_core::{
     TemplateError,
 };
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::TaskResourceSpec;
+use kamu_task_system::TypedTaskKind;
 use kamu_task_system_services::{
     JobTaskWorker,
     TaskExecution,
@@ -32,7 +32,7 @@ use kamu_task_system_services::{
     TaskWorker,
 };
 
-use crate::{JobTaskOutcome, PollingIngestResultPayload};
+use crate::{JobTaskOutcome, PollingIngestResultPayload, PollingIngestTaskKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -135,9 +135,7 @@ impl JobTaskWorker for PollingIngestTaskWorker {
 
 impl PollingIngestTaskWorker {
     fn options(execution: &TaskExecution) -> Result<PollingIngestOptions, InternalError> {
-        let TaskResourceSpec::PollingIngest(spec) = execution.state().spec() else {
-            return Err(InternalError::new("The task is not a polling ingest"));
-        };
+        let spec = PollingIngestTaskKind::read(execution.state().spec())?;
         Ok(PollingIngestOptions {
             fetch_uncacheable: spec.params.fetch_uncacheable.unwrap_or_default(),
             target_records_per_slice: spec.params.target_records_per_slice,

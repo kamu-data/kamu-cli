@@ -12,6 +12,11 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_adapter_task_dataset::{
+    PollingIngestParams,
+    PollingIngestTaskKind,
+    TaskSpecPollingIngest,
+};
 use kamu_core::{
     DatasetUpdateKind,
     DatasetUpdateKindResolver,
@@ -22,6 +27,7 @@ use kamu_core::{
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
+use kamu_task_system::TypedTaskKind as _;
 
 use crate::{
     DatasetResourceUpdateDetails,
@@ -176,16 +182,16 @@ impl fs::FlowController for FlowControllerIngest {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::PollingIngest(
-                ts::TaskSpecPollingIngest {
+            spec: ts::TaskResourceSpecInput::Canonical(PollingIngestTaskKind::spec(
+                &TaskSpecPollingIngest {
                     common: ts::TaskSpecCommon::default(),
-                    params: ts::PollingIngestParams {
+                    params: PollingIngestParams {
                         target: Some(target),
                         fetch_uncacheable: Some(Self::fetch_uncacheable(flow)?),
                         target_records_per_slice: None,
                     },
                 },
-            )),
+            )?),
         }))
     }
 

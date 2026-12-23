@@ -36,18 +36,18 @@ use uuid::Uuid;
 use wakeup_listener::WakeupListenerConfig;
 
 use super::{
+    FakeDatasetKind,
     ProbeKind,
     RunningAgent,
     ScriptedTaskKind,
     ScriptedTaskWorker,
-    TransformKind,
     WorkerCommand,
     WorkerScript,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Worker agents of the `Probe` and `Transform` kinds over the in-memory
+/// Worker agents of the `Probe` and `FakeDataset` kinds over the in-memory
 /// queue, with scripted workers and a scripted queue
 #[oop::extend(BaseTaskServiceHarness, base)]
 pub struct TaskWorkerAgentHarness {
@@ -78,9 +78,9 @@ impl TaskWorkerAgentHarness {
             register_workers: Some(|b| {
                 b.add_value(WorkerScript::default());
                 b.add::<ScriptedTaskWorker<ProbeKind>>();
-                b.add::<ScriptedTaskWorker<TransformKind>>();
+                b.add::<ScriptedTaskWorker<FakeDatasetKind>>();
                 b.add::<TaskWorkerAgent<ScriptedTaskWorker<ProbeKind>>>();
-                b.add::<TaskWorkerAgent<ScriptedTaskWorker<TransformKind>>>();
+                b.add::<TaskWorkerAgent<ScriptedTaskWorker<FakeDatasetKind>>>();
             }),
             workers_config: TaskWorkersConfig {
                 default_concurrency: concurrency.try_into().unwrap(),
@@ -142,7 +142,10 @@ impl TaskWorkerAgentHarness {
     /// Runs the agents of both kinds under the agent host until stopped
     pub fn start_host(&self) -> RunningAgent {
         let host = BackgroundAgentHost::new(
-            vec![self.probe_agent(), Arc::new(self.agent::<TransformKind>())],
+            vec![
+                self.probe_agent(),
+                Arc::new(self.agent::<FakeDatasetKind>()),
+            ],
             Vec::new(),
             Arc::new(HousekeepingConfig::default()),
             Arc::new(HousekeepingMetrics::new()),
@@ -167,15 +170,18 @@ impl TaskWorkerAgentHarness {
         *probe.id()
     }
 
-    /// Applies a transform of a dataset of its own and has it admitted into the
+    /// Applies a task of a dataset of its own and has it admitted into the
     /// queue
-    pub async fn enqueue_transform(&self) -> odf::ResourceID {
+    pub async fn enqueue_dataset_task(&self) -> odf::ResourceID {
         self.add_dataset("alice", "foo").await;
-        let transform = self
-            .apply_task_as_admin(json!({"kind": "Transform", "target": "Dataset:alice/foo"}))
+        let dataset_task = self
+            .apply_task_as_admin(BaseTaskServiceHarness::fake_dataset_spec(
+                "Dataset:alice/foo",
+                json!({}),
+            ))
             .await;
         self.settle().await;
-        *transform.id()
+        *dataset_task.id()
     }
 
     /// A `Probe` entry whose task cannot be loaded, so it never starts
@@ -271,13 +277,13 @@ impl TaskWorkerAgentHarness {
     }
 
     /// A probe agent fails while one of its executions runs, next to a
-    /// running transform: the host restarts only the probe agent, whose
+    /// running dataset task: the host restarts only the probe agent, whose
     /// restart gives the aborted execution's claim back and claims again
     pub async fn check_host_restarts_failed_agent(&self, failure: AgentFailure) {
-        let transform = self.enqueue_transform().await;
+        let dataset_task = self.enqueue_dataset_task().await;
         let running_probe = self.enqueue_probe().await;
         let host = self.start_host();
-        self.wait_started(transform, 1).await;
+        self.wait_started(dataset_task, 1).await;
         self.wait_started(running_probe, 1).await;
 
         match failure {
@@ -296,11 +302,11 @@ impl TaskWorkerAgentHarness {
         self.wait_claim_change(ClaimChange::RequeuedAfterCrash(running_probe))
             .await;
         self.wait_started(running_probe, 2).await;
-        assert_eq!(self.starts_of(transform), 1);
+        assert_eq!(self.starts_of(dataset_task), 1);
 
-        // The transform's execution outlived the probe agent's restart
-        self.command(transform, WorkerCommand::Finish);
-        self.wait_claim_change(ClaimChange::Completed(transform))
+        // The dataset task's execution outlived the probe agent's restart
+        self.command(dataset_task, WorkerCommand::Finish);
+        self.wait_claim_change(ClaimChange::Completed(dataset_task))
             .await;
         host.stop().await.unwrap();
     }

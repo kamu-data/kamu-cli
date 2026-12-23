@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_adapter_task_dataset as ats;
+use kamu_adapter_task_dataset::SyncFromTaskKind;
 use kamu_core::{
     DatasetPullSource,
     DatasetUpdateKind,
@@ -23,7 +24,7 @@ use kamu_core::{
 use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 use kamu_task_system as ts;
-use kamu_task_system::{SyncDirection, SyncEndpointRules, TaskErrorPayload};
+use kamu_task_system::{SyncDirection, SyncEndpointRules, TaskErrorPayload, TypedTaskKind as _};
 use serde::de::DeserializeOwned;
 
 use crate::FlowScopeDataset;
@@ -106,8 +107,8 @@ impl DatasetUpdateTaskHelper {
 
         Ok(Some(fs::FlowTaskRequest {
             account: target.account.clone(),
-            spec: ts::TaskResourceSpecInput::Canonical(ts::TaskResourceSpec::Odf(
-                odf::metadata::tasks::TaskSpec::SyncFrom(odf::metadata::tasks::TaskSpecSyncFrom {
+            spec: ts::TaskResourceSpecInput::Canonical(SyncFromTaskKind::spec(
+                &odf::metadata::tasks::TaskSpecSyncFrom {
                     name: None,
                     target: Some(target),
                     service_account: None,
@@ -115,8 +116,8 @@ impl DatasetUpdateTaskHelper {
                     on_failure: None,
                     source,
                     force: None,
-                }),
-            )),
+                },
+            )?),
         }))
     }
 

@@ -440,7 +440,7 @@ impl SyncFromTaskWorkerHarness {
     }
 
     fn spec(url: &str, maybe_auth: Option<serde_json::Value>) -> serde_json::Value {
-        BaseTaskServiceHarness::sync_from_spec("Dataset:alice/foo", url, maybe_auth)
+        JobTaskWorkerHarness::sync_from_spec("Dataset:alice/foo", url, maybe_auth)
     }
 
     /// A task of [`JobTaskWorkerHarness::OWNER`] with a bearer token from the

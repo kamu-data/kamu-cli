@@ -47,7 +47,6 @@ serde = { version = "1", features = [
 serde_json = { version = "1", default-features = false }
 serde_with = { version = "3", default-features = false }
 setty = { version = "1", default-features = false, features = [
-    "types-bytesize",
     "types-duration-string",
 ] }
 sqlx = { version = "0.9", default-features = false, features = [

@@ -11,6 +11,7 @@ use chrono::Utc;
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_task_dataset::{
     CompactionResultPayload,
+    CompactionTaskKind,
     LogicalPlanDatasetHardCompact,
     TaskResultDatasetHardCompact,
 };
@@ -175,11 +176,7 @@ async fn test_compact_task_resource_has_the_limits_of_the_flow() {
         let task = harness.build_task_request(&flow).await.unwrap();
 
         pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-        let odf::metadata::tasks::TaskSpec::Compaction(spec) =
-            DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
-        else {
-            panic!("Not a canonical compaction: {:?}", task.spec);
-        };
+        let spec = DatasetUpdateFlowControllerHarness::read_spec::<CompactionTaskKind>(&task.spec);
         assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
         assert_eq!(spec.max_slice_size.map(u64::from), max_slice_size);
         assert_eq!(spec.max_slice_records, max_slice_records);

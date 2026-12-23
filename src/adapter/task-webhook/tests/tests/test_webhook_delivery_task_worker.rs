@@ -22,6 +22,7 @@ use kamu_adapter_task_webhook::{
     WebhookDeliveryFailed,
     WebhookDeliveryFailureReason,
     WebhookDeliveryResultPayload,
+    WebhookDeliveryTaskKind,
     WebhookDeliveryTaskWorker,
     register_worker_dependencies,
 };
@@ -30,8 +31,8 @@ use kamu_resources::{DeclarativeResourceState, ResourceID};
 use kamu_task_system::{
     ClaimToken,
     ExecutionDenied,
-    KamuTaskKind,
     TaskQueueRepository,
+    TypedTaskKind,
     WebhookDeliveryProgress,
 };
 use kamu_task_system_services::testing::{
@@ -614,7 +615,7 @@ impl WebhookDeliveryHarness {
         retry_policy: serde_json::Value,
     ) -> serde_json::Value {
         let mut spec = json!({
-            "kind": KamuTaskKind::WebhookDelivery.uri(),
+            "kind": WebhookDeliveryTaskKind::KIND,
             "target": odf::metadata::serde::yaml::datasets::DatasetHandle::from(dataset.clone()),
             "subscription": self.subscription_id.as_ref(),
             "eventType": "DATASET.REF.UPDATED",

@@ -16,6 +16,7 @@ use kamu_adapter_task_dataset::{
     VerificationFailed,
     VerificationProblem,
     VerifyResultPayload,
+    VerifyTaskKind,
 };
 use kamu_flow_system::*;
 use kamu_task_system::{
@@ -56,11 +57,7 @@ async fn test_verify_tasks_replay_the_transform_only_when_the_rule_asks() {
 
         let task = harness.build_task_request(&flow).await.unwrap();
         assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-        let odf::metadata::tasks::TaskSpec::Verify(spec) =
-            DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
-        else {
-            panic!("Not a canonical verification: {:?}", task.spec);
-        };
+        let spec = DatasetUpdateFlowControllerHarness::read_spec::<VerifyTaskKind>(&task.spec);
         assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
         assert_eq!(spec.replay_transform, Some(replay_transform));
     }

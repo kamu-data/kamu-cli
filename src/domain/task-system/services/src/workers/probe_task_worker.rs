@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use background_agent_host::CancellationToken;
 use chrono::TimeDelta;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::ResultIntoInternal;
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{ProbeOutcome, ProbeParams, TaskResourceSpec};
+use kamu_task_system::{ProbeOutcome, ProbeParams, ProbeTaskKind, TypedTaskKind};
 use time_source::SystemTimeSource;
 
 use crate::{
@@ -45,9 +45,7 @@ impl TaskWorker for ProbeTaskWorker {
         execution: &mut TaskExecution,
         shutdown: CancellationToken,
     ) -> Result<TaskExecutionEnd, TaskExecutionError> {
-        let TaskResourceSpec::Probe(spec) = execution.state().spec() else {
-            return Err(InternalError::new("The task claimed as a probe is not one").into());
-        };
+        let spec = ProbeTaskKind::read(execution.state().spec())?;
         let duration = match spec.params.duration {
             Some(duration) => TimeDelta::from_std(*duration).int_err()?,
             None => TimeDelta::zero(),

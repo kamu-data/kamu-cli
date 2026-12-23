@@ -7,7 +7,6 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::error::Error;
 use std::sync::Arc;
 
 use internal_error::InternalError;
@@ -21,22 +20,22 @@ use kamu_resources::{
     ResourceSpecPreApplyOutcome,
 };
 use kamu_task_system::{
-    ResolveSyncEndpointError,
-    SyncDirection,
-    SyncEndpointResolver,
-    SyncEndpointRights,
     TaskResource,
     TaskResourceSpec,
     TaskResourceSpecInput,
+    TaskSpecCanonicalizationError,
 };
 
-use crate::TaskTargetAccessHelper;
+use crate::{TaskKindRegistry, TaskTargetAccessHelper};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Prepares a task's spec for every kind alike: its kind must have a plug-in,
+/// its common fields are canonicalized and its target is resolved, then its
+/// kind's plug-in prepares the rest
 pub struct TaskSpecPreApply {
     dataset_entry_service: Arc<dyn DatasetEntryService>,
-    sync_endpoint_resolver: Arc<dyn SyncEndpointResolver>,
+    task_kind_registry: Arc<TaskKindRegistry>,
     target_access_helper: TaskTargetAccessHelper,
 }
 
@@ -45,13 +44,13 @@ pub struct TaskSpecPreApply {
 impl TaskSpecPreApply {
     pub fn new(
         dataset_entry_service: Arc<dyn DatasetEntryService>,
-        sync_endpoint_resolver: Arc<dyn SyncEndpointResolver>,
+        task_kind_registry: Arc<TaskKindRegistry>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
             dataset_entry_service,
-            sync_endpoint_resolver,
+            task_kind_registry,
             target_access_helper: TaskTargetAccessHelper::new(
                 dataset_permission_checker,
                 rebac_service,
@@ -144,51 +143,6 @@ impl TaskSpecPreApply {
         }
     }
 
-    /// The credentials of a sync endpoint, resolved by `SyncEndpointResolver`
-    /// as the applying principal, with names looked up in the task's account
-    async fn resolve_endpoint_auth(
-        &self,
-        endpoint: odf::metadata::tasks::SyncEndpointInput,
-        direction: SyncDirection,
-        context: &ResourceSpecPreApplyContext<'_, TaskResource>,
-    ) -> Result<Result<Option<odf::metadata::tasks::SyncAuth>, ApplyResourceRejection>, InternalError>
-    {
-        use ApplyResourceRejectionCategory as C;
-        use ResolveSyncEndpointError as E;
-
-        let is_administrator = self
-            .target_access_helper
-            .is_administrator(context.principal)
-            .await?;
-        let rejected = |category, error: &dyn Error| {
-            Ok(Err(ApplyResourceRejection {
-                category,
-                message: error.to_string(),
-            }))
-        };
-        match self
-            .sync_endpoint_resolver
-            .resolve(
-                context.principal,
-                endpoint,
-                context.account_id,
-                if is_administrator {
-                    SyncEndpointRights::ALL
-                } else {
-                    SyncEndpointRights::NONE
-                },
-                direction,
-            )
-            .await
-        {
-            Ok(endpoint) => Ok(Ok(endpoint.auth)),
-            Err(E::InvalidCredentialRef(e)) => rejected(C::BusinessValidationFailed, &e),
-            Err(E::CredentialNotFound(e)) => rejected(C::ReferencedObjectMissing, &e),
-            Err(E::Rejected(e)) => rejected(C::BusinessValidationFailed, &e),
-            Err(E::Internal(e)) => Err(e),
-        }
-    }
-
     /// How a message names the reference: by what resolution matched first
     fn describe(
         target_ref: &odf::metadata::datasets::DatasetRef,
@@ -222,52 +176,67 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
     ) -> Result<ResourceSpecPreApplyOutcome<TaskResource>, InternalError> {
         use ApplyResourceRejectionCategory as C;
 
-        let target_ref = new_spec.target_ref();
-        let maybe_sync_endpoint = new_spec.sync_endpoint();
-        let spec = match new_spec.into_unresolved() {
-            Ok(spec) => spec,
+        let Some(kind) = self.task_kind_registry.get(new_spec.kind()) else {
+            let error = TaskSpecCanonicalizationError::KindNotSupported {
+                kind: new_spec.kind().to_string(),
+            };
+            return Ok(Self::rejected(
+                C::BusinessValidationFailed,
+                error.to_string(),
+            ));
+        };
+
+        let (kind_name, common, target_ref, params) = match new_spec {
+            TaskResourceSpecInput::Manifest(manifest) => {
+                if let Err(err) = kind.check_manifest(&manifest) {
+                    return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string()));
+                }
+                match manifest.common.into_unresolved() {
+                    Ok(common) => (manifest.kind, common, manifest.target, manifest.params),
+                    Err(err) => {
+                        return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string()));
+                    }
+                }
+            }
+            TaskResourceSpecInput::Canonical(spec) => (
+                spec.kind().to_string(),
+                spec.common().clone(),
+                spec.target().cloned().map(Into::into),
+                spec.params().clone(),
+            ),
+        };
+        let common = match common.canonicalized() {
+            Ok(common) => common,
             Err(err) => return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
         };
 
-        let target = if spec.has_target_field() {
-            let Some(target_ref) = target_ref else {
-                return Ok(Self::rejected(
-                    C::BusinessValidationFailed,
-                    format!("a task of kind '{}' needs a target", spec.kind()),
-                ));
-            };
-            match self.resolve_target(&target_ref, &context).await? {
+        let target = match (kind.has_target(), target_ref) {
+            (true, Some(target_ref)) => match self.resolve_target(&target_ref, &context).await? {
                 Ok(target) => Some(target),
                 Err(rejection) => return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection)),
+            },
+            (true, None) => {
+                return Ok(Self::rejected(
+                    C::BusinessValidationFailed,
+                    format!("a task of kind '{kind_name}' needs a target"),
+                ));
             }
-        } else {
-            None
+            (false, Some(_)) => {
+                return Ok(Self::rejected(
+                    C::BusinessValidationFailed,
+                    format!("a task of kind '{kind_name}' takes no target"),
+                ));
+            }
+            (false, None) => None,
         };
 
-        let maybe_sync_auth = match maybe_sync_endpoint {
-            Some((endpoint, direction)) => {
-                match self
-                    .resolve_endpoint_auth(endpoint, direction, &context)
-                    .await?
-                {
-                    Ok(maybe_auth) => maybe_auth,
-                    Err(rejection) => return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection)),
-                }
+        let spec = TaskResourceSpec::new(kind_name, common, target, params);
+        Ok(match kind.prepare(spec, &context).await? {
+            Ok(spec) => {
+                ResourceSpecPreApplyOutcome::Prepared(TaskResourceSpecInput::Canonical(spec))
             }
-            None => None,
-        };
-
-        match spec.canonicalized(target) {
-            Ok(mut spec) => {
-                if let Some((endpoint, _)) = spec.sync_endpoint_mut() {
-                    endpoint.auth = maybe_sync_auth;
-                }
-                Ok(ResourceSpecPreApplyOutcome::Prepared(
-                    TaskResourceSpecInput::Canonical(spec),
-                ))
-            }
-            Err(err) => Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
-        }
+            Err(rejection) => ResourceSpecPreApplyOutcome::Rejected(rejection),
+        })
     }
 }
 

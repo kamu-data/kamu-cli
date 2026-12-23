@@ -7,6 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod task_kind_documents;
 mod task_payload_documents;
+mod typed_task_kind_apply;
 
+pub use task_kind_documents::*;
 pub use task_payload_documents::*;
+pub use typed_task_kind_apply::*;

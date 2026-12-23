@@ -22,7 +22,11 @@ use init_on_startup::InitOnStartup;
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset::{MockTransformFlowEvaluator, transform_dataset_binding};
-use kamu_adapter_task_dataset::{TaskResultDatasetUpdate, TransformResultPayload};
+use kamu_adapter_task_dataset::{
+    TaskResultDatasetUpdate,
+    TransformResultPayload,
+    TransformTaskKind,
+};
 use kamu_core::{DatasetUpdateKind, MockDatasetUpdateKindResolver, TransformStatus};
 use kamu_datasets::{
     DatasetDependenciesMessage,
@@ -47,26 +51,26 @@ use kamu_resources::{
 };
 use kamu_task_system::{
     GetTaskError,
-    KamuTaskKind,
     LogicalPlan,
     LogicalPlanProbe,
     MESSAGE_PRODUCER_KAMU_TASK_AGENT,
     ProbeOutcome,
     ProbeParams,
+    ProbeTaskKind,
     TaskError,
     TaskID,
     TaskMetadata,
     TaskOutcome,
     TaskPayload,
     TaskProgressMessage,
-    TaskResourceSpec,
     TaskResult,
     TaskScheduler,
     TaskSpecProbe,
     TaskState,
+    TypedTaskKind,
 };
 use kamu_task_system_services::testing::{BaseTaskServiceHarness, BaseTaskServiceHarnessOpts};
-use kamu_task_system_services::{OnCancellation, TaskExecution};
+use kamu_task_system_services::{OnCancellation, TaskExecution, TypedTaskKindSpec};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use messaging_outbox::{
     Message,
@@ -95,7 +99,7 @@ async fn test_new_task_system_runs_a_supported_flow_as_a_task_resource() {
 
     let task = harness.task(&scheduled.task_resource_id.unwrap()).await;
     assert_eq!(task.headers().account.name, TEST_ACCOUNT);
-    assert_eq!(task.spec().kind(), KamuTaskKind::Probe.uri());
+    assert_eq!(task.spec().kind(), ProbeTaskKind::KIND);
 
     let owners = task.headers().owner_references.as_deref().unwrap();
     assert_eq!(
@@ -469,10 +473,7 @@ async fn test_flow_fails_when_its_task_resource_is_rejected() {
     assert_eq!(
         flow.outcome,
         Some(FlowOutcome::Failed(TaskError::general(
-            format!(
-                "No worker serves tasks of kind '{}'",
-                KamuTaskKind::Probe.uri()
-            ),
+            format!("No worker serves tasks of kind '{}'", ProbeTaskKind::KIND),
             false,
         )))
     );
@@ -797,15 +798,15 @@ async fn test_system_gc_flow_runs_as_a_probe_of_the_node() {
         vec![harness.flow_resource_id(flow_id).await]
     );
     assert_matches!(
-        task.spec(),
-        TaskResourceSpec::Probe(TaskSpecProbe {
+        ProbeTaskKind::read(task.spec()).unwrap(),
+        TaskSpecProbe {
             params: ProbeParams {
                 duration: Some(duration),
                 outcome: Some(ProbeOutcome::Success),
                 ..
             },
             ..
-        }) if **duration == GC_TASK_DURATION
+        } if *duration == GC_TASK_DURATION
     );
 }
 
@@ -1086,7 +1087,8 @@ impl FlowTaskResourcesHarness {
         b.add_value(FlowAgentActivationConfig::local_default())
             .add_value(FlowSystemEventAgentConfig::local_default())
             .add::<InterruptibleFlowEventStore>()
-            .add::<TestFlowController>();
+            .add::<TestFlowController>()
+            .add::<TypedTaskKindSpec<TransformTaskKind>>();
         FlowHarness::register_inmem_flow_system(
             b,
             FlowAgentConfig {

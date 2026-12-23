@@ -15,6 +15,7 @@ use kamu_adapter_task_dataset::{
     LogicalPlanDatasetReset,
     ResetHeadNotFound,
     ResetResultPayload,
+    ResetTaskKind,
     TaskErrorDatasetReset,
     TaskResultDatasetReset,
 };
@@ -186,11 +187,7 @@ async fn test_reset_task_resource_has_the_heads_of_the_rule() {
     let task = harness.build_task_request(&flow).await.unwrap();
 
     pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
-    let odf::metadata::tasks::TaskSpec::Reset(spec) =
-        DatasetUpdateFlowControllerHarness::odf_spec(&task.spec)
-    else {
-        panic!("Not a canonical reset: {:?}", task.spec);
-    };
+    let spec = DatasetUpdateFlowControllerHarness::read_spec::<ResetTaskKind>(&task.spec);
     assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
     assert_eq!(spec.new_block_hash, Some(new_head));
     assert_eq!(spec.old_block_hash, Some(old_head));
