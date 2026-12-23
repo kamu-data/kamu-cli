@@ -142,6 +142,13 @@ pub trait RebacServiceExt {
     /// anonymous principal never is
     async fn is_principal_admin(&self, principal: &Principal) -> Result<bool, GetPropertiesError>;
 
+    /// [`Self::is_principal_admin`] of a principal as ODF names it; one of a
+    /// type this node has no accounts for is no administrator
+    async fn is_principal_handle_admin(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+    ) -> Result<bool, GetPropertiesError>;
+
     async fn can_provision_accounts(
         &self,
         account_id: &odf::AccountID,
@@ -163,6 +170,16 @@ impl<T: RebacService + ?Sized> RebacServiceExt for T {
             Principal::Node => Ok(true),
             Principal::Anonymous => Ok(false),
             Principal::User(account_handle) => self.is_account_admin(&account_handle.did).await,
+        }
+    }
+
+    async fn is_principal_handle_admin(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+    ) -> Result<bool, GetPropertiesError> {
+        match Principal::try_from(principal) {
+            Ok(principal) => self.is_principal_admin(&principal).await,
+            Err(_) => Ok(false),
         }
     }
 

@@ -40,12 +40,8 @@ impl TaskTargetAccessHelper {
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
     ) -> Result<bool, InternalError> {
-        // A principal of a type this node has no accounts for is no administrator
-        let Ok(principal) = Principal::try_from(principal) else {
-            return Ok(false);
-        };
         self.rebac_service
-            .is_principal_admin(&principal)
+            .is_principal_handle_admin(principal)
             .await
             .int_err()
     }

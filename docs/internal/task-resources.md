@@ -85,8 +85,8 @@ the kind gave them. A worker or a flow reads and writes those fields as the kind
 
 `TaskResourceSpecInput` holds either form: a manifest before apply, the stored form after. Reading
 JSON tries the stored form first. Creating a task (`ResourceValidateSpec::validate`) accepts only a
-spec that apply would store: in the stored form, canonical (the target set where the kind has one, and
-nothing left for canonicalization to change) and valid. Loading one checks only the form, so a rule
+spec in the stored form with its common fields canonical. The rules of its kind are checked once, by
+its plug-in during apply, which every creation goes through. Loading one checks only the form, so a rule
 added later does not make stored tasks unreadable.
 
 **Kinds are plug-ins.** The task system knows a kind only through its `TaskKindSpec`, registered by

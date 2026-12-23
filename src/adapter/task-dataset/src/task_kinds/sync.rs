@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use dill::{component, interface};
 use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::Principal;
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_resources::{
     ApplyResourceRejection,
@@ -190,21 +189,6 @@ impl<K: SyncTaskKind> SyncTaskKindSpec<K> {
             .map_err(serde_json::Error::custom)
     }
 
-    /// The node, or an administrator account
-    async fn is_administrator(
-        &self,
-        principal: &odf::metadata::auth::PrincipalHandle,
-    ) -> Result<bool, InternalError> {
-        // A principal of a type this node has no accounts for is no administrator
-        let Ok(principal) = Principal::try_from(principal) else {
-            return Ok(false);
-        };
-        self.rebac_service
-            .is_principal_admin(&principal)
-            .await
-            .int_err()
-    }
-
     async fn resolve_endpoint(
         &self,
         endpoint: odf::metadata::tasks::SyncEndpointInput,
@@ -214,7 +198,12 @@ impl<K: SyncTaskKind> SyncTaskKindSpec<K> {
         use ApplyResourceRejectionCategory as C;
         use ResolveSyncEndpointError as E;
 
-        let rights = if self.is_administrator(context.principal).await? {
+        let is_administrator = self
+            .rebac_service
+            .is_principal_handle_admin(context.principal)
+            .await
+            .int_err()?;
+        let rights = if is_administrator {
             SyncEndpointRights::ALL
         } else {
             SyncEndpointRights::NONE
