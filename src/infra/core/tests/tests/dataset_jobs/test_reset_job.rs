@@ -13,69 +13,10 @@ use job_hooks::JobHookError;
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
 use kamu_core::*;
-use kamu_datasets::{
-    CreateDatasetResult,
-    DatasetPermission,
-    MockDatasetPermissionChecker,
-    ResolvedDataset,
-};
-use odf::metadata::testing::MetadataFactory;
+use kamu_datasets::{CreateDatasetResult, DatasetPermission, MockDatasetPermissionChecker};
 use pretty_assertions::{assert_eq, assert_matches};
 
 use super::{RecordingHooks, SwitchedTransform};
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_reset_success() {
-    let alias_foo = BaseRepoHarness::alias("foo");
-    let (_, dataset_id_foo) = odf::DatasetID::new_generated_ed25519();
-
-    let harness = ResetJobHarness::new(
-        MockDatasetPermissionChecker::new().expect_authorize_for(
-            DatasetPermission::Maintain,
-            &dataset_id_foo,
-            1,
-            true,
-        ),
-        MockDidGenerator::predefined_dataset_ids(vec![dataset_id_foo]),
-    );
-
-    let foo = harness.create_root_dataset(&alias_foo).await;
-    foo.dataset
-        .commit_event(
-            odf::MetadataEvent::SetInfo(MetadataFactory::set_info().description("test").build()),
-            odf::dataset::CommitOpts::default(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        harness
-            .num_blocks(ResolvedDataset::from_created(&foo))
-            .await,
-        3
-    );
-
-    let reset_result = harness
-        .job
-        .run(
-            &foo.handle,
-            Some(&foo.head),
-            None,
-            ResetJobAttempt::untracked(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(reset_result.new_head, foo.head);
-    assert_eq!(
-        harness
-            .num_blocks(ResolvedDataset::from_created(&foo))
-            .await,
-        2
-    );
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

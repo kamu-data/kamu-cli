@@ -59,15 +59,3 @@ kamu_cli_run_api_server_e2e_test!(
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-kamu_cli_run_api_server_e2e_test!(
-    storage = postgres,
-    fixture =
-        kamu_cli_e2e_repo_tests::commands::test_resources_transform_flow_reads_a_lost_input_in_log_only,
-    options = Options::default()
-        .with_multi_tenant()
-        .with_kamu_config(&private_datasets_config_with_new_task_system("LogOnly")),
-    extra_test_groups = "containerized, engine, transform, datafusion"
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

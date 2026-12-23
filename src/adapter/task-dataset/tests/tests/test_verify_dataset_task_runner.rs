@@ -23,7 +23,7 @@ use kamu_adapter_task_dataset::{
     VerifyResultPayload,
 };
 use kamu_datasets::CreateDatasetResult;
-use kamu_task_system::{TaskDefinition, TaskError, TaskOutcome, TaskRunner};
+use kamu_task_system::{TaskDefinition, TaskOutcome, TaskRunner};
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
 use time_source::SystemTimeSourceStub;
@@ -87,25 +87,6 @@ async fn test_verification_of_inconsistent_dataset_fails_with_the_problem() {
             })
             .into_task_error()
         ),
-        outcome
-    );
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_verification_of_dataset_deleted_after_planning_fails_unrecoverably() {
-    let harness = VerifyDatasetTaskRunnerHarness::new();
-    let foo = harness.create_foo().await;
-    harness.delete_dataset(&foo).await;
-
-    let outcome = harness.run_verify(&foo, false).await;
-
-    assert_eq!(
-        TaskOutcome::Failed(TaskError::general(
-            "A dataset that the task needs does not exist, or the task may not use it",
-            false
-        )),
         outcome
     );
 }

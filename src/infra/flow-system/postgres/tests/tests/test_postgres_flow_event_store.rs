@@ -214,15 +214,6 @@ database_transactional_test!(
 database_transactional_test!(
     storage = postgres,
     fixture =
-        kamu_flow_system_repo_tests::test_flow_event_store::test_unknown_flow_has_no_resource_id,
-    harness = PostgresFlowEventStoreHarness
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-database_transactional_test!(
-    storage = postgres,
-    fixture =
         kamu_flow_system_repo_tests::test_flow_event_store::test_pending_flow_dataset_single_type_crud,
     harness = PostgresFlowEventStoreHarness
 );
@@ -251,15 +242,6 @@ database_transactional_test!(
     storage = postgres,
     fixture =
         kamu_flow_system_repo_tests::test_flow_event_store::test_pending_flow_system_flow_crud,
-    harness = PostgresFlowEventStoreHarness
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-database_transactional_test!(
-    storage = postgres,
-    fixture =
-        kamu_flow_system_repo_tests::test_flow_event_store::test_flow_with_cancelled_task_is_not_pending,
     harness = PostgresFlowEventStoreHarness
 );
 

@@ -78,12 +78,6 @@ impl ResourceCtx {
             .await;
     }
 
-    pub async fn apply_verify(&self, name: &str, dataset: &str, replay_transform: bool) {
-        let fields = [("replayTransform", replay_transform.to_string())];
-        self.apply_dataset_task_with(name, "Verify", dataset, &fields)
-            .await;
-    }
-
     async fn apply_dataset_task(&self, name: &str, kind: &str, dataset: &str) {
         self.apply_dataset_task_with(name, kind, dataset, &[]).await;
     }

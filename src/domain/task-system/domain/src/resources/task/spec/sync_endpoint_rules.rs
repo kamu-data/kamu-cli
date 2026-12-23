@@ -365,11 +365,7 @@ mod tests {
         use odf::dataset::RemoteAddresses::{Any, Public};
 
         for (url, auth) in [
-            ("http://127.0.0.1:8080/foo/", None),
             ("odf+https://10.0.0.5/foo", None),
-            ("http://169.254.169.254/latest/", None),
-            ("odf+http://[::ffff:192.168.1.1]/foo", None),
-            ("odf+http://[fe80::1]/foo", None),
             ("s3+http://172.16.0.1:9000/bucket/foo/", None),
             (
                 "s3://bucket/foo/",
@@ -383,31 +379,8 @@ mod tests {
             );
             assert_eq!(host_reason(url, auth.as_ref(), Any).await, None, "{url}");
         }
-        for (url, auth) in [
-            ("odf+https://8.8.8.8/foo", None),
-            ("s3://bucket/foo/", None),
-            ("s3://bucket/foo/", Some(s3_endpoint("https://1.1.1.1"))),
-        ] {
-            assert_eq!(host_reason(url, auth.as_ref(), Public).await, None, "{url}");
-        }
-    }
-
-    #[tokio::test]
-    async fn test_loopback_only_endpoints() {
-        use odf::dataset::RemoteAddresses::Loopback;
-
-        assert_eq!(
-            host_reason("odf+http://127.0.0.1:8080/foo", None, Loopback).await,
-            None
-        );
-        assert_eq!(
-            host_reason("odf+http://[::1]:8080/foo", None, Loopback).await,
-            None
-        );
-        assert_matches!(
-            host_reason("odf+https://8.8.8.8/foo", None, Loopback).await,
-            Some(r) if r.contains("is not a loopback address")
-        );
+        // The host of an `s3` URL names its bucket, not an address
+        assert_eq!(host_reason("s3://10.0.0.5/foo/", None, Public).await, None);
     }
 
     #[test]

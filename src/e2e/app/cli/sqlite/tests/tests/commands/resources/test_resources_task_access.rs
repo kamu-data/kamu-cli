@@ -67,7 +67,9 @@ kamu_cli_run_api_server_e2e_test!(
     options = Options::default()
         .with_multi_tenant()
         .with_kamu_config(&private_datasets_config_with_new_task_system("LogOnly")),
-    extra_test_groups = "containerized, engine, transform, datafusion"
+    extra_test_groups = "containerized, engine, transform, datafusion",
+    sqlite_only = "checks the executionIdentity mode; its Enforce twin runs the same queries on \
+                   Postgres"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

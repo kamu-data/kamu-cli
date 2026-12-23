@@ -121,7 +121,36 @@ test_di_permutations!(test_di_server_background_catalog_acts_as_node);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test_di_permutations!(test_di_server_background_catalog_has_every_flow_controller);
+/// The flow agent looks a controller up by flow type only when it activates a
+/// flow, so the validation of the graph does not notice a missing one
+#[test_log::test(tokio::test)]
+async fn test_di_server_background_catalog_has_every_flow_controller() {
+    // Neither tenancy nor storage decides which controllers are registered
+    let harness = DiGraphHarness::new(TenancyConfig::SingleTenant, RepositoriesConfig::InMemory);
+    let background_catalog = harness.server_background_catalog_builder().build();
+
+    let flow_types = [
+        FLOW_TYPE_DATASET_COMPACT,
+        FLOW_TYPE_DATASET_INGEST,
+        FLOW_TYPE_DATASET_PUSH,
+        FLOW_TYPE_DATASET_RESET,
+        FLOW_TYPE_DATASET_RESET_TO_METADATA,
+        FLOW_TYPE_DATASET_TRANSFORM,
+        FLOW_TYPE_DATASET_VERIFY,
+        FLOW_TYPE_SYSTEM_GC,
+        FLOW_TYPE_WEBHOOK_DELIVER,
+    ];
+    for flow_type in flow_types {
+        let controller = get_flow_controller_from_catalog(&background_catalog, flow_type).unwrap();
+        assert_eq!(controller.flow_type(), flow_type);
+    }
+
+    // A new controller belongs in the list above
+    let controllers = background_catalog
+        .get::<dill::AllOf<dyn FlowController>>()
+        .unwrap();
+    assert_eq!(controllers.len(), flow_types.len());
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -272,40 +301,6 @@ fn test_di_server_background_catalog_acts_as_node(
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// The flow agent looks a controller up by flow type only when it activates a
-/// flow, so the validation of the graph does not notice a missing one
-fn test_di_server_background_catalog_has_every_flow_controller(
-    tenancy_config: TenancyConfig,
-    repositories_config: RepositoriesConfig,
-) {
-    let harness = DiGraphHarness::new(tenancy_config, repositories_config);
-    let background_catalog = harness.server_background_catalog_builder().build();
-
-    let flow_types = [
-        FLOW_TYPE_DATASET_COMPACT,
-        FLOW_TYPE_DATASET_INGEST,
-        FLOW_TYPE_DATASET_PUSH,
-        FLOW_TYPE_DATASET_RESET,
-        FLOW_TYPE_DATASET_RESET_TO_METADATA,
-        FLOW_TYPE_DATASET_TRANSFORM,
-        FLOW_TYPE_DATASET_VERIFY,
-        FLOW_TYPE_SYSTEM_GC,
-        FLOW_TYPE_WEBHOOK_DELIVER,
-    ];
-    for flow_type in flow_types {
-        let controller = get_flow_controller_from_catalog(&background_catalog, flow_type).unwrap();
-        assert_eq!(controller.flow_type(), flow_type);
-    }
-
-    // A new controller belongs in the list above
-    let controllers = background_catalog
-        .get::<dill::AllOf<dyn FlowController>>()
-        .unwrap();
-    assert_eq!(controllers.len(), flow_types.len());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

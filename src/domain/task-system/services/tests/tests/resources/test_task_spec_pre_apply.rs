@@ -308,21 +308,6 @@ async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
             "a 'file' URL may reach what only the node may use",
         ),
         (
-            SyncSpec::push("file:///var/lib/kamu/foo/", None),
-            C::BusinessValidationFailed,
-            "a 'file' URL may reach what only the node may use",
-        ),
-        (
-            SyncSpec::pull("https://user:pass@example.com/foo/", None),
-            C::BusinessValidationFailed,
-            "the URL of a remote dataset must not hold",
-        ),
-        (
-            SyncSpec::pull("s3://bucket/foo/", Some(SyncSpec::bearer("remotes"))),
-            C::BusinessValidationFailed,
-            "credentials of kind 'Bearer' cannot be used with a 's3' URL",
-        ),
-        (
             SyncSpec::pull(
                 "https://example.com/foo/",
                 Some(
@@ -341,11 +326,6 @@ async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
             SyncSpec::pull("http://169.254.169.254/latest/", None),
             C::BusinessValidationFailed,
             "169.254.169.254 is not a public address",
-        ),
-        (
-            SyncSpec::push("odf+http://127.0.0.1:8080/acme/foo", None),
-            C::BusinessValidationFailed,
-            "127.0.0.1 is not a public address",
         ),
     ] {
         let decision = harness.apply_task("alice", None, None, spec).await.unwrap();

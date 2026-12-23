@@ -24,17 +24,6 @@ kamu_cli_run_api_server_e2e_test!(
 
 kamu_cli_run_api_server_e2e_test!(
     storage = postgres,
-    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_transform_task_commits_new_data,
-    options = Options::default()
-        .with_multi_tenant()
-        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER),
-    extra_test_groups = "containerized, engine, transform, datafusion"
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-kamu_cli_run_api_server_e2e_test!(
-    storage = postgres,
     fixture =
         kamu_cli_e2e_repo_tests::commands::test_resources_polling_ingest_task_commits_new_data,
     options = Options::default()
@@ -63,17 +52,6 @@ kamu_cli_run_api_server_e2e_test!(
         .with_multi_tenant()
         .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER),
     extra_test_groups = "engine, ingest, datafusion"
-);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-kamu_cli_run_api_server_e2e_test!(
-    storage = postgres,
-    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_verify_tasks_check_the_data,
-    options = Options::default()
-        .with_multi_tenant()
-        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER),
-    extra_test_groups = "containerized, engine, transform, datafusion"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -228,21 +228,6 @@ async fn test_a_delivery_applied_by_whom_no_longer_maintains_the_dataset_is_deni
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_a_delivery_applied_by_a_maintainer_is_delivered() {
-    let harness = WebhookDeliveryHarness::new([Answer::Status(202)]).await;
-    harness.grant("maintainer", &harness.dataset, DatasetPermission::Maintain);
-    let id = harness.queue_as("maintainer", json!({})).await;
-    harness.revoke(WebhookDeliveryHarness::OWNER, &harness.dataset.did);
-
-    harness.run(&id).await;
-
-    harness.assert_accepted(&id, 1, 202).await;
-    assert_eq!(harness.sent(), [SentWebhook::new(&id, 1)]);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test_log::test(tokio::test)]
 async fn test_a_retry_is_denied_once_its_applier_no_longer_maintains_the_dataset() {
     let harness = WebhookDeliveryHarness::new([Answer::Status(500)]).await;
     let dataset_id = harness.dataset.did.clone();

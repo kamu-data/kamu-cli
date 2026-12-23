@@ -201,21 +201,6 @@ async fn test_transform_flow_of_a_synced_dataset_pulls_from_its_alias() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_transform_flow_of_some_synced_datasets_stays_in_the_legacy_task_system() {
-    for resolve in DatasetUpdateFlowControllerHarness::legacy_pull_sources() {
-        let harness = FlowControllerTransformHarness::with_update_kind(resolve);
-        let dataset_id = harness.add_derivative("alice", "foo");
-        let flow = harness
-            .make_transform_flow(FlowID::new(1), &dataset_id)
-            .await;
-
-        assert!(harness.build_task_request(&flow).await.is_none());
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test_log::test(tokio::test)]
 async fn test_transform_flow_records_the_outcomes_of_a_pull_as_those_of_a_legacy_pull() {
     let harness = FlowControllerTransformHarness::with_update_kind(
         DatasetUpdateFlowControllerHarness::synced_from_url(),

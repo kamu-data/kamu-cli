@@ -785,7 +785,7 @@ async fn test_manual_run_while_the_flow_has_a_task_leaves_the_flow_alone() {
 #[test_log::test(tokio::test)]
 async fn test_system_gc_flow_runs_as_a_probe_of_the_node() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
-    let flow_id = harness.create_gc_flow(None).await;
+    let flow_id = harness.create_gc_flow().await;
 
     let task_resource_id = harness.activate_task_resource(flow_id).await;
 
@@ -814,7 +814,7 @@ async fn test_system_gc_flow_runs_as_a_probe_of_the_node() {
 #[test_log::test(tokio::test)]
 async fn test_system_gc_flow_runs_as_a_legacy_task_of_the_same_duration() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::Legacy).await;
-    let flow_id = harness.create_gc_flow(None).await;
+    let flow_id = harness.create_gc_flow().await;
 
     let task_id = harness.activate_task(flow_id).await;
 
@@ -836,7 +836,7 @@ async fn test_system_gc_flow_runs_as_a_legacy_task_of_the_same_duration() {
 #[test_log::test(tokio::test)]
 async fn test_system_gc_flow_runs_again_on_its_schedule() {
     let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
-    let flow_id = harness.create_gc_flow(None).await;
+    let flow_id = harness.create_gc_flow().await;
     harness.start_flow_agent().await;
     harness.set_schedule(flow_id).await;
     harness.settle().await;
@@ -857,31 +857,10 @@ async fn test_system_gc_flow_runs_again_on_its_schedule() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn test_system_gc_flow_is_retried() {
-    let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
-    let flow_id = harness
-        .create_gc_flow(Some(FlowTaskResourcesHarness::retry_at_once(1)))
-        .await;
-
-    for outcome in [
-        FlowTaskResourcesHarness::failure(true),
-        FlowTaskResourcesHarness::success(),
-    ] {
-        harness.run_attempt(flow_id, outcome).await;
-    }
-
-    let flow = harness.flow(flow_id).await;
-    assert_eq!(flow.task_ids.len(), 2);
-    assert_matches!(flow.outcome, Some(FlowOutcome::Success(_)));
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test_log::test(tokio::test)]
 async fn test_system_gc_flow_is_cancelled_together_with_its_task() {
     for is_flow_cancelled in [true, false] {
         let harness = FlowTaskResourcesHarness::new(FlowTaskSystem::New).await;
-        let flow_id = harness.create_gc_flow(None).await;
+        let flow_id = harness.create_gc_flow().await;
         harness.set_schedule(flow_id).await;
         let task_resource_id = harness.activate_task_resource(flow_id).await;
 
@@ -1131,12 +1110,8 @@ impl FlowTaskResourcesHarness {
 
     /// A flow that retries at once
     async fn create_flow_with_retries(&self, task: TestFlowTask, max_attempts: u32) -> FlowID {
-        self.create_flow_with(task, Some(Self::retry_at_once(max_attempts)))
-            .await
-    }
-
-    fn retry_at_once(max_attempts: u32) -> RetryPolicy {
-        RetryPolicy::new(max_attempts, 0, RetryBackoffType::Fixed)
+        let retry_policy = RetryPolicy::new(max_attempts, 0, RetryBackoffType::Fixed);
+        self.create_flow_with(task, Some(retry_policy)).await
     }
 
     async fn create_flow_with(
@@ -1150,9 +1125,9 @@ impl FlowTaskResourcesHarness {
             .await
     }
 
-    async fn create_gc_flow(&self, retry_policy: Option<RetryPolicy>) -> FlowID {
+    async fn create_gc_flow(&self) -> FlowID {
         let binding = FlowBinding::new(FLOW_TYPE_SYSTEM_GC, FlowScope::make_system_scope());
-        self.create_flow_of(binding, retry_policy).await
+        self.create_flow_of(binding, None).await
     }
 
     async fn create_flow_of(

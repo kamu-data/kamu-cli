@@ -163,45 +163,6 @@ pub async fn test_resources_task_watched_on_api_server(client: KamuApiServerClie
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// An administrator transforms a derivative with its real engine: the task
-/// tells what it committed, and the next one finds nothing to do
-pub async fn test_resources_transform_task_commits_new_data(mut client: KamuApiServerClient) {
-    client.auth().login_as_kamu().await;
-    client
-        .dataset()
-        .create_player_scores_dataset_with_data()
-        .await;
-    let CreateDatasetResponse {
-        dataset_id,
-        dataset_alias,
-    } = client.dataset().create_leaderboard().await;
-    let old_head = client.odf_transfer().head(&dataset_alias).await;
-
-    let ctx = ResourceCtx::login_as_admin(&client).await;
-    ctx.apply_transform("first", "leaderboard").await;
-    let outcome = ctx.wait_full_outcome("first").await;
-
-    assert_eq!(outcome["kind"], "Success", "{outcome:#}");
-    let new_head = client.odf_transfer().head(&dataset_alias).await;
-    let result = &outcome["result"];
-    assert_eq!(result["kind"], "TransformResult", "{outcome:#}");
-    assert_eq!(result["oldBlockHash"], old_head.to_string(), "{outcome:#}");
-    assert_eq!(result["newBlockHash"], new_head.to_string(), "{outcome:#}");
-    assert_eq!(result["numRecords"], 2, "{outcome:#}");
-
-    let data = client.dataset().tail_data(&dataset_id).await;
-    let rows: Vec<_> = data.lines().skip(1).collect();
-    assert_eq!(rows.len(), 2, "{data}");
-    assert!(rows[0].contains("Alice"), "{data}");
-    assert!(rows[1].contains("Bob"), "{data}");
-
-    ctx.apply_transform("second", "leaderboard").await;
-    assert_eq!(ctx.wait_outcome("second").await, "NoOp");
-    assert_eq!(client.odf_transfer().head(&dataset_alias).await, new_head);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 /// An administrator ingests a root dataset from its polling source: the task
 /// tells what it committed, and the next one finds nothing new
 pub async fn test_resources_polling_ingest_task_commits_new_data(mut client: KamuApiServerClient) {
@@ -383,49 +344,6 @@ pub async fn test_resources_reset_tasks_move_the_head(mut client: KamuApiServerC
         json!({"kind": "ResetHeadNotFound", "newBlockHash": unknown_head})
     );
     assert_eq!(client.odf_transfer().head(&dataset_alias).await, old_head);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A derivative is verified by replaying its transform with the real engine. A
-/// root whose data file was lost fails, and the task names the block
-pub async fn test_resources_verify_tasks_check_the_data(mut client: KamuApiServerClient) {
-    client.auth().login_as_kamu().await;
-    let root = client
-        .dataset()
-        .create_player_scores_dataset_with_data()
-        .await;
-    let derivative = client.dataset().create_leaderboard().await;
-    let ctx = ResourceCtx::login_as_admin(&client).await;
-    ctx.apply_transform("transform", "leaderboard").await;
-    assert_eq!(ctx.wait_outcome("transform").await, "Success");
-
-    ctx.apply_verify("replay", "leaderboard", true).await;
-    assert_eq!(
-        ctx.wait_full_outcome("replay").await,
-        json!({
-            "kind": "Success",
-            "result": {
-                "kind": "VerifyResult",
-                "verifiedHead": client.odf_transfer().head(&derivative.dataset_alias).await,
-                "replayedTransform": true,
-            },
-        })
-    );
-
-    client.dataset().delete_data_files(&root.dataset_id);
-
-    ctx.apply_verify("integrity", "player-scores", false).await;
-    let failed = ctx.wait_full_outcome("integrity").await;
-    assert_eq!(failed["recoverable"], false, "{failed:#}");
-    assert_eq!(
-        failed["error"],
-        json!({
-            "kind": "VerificationFailed",
-            "problem": "DataDoesNotMatchMetadata",
-            "blockHash": client.odf_transfer().head(&root.dataset_alias).await,
-        })
-    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

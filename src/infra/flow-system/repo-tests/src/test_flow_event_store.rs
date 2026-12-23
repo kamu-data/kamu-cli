@@ -1171,6 +1171,16 @@ pub async fn test_flow_keeps_its_resource_id(catalog: &Catalog) {
             Some(flow_id)
         );
     }
+
+    // Reserved, but never saved
+    let flow_id = flow_event_store.new_flow_id().await.unwrap();
+    assert_eq!(find_resource_id(&*flow_event_store, flow_id).await, None);
+
+    let flow_id = flow_event_store
+        .find_flow_by_resource_id(&odf::ResourceID::new(Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert_eq!(flow_id, None);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1183,22 +1193,6 @@ async fn find_resource_id(
         .find_resource_id_of_flow(flow_id)
         .await
         .unwrap()
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-pub async fn test_unknown_flow_has_no_resource_id(catalog: &Catalog) {
-    let flow_event_store = catalog.get_one::<dyn FlowEventStore>().unwrap();
-
-    // Reserved, but never saved
-    let flow_id = flow_event_store.new_flow_id().await.unwrap();
-    assert_eq!(find_resource_id(&*flow_event_store, flow_id).await, None);
-
-    let flow_id = flow_event_store
-        .find_flow_by_resource_id(&odf::ResourceID::new(Uuid::new_v4()))
-        .await
-        .unwrap();
-    assert_eq!(flow_id, None);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

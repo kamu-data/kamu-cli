@@ -53,7 +53,9 @@ kamu_cli_run_api_server_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::commands::test_resources_push_flow_uses_a_secret_of_the_owner_in_legacy_task_system,
     options = Options::default()
         .with_multi_tenant()
-        .with_kamu_config(&sync_tasks_kamu_config_with_legacy_task_system())
+        .with_kamu_config(&sync_tasks_kamu_config_with_legacy_task_system()),
+    sqlite_only = "checks the legacy task system's push; the legacy flow scenarios run its store \
+                   on Postgres"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -65,7 +67,9 @@ kamu_cli_execute_command_e2e_test!(
     fixture = kamu_cli_e2e_repo_tests::commands::test_resources_sync_tasks_of_maintainer_send_no_stored_token,
     options = Options::default()
         .with_multi_tenant()
-        .with_kamu_config(&sync_tasks_kamu_config())
+        .with_kamu_config(&sync_tasks_kamu_config()),
+    sqlite_only = "the stored token is a workspace file and the rule is the worker's; the other \
+                   sync scenarios run on Postgres"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

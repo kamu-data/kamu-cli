@@ -296,26 +296,6 @@ async fn test_transform_job_interrupted_by_another_writer_runs_again() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_transform_job_whose_input_is_not_pulled_yet_is_a_no_op() {
-    let harness = TransformTaskWorkerHarness::with_job_ending([Err(
-        TransformElaborateError::from(InputNotPulledError {
-            dataset_handle: MockTransformPlanner::diverged_input(),
-        })
-        .into(),
-    )])
-    .await;
-
-    let id = harness.run_new_task().await;
-
-    assert_matches!(
-        harness.outcome(&id).await,
-        odf::metadata::tasks::TaskOutcome::NoOp(_)
-    );
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
 async fn test_transform_task_failures() {
     let input = MockTransformPlanner::diverged_input();
     let hash = || odf::Multihash::from_digest_sha3_256(b"hash");

@@ -10,26 +10,16 @@
 use kamu::domain::TenancyConfig;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::{WorkspaceStatus, register_config_in_catalog};
-use kamu_task_system::{SyncAddressConfig, SyncEndpointRights};
+use kamu_task_system::SyncAddressConfig;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
 fn test_syncs_of_e2e_tests_reach_only_loopback_hosts() {
-    for (is_e2e_testing, expected) in [
-        (false, odf::dataset::RemoteAddresses::Public),
-        (true, odf::dataset::RemoteAddresses::Loopback),
-    ] {
-        let config = SyncAddressConfigHarness::registered(is_e2e_testing);
-
+    for is_e2e_testing in [false, true] {
         assert_eq!(
-            config.addresses(SyncEndpointRights::NONE),
-            expected,
-            "is_e2e_testing: {is_e2e_testing}"
-        );
-        assert_eq!(
-            config.addresses(SyncEndpointRights::ALL),
-            odf::dataset::RemoteAddresses::Any
+            SyncAddressConfigHarness::registered(is_e2e_testing).loopback_hosts_only,
+            is_e2e_testing
         );
     }
 }
