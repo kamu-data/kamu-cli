@@ -142,15 +142,15 @@ impl MoleculeViewProjectsUseCase for MoleculeViewProjectsUseCaseImpl {
     async fn execute(
         &self,
         molecule_subject: &AccountHandle,
-        mode: MoleculeViewProjectsMode,
+        mode: MoleculeReadMode,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectListing, MoleculeViewProjectsError> {
         match mode {
-            MoleculeViewProjectsMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.projects_from_source(molecule_subject, pagination)
                     .await
             }
-            MoleculeViewProjectsMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.projects_from_search(molecule_subject, pagination)
                     .await
             }

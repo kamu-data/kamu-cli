@@ -11,7 +11,7 @@ use database_common::{EntityPageListing, PaginationOpts};
 use internal_error::InternalError;
 use kamu_accounts::AccountHandle;
 
-use crate::{MoleculeGetDatasetError, MoleculeProject};
+use crate::{MoleculeGetDatasetError, MoleculeProject, MoleculeReadMode};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -20,17 +20,9 @@ pub trait MoleculeViewProjectsUseCase: Send + Sync {
     async fn execute(
         &self,
         molecule_subject: &AccountHandle,
-        mode: MoleculeViewProjectsMode,
+        mode: MoleculeReadMode,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectListing, MoleculeViewProjectsError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Copy, Clone)]
-pub enum MoleculeViewProjectsMode {
-    LatestProjection,
-    LatestSource,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

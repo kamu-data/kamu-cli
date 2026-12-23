@@ -10,7 +10,7 @@
 use database_common::{EntityPageListing, PaginationOpts};
 use internal_error::InternalError;
 
-use crate::{MoleculeAnnouncementsFilters, MoleculeGlobalAnnouncement};
+use crate::{MoleculeAnnouncementsFilters, MoleculeGlobalAnnouncement, MoleculeReadMode};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -19,18 +19,10 @@ pub trait MoleculeViewGlobalAnnouncementsUseCase: Send + Sync {
     async fn execute(
         &self,
         molecule_subject: &kamu_accounts::AccountHandle,
-        mode: MoleculeViewGlobalAnnouncementsMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeAnnouncementsFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalAnnouncementListing, MoleculeViewGlobalAnnouncementsError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub enum MoleculeViewGlobalAnnouncementsMode {
-    LatestProjection,
-    LatestSource,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

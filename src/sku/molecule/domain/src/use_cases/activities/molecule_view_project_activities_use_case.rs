@@ -17,6 +17,7 @@ use crate::{
     MoleculeAnnouncement,
     MoleculeDataRoomActivity,
     MoleculeProject,
+    MoleculeReadMode,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -27,18 +28,10 @@ pub trait MoleculeViewProjectActivitiesUseCase: Send + Sync {
         &self,
         molecule_subject: &AccountHandle,
         molecule_project: &MoleculeProject,
-        mode: MoleculeViewProjectActivitiesMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeProjectActivityListing, MoleculeViewDataRoomActivitiesError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub enum MoleculeViewProjectActivitiesMode {
-    LatestProjection,
-    LatestSource,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

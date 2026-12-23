@@ -15,6 +15,7 @@ use crate::{
     MoleculeActivitiesFilters,
     MoleculeDataRoomActivity,
     MoleculeGlobalAnnouncement,
+    MoleculeReadMode,
     OclId,
 };
 
@@ -25,18 +26,10 @@ pub trait MoleculeViewGlobalActivitiesUseCase: Send + Sync {
     async fn execute(
         &self,
         molecule_subject: &kamu_accounts::AccountHandle,
-        mode: MoleculeViewGlobalActivitiesMode,
+        mode: MoleculeReadMode,
         filters: Option<MoleculeActivitiesFilters>,
         pagination: Option<PaginationOpts>,
     ) -> Result<MoleculeGlobalActivityListing, MoleculeViewGlobalActivitiesError>;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub enum MoleculeViewGlobalActivitiesMode {
-    LatestProjection,
-    LatestSource,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

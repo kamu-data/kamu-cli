@@ -186,7 +186,7 @@ impl MoleculeViewProjectsLatestFileActivityUseCase
     async fn execute(
         &self,
         molecule_subject: &AccountHandle,
-        mode: MoleculeViewGlobalActivitiesMode,
+        mode: MoleculeReadMode,
         ocl_ids: &[OclId],
     ) -> Result<HashMap<OclId, DateTime<Utc>>, MoleculeViewProjectsLatestFileActivityError> {
         if ocl_ids.is_empty() {
@@ -194,11 +194,11 @@ impl MoleculeViewProjectsLatestFileActivityUseCase
         }
 
         match mode {
-            MoleculeViewGlobalActivitiesMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.latest_event_times_from_search(molecule_subject, ocl_ids)
                     .await
             }
-            MoleculeViewGlobalActivitiesMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.latest_event_times_from_source(molecule_subject, ocl_ids)
                     .await
             }

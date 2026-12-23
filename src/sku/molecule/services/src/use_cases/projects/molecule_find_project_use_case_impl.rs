@@ -110,14 +110,14 @@ impl MoleculeFindProjectUseCase for MoleculeFindProjectUseCaseImpl {
     async fn execute(
         &self,
         molecule_subject: &AccountHandle,
-        mode: MoleculeViewProjectsMode,
+        mode: MoleculeReadMode,
         ocl_id: OclId,
     ) -> Result<Option<MoleculeProject>, MoleculeFindProjectError> {
         match mode {
-            MoleculeViewProjectsMode::LatestSource => {
+            MoleculeReadMode::LatestSource => {
                 self.find_from_source(molecule_subject, &ocl_id).await
             }
-            MoleculeViewProjectsMode::LatestProjection => {
+            MoleculeReadMode::LatestProjection => {
                 self.find_from_search(molecule_subject, &ocl_id).await
             }
         }

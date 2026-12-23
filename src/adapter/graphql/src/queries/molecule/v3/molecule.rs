@@ -17,6 +17,7 @@ use kamu_molecule_domain::{
     MoleculeFindProjectUseCase,
     MoleculeGlobalActivity,
     MoleculeProjectListing,
+    MoleculeReadMode,
     MoleculeSearchError,
     MoleculeSearchHitEntity,
     MoleculeSearchUseCase,
@@ -25,7 +26,6 @@ use kamu_molecule_domain::{
     MoleculeViewProjectsError,
     MoleculeViewProjectsLatestFileActivityError,
     MoleculeViewProjectsLatestFileActivityUseCase,
-    MoleculeViewProjectsMode,
     MoleculeViewProjectsUseCase,
 };
 
@@ -64,11 +64,7 @@ impl MoleculeV3 {
             from_catalog_n!(ctx, dyn MoleculeViewProjectsUseCase, MoleculeConfig);
 
         let listing = view_projects_uc
-            .execute(
-                &molecule_subject,
-                molecule_config.view_projects_mode(),
-                pagination,
-            )
+            .execute(&molecule_subject, molecule_config.read_mode(), pagination)
             .await
             .map_err(|e| match e {
                 MoleculeViewProjectsError::NoProjectsDataset(e) => GqlError::Gql(e.into()),
@@ -82,7 +78,7 @@ impl MoleculeV3 {
     async fn get_molecule_projects_mapping(
         molecule_subject: &kamu_accounts::AccountHandle,
         molecule_view_projects_uc: &dyn MoleculeViewProjectsUseCase,
-        mode: MoleculeViewProjectsMode,
+        mode: MoleculeReadMode,
     ) -> Result<HashMap<kamu_molecule_domain::OclId, Arc<MoleculeProject>>, GqlError> {
         let listing = molecule_view_projects_uc
             .execute(molecule_subject, mode, None)
@@ -135,7 +131,7 @@ impl MoleculeV3 {
         let maybe_project_entity = find_project_uc
             .execute(
                 &molecule_subject,
-                molecule_config.view_projects_mode(),
+                molecule_config.read_mode(),
                 ocl_id.into(),
             )
             .await
@@ -211,7 +207,7 @@ impl MoleculeV3 {
         let projects_mapping = Self::get_molecule_projects_mapping(
             &molecule_subject,
             view_projects_uc.as_ref(),
-            molecule_config.view_projects_mode(),
+            molecule_config.read_mode(),
         )
         .await?;
 
@@ -240,7 +236,7 @@ impl MoleculeV3 {
         let mut latest_event_times = view_latest_file_activity_uc
             .execute(
                 &molecule_subject,
-                molecule_config.view_global_activities_mode(),
+                molecule_config.read_mode(),
                 &page_ocl_ids,
             )
             .await
@@ -293,7 +289,7 @@ impl MoleculeV3 {
         let listing = view_global_activities_uc
             .execute(
                 &molecule_subject,
-                molecule_config.view_global_activities_mode(),
+                molecule_config.read_mode(),
                 filters.map(Into::into),
                 Some(PaginationOpts::from_page(page, per_page)),
             )
@@ -309,7 +305,7 @@ impl MoleculeV3 {
         let projects_mapping = Self::get_molecule_projects_mapping(
             &molecule_subject,
             molecule_view_projects_uc.as_ref(),
-            molecule_config.view_projects_mode(),
+            molecule_config.read_mode(),
         )
         .await?;
 
@@ -397,7 +393,7 @@ impl MoleculeV3 {
         let projects_mapping = Self::get_molecule_projects_mapping(
             &molecule_subject,
             molecule_view_projects_uc.as_ref(),
-            molecule_config.view_projects_mode(),
+            molecule_config.read_mode(),
         )
         .await?;
 

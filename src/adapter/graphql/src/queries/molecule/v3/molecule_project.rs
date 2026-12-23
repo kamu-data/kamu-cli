@@ -146,7 +146,7 @@ impl MoleculeProject {
             .execute(
                 &molecule_subject,
                 &self.entity,
-                molecule_config.view_project_activities_mode(),
+                molecule_config.read_mode(),
                 filters.map(Into::into),
                 Some(PaginationOpts {
                     limit: per_page,

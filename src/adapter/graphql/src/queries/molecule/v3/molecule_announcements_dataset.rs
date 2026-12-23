@@ -72,7 +72,7 @@ impl MoleculeAnnouncements {
             .execute(
                 &molecule_subject,
                 &self.project.entity,
-                molecule_config.view_project_announcements_mode(),
+                molecule_config.read_mode(),
                 filters.map(Into::into),
                 Some(PaginationOpts {
                     offset: page * per_page,

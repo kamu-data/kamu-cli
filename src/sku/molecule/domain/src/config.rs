@@ -7,15 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::{
-    MoleculeSearchMode,
-    MoleculeViewDataRoomEntriesMode,
-    MoleculeViewGlobalActivitiesMode,
-    MoleculeViewGlobalAnnouncementsMode,
-    MoleculeViewProjectActivitiesMode,
-    MoleculeViewProjectAnnouncementsMode,
-    MoleculeViewProjectsMode,
-};
+use crate::{MoleculeReadMode, MoleculeSearchMode, MoleculeViewDataRoomEntriesMode};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -43,43 +35,11 @@ impl MoleculeConfig {
         }
     }
 
-    pub fn view_projects_mode(&self) -> MoleculeViewProjectsMode {
+    pub fn read_mode(&self) -> MoleculeReadMode {
         if self.enable_reads_from_projections {
-            MoleculeViewProjectsMode::LatestProjection
+            MoleculeReadMode::LatestProjection
         } else {
-            MoleculeViewProjectsMode::LatestSource
-        }
-    }
-
-    pub fn view_global_activities_mode(&self) -> MoleculeViewGlobalActivitiesMode {
-        if self.enable_reads_from_projections {
-            MoleculeViewGlobalActivitiesMode::LatestProjection
-        } else {
-            MoleculeViewGlobalActivitiesMode::LatestSource
-        }
-    }
-
-    pub fn view_project_activities_mode(&self) -> MoleculeViewProjectActivitiesMode {
-        if self.enable_reads_from_projections {
-            MoleculeViewProjectActivitiesMode::LatestProjection
-        } else {
-            MoleculeViewProjectActivitiesMode::LatestSource
-        }
-    }
-
-    pub fn view_global_announcements_mode(&self) -> MoleculeViewGlobalAnnouncementsMode {
-        if self.enable_reads_from_projections {
-            MoleculeViewGlobalAnnouncementsMode::LatestProjection
-        } else {
-            MoleculeViewGlobalAnnouncementsMode::LatestSource
-        }
-    }
-
-    pub fn view_project_announcements_mode(&self) -> MoleculeViewProjectAnnouncementsMode {
-        if self.enable_reads_from_projections {
-            MoleculeViewProjectAnnouncementsMode::LatestProjection
-        } else {
-            MoleculeViewProjectAnnouncementsMode::LatestSource
+            MoleculeReadMode::LatestSource
         }
     }
 

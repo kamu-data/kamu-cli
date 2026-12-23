@@ -14,7 +14,7 @@ use kamu_accounts::AccountHandle;
 use kamu_molecule_domain::{
     MoleculeAnnouncementPayloadRecord,
     MoleculeGlobalAnnouncement,
-    MoleculeViewGlobalAnnouncementsMode,
+    MoleculeReadMode,
     MoleculeViewGlobalAnnouncementsUseCase,
     OclId,
     molecule_announcement_search_schema as announcement_schema,
@@ -167,7 +167,7 @@ pub(crate) async fn index_announcements(
         let announcements_listing = molecule_view_global_announcements_uc
             .execute(
                 organization_account,
-                MoleculeViewGlobalAnnouncementsMode::LatestSource,
+                MoleculeReadMode::LatestSource,
                 None, /* no filters */
                 Some(PaginationOpts {
                     limit: BULK_SIZE,
