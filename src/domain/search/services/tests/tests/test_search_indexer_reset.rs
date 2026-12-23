@@ -241,6 +241,14 @@ impl SearchRepository for TestSearchRepository {
         unimplemented!()
     }
 
+    async fn group_max_search(
+        &self,
+        _security_ctx: SearchSecurityContext,
+        _req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, InternalError> {
+        unimplemented!()
+    }
+
     async fn text_search(
         &self,
         _security_ctx: SearchSecurityContext,

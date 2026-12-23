@@ -14,6 +14,7 @@ pub struct SearchResponse {
     pub took: u64,
     pub timed_out: bool,
     pub hits: SearchHitsResponse,
+    pub aggregations: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -54,6 +55,30 @@ pub struct SearchHitResponse {
 
     #[serde(rename = "_explanation")]
     pub explanation: Option<serde_json::Value>,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Aggregations of a query built by `ElasticsearchQueryBuilder::build_group_max_query`
+#[derive(Debug, serde::Deserialize)]
+pub struct GroupMaxAggregationsResponse {
+    pub groups: GroupMaxGroupsResponse,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct GroupMaxGroupsResponse {
+    pub buckets: Vec<GroupMaxBucketResponse>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct GroupMaxBucketResponse {
+    pub key: String,
+    pub max_value: GroupMaxTopHitsResponse,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct GroupMaxTopHitsResponse {
+    pub hits: SearchHitsResponse,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

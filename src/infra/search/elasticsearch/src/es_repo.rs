@@ -411,6 +411,71 @@ impl SearchRepository for ElasticsearchRepository {
         self.search_common(&entity_schemas, es_query_body).await
     }
 
+    #[tracing::instrument(level = "debug", name=ElasticsearchRepository_group_max_search, skip_all)]
+    async fn group_max_search(
+        &self,
+        security_ctx: SearchSecurityContext,
+        req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, InternalError> {
+        // Resolve entity schemas
+        let entity_schemas = self.resolve_entity_schemas(&req.entity_schemas)?;
+
+        // Build filter with security context
+        let maybe_filter =
+            SearchFilterExpr::merge_and(req.filter, self.make_security_filter(security_ctx));
+
+        // Build Elasticsearch aggregation request body
+        let es_query_body = es_helpers::ElasticsearchQueryBuilder::build_group_max_query(
+            maybe_filter.as_ref(),
+            req.group_by,
+            req.max_of,
+            req.tie_breaker,
+            req.max_groups,
+        );
+
+        let client = self.es_client().await?;
+
+        // Resolve read aliases
+        let read_index_aliases = self.resolve_read_index_aliases(client, &entity_schemas)?;
+        let read_index_alias_refs = read_index_aliases
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+
+        // Execute request
+        let es_response: es_client::SearchResponse = client
+            .search(es_query_body, &read_index_alias_refs)
+            .await
+            .int_err()?;
+
+        // Translate aggregation buckets to domain model
+        let groups = match es_response.aggregations {
+            Some(aggregations) => {
+                serde_json::from_value::<es_client::GroupMaxAggregationsResponse>(aggregations)
+                    .int_err()?
+                    .groups
+                    .buckets
+                    .into_iter()
+                    .map(|bucket| GroupMaxSearchGroup {
+                        key: bucket.key,
+                        max_value: bucket
+                            .max_value
+                            .hits
+                            .hits
+                            .into_iter()
+                            .next()
+                            .and_then(|hit| hit.source)
+                            .map(|source| source[req.max_of].clone())
+                            .unwrap_or_default(),
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+
+        Ok(GroupMaxSearchResponse { groups })
+    }
+
     #[tracing::instrument(level = "debug", name=ElasticsearchRepository_text_search, skip_all)]
     async fn text_search(
         &self,

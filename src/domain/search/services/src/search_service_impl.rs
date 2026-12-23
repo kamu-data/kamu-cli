@@ -86,6 +86,17 @@ impl SearchService for SearchServiceImpl {
             .map_err(Into::into)
     }
 
+    async fn group_max_search(
+        &self,
+        ctx: SearchContext<'_>,
+        req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, SearchError> {
+        self.search_repo
+            .group_max_search(ctx.security, req)
+            .await
+            .map_err(Into::into)
+    }
+
     async fn text_search(
         &self,
         ctx: SearchContext<'_>,

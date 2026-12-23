@@ -57,6 +57,14 @@ impl SearchService for DummySearchService {
         })
     }
 
+    async fn group_max_search(
+        &self,
+        _: SearchContext<'_>,
+        _req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, SearchError> {
+        Ok(GroupMaxSearchResponse::default())
+    }
+
     async fn text_search(
         &self,
         _: SearchContext<'_>,

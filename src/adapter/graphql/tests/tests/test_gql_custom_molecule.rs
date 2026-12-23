@@ -128,6 +128,50 @@ const PROJECT_QUERY: &str = indoc!(
     "#
 );
 
+const PROJECTS_LATEST_FILE_ACTIVITY_QUERY: &str = indoc!(
+    r#"
+    query ($oclIds: [OclId!], $page: Int, $perPage: Int) {
+      molecule {
+        v3 {
+          projectsLatestFileActivity(oclIds: $oclIds, page: $page, perPage: $perPage) {
+            nodes {
+              oclId
+              latestEventTime
+            }
+            totalCount
+            pageInfo {
+              hasPreviousPage
+              hasNextPage
+              currentPage
+              totalPages
+            }
+          }
+        }
+      }
+    }
+    "#
+);
+
+const LATEST_FILE_EVENT_TIME_QUERY: &str = indoc!(
+    r#"
+    query ($oclId: String!) {
+      molecule {
+        v3 {
+          project(oclId: $oclId) {
+            activity(perPage: 1, filters: { byKinds: [FILE] }) {
+              nodes {
+                ... on MoleculeActivityFileAdded { entry { eventTime } }
+                ... on MoleculeActivityFileUpdated { entry { eventTime } }
+                ... on MoleculeActivityFileRemoved { entry { eventTime } }
+              }
+            }
+          }
+        }
+      }
+    }
+    "#
+);
+
 const DISABLE_PROJECT: &str = indoc!(
     r#"
     mutation ($oclId: String!) {
@@ -617,6 +661,10 @@ test_gql_custom_molecule!(test_molecule_create_project_rejects_symbols_of_other_
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 test_gql_custom_molecule!(test_molecule_ocl_id_rejects_non_lowercase);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+test_gql_custom_molecule!(test_molecule_projects_latest_file_activity);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1597,6 +1645,171 @@ async fn test_molecule_ocl_id_rejects_non_lowercase(
             "oclId": OCL_ID_1,
         }),
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+async fn test_molecule_projects_latest_file_activity(
+    search_variant: GraphQLMoleculeHarnessSearchVariant,
+) {
+    // `symbol` order (A, C, B) differs from `oclId` order (B, C, A)
+    const OCL_ID_B: &str = OCL_ID_1;
+    const OCL_ID_C: &str = OCL_ID_2;
+    const OCL_ID_A: &str = "0x7f3a9c2e1b84d056f2a731c9e40b8d5f6a2c9e1d7b3f8a04c52e9d1b6f3a7c03";
+    const OCL_ID_D: &str = "0x7f3a9c2e1b84d056f2a731c9e40b8d5f6a2c9e1d7b3f8a04c52e9d1b6f3a7c04";
+    const OCL_ID_UNKNOWN: &str =
+        "0x7f3a9c2e1b84d056f2a731c9e40b8d5f6a2c9e1d7b3f8a04c52e9d1b6f3a7c05";
+
+    let harness = GraphQLMoleculeHarness::builder()
+        .search_variant(search_variant)
+        .tenancy_config(TenancyConfig::MultiTenant)
+        .build()
+        .await;
+
+    harness.create_projects_dataset().await;
+
+    harness.create_project("alpha", OCL_ID_A).await;
+    harness.create_project("charlie", OCL_ID_B).await;
+    harness.create_project("bravo", OCL_ID_C).await;
+    harness.create_project("delta", OCL_ID_D).await;
+
+    // A: upload, then a later move
+    harness.upload_file(OCL_ID_A, "/a.txt").await;
+    harness.move_entry(OCL_ID_A, "/a.txt", "/moved/a.txt").await;
+
+    // B: upload, then a later removal
+    harness.upload_file(OCL_ID_B, "/b.txt").await;
+    harness.remove_entry(OCL_ID_B, "/b.txt").await;
+
+    // C: an announcement only, which is not file activity
+    harness.create_announcement(OCL_ID_C).await;
+
+    // D: file activity, but the project is disabled
+    harness.upload_file(OCL_ID_D, "/d.txt").await;
+    harness.disable_project(OCL_ID_D).await;
+
+    harness.synchronize_agents().await;
+
+    // Parity: the latest file event of each project, as `activity` reports it
+    let time_a = harness.query_latest_file_event_time(OCL_ID_A).await;
+    let time_b = harness.query_latest_file_event_time(OCL_ID_B).await;
+    assert!(time_a.is_string(), "{time_a}");
+    assert!(time_b.is_string(), "{time_b}");
+    pretty_assertions::assert_eq!(
+        harness.query_latest_file_event_time(OCL_ID_C).await,
+        json!(null)
+    );
+
+    let node_a = json!({ "oclId": OCL_ID_A, "latestEventTime": time_a });
+    let node_b = json!({ "oclId": OCL_ID_B, "latestEventTime": time_b });
+    let node_c = json!({ "oclId": OCL_ID_C, "latestEventTime": null });
+
+    // A list keeps its order; unknown and disabled projects and repeats are left out
+    pretty_assertions::assert_eq!(
+        harness
+            .query_projects_latest_file_activity(
+                json!([
+                    OCL_ID_A,
+                    OCL_ID_UNKNOWN,
+                    OCL_ID_B,
+                    OCL_ID_D,
+                    OCL_ID_A,
+                    OCL_ID_C
+                ]),
+                None,
+                None,
+            )
+            .await,
+        json!({
+            "nodes": [node_a, node_b, node_c],
+            "totalCount": 3,
+            "pageInfo": {
+                "hasPreviousPage": false,
+                "hasNextPage": false,
+                "currentPage": 0,
+                "totalPages": 1,
+            },
+        })
+    );
+
+    // Without a list, or with null: all enabled projects, ordered by `oclId`
+    let expected_all = json!({
+        "nodes": [node_b, node_c, node_a],
+        "totalCount": 3,
+        "pageInfo": {
+            "hasPreviousPage": false,
+            "hasNextPage": false,
+            "currentPage": 0,
+            "totalPages": 1,
+        },
+    });
+    pretty_assertions::assert_eq!(
+        harness
+            .query_projects_latest_file_activity(json!(null), None, None)
+            .await,
+        expected_all
+    );
+    pretty_assertions::assert_eq!(
+        harness
+            .query_projects_latest_file_activity_without_ocl_ids()
+            .await,
+        expected_all
+    );
+
+    // An empty list gives an empty page, never all projects
+    pretty_assertions::assert_eq!(
+        harness
+            .query_projects_latest_file_activity(json!([]), None, None)
+            .await,
+        json!({
+            "nodes": [],
+            "totalCount": 0,
+            "pageInfo": {
+                "hasPreviousPage": false,
+                "hasNextPage": false,
+                "currentPage": 0,
+                "totalPages": 0,
+            },
+        })
+    );
+
+    // Paging, with and without a list
+    let expected_page_0 = json!({
+        "nodes": [node_b, node_c],
+        "totalCount": 3,
+        "pageInfo": {
+            "hasPreviousPage": false,
+            "hasNextPage": true,
+            "currentPage": 0,
+            "totalPages": 2,
+        },
+    });
+    let expected_page_1 = json!({
+        "nodes": [node_a],
+        "totalCount": 3,
+        "pageInfo": {
+            "hasPreviousPage": true,
+            "hasNextPage": false,
+            "currentPage": 1,
+            "totalPages": 2,
+        },
+    });
+    for ocl_ids in [json!(null), json!([OCL_ID_B, OCL_ID_C, OCL_ID_A])] {
+        pretty_assertions::assert_eq!(
+            harness
+                .query_projects_latest_file_activity(ocl_ids.clone(), Some(0), Some(2))
+                .await,
+            expected_page_0,
+            "{ocl_ids}"
+        );
+        pretty_assertions::assert_eq!(
+            harness
+                .query_projects_latest_file_activity(ocl_ids.clone(), Some(1), Some(2))
+                .await,
+            expected_page_1,
+            "{ocl_ids}"
+        );
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -14076,6 +14289,171 @@ impl GraphQLMoleculeHarness {
 
         let json_value = gql_value.into_json().unwrap();
         json_value["molecule"]["v3"]["search"].clone()
+    }
+
+    async fn create_project(&self, symbol: &str, ocl_id: &str) {
+        let res = self
+            .execute_authorized_query(async_graphql::Request::new(CREATE_PROJECT).variables(
+                async_graphql::Variables::from_json(json!({
+                    "symbol": symbol,
+                    "oclId": ocl_id,
+                })),
+            ))
+            .await;
+        assert!(res.is_ok(), "{res:#?}");
+        pretty_assertions::assert_eq!(
+            res.data.into_json().unwrap()["molecule"]["v3"]["createProject"]["isSuccess"],
+            json!(true),
+        );
+    }
+
+    async fn disable_project(&self, ocl_id: &str) {
+        let res = self
+            .execute_authorized_query(async_graphql::Request::new(DISABLE_PROJECT).variables(
+                async_graphql::Variables::from_json(json!({ "oclId": ocl_id })),
+            ))
+            .await;
+        assert!(res.is_ok(), "{res:#?}");
+    }
+
+    /// Uploads a small public text file and returns its dataset ID
+    async fn upload_file(&self, ocl_id: &str, path: &str) -> String {
+        let res_json = GraphQLQueryRequest::new(
+            CREATE_VERSIONED_FILE,
+            async_graphql::Variables::from_value(value!({
+                "oclId": ocl_id,
+                "path": path,
+                "content": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"payload"),
+                "contentType": "text/plain",
+                "changeBy": USER_1,
+                "accessLevel": "public",
+                "description": null,
+                "categories": null,
+                "tags": null,
+                "contentText": null,
+                "encryptionMetadata": null,
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data();
+
+        let upload_file_node = &res_json["molecule"]["v3"]["project"]["dataRoom"]["uploadFile"];
+        pretty_assertions::assert_eq!(upload_file_node["isSuccess"], json!(true));
+        upload_file_node["entry"]["ref"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    async fn move_entry(&self, ocl_id: &str, from_path: &str, to_path: &str) {
+        let res_json = GraphQLQueryRequest::new(
+            MOVE_ENTRY_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": ocl_id,
+                "fromPath": from_path,
+                "toPath": to_path,
+                "changeBy": USER_1,
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data();
+
+        pretty_assertions::assert_eq!(
+            res_json["molecule"]["v3"]["project"]["dataRoom"]["moveEntry"]["isSuccess"],
+            json!(true)
+        );
+    }
+
+    async fn remove_entry(&self, ocl_id: &str, path: &str) {
+        let res_json = GraphQLQueryRequest::new(
+            REMOVE_ENTRY_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclId": ocl_id,
+                "path": path,
+                "changeBy": USER_1,
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data();
+
+        pretty_assertions::assert_eq!(
+            res_json["molecule"]["v3"]["project"]["dataRoom"]["removeEntry"]["isSuccess"],
+            json!(true)
+        );
+    }
+
+    async fn create_announcement(&self, ocl_id: &str) {
+        let res_json = GraphQLQueryRequest::new(
+            CREATE_ANNOUNCEMENT,
+            async_graphql::Variables::from_json(json!({
+                "oclId": ocl_id,
+                "headline": "Announcement",
+                "body": "Body",
+                "attachments": [],
+                "accessLevel": "public",
+                "changeBy": USER_1,
+                "categories": [],
+                "tags": [],
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data();
+
+        pretty_assertions::assert_eq!(
+            res_json["molecule"]["v3"]["project"]["announcements"]["create"]["isSuccess"],
+            json!(true)
+        );
+    }
+
+    /// Returns the `projectsLatestFileActivity` connection
+    async fn query_projects_latest_file_activity(
+        &self,
+        ocl_ids: serde_json::Value,
+        page: Option<usize>,
+        per_page: Option<usize>,
+    ) -> serde_json::Value {
+        GraphQLQueryRequest::new(
+            PROJECTS_LATEST_FILE_ACTIVITY_QUERY,
+            async_graphql::Variables::from_json(json!({
+                "oclIds": ocl_ids,
+                "page": page,
+                "perPage": per_page,
+            })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["projectsLatestFileActivity"]
+            .clone()
+    }
+
+    /// Returns the `projectsLatestFileActivity` connection, with the `oclIds`
+    /// variable omitted rather than null
+    async fn query_projects_latest_file_activity_without_ocl_ids(&self) -> serde_json::Value {
+        GraphQLQueryRequest::new(
+            PROJECTS_LATEST_FILE_ACTIVITY_QUERY,
+            async_graphql::Variables::from_json(json!({})),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["projectsLatestFileActivity"]
+            .clone()
+    }
+
+    /// Returns the event time of the project's latest file activity, as the
+    /// project `activity` field reports it, or null
+    async fn query_latest_file_event_time(&self, ocl_id: &str) -> serde_json::Value {
+        GraphQLQueryRequest::new(
+            LATEST_FILE_EVENT_TIME_QUERY,
+            async_graphql::Variables::from_json(json!({ "oclId": ocl_id })),
+        )
+        .execute(&self.schema, &self.catalog_authorized)
+        .await
+        .into_json_data()["molecule"]["v3"]["project"]["activity"]["nodes"][0]["entry"]["eventTime"]
+            .clone()
     }
 
     async fn synchronize_agents(&self) {

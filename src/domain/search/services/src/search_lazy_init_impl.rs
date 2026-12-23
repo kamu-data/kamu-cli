@@ -104,6 +104,15 @@ impl SearchService for SearchImplLazyInit {
         inner.listing_search(ctx, req).await
     }
 
+    async fn group_max_search(
+        &self,
+        ctx: SearchContext<'_>,
+        req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, SearchError> {
+        let inner = self.inner().await?;
+        inner.group_max_search(ctx, req).await
+    }
+
     async fn text_search(
         &self,
         ctx: SearchContext<'_>,

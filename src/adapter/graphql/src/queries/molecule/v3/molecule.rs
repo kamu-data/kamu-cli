@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use database_common::PaginationOpts;
@@ -23,6 +23,8 @@ use kamu_molecule_domain::{
     MoleculeViewGlobalActivitiesError,
     MoleculeViewGlobalActivitiesUseCase,
     MoleculeViewProjectsError,
+    MoleculeViewProjectsLatestFileActivityError,
+    MoleculeViewProjectsLatestFileActivityUseCase,
     MoleculeViewProjectsMode,
     MoleculeViewProjectsUseCase,
 };
@@ -38,6 +40,8 @@ use crate::queries::molecule::v3::{
     MoleculeProject,
     MoleculeProjectActivityFilters,
     MoleculeProjectConnection,
+    MoleculeProjectLatestFileActivity,
+    MoleculeProjectLatestFileActivityConnection,
     MoleculeVersionedFileActivityEvent,
     OclId,
 };
@@ -114,6 +118,7 @@ impl MoleculeV3 {
     const DEFAULT_PROJECTS_PER_PAGE: usize = 15;
     const DEFAULT_ACTIVITY_EVENTS_PER_PAGE: usize = 15;
     const DEFAULT_SEARCH_RESULTS_PER_PAGE: usize = 15;
+    const DEFAULT_PROJECTS_LATEST_FILE_ACTIVITY_PER_PAGE: usize = 15;
 
     /// Looks up the project
     #[tracing::instrument(level = "info", name = MoleculeV3_project, skip_all, fields(?ocl_id))]
@@ -170,6 +175,96 @@ impl MoleculeV3 {
             page,
             per_page,
             listing.total_count,
+        ))
+    }
+
+    /// Time of each project's latest data room file activity: a file added,
+    /// updated, moved or removed, or its metadata changed. Announcements are
+    /// not counted.
+    ///
+    /// `oclIds` omitted or null: all enabled projects, ordered by `oclId`. An
+    /// empty list returns an empty page. With a list, results keep its order;
+    /// unknown and disabled projects and repeated IDs are left out.
+    #[tracing::instrument(level = "info", name = MoleculeV3_projects_latest_file_activity, skip_all, fields(?page, ?per_page))]
+    async fn projects_latest_file_activity(
+        &self,
+        ctx: &Context<'_>,
+        ocl_ids: Option<Vec<OclId<'static>>>,
+        page: Option<usize>,
+        per_page: Option<usize>,
+    ) -> Result<MoleculeProjectLatestFileActivityConnection> {
+        let page = page.unwrap_or(0);
+        let per_page = per_page.unwrap_or(Self::DEFAULT_PROJECTS_LATEST_FILE_ACTIVITY_PER_PAGE);
+        let pagination = PaginationOpts::from_page(page, per_page);
+
+        let molecule_subject = molecule_subject(ctx)?;
+
+        let (view_projects_uc, view_latest_file_activity_uc, molecule_config) = from_catalog_n!(
+            ctx,
+            dyn MoleculeViewProjectsUseCase,
+            dyn MoleculeViewProjectsLatestFileActivityUseCase,
+            MoleculeConfig
+        );
+
+        // Resolve the enabled projects: the given ones in their order, or all of
+        // them by OCL ID
+        let projects_mapping = Self::get_molecule_projects_mapping(
+            &molecule_subject,
+            view_projects_uc.as_ref(),
+            molecule_config.view_projects_mode(),
+        )
+        .await?;
+
+        let ocl_ids = if let Some(ocl_ids) = ocl_ids {
+            let mut seen_ocl_ids = HashSet::new();
+            ocl_ids
+                .into_iter()
+                .map(kamu_molecule_domain::OclId::from)
+                .filter(|ocl_id| {
+                    projects_mapping.contains_key(ocl_id) && seen_ocl_ids.insert(ocl_id.clone())
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let mut ocl_ids = projects_mapping.into_keys().collect::<Vec<_>>();
+            ocl_ids.sort_by(|a, b| a.as_ref().cmp(b.as_ref()));
+            ocl_ids
+        };
+
+        let total_count = ocl_ids.len();
+        let page_ocl_ids = ocl_ids
+            .into_iter()
+            .skip(pagination.offset)
+            .take(pagination.limit)
+            .collect::<Vec<_>>();
+
+        let mut latest_event_times = view_latest_file_activity_uc
+            .execute(
+                &molecule_subject,
+                molecule_config.view_global_activities_mode(),
+                &page_ocl_ids,
+            )
+            .await
+            .map_err(|e| -> GqlError {
+                use MoleculeViewProjectsLatestFileActivityError as E;
+                match e {
+                    E::Access(e) => e.into(),
+                    E::Internal(_) => e.int_err().into(),
+                }
+            })?;
+
+        let nodes = page_ocl_ids
+            .into_iter()
+            .map(|ocl_id| MoleculeProjectLatestFileActivity {
+                latest_event_time: latest_event_times.remove(&ocl_id),
+                ocl_id: ocl_id.into(),
+            })
+            .collect();
+
+        Ok(MoleculeProjectLatestFileActivityConnection::new(
+            nodes,
+            page,
+            per_page,
+            total_count,
         ))
     }
 
