@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::{fs, iter};
 
@@ -43,7 +44,7 @@ use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
 use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
-use kamu_task_system::{TaskKind, TaskKindDocuments, TaskKindSpec};
+use kamu_task_system::{TaskKind, TaskKindDocuments, TaskKindSpec, TaskResourceSpec};
 use kamu_task_system_services::{
     ProbeTaskWorker,
     TaskExecutionParentCatalog,
@@ -191,6 +192,29 @@ fn test_di_cli_graph_validates(
             "{task_kind}"
         );
     }
+
+    // Apply asks the plug-ins in CLI commands too, and loses its step for every
+    // kind when one of them cannot be built
+    let with_plug_in: BTreeSet<String> = harness
+        .cli_catalog_builder()
+        .build()
+        .get::<dill::AllOf<dyn TaskKindSpec>>()
+        .unwrap()
+        .iter()
+        .map(|kind| {
+            TaskResourceSpec::queue_kind(kind.kind())
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let with_worker: BTreeSet<String> = TASK_WORKERS
+        .iter()
+        .map(|(task_kind, _)| task_kind.to_string())
+        .collect();
+    // Apply accepts it, and admission refuses it until it has a worker
+    let without_worker = BTreeSet::from(["GarbageCollection".to_string()]);
+    assert_eq!(&with_plug_in - &with_worker, without_worker);
+    assert_eq!(&with_worker - &with_plug_in, BTreeSet::new());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

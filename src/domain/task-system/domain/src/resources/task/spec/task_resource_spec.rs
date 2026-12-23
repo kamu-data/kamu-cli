@@ -122,7 +122,7 @@ impl TaskResourceSpec {
     }
 
     /// The kind's name in the queue, which is the last segment of a URI
-    pub(crate) fn queue_kind(kind: &str) -> Result<TaskKind, TaskKindError> {
+    pub fn queue_kind(kind: &str) -> Result<TaskKind, TaskKindError> {
         let name = kind.rsplit('/').next().unwrap_or(kind);
         TaskKind::try_new(name)
     }

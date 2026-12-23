@@ -79,6 +79,10 @@ with ODF's, and the differences go away as more of the system becomes resources:
 | Manifest | `TaskManifestSpec` | `DatasetRef`: struct or the `Dataset:account/name` short form | What `apply` reads |
 | Stored | `TaskResourceSpec` | `DatasetHandle` | Events, `get`, workers |
 
+The stored form is generic: `kind`, ODF's common fields, the target, and the kind's other fields as
+the kind gave them. A worker or a flow reads and writes those fields as the kind's typed spec
+(`TypedTaskKind::read` and `spec`), so the task system never parses them.
+
 `TaskResourceSpecInput` holds either form: a manifest before apply, the stored form after. Reading
 JSON tries the stored form first. Creating a task (`ResourceValidateSpec::validate`) accepts only a
 spec that apply would store: in the stored form, canonical (the target set where the kind has one, and
@@ -89,8 +93,18 @@ added later does not make stored tasks unreadable.
 the crate that runs it, and collected by `TaskKindRegistry`: what its manifest accepts, how apply
 prepares it, its concurrency key, and whether reading a task takes `Maintain`. Most kinds implement
 `TypedTaskKind` instead, a typed form of the spec that workers read and flows build, which the generic
-`TypedTaskKindSpec<K>` plugs in. `Probe` is the task system's own kind; the dataset kinds are in
-`kamu-adapter-task-dataset` (`task_kinds/`), `WebhookDelivery` in `kamu-adapter-task-webhook`.
+`TypedTaskKindSpec<K>` plugs in. A kind no plug-in serves is refused at apply.
+
+| Rule | Where |
+| --- | --- |
+| The common fields, the target, a kind without a plug-in | The task system: `TaskSpecPreApply` |
+| `Probe`'s fields and limits | The task system, its own kind (`ProbeTaskKind`) |
+| The fields, defaults, limits and concurrency key of a dataset kind; sync endpoints, credentials and address rules | `kamu-adapter-task-dataset`: `task_kinds/`, `sync/` |
+| `WebhookDelivery`'s fields, retry limits and concurrency key; its `WebhookDeliveryProgress` condition | `kamu-adapter-task-webhook` |
+
+A test of the app's catalog checks that every kind with a worker has a plug-in, and every plug-in a
+worker. `GarbageCollection` is the exception: apply accepts it, and admission refuses it until it has
+a worker.
 
 **Apply** (`TaskSpecPreApply`) canonicalizes the spec once, before anything is stored:
 
@@ -538,6 +552,9 @@ longer be taken back. Either way the controller then completes the deletion ([§
 4. Add the worker, its `TaskWorkerAgent` and the kind's plug-in (`TypedTaskKindSpec<K>` over a
    `TypedTaskKind`) to the `register_worker_dependencies` of its crate. Apply then accepts the kind and
    admission queues it, in CLI commands too.
+5. For a Kamu kind, put its stored and input documents in the crate's `schemas/tasks/v1alpha1/`,
+   name them in `TypedTaskKind::DOCUMENTS`, and run `make resources` to add it to the generated
+   `TaskSpec` and `TaskSpecInput`.
 
 `Transform`, `PollingIngest`, `Compaction`, `ResetToMetadata`, `Reset`, `Verify`, `SyncFrom`, `SyncTo`,
 `WebhookDelivery` and `Probe` are the kinds with a worker.
