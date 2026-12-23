@@ -37,6 +37,12 @@ pub trait SearchService: Send + Sync {
         req: ListingSearchRequest,
     ) -> Result<SearchResponse, SearchError>;
 
+    async fn group_max_search(
+        &self,
+        ctx: SearchContext<'_>,
+        req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, SearchError>;
+
     async fn text_search(
         &self,
         ctx: SearchContext<'_>,

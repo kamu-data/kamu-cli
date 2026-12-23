@@ -31,6 +31,41 @@ impl ElasticsearchQueryBuilder {
         })
     }
 
+    pub fn build_group_max_query(
+        filter: Option<&SearchFilterExpr>,
+        group_by: SearchFieldPath,
+        max_of: SearchFieldPath,
+        tie_breaker: Option<SearchFieldPath>,
+        max_groups: usize,
+    ) -> serde_json::Value {
+        let sort = std::iter::once(max_of)
+            .chain(tie_breaker)
+            .map(|field| serde_json::json!({ field: { "order": "desc" } }))
+            .collect::<Vec<_>>();
+
+        serde_json::json!({
+            "query": Self::maybe_filter_argument(filter, Self::all_query()),
+            "size": 0,
+            "aggs": {
+                "groups": {
+                    "terms": {
+                        "field": group_by,
+                        "size": max_groups,
+                    },
+                    "aggs": {
+                        "max_value": {
+                            "top_hits": {
+                                "size": 1,
+                                "sort": sort,
+                                "_source": [max_of],
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
     pub fn build_best_fields_search_query(
         textual_prompt: &str,
         operator: FullTextSearchTermOperator,
@@ -526,6 +561,58 @@ mod tests {
                     "_source": ["name", "visibility"],
                     "from": 10,
                     "size": 5
+                }
+                "#
+            ),
+        );
+    }
+
+    #[test]
+    fn test_build_group_max_query_with_filter() {
+        let filter = SearchFilterExpr::Field {
+            field: "ocl_id",
+            op: SearchFilterOp::In(vec![serde_json::json!("a"), serde_json::json!("b")]),
+        };
+
+        let query = ElasticsearchQueryBuilder::build_group_max_query(
+            Some(&filter),
+            "ocl_id",
+            "event_time",
+            Some("offset"),
+            2,
+        );
+
+        assert_query_json(
+            &query,
+            indoc!(
+                r#"
+                {
+                    "query": {
+                        "bool": {
+                            "must": {
+                                "match_all": {}
+                            },
+                            "filter": { "terms": { "ocl_id": ["a", "b"] } }
+                        }
+                    },
+                    "size": 0,
+                    "aggs": {
+                        "groups": {
+                            "terms": { "field": "ocl_id", "size": 2 },
+                            "aggs": {
+                                "max_value": {
+                                    "top_hits": {
+                                        "size": 1,
+                                        "sort": [
+                                            { "event_time": { "order": "desc" } },
+                                            { "offset": { "order": "desc" } }
+                                        ],
+                                        "_source": ["event_time"]
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 "#
             ),

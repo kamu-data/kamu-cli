@@ -71,6 +71,7 @@ pub fn register_dependencies(
 
     b.add::<MoleculeAppendGlobalDataRoomActivityUseCaseImpl>();
     b.add::<MoleculeViewGlobalActivitiesUseCaseImpl>();
+    b.add::<MoleculeViewProjectsLatestFileActivityUseCaseImpl>();
     b.add::<MoleculeViewProjectActivitiesUseCaseImpl>();
     b.add::<MoleculeViewGlobalAnnouncementsUseCaseImpl>();
 

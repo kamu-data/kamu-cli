@@ -171,6 +171,17 @@ impl SearchRepository for ElasticsearchContainerRepository {
         self.inner().await?.listing_search(security_ctx, req).await
     }
 
+    async fn group_max_search(
+        &self,
+        security_ctx: SearchSecurityContext,
+        req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, InternalError> {
+        self.inner()
+            .await?
+            .group_max_search(security_ctx, req)
+            .await
+    }
+
     async fn text_search(
         &self,
         security_ctx: SearchSecurityContext,

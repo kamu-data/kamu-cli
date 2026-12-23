@@ -6591,6 +6591,52 @@ type MoleculeProjectEdge {
 	node: MoleculeProject!
 }
 
+"""
+Time of a project's latest data room file activity
+"""
+type MoleculeProjectLatestFileActivity {
+	"""
+	Unique ID: OCL (On-Chain Labs)
+	"""
+	oclId: OclId!
+	"""
+	Event time of the latest file activity; null if the project has none
+	"""
+	latestEventTime: DateTime
+}
+
+"""
+A page of `MoleculeProjectLatestFileActivity` items
+"""
+type MoleculeProjectLatestFileActivityConnection {
+	"""
+	A shorthand for `edges { node { ... } }`
+	"""
+	nodes: [MoleculeProjectLatestFileActivity!]!
+	"""
+	Approximate number of total nodes
+	"""
+	totalCount: Int!
+	"""
+	Page information
+	"""
+	pageInfo: PageBasedInfo!
+	"""
+	Items of this page, each wrapped in an edge
+	"""
+	edges: [MoleculeProjectLatestFileActivityEdge!]!
+}
+
+"""
+An edge wrapping a single `MoleculeProjectLatestFileActivity` item
+"""
+type MoleculeProjectLatestFileActivityEdge {
+	"""
+	The item itself
+	"""
+	node: MoleculeProjectLatestFileActivity!
+}
+
 type MoleculeProjectMut {
 	"""
 	Strongly typed data room mutator
@@ -6693,6 +6739,16 @@ type MoleculeV3 {
 	List the registered projects
 	"""
 	projects(page: Int, perPage: Int): MoleculeProjectConnection!
+	"""
+	Time of each project's latest data room file activity: a file added,
+	updated, moved or removed, or its metadata changed. Announcements are
+	not counted.
+	
+	`oclIds` omitted or null: all enabled projects, ordered by `oclId`. An
+	empty list returns an empty page. With a list, results keep its order;
+	unknown and disabled projects and repeated IDs are left out.
+	"""
+	projectsLatestFileActivity(oclIds: [OclId!], page: Int, perPage: Int): MoleculeProjectLatestFileActivityConnection!
 	"""
 	Latest activity events across all projects in reverse chronological
 	order

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 mod embeddings;
+mod group_max_search_request;
 mod hybrid_search_request;
 mod listing_search_request;
 mod search_filter;
@@ -20,6 +21,7 @@ mod text_search_request;
 mod vector_search_request;
 
 pub use embeddings::*;
+pub use group_max_search_request::*;
 pub use hybrid_search_request::*;
 pub use listing_search_request::*;
 pub use search_filter::*;

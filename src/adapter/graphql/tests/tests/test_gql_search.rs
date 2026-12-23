@@ -15,6 +15,8 @@ use kamu_adapter_graphql::data_loader::account_entity_data_loader;
 use kamu_core::*;
 use kamu_datasets::*;
 use kamu_search::{
+    GroupMaxSearchRequest,
+    GroupMaxSearchResponse,
     HybridSearchRequest,
     ListingSearchRequest,
     SearchContext,
@@ -889,6 +891,15 @@ impl SearchService for SecurityRecordingSearchService {
     ) -> Result<SearchResponse, SearchError> {
         self.record(&ctx);
         Ok(Self::empty_response())
+    }
+
+    async fn group_max_search(
+        &self,
+        ctx: SearchContext<'_>,
+        _req: GroupMaxSearchRequest,
+    ) -> Result<GroupMaxSearchResponse, SearchError> {
+        self.record(&ctx);
+        Ok(GroupMaxSearchResponse::default())
     }
 
     async fn text_search(
