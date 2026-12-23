@@ -186,20 +186,20 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
             ));
         };
 
-        let (kind_name, common, target_ref, params) = match new_spec {
+        let kind_name = kind.kind();
+        let (common, target_ref, params) = match new_spec {
             TaskResourceSpecInput::Manifest(manifest) => {
                 if let Err(err) = kind.check_manifest(&manifest) {
                     return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string()));
                 }
                 match manifest.common.into_unresolved() {
-                    Ok(common) => (manifest.kind, common, manifest.target, manifest.params),
+                    Ok(common) => (common, manifest.target, manifest.params),
                     Err(err) => {
                         return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string()));
                     }
                 }
             }
             TaskResourceSpecInput::Canonical(spec) => (
-                spec.kind().to_string(),
                 spec.common().clone(),
                 spec.target().cloned().map(Into::into),
                 spec.params().clone(),
@@ -232,9 +232,14 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
 
         let spec = TaskResourceSpec::new(kind_name, common, target, params);
         Ok(match kind.prepare(spec, &context).await? {
-            Ok(spec) => {
-                ResourceSpecPreApplyOutcome::Prepared(TaskResourceSpecInput::Canonical(spec))
-            }
+            // The stored spec stays when the new one means the same task, so
+            // that apply sees no change
+            Ok(spec) => ResourceSpecPreApplyOutcome::Prepared(TaskResourceSpecInput::Canonical(
+                match context.maybe_current_spec {
+                    Some(current) if kind.same_spec(current, &spec) => current.clone(),
+                    Some(_) | None => spec,
+                },
+            )),
             Err(rejection) => ResourceSpecPreApplyOutcome::Rejected(rejection),
         })
     }

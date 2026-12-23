@@ -50,6 +50,7 @@ pub struct SyncFromTaskKind;
 
 impl TypedTaskKind for SyncFromTaskKind {
     const KIND: &'static str = "SyncFrom";
+    const ALIASES: &'static [&'static str] = &["syncFrom", "syncfrom"];
     const HAS_TARGET: bool = true;
     const READ_NEEDS_MAINTAIN: bool = true;
 
@@ -106,6 +107,7 @@ impl SyncToTaskKind {
 
 impl TypedTaskKind for SyncToTaskKind {
     const KIND: &'static str = "SyncTo";
+    const ALIASES: &'static [&'static str] = &["syncTo", "syncto"];
     const HAS_TARGET: bool = true;
     const READ_NEEDS_MAINTAIN: bool = true;
 
@@ -241,6 +243,14 @@ impl<K: SyncTaskKind> SyncTaskKindSpec<K> {
 impl<K: SyncTaskKind> TaskKindSpec for SyncTaskKindSpec<K> {
     fn kind(&self) -> &'static str {
         K::KIND
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        K::ALIASES
+    }
+
+    fn same_spec(&self, current: &TaskResourceSpec, new: &TaskResourceSpec) -> bool {
+        K::same_spec(current, new)
     }
 
     fn has_target(&self) -> bool {

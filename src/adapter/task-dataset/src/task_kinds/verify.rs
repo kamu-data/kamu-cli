@@ -18,6 +18,7 @@ pub struct VerifyTaskKind;
 
 impl TypedTaskKind for VerifyTaskKind {
     const KIND: &'static str = "Verify";
+    const ALIASES: &'static [&'static str] = &["verify"];
     const HAS_TARGET: bool = true;
 
     type Spec = odf::metadata::tasks::TaskSpecVerify;

@@ -18,6 +18,7 @@ pub struct TransformTaskKind;
 
 impl TypedTaskKind for TransformTaskKind {
     const KIND: &'static str = "Transform";
+    const ALIASES: &'static [&'static str] = &["transform"];
     const HAS_TARGET: bool = true;
 
     type Spec = odf::metadata::tasks::TaskSpecTransform;

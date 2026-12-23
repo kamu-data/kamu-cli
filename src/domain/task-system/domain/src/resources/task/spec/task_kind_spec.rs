@@ -33,6 +33,18 @@ pub trait TaskKindSpec: Send + Sync {
     /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
     fn kind(&self) -> &'static str;
 
+    /// Other spellings of [`Self::kind`] a manifest may use; apply stores
+    /// [`Self::kind`]
+    fn aliases(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Whether two specs of the kind stored by apply mean the same task, though
+    /// their written forms may differ
+    fn same_spec(&self, current: &TaskResourceSpec, new: &TaskResourceSpec) -> bool {
+        current == new
+    }
+
     /// Whether a task of the kind works on a dataset, its target, which the task
     /// system resolves
     fn has_target(&self) -> bool;
@@ -86,6 +98,9 @@ pub trait TypedTaskKind: Send + Sync + 'static {
     /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
     const KIND: &'static str;
 
+    /// Other spellings of [`Self::KIND`] a manifest may use
+    const ALIASES: &'static [&'static str] = &[];
+
     /// Whether a task of the kind works on a dataset
     const HAS_TARGET: bool;
 
@@ -95,8 +110,9 @@ pub trait TypedTaskKind: Send + Sync + 'static {
     /// The published documents of a Kamu kind
     const DOCUMENTS: Option<TaskKindDocuments> = None;
 
-    /// The stored spec, typed
-    type Spec: Send;
+    /// The stored spec, typed. Its equality decides whether two stored specs
+    /// mean the same task
+    type Spec: Send + PartialEq;
 
     /// Reads the stored spec from every field but `kind`
     fn read_fields(
@@ -138,6 +154,24 @@ pub trait TypedTaskKind: Send + Sync + 'static {
         let fields = Self::write_fields(&typed).map_err(TaskSpecCanonicalizationError::from)?;
         TaskResourceSpec::from_fields(Self::KIND, fields)
             .map_err(TaskSpecCanonicalizationError::from)
+    }
+
+    /// Whether two stored specs of the kind read as equal typed specs; specs
+    /// that do not read compare as written
+    fn same_spec(current: &TaskResourceSpec, new: &TaskResourceSpec) -> bool {
+        if current.kind() != Self::KIND || new.kind() != Self::KIND {
+            return current == new;
+        }
+        let read = |spec: &TaskResourceSpec| {
+            spec.to_fields()
+                .ok()
+                .and_then(|fields| Self::read_fields(fields).ok())
+        };
+        if let (Some(current_typed), Some(new_typed)) = (read(current), read(new)) {
+            current_typed == new_typed
+        } else {
+            current == new
+        }
     }
 
     /// [`Self::check_manifest_fields`] over a manifest

@@ -316,3 +316,83 @@ fn test_the_documents_of_the_kamu_kinds_match_their_specs() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_odf_kinds_accept_the_spellings_odf_accepts() {
+    // The kind ODF reads a manifest as
+    let odf_kind = |manifest: Value| {
+        let text = manifest.to_string();
+        let parsed: odf::metadata::serde::yaml::tasks::TaskSpecInput =
+            serde_json::from_value(manifest).unwrap_or_else(|err| panic!("{text}: {err}"));
+        serde_json::to_value(parsed).unwrap()["kind"].clone()
+    };
+    let endpoint = json!({"url": "odf+https://a/b"});
+
+    for (kind, aliases, fields) in [
+        (
+            TransformTaskKind::KIND,
+            TransformTaskKind::ALIASES,
+            json!({}),
+        ),
+        (
+            CompactionTaskKind::KIND,
+            CompactionTaskKind::ALIASES,
+            json!({}),
+        ),
+        (ResetTaskKind::KIND, ResetTaskKind::ALIASES, json!({})),
+        (
+            GarbageCollectionTaskKind::KIND,
+            GarbageCollectionTaskKind::ALIASES,
+            json!({}),
+        ),
+        (VerifyTaskKind::KIND, VerifyTaskKind::ALIASES, json!({})),
+        (
+            SyncFromTaskKind::KIND,
+            SyncFromTaskKind::ALIASES,
+            json!({"source": endpoint}),
+        ),
+        (
+            SyncToTaskKind::KIND,
+            SyncToTaskKind::ALIASES,
+            json!({"destination": endpoint}),
+        ),
+    ] {
+        assert!(!aliases.is_empty(), "{kind}");
+        for spelling in aliases {
+            let mut manifest = fields.clone();
+            manifest["kind"] = json!(spelling);
+            assert_eq!(odf_kind(manifest), json!(kind), "{spelling}");
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_specs_that_differ_only_in_written_defaults_are_the_same() {
+    let push = |extra: Value| {
+        let mut manifest = json!({"kind": "SyncTo", "destination": {"url": "odf+https://a/b"}});
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        Apply::canonical::<SyncToTaskKind>(manifest).unwrap()
+    };
+    let implicit = push(json!({}));
+
+    assert!(SyncToTaskKind::same_spec(
+        &implicit,
+        &push(json!({"force": false, "createIfNotExists": true}))
+    ));
+    assert!(!SyncToTaskKind::same_spec(
+        &implicit,
+        &push(json!({"force": true}))
+    ));
+
+    // Fields alike do not make tasks of two kinds the same
+    let transform = Apply::canonical::<TransformTaskKind>(json!({"kind": "Transform"})).unwrap();
+    let verify = Apply::canonical::<VerifyTaskKind>(json!({"kind": "Verify"})).unwrap();
+    assert!(!VerifyTaskKind::same_spec(&transform, &verify));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

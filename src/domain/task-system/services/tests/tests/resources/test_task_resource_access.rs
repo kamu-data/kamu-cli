@@ -19,7 +19,7 @@ use kamu_resources::{
     ResourceOperationError,
     ResourceOperationRequest,
 };
-use kamu_task_system::{TaskResource, TaskResourceSpecInput};
+use kamu_task_system::{TaskResource, TaskResourceSpec, TaskResourceSpecInput, TaskResourceState};
 use kamu_task_system_services::testing::BaseTaskServiceHarness;
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
@@ -225,14 +225,14 @@ async fn test_tasks_of_a_kind_for_maintainers_are_hidden_from_those_who_do_not_m
 {
     use Outcome::{Allowed, Denied, Hidden};
 
-    // Read and delete of a task of a kind anyone with `Read` sees, and of one
-    // only maintainers see
+    // Read and delete of a task of a kind anyone with `Read` sees, of one only
+    // maintainers see, and of one whose plug-in the node lacks
     let cases = [
-        ("alice", [[Allowed; 2]; 2]),
-        ("maintainer", [[Allowed; 2]; 2]),
-        ("editor", [[Allowed, Denied], [Hidden; 2]]),
-        ("reader", [[Allowed, Denied], [Hidden; 2]]),
-        (ADMIN, [[Allowed; 2]; 2]),
+        ("alice", [[Allowed; 2]; 3]),
+        ("maintainer", [[Allowed; 2]; 3]),
+        ("editor", [[Allowed, Denied], [Hidden; 2], [Hidden; 2]]),
+        ("reader", [[Allowed, Denied], [Hidden; 2], [Hidden; 2]]),
+        (ADMIN, [[Allowed; 2]; 3]),
     ];
 
     let harness = TaskAccessHarness::new().await;
@@ -247,10 +247,11 @@ async fn test_tasks_of_a_kind_for_maintainers_are_hidden_from_those_who_do_not_m
             "Dataset:alice/foo",
         ))
         .await;
+    let without_plug_in = TaskAccessHarness::of_kind_without_plug_in(&readable);
 
     for (actor, expected) in &cases {
         let mut outcomes = Vec::new();
-        for task in [&readable, &maintained] {
+        for task in [&readable, &maintained, &without_plug_in] {
             let mut task_outcomes = Vec::new();
             for operation in [
                 ResourceOperation::Read { resource: task },
@@ -378,6 +379,19 @@ impl TaskAccessHarness {
             base.grant(account, &dataset, permission);
         }
         Self { base, dataset }
+    }
+
+    /// `task` as if stored with a kind this node has no plug-in for
+    fn of_kind_without_plug_in(task: &TaskResourceState) -> TaskResourceState {
+        let mut task = task.clone();
+        let spec = &task.spec;
+        task.spec = TaskResourceSpec::new(
+            "https://example.com/tasks/Unknown",
+            spec.common().clone(),
+            spec.target().cloned(),
+            spec.params().clone(),
+        );
+        task
     }
 }
 

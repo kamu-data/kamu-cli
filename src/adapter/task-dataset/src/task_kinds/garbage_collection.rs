@@ -18,6 +18,7 @@ pub struct GarbageCollectionTaskKind;
 
 impl TypedTaskKind for GarbageCollectionTaskKind {
     const KIND: &'static str = "GarbageCollection";
+    const ALIASES: &'static [&'static str] = &["garbageCollection", "garbagecollection"];
     const HAS_TARGET: bool = true;
 
     type Spec = odf::metadata::tasks::TaskSpecGarbageCollection;

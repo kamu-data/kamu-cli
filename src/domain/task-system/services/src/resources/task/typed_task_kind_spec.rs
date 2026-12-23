@@ -42,6 +42,14 @@ impl<K: TypedTaskKind> TaskKindSpec for TypedTaskKindSpec<K> {
         K::KIND
     }
 
+    fn aliases(&self) -> &'static [&'static str] {
+        K::ALIASES
+    }
+
+    fn same_spec(&self, current: &TaskResourceSpec, new: &TaskResourceSpec) -> bool {
+        K::same_spec(current, new)
+    }
+
     fn has_target(&self) -> bool {
         K::HAS_TARGET
     }

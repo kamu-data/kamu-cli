@@ -384,15 +384,15 @@ impl ClaimedDelivery {
         let is_by_node =
             CreationProvenance::from_conditions(&execution.state().status().conditions)?
                 .is_some_and(|provenance| provenance.is_internal());
-        let params = &spec.params;
+        let params = spec.params;
         Ok(Self {
             id: WebhookDeliveryID::new(*execution.id().as_ref()),
             dataset_id: params.target.as_ref().map(|target| target.did.clone()),
             subscription_id: WebhookSubscriptionID::new(params.subscription),
             event_type: WebhookEventType::try_new(&params.event_type).int_err()?,
-            payload: serde_json::Value::Object(params.payload.clone()),
+            payload: serde_json::Value::Object(params.payload),
             maybe_watermark: if is_by_node {
-                params.watermark.clone().map(Into::into)
+                params.watermark.map(Into::into)
             } else {
                 None
             },

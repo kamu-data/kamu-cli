@@ -71,6 +71,48 @@ async fn test_sync_credentials_are_stored_as_handles_and_reapplied_unchanged() {
 }
 
 #[tokio::test]
+async fn test_sync_tasks_take_odf_spellings_and_reapply_with_written_defaults_unchanged() {
+    let harness = SyncTaskKindHarness::new().await;
+    harness.add_dataset("alice", "foo").await;
+    let url = "odf+https://node.example.com/acme/foo";
+
+    for (name, spec, defaults) in [
+        (
+            "pull",
+            SyncSpec::pull(url, None),
+            json!({"kind": "syncfrom", "force": false}),
+        ),
+        (
+            "push",
+            SyncSpec::push(url, None),
+            json!({"kind": "syncTo", "force": false, "createIfNotExists": true}),
+        ),
+    ] {
+        let mut with_defaults = spec.clone();
+        with_defaults
+            .as_object_mut()
+            .unwrap()
+            .extend(defaults.as_object().unwrap().clone());
+
+        let applied = harness
+            .apply_task("alice", None, Some(name), with_defaults)
+            .await
+            .unwrap()
+            .expect_applied();
+        assert_eq!(applied.state.spec().kind(), spec["kind"], "{name}");
+
+        let reapplied = harness
+            .apply_task("alice", None, Some(name), spec)
+            .await
+            .unwrap()
+            .expect_applied();
+        assert_eq!(reapplied.outcome, ApplyResourceOutcome::Untouched, "{name}");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
 async fn test_sync_sources_a_maintainer_may_not_use_are_rejected() {
     use ApplyResourceRejectionCategory as C;
 

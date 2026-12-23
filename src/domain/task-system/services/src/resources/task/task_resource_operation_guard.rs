@@ -107,12 +107,13 @@ impl TaskResourceOperationGuard {
     }
 
     /// What reading the task takes on its target: `Maintain` for a kind whose
-    /// spec names what only maintainers may see, else `Read`
+    /// spec names what only maintainers may see, or whose plug-in this node
+    /// lacks, else `Read`
     fn permission_to_read(&self, resource: &TaskResourceState) -> DatasetPermission {
         if self
             .task_kind_registry
             .get(resource.spec().kind())
-            .is_some_and(TaskKindSpec::read_needs_maintain)
+            .is_none_or(TaskKindSpec::read_needs_maintain)
         {
             DatasetPermission::Maintain
         } else {

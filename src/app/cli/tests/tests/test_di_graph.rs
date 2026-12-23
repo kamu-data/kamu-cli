@@ -44,7 +44,13 @@ use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
 use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
-use kamu_task_system::{TaskKind, TaskKindDocuments, TaskKindSpec, TaskResourceSpec};
+use kamu_task_system::{
+    TaskKind,
+    TaskKindDocuments,
+    TaskKindSpec,
+    TaskResourceSpec,
+    TaskWorkerDescriptor,
+};
 use kamu_task_system_services::{
     ProbeTaskWorker,
     TaskExecutionParentCatalog,
@@ -207,9 +213,13 @@ fn test_di_cli_graph_validates(
                 .to_string()
         })
         .collect();
-    let with_worker: BTreeSet<String> = TASK_WORKERS
+    let with_worker: BTreeSet<String> = harness
+        .cli_catalog_builder()
+        .build()
+        .get::<dill::AllOf<dyn TaskWorkerDescriptor>>()
+        .unwrap()
         .iter()
-        .map(|(task_kind, _)| task_kind.to_string())
+        .map(|worker| worker.task_kind().to_string())
         .collect();
     // Apply accepts it, and admission refuses it until it has a worker
     let without_worker = BTreeSet::from(["GarbageCollection".to_string()]);

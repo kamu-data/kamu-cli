@@ -91,7 +91,8 @@ added later does not make stored tasks unreadable.
 
 **Kinds are plug-ins.** The task system knows a kind only through its `TaskKindSpec`, registered by
 the crate that runs it, and collected by `TaskKindRegistry`: what its manifest accepts, how apply
-prepares it, its concurrency key, and whether reading a task takes `Maintain`. Most kinds implement
+prepares it, its concurrency key, and whether reading a task takes `Maintain`. Reading a task whose
+kind this node has no plug-in for takes `Maintain`. Most kinds implement
 `TypedTaskKind` instead, a typed form of the spec that workers read and flows build, which the generic
 `TypedTaskKindSpec<K>` plugs in. A kind no plug-in serves is refused at apply.
 
@@ -119,7 +120,12 @@ a worker.
 - It refuses `serviceAccount` until service accounts exist.
 - It refuses a kind no plug-in serves, among them those whose other references the node cannot
   resolve yet: `Ingest` (`Source`) and `WebhookCall` (`WebhookEndpoint`).
+- It takes the other spellings of a kind that ODF accepts, such as `syncFrom` (`TaskKindSpec::aliases`),
+  and stores the kind's own name.
 - The rest is the kind's plug-in's (`TaskKindSpec::prepare`), as below.
+- It keeps the stored spec when the prepared one means the same task (`TaskKindSpec::same_spec`):
+  for an ODF kind, a field written with its default value equals one left out, as ODF's types
+  compare them. A re-apply that only adds or drops such a field changes nothing.
 - For a `SyncFrom` or a `SyncTo`, the plug-in resolves the endpoint (`SyncEndpointResolver`, which the
   [push mutation](flow-system.md#mutations) uses too). Each value of `source.auth` or
   `destination.auth` becomes a `ValueHandle` as the applying principal sees it (over

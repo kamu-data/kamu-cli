@@ -19,6 +19,7 @@ pub struct ResetTaskKind;
 
 impl TypedTaskKind for ResetTaskKind {
     const KIND: &'static str = "Reset";
+    const ALIASES: &'static [&'static str] = &["reset"];
     const HAS_TARGET: bool = true;
 
     type Spec = odf::metadata::tasks::TaskSpecReset;

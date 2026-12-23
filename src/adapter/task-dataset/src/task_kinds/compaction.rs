@@ -36,6 +36,7 @@ impl CompactionTaskKind {
 
 impl TypedTaskKind for CompactionTaskKind {
     const KIND: &'static str = "Compaction";
+    const ALIASES: &'static [&'static str] = &["compaction"];
     const HAS_TARGET: bool = true;
 
     type Spec = odf::metadata::tasks::TaskSpecCompaction;
