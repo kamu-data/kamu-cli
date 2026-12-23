@@ -145,6 +145,7 @@ interface "MoleculeViewGlobalActivitiesUseCase" <<i>>
 interface "MoleculeViewGlobalAnnouncementsUseCase" <<i>>
 interface "MoleculeViewProjectActivitiesUseCase" <<i>>
 interface "MoleculeViewProjectAnnouncementsUseCase" <<i>>
+interface "MoleculeViewProjectsLatestFileActivityUseCase" <<i>>
 interface "MoleculeViewProjectsUseCase" <<i>>
 interface "MoleculeViewVersionedFileHistoryUseCase" <<i>>
 interface "OAuthDeviceCodeGenerator" <<i>>
@@ -428,6 +429,7 @@ class "MoleculeViewGlobalActivitiesUseCaseImpl"
 class "MoleculeViewGlobalAnnouncementsUseCaseImpl"
 class "MoleculeViewProjectActivitiesUseCaseImpl"
 class "MoleculeViewProjectAnnouncementsUseCaseImpl"
+class "MoleculeViewProjectsLatestFileActivityUseCaseImpl"
 class "MoleculeViewProjectsUseCaseImpl"
 class "MoleculeViewVersionedFileHistoryUseCaseImpl"
 class "MqttSourceConfig" <<singleton>>
@@ -1304,6 +1306,10 @@ class "WsSmartTransferProtocolClient"
 "MoleculeViewProjectActivitiesUseCaseImpl"  --> "MoleculeViewProjectAnnouncementsUseCase"
 "MoleculeViewProjectActivitiesUseCaseImpl"  --> "SearchService"
 "MoleculeViewProjectActivitiesUseCaseImpl"  --> "MoleculeDatasetAccessorFactory"
+"MoleculeViewProjectsLatestFileActivityUseCase" <|-- "MoleculeViewProjectsLatestFileActivityUseCaseImpl"
+"MoleculeViewProjectsLatestFileActivityUseCaseImpl"  --> "Catalog"
+"MoleculeViewProjectsLatestFileActivityUseCaseImpl"  --> "MoleculeGlobalDataRoomActivitiesService"
+"MoleculeViewProjectsLatestFileActivityUseCaseImpl"  --> "SearchService"
 "MoleculeCreateAnnouncementUseCase" <|-- "MoleculeCreateAnnouncementUseCaseImpl"
 "MoleculeCreateAnnouncementUseCaseImpl"  --> "MoleculeFindDataRoomEntryUseCase"
 "MoleculeCreateAnnouncementUseCaseImpl"  --> "MoleculeAnnouncementsService"
