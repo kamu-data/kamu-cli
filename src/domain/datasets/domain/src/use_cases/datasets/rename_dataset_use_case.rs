@@ -10,7 +10,7 @@
 use internal_error::InternalError;
 use thiserror::Error;
 
-use crate::DatasetEntryNameCollisionError;
+use crate::{DatasetEntryNameCollisionError, DatasetNameTooLongError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -32,6 +32,9 @@ pub enum RenameDatasetError {
 
     #[error(transparent)]
     NameCollision(#[from] DatasetEntryNameCollisionError),
+
+    #[error(transparent)]
+    NameTooLong(#[from] DatasetNameTooLongError),
 
     #[error(transparent)]
     Access(

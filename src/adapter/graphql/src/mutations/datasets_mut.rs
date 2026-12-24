@@ -276,6 +276,9 @@ impl DatasetsMut {
                     dataset_name: e.dataset_name.into(),
                 })
             }
+            Err(CreateDatasetFromSnapshotError::NameTooLong(e)) => {
+                return Err(GqlError::gql(e.to_string()));
+            }
             Err(CreateDatasetFromSnapshotError::RefCollision(e)) => return Err(e.int_err().into()),
             Err(CreateDatasetFromSnapshotError::InvalidSnapshot(e)) => {
                 CreateDatasetFromSnapshotResult::InvalidSnapshot(

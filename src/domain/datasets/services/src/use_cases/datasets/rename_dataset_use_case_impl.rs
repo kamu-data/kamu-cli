@@ -57,6 +57,8 @@ impl RenameDatasetUseCase for RenameDatasetUseCaseImpl {
                 }
             })?;
 
+        DatasetNameTooLongError::check(new_name)?;
+
         // Rename entry in the entry repository
         self.dataset_entry_writer
             .rename_entry(&dataset_handle, new_name)

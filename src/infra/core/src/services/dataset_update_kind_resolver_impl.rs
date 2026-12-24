@@ -22,7 +22,7 @@ pub struct DatasetUpdateKindResolverImpl {
 
 #[async_trait::async_trait]
 impl DatasetUpdateKindResolver for DatasetUpdateKindResolverImpl {
-    #[tracing::instrument(level = "debug", skip_all, fields(?target))]
+    #[tracing::instrument(level = "debug", skip_all, fields(%target))]
     async fn resolve_update_kind(
         &self,
         target: &odf::DatasetHandle,

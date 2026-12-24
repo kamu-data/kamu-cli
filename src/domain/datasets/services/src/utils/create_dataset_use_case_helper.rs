@@ -16,6 +16,7 @@ use kamu_datasets::{
     CreateDatasetError,
     CreateDatasetFromSnapshotError,
     DatasetLifecycleMessage,
+    DatasetNameTooLongError,
     DatasetReferenceCASError,
     MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
     ResolvedDataset,
@@ -83,6 +84,8 @@ impl CreateDatasetUseCaseHelper {
         &self,
         handle: odf::DatasetHandle,
     ) -> Result<odf::DatasetHandle, CreateDatasetError> {
+        DatasetNameTooLongError::check(&handle.name)?;
+
         let id = self
             .dataset_entry_writer
             .create_entry(&handle)

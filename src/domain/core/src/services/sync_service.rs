@@ -371,7 +371,7 @@ impl SyncError {
             // and planning again finds it
             Self::CreateDatasetFailed(e) => match e {
                 E::CASFailed(_) | E::RefCollision(_) | E::Internal(_) => true,
-                E::EmptyDataset | E::Access(_) | E::NameCollision(_) => false,
+                E::EmptyDataset | E::Access(_) | E::NameCollision(_) | E::NameTooLong(_) => false,
             },
 
             Self::DatasetNotFound(_)
@@ -671,7 +671,11 @@ pub struct OverwriteSeedBlockError {}
 #[cfg(test)]
 mod tests {
     use internal_error::ErrorIntoInternal;
-    use kamu_datasets::{DatasetEntryNameCollisionError, DatasetReferenceCASError};
+    use kamu_datasets::{
+        DatasetEntryNameCollisionError,
+        DatasetNameTooLongError,
+        DatasetReferenceCASError,
+    };
 
     use super::*;
 
@@ -741,6 +745,15 @@ mod tests {
             ),
             (
                 SyncError::CreateDatasetFailed(CreateDatasetError::EmptyDataset),
+                false,
+            ),
+            (
+                SyncError::CreateDatasetFailed(CreateDatasetError::NameTooLong(
+                    DatasetNameTooLongError {
+                        actual: 129,
+                        max: 128,
+                    },
+                )),
                 false,
             ),
             (

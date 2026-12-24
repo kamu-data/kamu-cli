@@ -12,7 +12,7 @@ use std::sync::Arc;
 use internal_error::InternalError;
 use thiserror::Error;
 
-use crate::{DatasetEntryNameCollisionError, DatasetReferenceCASError};
+use crate::{DatasetEntryNameCollisionError, DatasetNameTooLongError, DatasetReferenceCASError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -86,6 +86,9 @@ pub enum CreateDatasetError {
 
     #[error(transparent)]
     NameCollision(#[from] DatasetEntryNameCollisionError),
+
+    #[error(transparent)]
+    NameTooLong(#[from] DatasetNameTooLongError),
 
     #[error(transparent)]
     RefCollision(#[from] odf::dataset::RefCollisionError),
