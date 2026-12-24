@@ -65,7 +65,3 @@ wakeup-listener = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { version = "1" }
-tokio = { version = "1", default-features = false, features = [
-    "macros",
-    "rt",
-] }

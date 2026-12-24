@@ -52,9 +52,6 @@ strum = { version = "0.28", features = [
     "derive",
 ] }
 thiserror = { version = "2", default-features = false }
-tokio = { version = "1", default-features = false, features = [
-    "macros",
-] }
 tracing = "0.1"
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false, features = [
