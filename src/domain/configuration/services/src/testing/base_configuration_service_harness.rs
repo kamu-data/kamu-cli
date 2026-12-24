@@ -333,17 +333,6 @@ impl BaseConfigurationServiceHarness {
         self.settle().await;
     }
 
-    /// [`Self::request_variable_sets_deletion`] for `SecretSet`s.
-    pub async fn request_secret_sets_deletion(
-        &self,
-        account_id: &odf::AccountID,
-        ids: Vec<ResourceID>,
-    ) {
-        self.request_secret_sets_deletion_unsettled(account_id, ids)
-            .await;
-        self.settle().await;
-    }
-
     /// Requests the deletion, leaving its cleanup to the next `settle`
     pub async fn request_secret_sets_deletion_unsettled(
         &self,
