@@ -292,6 +292,7 @@ impl AxumServerPushProtocolInstance {
                     Err(
                         e @ (CreateDatasetError::EmptyDataset
                         | CreateDatasetError::Access(_)
+                        | CreateDatasetError::NameTooLong(_)
                         | CreateDatasetError::CASFailed(_)
                         | CreateDatasetError::Internal(_)),
                     ) => {

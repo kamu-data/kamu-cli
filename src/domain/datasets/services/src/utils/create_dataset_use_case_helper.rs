@@ -16,6 +16,7 @@ use kamu_datasets::{
     CreateDatasetError,
     CreateDatasetFromSnapshotError,
     DatasetLifecycleMessage,
+    DatasetNameTooLongError,
     DatasetReferenceCASError,
     MESSAGE_PRODUCER_KAMU_DATASET_SERVICE,
     ResolvedDataset,
@@ -77,12 +78,17 @@ impl CreateDatasetUseCaseHelper {
         Ok(subject.clone())
     }
 
+    /// Returns the handle with the resource ID the entry has, which differs from
+    /// the given one when the dataset already had an entry
     pub async fn create_dataset_entry(
         &self,
-        handle: &odf::DatasetHandle,
-    ) -> Result<(), CreateDatasetError> {
-        self.dataset_entry_writer
-            .create_entry(handle)
+        handle: odf::DatasetHandle,
+    ) -> Result<odf::DatasetHandle, CreateDatasetError> {
+        DatasetNameTooLongError::check(&handle.name)?;
+
+        let id = self
+            .dataset_entry_writer
+            .create_entry(&handle)
             .await
             .map_err(|e| match e {
                 CreateDatasetEntryError::Internal(e) => CreateDatasetError::Internal(e),
@@ -92,7 +98,7 @@ impl CreateDatasetUseCaseHelper {
                 CreateDatasetEntryError::NameCollision(e) => CreateDatasetError::NameCollision(e),
             })?;
 
-        Ok(())
+        Ok(odf::DatasetHandle { id, ..handle })
     }
 
     pub async fn store_dataset(

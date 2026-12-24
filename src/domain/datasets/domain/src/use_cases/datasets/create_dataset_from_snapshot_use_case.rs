@@ -15,6 +15,7 @@ use crate::{
     CreateDatasetResult,
     CreateDatasetUseCaseOptions,
     DatasetEntryNameCollisionError,
+    DatasetNameTooLongError,
     DatasetReferenceCASError,
 };
 
@@ -51,6 +52,9 @@ pub enum CreateDatasetFromSnapshotError {
 
     #[error(transparent)]
     NameCollision(#[from] DatasetEntryNameCollisionError),
+
+    #[error(transparent)]
+    NameTooLong(#[from] DatasetNameTooLongError),
 
     #[error(transparent)]
     RefCollision(#[from] odf::dataset::RefCollisionError),
@@ -93,6 +97,7 @@ impl From<CreateDatasetError> for CreateDatasetFromSnapshotError {
             CreateDatasetError::EmptyDataset => unreachable!(),
             CreateDatasetError::Access(e) => Self::Access(e),
             CreateDatasetError::NameCollision(e) => Self::NameCollision(e),
+            CreateDatasetError::NameTooLong(e) => Self::NameTooLong(e),
             CreateDatasetError::RefCollision(e) => Self::RefCollision(e),
             CreateDatasetError::CASFailed(e) => Self::CASFailed(e),
             CreateDatasetError::Internal(e) => Self::Internal(e),

@@ -2739,7 +2739,7 @@ impl Harness {
                 .unwrap();
         }
 
-        let foo_handle = odf::DatasetHandle::new(
+        let foo_handle = odf::DatasetHandle::new_with_seeded_id(
             CurrentAccountSubject::new_test().account_handle().clone(),
             foo_stored.did,
             foo_alias.dataset_name,

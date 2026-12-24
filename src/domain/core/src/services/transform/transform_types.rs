@@ -120,7 +120,7 @@ pub struct InputNotPulledError {
 #[derive(Error, Debug)]
 #[error("Invalid block interval [{head}, {tail}) in input dataset {input_dataset}")]
 pub struct InvalidInputIntervalError {
-    pub input_dataset: odf::DatasetHandle,
+    pub input_dataset: Box<odf::DatasetHandle>,
     pub head: odf::Multihash,
     pub tail: odf::Multihash,
 }

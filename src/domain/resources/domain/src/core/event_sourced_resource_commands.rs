@@ -19,7 +19,6 @@ use crate::{
     ResourceHeadersExt,
     ResourceHeadersInput,
     ResourceHeadersValidationError,
-    ResourceName,
     ResourcePhase,
     ResourceReconcileError,
     ResourceSpecFromInput,
@@ -49,8 +48,8 @@ pub trait StatusConflictOf: From<ResourceStatusConflictError> {
 /// Implements [`InvariantViolationOf`], [`StatusConflictOf`] and
 /// [`IntoApplyResourceRejection`](crate::IntoApplyResourceRejection) for a
 /// lifecycle error enum with the variants `HeadersValidation`,
-/// `SpecValidation`, `InvariantViolation`, `StatusConflict` and
-/// `DeletionInProgress`.
+/// `SpecValidation`, `InvariantViolation`, `StatusConflict`,
+/// `DeletionInProgress` and `SpecChangeRejected`.
 #[macro_export]
 macro_rules! impl_resource_lifecycle_error {
     ($lifecycle_error:ty, $state:ty) => {
@@ -72,6 +71,9 @@ macro_rules! impl_resource_lifecycle_error {
                     Self::StatusConflict(err) => Handling::internal(err),
                     Self::DeletionInProgress(err) => {
                         Handling::rejected(Category::LifecycleRuleConflict, err)
+                    }
+                    Self::SpecChangeRejected(err) => {
+                        Handling::rejected(Category::ImmutableFieldChanged, err)
                     }
                 }
             }
@@ -102,6 +104,7 @@ pub fn try_create_resource<R, TCreated, TCreate>(
     id: crate::ResourceID,
     headers: ResourceHeadersInput,
     spec: R::SpecInput,
+    provenance: &crate::CreationProvenance,
     create: TCreate,
 ) -> Result<TCreated, R::LifecycleError>
 where
@@ -118,7 +121,7 @@ where
     headers.validate()?;
     spec.validate()?;
 
-    let event = R::make_created_event(now, id, headers, spec);
+    let event = R::make_created_event(now, id, headers, spec, provenance);
 
     create(id, event).map_err(R::LifecycleError::invariant_violation)
 }
@@ -163,13 +166,18 @@ where
         + InvariantViolationOf<R::ResourceState>,
 {
     ensure_not_being_deleted(resource)?;
-    new_spec.validate_update(&resource.spec().clone().into_input())?;
 
-    // Compare after normalizing (not the raw input) so a resubmitted-but-equivalent
-    // input is correctly detected as unchanged, even if its written form differs.
-    if resource.spec() == &R::Spec::from_input(new_spec.clone()) {
+    // Compares what would be stored, so an equivalent input counts as the same
+    // even if its written form differs. The same spec is not validated: rules
+    // added since it was accepted do not concern it
+    let current_spec = resource.spec();
+    let new_stored_spec = R::Spec::from_input(new_spec.clone());
+    if current_spec == &new_stored_spec {
         return Ok(());
     }
+
+    R::validate_spec_change(current_spec, &new_stored_spec)?;
+    new_spec.validate_update(&current_spec.clone().into_input())?;
 
     let event = resource.make_spec_updated_event(now, new_spec, new_generation);
     resource.apply_event(event)
@@ -197,9 +205,9 @@ where
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// Completes a requested deletion and renames the resource to its tombstone
-/// name. Completing it again is not an update; completing a deletion that was
-/// never requested is an invariant violation, since it would skip the cleanup.
+/// Completes a requested deletion; the resource keeps its name. Completing it
+/// again is not an update; completing a deletion that was never requested is an
+/// invariant violation, since it would skip the cleanup.
 pub fn try_complete_resource_deletion<R>(
     resource: &mut R,
     now: DateTime<Utc>,
@@ -212,8 +220,7 @@ where
         return Ok(());
     }
 
-    let tombstone_name = ResourceName::new_unchecked(&format!("deleted-{}", resource.id()));
-    let event = resource.make_deleted_event(now, tombstone_name);
+    let event = resource.make_deleted_event(now);
 
     if resource.headers().deletion_requested_at.is_none() {
         return Err(R::LifecycleError::invariant_violation(
@@ -239,12 +246,13 @@ where
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Replaces the status, provided it is still at `expected_status_generation`.
-/// A status equal to the current one is not an update.
+/// The phase of `new_status` is replaced by the derived one, and a status
+/// equal to the current one after that is not an update.
 pub fn try_update_resource_status<R>(
     resource: &mut R,
     now: DateTime<Utc>,
     expected_status_generation: u64,
-    new_status: ResourceStatus,
+    mut new_status: ResourceStatus,
 ) -> Result<(), R::LifecycleError>
 where
     R: EventSourcedResource,
@@ -252,6 +260,7 @@ where
 {
     ensure_status_generation(resource, expected_status_generation)?;
 
+    new_status.align_phase(resource.headers());
     if resource.status() == &new_status {
         return Ok(());
     }

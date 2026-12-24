@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE dataset_entries\n            SET resource_name = $1\n            WHERE dataset_id = $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9c26da26fe17505ea67f786f121b6b0aa75d24456206b181886d31e464c4198c"
+}

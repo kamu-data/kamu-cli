@@ -30,7 +30,7 @@ fn test_matches_local_ref_pattern() {
     let pattern = odf::DatasetRefAnyPattern::from_str(expression).unwrap();
 
     let dataset_name = "net.example.com";
-    let dataset_handle = odf::DatasetHandle::new(
+    let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         odf::DatasetName::new_unchecked(dataset_name),
@@ -40,7 +40,7 @@ fn test_matches_local_ref_pattern() {
     assert!(!matches_local_ref_pattern(&pattern, &dataset_handle));
 
     let dataset_name = "net.example.odf";
-    let dataset_handle = odf::DatasetHandle::new(
+    let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         odf::DatasetName::from_str(dataset_name).unwrap(),
@@ -51,7 +51,7 @@ fn test_matches_local_ref_pattern() {
 
     let dataset_name = "net.example.odf";
     let dataset_account = "account1";
-    let dataset_handle = odf::DatasetHandle::new(
+    let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded(dataset_account),
         default_dataset_id.clone(),
         odf::DatasetName::from_str(dataset_name).unwrap(),
@@ -66,7 +66,7 @@ fn test_matches_local_ref_pattern() {
 
     let expression = format!("{dataset_account}/{dataset_name_pattern}");
     let pattern = odf::DatasetRefAnyPattern::from_str(expression.as_str()).unwrap();
-    let dataset_handle = odf::DatasetHandle::new(
+    let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded(dataset_account),
         default_dataset_id.clone(),
         odf::DatasetName::from_str(dataset_name).unwrap(),
@@ -76,7 +76,7 @@ fn test_matches_local_ref_pattern() {
     assert!(matches_local_ref_pattern(&pattern, &dataset_handle));
 
     let dataset_account = "account2";
-    let dataset_handle = odf::DatasetHandle::new(
+    let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded(dataset_account),
         default_dataset_id.clone(),
         odf::DatasetName::from_str(dataset_name).unwrap(),

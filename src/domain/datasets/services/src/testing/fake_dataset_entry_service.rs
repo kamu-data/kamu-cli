@@ -23,6 +23,8 @@ use kamu_datasets::{
     GetDatasetEntryByNameError,
     GetDatasetEntryError,
     GetMultipleDatasetEntriesError,
+    InvalidDatasetRefError,
+    ResolveDatasetHandleError,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -174,6 +176,35 @@ impl DatasetEntryService for FakeDatasetEntryService {
                 _phantom: Default::default(),
             },
         ))
+    }
+
+    /// Owners are taken from the entries as they are. An account given by
+    /// resource ID alone is accepted here, unlike in the real service.
+    async fn resolve_dataset_handle(
+        &self,
+        dataset_ref: &odf::metadata::datasets::DatasetRef,
+        bare_name_account: Option<&odf::AccountName>,
+    ) -> Result<Option<odf::DatasetHandle>, ResolveDatasetHandleError> {
+        if dataset_ref.id.is_none() && dataset_ref.did.is_none() && dataset_ref.name.is_none() {
+            return Err(InvalidDatasetRefError::no_id_did_or_name().into());
+        }
+        let bare_name_owner = if dataset_ref.id.is_none()
+            && dataset_ref.did.is_none()
+            && dataset_ref.account.is_none()
+        {
+            Some(bare_name_account.ok_or_else(InvalidDatasetRefError::name_without_account)?)
+        } else {
+            None
+        };
+
+        let guard = self.state.lock().unwrap();
+        Ok(guard
+            .all_entries_by_id
+            .values()
+            .filter(|entry| bare_name_owner.is_none_or(|owner| *owner == entry.handle.account.name))
+            .map(|entry| &entry.handle)
+            .find(|handle| dataset_ref.matches(handle))
+            .cloned())
     }
 }
 

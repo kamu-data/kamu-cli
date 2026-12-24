@@ -49,7 +49,7 @@ use pretty_assertions::assert_eq;
 #[case(
     "/a-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-long-\
      file-name.txt",
-    "00000000-1111-2222-3333-444444444444-a-very-very-very-very-very-very-very-very-very-very-very-very-v"
+    "00000000-1111-2222-3333-444444444444-a-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-long"
 )]
 // "/юникод.txt"
 #[case(

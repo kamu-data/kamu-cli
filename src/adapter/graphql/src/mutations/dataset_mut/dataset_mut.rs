@@ -115,6 +115,7 @@ impl DatasetMut {
                     colliding_alias: e.colliding_alias().as_input().into(),
                 }))
             }
+            Err(RenameDatasetError::NameTooLong(e)) => Err(GqlError::gql(e.to_string())),
             Err(RenameDatasetError::Access(_)) => {
                 Err(utils::make_dataset_access_error(dataset_handle))
             }

@@ -101,4 +101,30 @@ cheap_clone_str!(
     "case-insensitive"
 );
 
+impl ResourceName {
+    // TODO: The ODF spec sets no limit, and parsing a name does not check it
+    /// The longest name that can be stored
+    pub const MAX_LEN: usize = 128;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(feature = "utoipa")]
+impl utoipa::ToSchema for ResourceName {}
+
+#[cfg(feature = "utoipa")]
+impl utoipa::PartialSchema for ResourceName {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::*;
+
+        Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(SchemaType::Type(Type::String))
+                .examples([serde_json::json!("my-resource")])
+                .build(),
+        )
+        .into()
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

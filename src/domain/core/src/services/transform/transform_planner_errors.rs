@@ -319,7 +319,7 @@ mod tests {
             ),
             (
                 InvalidInputIntervalError {
-                    input_dataset: input.clone(),
+                    input_dataset: input.clone().into(),
                     head: odf::Multihash::from_digest_sha3_256(b"head"),
                     tail: odf::Multihash::from_digest_sha3_256(b"tail"),
                 }

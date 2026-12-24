@@ -16,10 +16,12 @@ use thiserror::Error;
 #[cfg_attr(any(feature = "testing", test), mockall::automock)]
 #[async_trait::async_trait]
 pub trait DatasetEntryWriter: Send + Sync {
+    /// Returns the resource ID of the entry. When the dataset already has an
+    /// entry, that is the ID it keeps, not the one in the handle.
     async fn create_entry(
         &self,
         dataset_handle: &odf::DatasetHandle,
-    ) -> Result<(), CreateDatasetEntryError>;
+    ) -> Result<odf::ResourceID, CreateDatasetEntryError>;
 
     async fn rename_entry(
         &self,

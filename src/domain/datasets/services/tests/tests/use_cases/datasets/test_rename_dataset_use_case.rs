@@ -153,6 +153,41 @@ async fn test_rename_dataset_unauthorized() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[tokio::test]
+async fn test_rename_dataset_name_too_long() {
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let (_, foo_id) = odf::DatasetID::new_generated_ed25519();
+
+    let harness = RenameUseCaseHarness::new(
+        MockDatasetPermissionChecker::new().expect_check_maintain_dataset(&foo_id, 1, true),
+        Some(MockDidGenerator::predefined_dataset_ids(vec![foo_id])),
+    )
+    .await;
+    harness
+        .create_root_dataset(&harness.catalog, &alias_foo)
+        .await;
+    harness.reset_collected_outbox_messages();
+
+    assert_matches!(
+        harness
+            .use_case
+            .execute(
+                &alias_foo.as_local_ref(),
+                &odf::DatasetName::new_unchecked(&"a".repeat(129))
+            )
+            .await,
+        Err(RenameDatasetError::NameTooLong(_))
+    );
+
+    assert_matches!(harness.check_dataset_exists(&alias_foo).await, Ok(_));
+    pretty_assertions::assert_eq!("", harness.collected_outbox_messages());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(DatasetBaseUseCaseHarness, dataset_base_use_case_harness)]
 struct RenameUseCaseHarness {
     dataset_base_use_case_harness: DatasetBaseUseCaseHarness,

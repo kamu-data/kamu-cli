@@ -11,13 +11,15 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
-use kamu_accounts::DEFAULT_ACCOUNT_NAME;
+use kamu_accounts::{DEFAULT_ACCOUNT_HANDLE, DEFAULT_ACCOUNT_NAME};
 use kamu_core::MockDidGenerator;
 use kamu_datasets::{
     CreateDatasetError,
     CreateDatasetResult,
     CreateDatasetUseCase,
     CreateDatasetUseCaseOptions,
+    DatasetEntry,
+    DatasetNameTooLongError,
     ResolvedDataset,
 };
 use kamu_datasets_services::CreateDatasetUseCaseImpl;
@@ -147,6 +149,62 @@ async fn test_create_dataset_at_initial_head() {
 
     assert_eq!(foo_created.head, stored_head);
     assert_eq!(harness.stored_head(&foo_created).await, stored_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_create_dataset_entry_again_returns_the_stored_resource_id() {
+    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+    let predefined_foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+
+    let harness = CreateUseCaseHarness::new(predefined_foo_id.clone()).await;
+    let foo = harness.create_root(&alias_foo, &predefined_foo_id).await;
+
+    let again = harness
+        .create_helper
+        .create_dataset_entry(odf::DatasetHandle {
+            id: DatasetEntry::generate_resource_id(),
+            ..foo.handle.clone()
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(again, foo.handle);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_create_dataset_name_length_limit() {
+    let foo_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+    let harness = CreateUseCaseHarness::new(foo_id.clone()).await;
+    let handle_named = |len: usize| {
+        odf::DatasetHandle::new_with_seeded_id(
+            DEFAULT_ACCOUNT_HANDLE.clone(),
+            foo_id.clone(),
+            odf::DatasetName::new_unchecked(&"a".repeat(len)),
+            odf::DatasetKind::Root,
+        )
+    };
+
+    assert_matches!(
+        harness
+            .create_helper
+            .create_dataset_entry(handle_named(129))
+            .await,
+        Err(CreateDatasetError::NameTooLong(DatasetNameTooLongError {
+            actual: 129,
+            max: 128
+        }))
+    );
+    assert_matches!(
+        harness
+            .create_helper
+            .create_dataset_entry(handle_named(128))
+            .await,
+        Ok(_)
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

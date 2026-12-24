@@ -219,7 +219,7 @@ async fn test_transform_with_nothing_to_do_succeeds_as_up_to_date() {
                 alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
                 || {
                     InputNotPulledError {
-                        dataset_handle: odf::DatasetHandle::new(
+                        dataset_handle: odf::DatasetHandle::new_with_seeded_id(
                             odf::ResourceOwnerHandle::new_user_seeded("kamu"),
                             odf::DatasetID::new_seeded_ed25519(b"foo"),
                             odf::DatasetName::new_unchecked("foo"),

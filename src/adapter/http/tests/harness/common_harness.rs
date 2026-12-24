@@ -202,13 +202,16 @@ impl HeadlessDatasets {
             .await
             .unwrap();
 
-        let handle =
-            odf::DatasetHandle::new(owner.clone(), stored.did, dataset_name.clone(), stored.kind);
+        let handle = odf::DatasetHandle::new_with_seeded_id(
+            owner.clone(),
+            stored.did,
+            dataset_name.clone(),
+            stored.kind,
+        );
         self.create_dataset_helper
-            .create_dataset_entry(&handle)
+            .create_dataset_entry(handle)
             .await
-            .unwrap();
-        handle
+            .unwrap()
     }
 }
 

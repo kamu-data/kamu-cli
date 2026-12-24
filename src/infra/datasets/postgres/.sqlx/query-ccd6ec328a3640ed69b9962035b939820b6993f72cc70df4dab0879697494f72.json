@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT 1 as res\n                FROM dataset_entries\n                WHERE owner_id = $1\n                  AND lower(resource_name) = lower($2)\n                LIMIT 1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "res",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ccd6ec328a3640ed69b9962035b939820b6993f72cc70df4dab0879697494f72"
+}

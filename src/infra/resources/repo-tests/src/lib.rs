@@ -8,5 +8,10 @@
 // by the Apache License, Version 2.0.
 
 pub mod resource_label_projection_repository_test_suite;
+pub mod resource_owner_projection_repository_test_suite;
+mod resource_purge_contract;
 pub mod resource_raw_event_store_test_suite;
 pub mod resource_repository_test_suite;
+
+pub use resource_purge_contract::*;
+pub use resource_repository_test_suite::make_test_snapshot;

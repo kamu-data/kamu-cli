@@ -169,7 +169,7 @@ async fn test_pull_transform_rechecks_inputs_changed_after_planning() {
     let alias_bar = BaseRepoHarness::alias("bar");
     let alias_baz = BaseRepoHarness::alias("baz");
 
-    let baz_handle = odf::DatasetHandle::new(
+    let baz_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"baz"),
         alias_baz.dataset_name.clone(),
@@ -877,7 +877,7 @@ async fn test_pull_transform_reset_then_up_to_date_reports_updated() {
 async fn test_pull_transform_input_not_pulled() {
     let alias_foo = BaseRepoHarness::alias("foo");
     let alias_bar = BaseRepoHarness::alias("bar");
-    let foo_handle = odf::DatasetHandle::new(
+    let foo_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"foo"),
         alias_foo.dataset_name.clone(),
@@ -928,7 +928,7 @@ async fn test_pull_transform_input_not_pulled_hides_unreadable_input() {
     let alias_foo = BaseRepoHarness::alias("foo");
     let alias_bar = BaseRepoHarness::alias("bar");
     let alias_baz = BaseRepoHarness::alias("baz");
-    let baz_handle = odf::DatasetHandle::new(
+    let baz_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"baz"),
         alias_baz.dataset_name.clone(),
@@ -1895,7 +1895,7 @@ async fn test_pull_transform_with_allowed_input_added_after_planning_commits() {
     let alias_baz = BaseRepoHarness::alias("baz");
     let reported_heads = ReportedHeads::default();
 
-    let baz_handle = odf::DatasetHandle::new(
+    let baz_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"baz"),
         alias_baz.dataset_name.clone(),
@@ -2065,7 +2065,7 @@ impl PullUseCaseHarness {
             mock_dataset_entry_writer
                 .expect_create_entry()
                 .times(1)
-                .returning(|_| Ok(()));
+                .returning(|handle| Ok(handle.id));
             b.add::<CreateDatasetUseCaseImpl>()
                 .add::<CreateDatasetUseCaseHelper>()
                 .add_value(mock_dataset_entry_writer)

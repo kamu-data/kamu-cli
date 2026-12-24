@@ -75,6 +75,30 @@ pub struct ResourceDeletionInProgressError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The type of the resource refuses to have its spec replaced by the given
+/// one, see
+/// [`DeclarativeResource::validate_spec_change`](crate::DeclarativeResource::validate_spec_change)
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+#[error("Spec cannot be changed: {reason}")]
+pub struct ResourceSpecChangeRejectedError {
+    pub reason: String,
+}
+
+impl ResourceSpecChangeRejectedError {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+
+    /// For a type that allows no change at all
+    pub fn immutable() -> Self {
+        Self::new("it is immutable")
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[derive(thiserror::Error, Debug)]
 #[error("Resource '{id}' of type '{resource_type}' is not owned by the specified account")]
 pub struct ResourceNotOwnedByAccountError {

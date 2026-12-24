@@ -128,7 +128,7 @@ impl DatasetRegistrySoloUnitBridge {
 
         let kind = self.read_dataset_kind(dataset.as_ref()).await;
 
-        Ok(odf::DatasetHandle::new(
+        Ok(odf::DatasetHandle::new_with_seeded_id(
             account,
             dataset_id.clone(),
             alias.dataset_name,

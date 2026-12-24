@@ -13,7 +13,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use opendatafabric_metadata::auth::*;
-use opendatafabric_metadata::datasets::legacy::{DatasetHandle, DatasetRef, *};
+use opendatafabric_metadata::datasets::legacy::{DatasetRef, *};
 use opendatafabric_metadata::datasets::*;
 use opendatafabric_metadata::storage::*;
 use url::Url;
@@ -107,7 +107,7 @@ fn test_dataset_name_fmt() {
     let id = DatasetName::try_from("valid.dataset.id").unwrap();
 
     assert_eq!(format!("{id}"), "valid.dataset.id");
-    assert_eq!(format!("{id:?}"), "DatasetName(\"valid.dataset.id\")");
+    assert_eq!(format!("{id:?}"), "ResourceName(\"valid.dataset.id\")");
 }
 
 #[test]

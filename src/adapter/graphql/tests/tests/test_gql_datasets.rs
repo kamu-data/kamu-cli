@@ -769,6 +769,66 @@ async fn test_dataset_rename_name_collision() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_dataset_name_too_long() {
+    let harness = GraphQLDatasetsHarness::builder()
+        .tenancy_config(TenancyConfig::SingleTenant)
+        .build()
+        .await;
+
+    let foo_result = harness
+        .create_root_dataset(
+            None,
+            odf::DatasetName::new_unchecked("foo"),
+            odf::DatasetVisibility::Public,
+        )
+        .await;
+
+    let create_empty = indoc!(
+        r#"
+        mutation {
+            datasets {
+                createEmpty (datasetKind: ROOT, datasetAlias: "<name>", datasetVisibility: PUBLIC) {
+                    __typename
+                }
+            }
+        }
+        "#
+    )
+    .to_string();
+    let rename = indoc!(
+        r#"
+        mutation {
+            datasets {
+                byId (datasetId: "<id>") {
+                    rename(newName: "<name>") {
+                        __typename
+                    }
+                }
+            }
+        }
+        "#
+    )
+    .replace("<id>", &foo_result.handle.did.to_string());
+
+    for request in [create_empty, rename] {
+        let res = harness
+            .execute_authorized_query(request.replace("<name>", &"a".repeat(129)))
+            .await;
+
+        assert_eq!(
+            res.errors
+                .iter()
+                .map(|e| e.message.as_str())
+                .collect::<Vec<_>>(),
+            ["Dataset name is too long: got 129, max is 128"],
+            "{request}"
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_dataset_delete_success() {
     let harness = GraphQLDatasetsHarness::builder()
         .tenancy_config(TenancyConfig::SingleTenant)

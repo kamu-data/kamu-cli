@@ -247,7 +247,7 @@ impl ResetTestHarness {
             .await
             .unwrap();
 
-        let dataset_handle = odf::DatasetHandle::new(
+        let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
             CurrentAccountSubject::new_test().account_handle().clone(),
             stored.did,
             dataset_name,

@@ -179,7 +179,7 @@ async fn test_execute_plan_is_idempotent_for_stale_plan() {
 async fn test_delete_dataset_plan_recursive_not_found() {
     let harness = DeleteUseCaseHarness::new(MockDatasetPermissionChecker::new(), None).await;
 
-    let missing_dataset_handle = odf::DatasetHandle::new(
+    let missing_dataset_handle = odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded(DEFAULT_ACCOUNT_NAME_STR),
         odf::DatasetID::new_seeded_ed25519(b"missing"),
         odf::DatasetName::new_unchecked("missing"),

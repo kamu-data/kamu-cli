@@ -14,6 +14,7 @@ use database_common::{PaginationOpts, sql_like_escape_literal};
 use internal_error::InternalError;
 use kamu_resources::{
     ResourceHandle,
+    ResourceRef,
     ResourceSelector,
     ResourceTypeDescriptor,
     ResourceVisibility,
@@ -67,22 +68,13 @@ impl ResourceSelectionResolutionService for ResourceSelectionResolutionServiceIm
                 .await?;
 
         // Prefetch exact-any-type selectors (bare IDs) in batches, replayed by index.
-        let exact_any_type_results = Self::fetch_exact_any_type_identities(
-            &selection,
-            resource_facade,
-            options.label_filter.as_ref(),
-        )
-        .await?;
+        let exact_any_type_results =
+            Self::fetch_exact_any_type_identities(&selection, resource_facade, options).await?;
         let mut exact_any_type_results = exact_any_type_results.into_iter();
 
         // Prefetch exact selectors in batches, then replay them in input order.
-        let exact_results = Self::fetch_exact_identities(
-            &selection,
-            resource_facade,
-            options.label_filter.as_ref(),
-            options.visibility,
-        )
-        .await?;
+        let exact_results =
+            Self::fetch_exact_identities(&selection, resource_facade, options).await?;
         let mut exact_results = exact_results.into_iter();
 
         for item in selection.items {
@@ -121,11 +113,12 @@ impl ResourceSelectionResolutionService for ResourceSelectionResolutionServiceIm
                 }
 
                 ResourceSelectionItem::Exact(selector) => {
-                    Self::process_exact_item(
+                    expanded_results += Self::process_exact_item(
                         selector,
                         &mut exact_results,
                         &mut seen_target_keys,
                         &mut targets,
+                        expanded_results,
                         &mut ignored_selectors,
                         options,
                     )?;
@@ -221,12 +214,6 @@ impl ResourceSelectionResolutionService for ResourceSelectionResolutionServiceIm
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// An id finds a resource being deleted, as the facade's lookups by id do, so
-/// that deleting it again reports where its deletion stands
-const ID_LOOKUP_VISIBILITY: ResourceVisibility = ResourceVisibility::IncludeDeleting;
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 impl ResourceSelectionResolutionServiceImpl {
     fn target_key_from_handle(handle: &ResourceHandle) -> ResourceTargetKey {
         (handle.r#type.clone(), handle.id)
@@ -276,14 +263,14 @@ impl ResourceSelectionResolutionServiceImpl {
         }
     }
 
-    /// An exact name resolves to several resources only when resources being
-    /// deleted are visible.
+    /// An exact name may resolve to several resources: those being deleted when
+    /// no live one holds it, or every match when deleted ones are visible.
     async fn fetch_exact_identities(
         selection: &ResourceSelectionSyntax,
         resource_facade: &dyn ResourceFacade,
-        label_filter: Option<&kamu_resources::ResourceLabelFilterInput>,
-        visibility: ResourceVisibility,
+        options: &ResourceSelectionResolutionOptions,
     ) -> Result<Vec<Result<Vec<ResourceHandle>, GetResourceError>>, CLIError> {
+        let label_filter = options.label_filter.as_ref();
         let exact_selectors = selection
             .items
             .iter()
@@ -341,17 +328,15 @@ impl ResourceSelectionResolutionServiceImpl {
             if !by_id.is_empty() {
                 let ids = by_id.iter().map(|(_, id)| *id).collect::<Vec<_>>();
                 let found = resource_facade
-                    .search_handles(SearchResourcesRequest {
-                        selectors: with_labels(
-                            ResourceSelector::ids_of_type(&schema.clone().into(), ids),
-                            label_filter,
-                        ),
-                        visibility: ID_LOOKUP_VISIBILITY,
-                        pagination: PaginationOpts {
+                    .search_handles(Self::search_request(
+                        options,
+                        ResourceSelector::ids_of_type(&schema.clone().into(), ids),
+                        options.id_visibility,
+                        PaginationOpts {
                             limit: by_id.len(),
                             offset: 0,
                         },
-                    })
+                    ))
                     .await?
                     .items
                     .into_iter()
@@ -371,18 +356,18 @@ impl ResourceSelectionResolutionServiceImpl {
             }
 
             if !by_name.is_empty() {
-                // Two paths, because the ref API carries no label filter.
+                // Two paths, because the ref API carries no label or owner filter.
                 //
                 // Unfiltered, exact names go through the ref API rather than
                 // selectors: a selector's `name` is a `LIKE` pattern by ODF
                 // definition, so routing names through it would turn one
                 // batched `ExactNames` row into one `ILIKE` row per name.
                 //
-                // With a label filter there is no ref-API equivalent, so names
+                // With a filter there is no ref-API equivalent, so names
                 // are escaped into wildcard-free patterns and searched. That
                 // costs one `ILIKE` row per name, which is the price of
                 // filtering; correctness wins over the batching.
-                let found = if let Some(label_filter) = label_filter {
+                let found = if label_filter.is_some() || options.owner.is_some() {
                     Self::search_all_handles(
                         resource_facade,
                         with_labels(
@@ -395,9 +380,10 @@ impl ResourceSelectionResolutionServiceImpl {
                                     )
                                 })
                                 .collect(),
-                            Some(label_filter),
+                            label_filter,
                         ),
-                        visibility,
+                        options.owner.as_ref(),
+                        options.visibility,
                         by_name.len(),
                     )
                     .await?
@@ -414,7 +400,7 @@ impl ResourceSelectionResolutionServiceImpl {
                         .collect::<Vec<_>>();
 
                     resource_facade
-                        .get_handles(refs, visibility)
+                        .get_handles(refs, options.visibility)
                         .await
                         .map_err(CLIError::critical)?
                         .successes
@@ -453,7 +439,7 @@ impl ResourceSelectionResolutionServiceImpl {
     async fn fetch_exact_any_type_identities(
         selection: &ResourceSelectionSyntax,
         resource_facade: &dyn ResourceFacade,
-        label_filter: Option<&kamu_resources::ResourceLabelFilterInput>,
+        options: &ResourceSelectionResolutionOptions,
     ) -> Result<Vec<Result<ResourceHandle, GetResourceError>>, CLIError> {
         let ids = selection
             .items
@@ -477,14 +463,15 @@ impl ResourceSelectionResolutionServiceImpl {
         }
 
         let found = resource_facade
-            .search_handles(SearchResourcesRequest {
-                selectors: with_labels(ResourceSelector::any_type_ids(ids.clone()), label_filter),
-                visibility: ID_LOOKUP_VISIBILITY,
-                pagination: PaginationOpts {
+            .search_handles(Self::search_request(
+                options,
+                ResourceSelector::any_type_ids(ids.clone()),
+                options.id_visibility,
+                PaginationOpts {
                     limit: ids.len(),
                     offset: 0,
                 },
-            })
+            ))
             .await?
             .items
             .into_iter()
@@ -564,19 +551,16 @@ impl ResourceSelectionResolutionServiceImpl {
             options.max_expanded_results,
             seen_target_keys,
             |pagination| {
-                let request_label_filter = options.label_filter.clone();
                 async move {
                     let response = resource_facade
-                        .search_handles(SearchResourcesRequest {
+                        .search_handles(Self::search_request(
+                            options,
                             // A lone type-less unnarrowed selector spans every
                             // type.
-                            selectors: with_labels(
-                                vec![ResourceSelector::default()],
-                                request_label_filter.as_ref(),
-                            ),
-                            visibility: options.visibility,
+                            vec![ResourceSelector::default()],
+                            options.visibility,
                             pagination,
-                        })
+                        ))
                         .await?;
                     Ok(response.items)
                 }
@@ -632,23 +616,18 @@ impl ResourceSelectionResolutionServiceImpl {
             Self::remaining_expanded_results(expanded_results, options),
             options.max_expanded_results,
             seen_target_keys,
-            |pagination| {
-                let request_label_filter = options.label_filter.clone();
-                async move {
-                    let response = resource_facade
-                        .search_handles(SearchResourcesRequest {
-                            selectors: with_labels(
-                                vec![ResourceSelector::of_type(
-                                    type_descriptor.schema.clone().into(),
-                                )],
-                                request_label_filter.as_ref(),
-                            ),
-                            visibility: options.visibility,
-                            pagination,
-                        })
-                        .await?;
-                    Ok(response.items)
-                }
+            |pagination| async move {
+                let response = resource_facade
+                    .search_handles(Self::search_request(
+                        options,
+                        vec![ResourceSelector::of_type(
+                            type_descriptor.schema.clone().into(),
+                        )],
+                        options.visibility,
+                        pagination,
+                    ))
+                    .await?;
+                Ok(response.items)
             },
         )
         .await?;
@@ -682,20 +661,17 @@ impl ResourceSelectionResolutionServiceImpl {
             seen_target_keys,
             |pagination| {
                 let request_name_pattern = name_pattern.clone();
-                let request_label_filter = options.label_filter.clone();
                 async move {
                     resource_facade
-                        .search_handles(SearchResourcesRequest {
-                            selectors: with_labels(
-                                vec![ResourceSelector::name_pattern(
-                                    type_descriptor.schema.clone().into(),
-                                    request_name_pattern,
-                                )],
-                                request_label_filter.as_ref(),
-                            ),
-                            visibility: options.visibility,
+                        .search_handles(Self::search_request(
+                            options,
+                            vec![ResourceSelector::name_pattern(
+                                type_descriptor.schema.clone().into(),
+                                request_name_pattern,
+                            )],
+                            options.visibility,
                             pagination,
-                        })
+                        ))
                         .await
                         .map(|response| response.items)
                         .map_err(Into::into)
@@ -749,7 +725,7 @@ impl ResourceSelectionResolutionServiceImpl {
         // does not apply here.
         let (selector, visibility) = match &resource_ref {
             ExactResourceRef::ById(id) => {
-                (ResourceSelector::any_type_id(*id), ID_LOOKUP_VISIBILITY)
+                (ResourceSelector::any_type_id(*id), options.id_visibility)
             }
             ExactResourceRef::ByName(name) => (
                 ResourceSelector::any_type_name_pattern(sql_like_escape_literal(name.as_str())),
@@ -757,40 +733,35 @@ impl ResourceSelectionResolutionServiceImpl {
             ),
         };
 
-        let mut collected = Self::collect_unique_bounded_identities(
-            Self::remaining_expanded_results(expanded_results, options),
-            options.max_expanded_results,
-            seen_target_keys,
-            |pagination| {
+        // Neither bounded nor deduplicated before the lookup has dropped what
+        // the name does not select
+        let mut identities =
+            Self::collect_unique_bounded_identities(None, None, &HashSet::new(), |pagination| {
                 let request_selector = selector.clone();
-                let request_label_filter = options.label_filter.clone();
                 async move {
                     resource_facade
-                        .search_handles(SearchResourcesRequest {
-                            selectors: with_labels(
-                                vec![request_selector],
-                                request_label_filter.as_ref(),
-                            ),
+                        .search_handles(Self::search_request(
+                            options,
+                            vec![request_selector],
                             visibility,
                             pagination,
-                        })
+                        ))
                         .await
                         .map(|response| response.items)
                         .map_err(Into::into)
                 }
-            },
-        )
-        .await?;
+            })
+            .await?
+            .identities;
 
-        Self::put_live_resources_first(
-            resource_facade,
-            with_labels(vec![selector], options.label_filter.as_ref()),
-            visibility,
-            &mut collected.identities,
-        )
-        .await?;
+        match &resource_ref {
+            ExactResourceRef::ById(_) => {}
+            ExactResourceRef::ByName(_) => {
+                Self::select_as_name_lookup(resource_facade, visibility, &mut identities).await?;
+            }
+        }
 
-        if collected.identities.is_empty() && !collected.had_any_match {
+        if identities.is_empty() {
             if options.ignore_not_found {
                 Self::push_any_type_ignored_selector(
                     ignored_selectors,
@@ -803,11 +774,11 @@ impl ResourceSelectionResolutionServiceImpl {
             return Err(Self::any_type_exact_selector_not_found_error(&resource_ref));
         }
 
-        Self::targets_labelled_by_schema(
-            collected.identities,
-            supported_resource_types,
-            &selector_input,
-        )
+        identities
+            .retain(|handle| !seen_target_keys.contains(&Self::target_key_from_handle(handle)));
+        Self::ensure_within_expansion_limit(identities.len(), expanded_results, options)?;
+
+        Self::targets_labelled_by_schema(identities, supported_resource_types, &selector_input)
     }
 
     /// `%/<pattern>` — one name pattern, searched across every type.
@@ -827,19 +798,16 @@ impl ResourceSelectionResolutionServiceImpl {
             seen_target_keys,
             |pagination| {
                 let request_name_pattern = name_pattern.clone();
-                let request_label_filter = options.label_filter.clone();
                 async move {
                     resource_facade
-                        .search_handles(SearchResourcesRequest {
-                            selectors: with_labels(
-                                vec![ResourceSelector::any_type_name_pattern(
-                                    request_name_pattern,
-                                )],
-                                request_label_filter.as_ref(),
-                            ),
-                            visibility: options.visibility,
+                        .search_handles(Self::search_request(
+                            options,
+                            vec![ResourceSelector::any_type_name_pattern(
+                                request_name_pattern,
+                            )],
+                            options.visibility,
                             pagination,
-                        })
+                        ))
                         .await
                         .map(|response| response.items)
                         .map_err(Into::into)
@@ -911,30 +879,46 @@ impl ResourceSelectionResolutionServiceImpl {
         });
     }
 
+    /// Returns how many new targets count towards the expansion limit. A name
+    /// matching one resource is no expansion; one matching several is.
     fn process_exact_item(
         selector: crate::resources::ResourceExactSelector,
         exact_results: &mut std::vec::IntoIter<Result<Vec<ResourceHandle>, GetResourceError>>,
         seen_target_keys: &mut HashSet<ResourceTargetKey>,
         targets: &mut Vec<ResourceTarget>,
+        expanded_results: usize,
         ignored_selectors: &mut Vec<ResourceIgnoredSelector>,
         options: &ResourceSelectionResolutionOptions,
-    ) -> Result<(), CLIError> {
+    ) -> Result<usize, CLIError> {
         match exact_results
             .next()
             .expect("Every exact selector must have a batch result")
         {
             Ok(handles) => {
-                for handle in handles {
-                    let target = Self::target_from_handle(
-                        handle,
-                        selector.type_descriptor.canonical_selector.clone(),
-                        selector.selector_input.clone(),
-                    );
+                let is_expansion = handles.len() > 1;
+                let new_targets = handles
+                    .into_iter()
+                    .filter(|handle| {
+                        !seen_target_keys.contains(&Self::target_key_from_handle(handle))
+                    })
+                    .map(|handle| {
+                        Self::target_from_handle(
+                            handle,
+                            selector.type_descriptor.canonical_selector.clone(),
+                            selector.selector_input.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
 
-                    if seen_target_keys.insert(Self::target_key(&target)) {
-                        targets.push(target);
-                    }
+                if is_expansion {
+                    Self::ensure_within_expansion_limit(
+                        new_targets.len(),
+                        expanded_results,
+                        options,
+                    )?;
                 }
+                let appended = Self::append_new_targets(targets, seen_target_keys, new_targets);
+                Ok(if is_expansion { appended } else { 0 })
             }
             Err(GetResourceError::LookupProblem(
                 ResourceLookupProblem::NameNotFound(_) | ResourceLookupProblem::IDNotFound(_),
@@ -943,70 +927,91 @@ impl ResourceSelectionResolutionServiceImpl {
                     type_descriptor: selector.type_descriptor,
                     selector_input: selector.selector_input,
                 });
+                Ok(0)
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => Err(error.into()),
         }
-        Ok(())
     }
 
     /// Searches past `expected_count` when the name patterns match more
-    /// resources, as a name does with resources being deleted visible.
+    /// resources, as a name does when not only live resources are visible.
     async fn search_all_handles(
         resource_facade: &dyn ResourceFacade,
         selectors: Vec<ResourceSelector>,
+        owner: Option<&ResourceRef>,
         visibility: ResourceVisibility,
         expected_count: usize,
     ) -> Result<Vec<ResourceHandle>, CLIError> {
-        let search = |visibility, limit| {
+        let search = |limit| {
             resource_facade.search_handles(SearchResourcesRequest {
                 selectors: selectors.clone(),
+                owner: owner.cloned(),
                 visibility,
                 pagination: PaginationOpts { limit, offset: 0 },
             })
         };
 
-        let mut response = search(visibility, expected_count).await?;
+        let mut response = search(expected_count).await?;
         if response.total_count > response.items.len() {
-            response = search(visibility, response.total_count).await?;
+            response = search(response.total_count).await?;
         }
         let mut handles = response.items;
 
-        Self::put_live_resources_first(resource_facade, selectors, visibility, &mut handles)
-            .await?;
+        Self::select_as_name_lookup(resource_facade, visibility, &mut handles).await?;
 
         Ok(handles)
     }
 
-    /// A search orders by last update, not by phase. With resources being
-    /// deleted visible, this puts the live ones first, as a lookup by name
-    /// does; the others keep the search order.
-    async fn put_live_resources_first(
+    /// Keeps the handles the unfiltered lookup of their names finds, in its
+    /// order: a search returns every match by time, while a lookup prefers the
+    /// live resource and orders by the state of the deletion. So a filter only
+    /// narrows what a name selects. Each type and name keeps the place of its
+    /// first handle.
+    async fn select_as_name_lookup(
         resource_facade: &dyn ResourceFacade,
-        selectors: Vec<ResourceSelector>,
         visibility: ResourceVisibility,
-        handles: &mut [ResourceHandle],
+        handles: &mut Vec<ResourceHandle>,
     ) -> Result<(), CLIError> {
-        if !visibility.includes_deleting() || handles.len() < 2 {
+        let is_settled = match visibility {
+            // A live resource is the only one under its name
+            ResourceVisibility::Active => true,
+            // Even a lone match is not selected if a live resource that the
+            // filter leaves out holds the name
+            ResourceVisibility::IncludeDeleting => handles.is_empty(),
+            ResourceVisibility::IncludeDeleted | ResourceVisibility::DeletedOnly => {
+                handles.len() < 2
+            }
+        };
+        if is_settled {
             return Ok(());
         }
 
-        // Live resources are a subsequence of the search order, so those among
-        // `handles` come within its first `handles.len()`
-        let live_ids = resource_facade
-            .search_handles(SearchResourcesRequest {
-                selectors,
-                visibility: ResourceVisibility::Active,
-                pagination: PaginationOpts {
-                    limit: handles.len(),
-                    offset: 0,
-                },
+        let mut seen_names = HashSet::new();
+        let refs = handles
+            .iter()
+            .filter(|handle| {
+                seen_names.insert((handle.r#type.clone(), handle.name.to_ascii_lowercase()))
             })
-            .await?
-            .items
+            .map(|handle| ResourceRef {
+                account: None,
+                r#type: Some(handle.r#type.clone().into()),
+                id: None,
+                did: None,
+                name: Some(handle.name.clone()),
+            })
+            .collect::<Vec<_>>();
+
+        let positions = resource_facade
+            .get_handles(refs, visibility)
+            .await
+            .map_err(CLIError::critical)?
+            .successes
             .into_iter()
-            .map(|handle| handle.id)
-            .collect::<HashSet<_>>();
-        handles.sort_by_key(|handle| !live_ids.contains(&handle.id));
+            .enumerate()
+            .map(|(position, success)| (success.item.id, position))
+            .collect::<HashMap<_, _>>();
+        handles.retain(|handle| positions.contains_key(&handle.id));
+        handles.sort_by_key(|handle| positions[&handle.id]);
 
         Ok(())
     }
@@ -1080,6 +1085,21 @@ impl ResourceSelectionResolutionServiceImpl {
         })
     }
 
+    /// A search for `selectors` under the invocation's label filter and owner
+    fn search_request(
+        options: &ResourceSelectionResolutionOptions,
+        selectors: Vec<ResourceSelector>,
+        visibility: ResourceVisibility,
+        pagination: PaginationOpts,
+    ) -> SearchResourcesRequest {
+        SearchResourcesRequest {
+            selectors: with_labels(selectors, options.label_filter.as_ref()),
+            owner: options.owner.clone(),
+            visibility,
+            pagination,
+        }
+    }
+
     fn remaining_expanded_results(
         expanded_results: usize,
         options: &ResourceSelectionResolutionOptions,
@@ -1087,6 +1107,19 @@ impl ResourceSelectionResolutionServiceImpl {
         options
             .max_expanded_results
             .map(|max_expanded_results| max_expanded_results.saturating_sub(expanded_results))
+    }
+
+    fn ensure_within_expansion_limit(
+        new_results: usize,
+        expanded_results: usize,
+        options: &ResourceSelectionResolutionOptions,
+    ) -> Result<(), CLIError> {
+        match options.max_expanded_results {
+            Some(limit) if expanded_results + new_results > limit => {
+                Err(Self::max_expanded_results_exceeded_error(limit))
+            }
+            Some(_) | None => Ok(()),
+        }
     }
 
     fn max_expanded_results_exceeded_error(limit: usize) -> CLIError {

@@ -113,7 +113,7 @@ pub(crate) async fn collect_unprocessed_input_blocks(
                     InvalidInputIntervalError {
                         head: err.head,
                         tail: err.tail,
-                        input_dataset: input.get_handle().clone(),
+                        input_dataset: input.get_handle().clone().into(),
                     },
                 )
             }

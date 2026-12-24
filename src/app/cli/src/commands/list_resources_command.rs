@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::cmp::Ordering;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -22,11 +23,14 @@ use datafusion::arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use datafusion::arrow::record_batch::RecordBatch;
 use internal_error::InternalError;
 use kamu_resources::{
+    ResourceLabelFilterInput,
     ResourceListColumnDataType,
     ResourceListColumnDescriptor,
     ResourceListColumnValue,
     ResourceListColumnVisibility,
+    ResourcePhase,
     ResourceQuery,
+    ResourceRef,
     ResourceSummaryView,
     ResourceTypeDescriptor,
     ResourceVisibility,
@@ -55,7 +59,8 @@ pub struct ListResourcesCommand {
     output_config: Arc<OutputConfig>,
     detail_level: u8,
     max_results: Option<NonZeroUsize>,
-    label_filter: Option<kamu_resources::ResourceLabelFilterInput>,
+    label_filter: Option<ResourceLabelFilterInput>,
+    owner: Option<ResourceRef>,
     visibility: ResourceVisibility,
 }
 
@@ -71,7 +76,8 @@ impl ListResourcesCommand {
         output_config: Arc<OutputConfig>,
         detail_level: u8,
         max_results: Option<NonZeroUsize>,
-        label_filter: Option<kamu_resources::ResourceLabelFilterInput>,
+        label_filter: Option<ResourceLabelFilterInput>,
+        owner: Option<ResourceRef>,
         visibility: ResourceVisibility,
     ) -> Self {
         let visibility = scope.effective_visibility(visibility);
@@ -85,6 +91,7 @@ impl ListResourcesCommand {
             detail_level,
             max_results,
             label_filter,
+            owner,
             visibility,
         }
     }
@@ -298,6 +305,7 @@ impl ListResourcesCommand {
                 .resource_facade
                 .search(kamu_resources_facade::SearchResourcesRequest {
                     selectors: selectors.to_vec(),
+                    owner: self.owner.clone(),
                     visibility: self.visibility,
                     pagination: PaginationOpts::from_max_results(max_results.get()),
                 })
@@ -309,6 +317,7 @@ impl ListResourcesCommand {
                     .resource_facade
                     .search(kamu_resources_facade::SearchResourcesRequest {
                         selectors: selectors.to_vec(),
+                        owner: self.owner.clone(),
                         visibility: self.visibility,
                         pagination,
                     })
@@ -339,16 +348,45 @@ impl ListResourcesCommand {
 
         let mut resources = self.search_resources(&selectors).await?;
 
-        // A single-type listing has one schema throughout, so the extra keys are
-        // inert there and the ordering matches what `list` produced before the
-        // merge.
-        resources.sort_by(|lhs, rhs| {
-            lhs.name
-                .cmp(&rhs.name)
-                .then_with(|| lhs.schema.cmp(&rhs.schema))
-                .then_with(|| lhs.id.to_string().cmp(&rhs.id.to_string()))
-        });
+        // A listing of deleted resources runs newest deletion first, so only
+        // the live ones, which precede them, are sorted by name.
+        let sorted_count = if self.visibility.includes_deleted() {
+            resources
+                .iter()
+                .take_while(|resource| !Self::is_being_deleted_or_deleted(resource))
+                .count()
+        } else {
+            resources.len()
+        };
+
+        resources[..sorted_count].sort_by(Self::compare_by_name);
         Ok(resources)
+    }
+
+    /// By name, then type; under one name the live resource comes before those
+    /// being deleted.
+    fn compare_by_name(lhs: &ResourceSummaryView, rhs: &ResourceSummaryView) -> Ordering {
+        lhs.name
+            .cmp(&rhs.name)
+            .then_with(|| lhs.schema.cmp(&rhs.schema))
+            .then_with(|| {
+                Self::is_being_deleted_or_deleted(lhs).cmp(&Self::is_being_deleted_or_deleted(rhs))
+            })
+            .then_with(|| lhs.id.to_string().cmp(&rhs.id.to_string()))
+    }
+
+    fn is_being_deleted_or_deleted(resource: &ResourceSummaryView) -> bool {
+        match resource.status.as_ref().and_then(|status| status.phase) {
+            Some(ResourcePhase::Deleting | ResourcePhase::Deleted) => true,
+            Some(
+                ResourcePhase::Pending
+                | ResourcePhase::Reconciling
+                | ResourcePhase::Ready
+                | ResourcePhase::Degraded
+                | ResourcePhase::Failed,
+            )
+            | None => false,
+        }
     }
 
     fn make_writer(
@@ -593,8 +631,8 @@ impl ListResourcesScope {
         !matches!(self, Self::ByType(..))
     }
 
-    /// Ids always find resources being deleted, so a scope of ids alone
-    /// includes them; any other scope follows the requested visibility.
+    /// Ids find resources in any state, so a scope of ids alone includes
+    /// deleted ones; any other scope follows the requested visibility.
     pub(crate) fn effective_visibility(&self, requested: ResourceVisibility) -> ResourceVisibility {
         let only_ids = match self {
             Self::ByType(_, query) | Self::All(query) => Self::is_id_query(query.as_ref()),
@@ -604,7 +642,7 @@ impl ListResourcesScope {
         };
 
         if only_ids {
-            ResourceVisibility::IncludeDeleting
+            requested.of_ids()
         } else {
             requested
         }
@@ -647,7 +685,7 @@ enum ResourceGenericColumn {
 fn selectors_for_type(
     schema: &kamu_resources::TypeUri,
     query: Option<&kamu_resources::ResourceQuery>,
-    label_filter: Option<&kamu_resources::ResourceLabelFilterInput>,
+    label_filter: Option<&ResourceLabelFilterInput>,
 ) -> Vec<kamu_resources::ResourceSelector> {
     selectors_for_query(Some(schema), query, label_filter)
 }
@@ -655,7 +693,7 @@ fn selectors_for_type(
 /// The same, spanning every type.
 fn any_type_selectors(
     query: Option<&kamu_resources::ResourceQuery>,
-    label_filter: Option<&kamu_resources::ResourceLabelFilterInput>,
+    label_filter: Option<&ResourceLabelFilterInput>,
 ) -> Vec<kamu_resources::ResourceSelector> {
     selectors_for_query(None, query, label_filter)
 }
@@ -669,7 +707,7 @@ fn any_type_selectors(
 fn selectors_for_query(
     schema: Option<&kamu_resources::TypeUri>,
     query: Option<&kamu_resources::ResourceQuery>,
-    label_filter: Option<&kamu_resources::ResourceLabelFilterInput>,
+    label_filter: Option<&ResourceLabelFilterInput>,
 ) -> Vec<kamu_resources::ResourceSelector> {
     // `-l` narrows the whole invocation, which the facade expresses as the same
     // filter on every selector. See `with_labels` in the selection-resolution
@@ -708,6 +746,64 @@ fn selectors_for_query(
                 ..base()
             })
             .collect(),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Utc};
+    use kamu_resources::{ResourceID, ResourceStatusSummaryView};
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn test_live_resource_is_listed_before_those_being_deleted_under_its_name() {
+        // The ids would order them the other way round
+        let mut resources = [
+            summary(1, "b", ResourcePhase::Deleting),
+            summary(2, "b", ResourcePhase::Ready),
+            summary(3, "a", ResourcePhase::Deleting),
+        ];
+
+        resources.sort_by(ListResourcesCommand::compare_by_name);
+
+        assert_eq!(
+            resources
+                .iter()
+                .map(|resource| (
+                    resource.name.as_str(),
+                    resource.status.as_ref().unwrap().phase.unwrap()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("a", ResourcePhase::Deleting),
+                ("b", ResourcePhase::Ready),
+                ("b", ResourcePhase::Deleting)
+            ]
+        );
+    }
+
+    fn summary(id: u128, name: &str, phase: ResourcePhase) -> ResourceSummaryView {
+        ResourceSummaryView {
+            schema: "https://example.com/schemas/v1/Test".parse().unwrap(),
+            id: ResourceID::new(uuid::Uuid::from_u128(id)),
+            name: name.parse().unwrap(),
+            description: None,
+            generation: 1,
+            created_at: DateTime::<Utc>::UNIX_EPOCH,
+            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+            status: Some(ResourceStatusSummaryView {
+                phase: Some(phase),
+                observed_generation: None,
+                observed_at: None,
+                reconciled_generation: None,
+                reconciled_at: None,
+            }),
+            list_values: Vec::new(),
+        }
     }
 }
 

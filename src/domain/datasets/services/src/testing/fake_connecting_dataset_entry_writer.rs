@@ -33,9 +33,9 @@ impl FakeConnectingDatasetEntryWriter {
 impl DatasetEntryWriter for FakeConnectingDatasetEntryWriter {
     async fn create_entry(
         &self,
-        _dataset_handle: &odf::DatasetHandle,
-    ) -> Result<(), CreateDatasetEntryError> {
-        Ok(())
+        dataset_handle: &odf::DatasetHandle,
+    ) -> Result<odf::ResourceID, CreateDatasetEntryError> {
+        Ok(dataset_handle.id)
     }
 
     async fn rename_entry(

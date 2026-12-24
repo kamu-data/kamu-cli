@@ -65,7 +65,7 @@ pub(crate) fn new_dataset_entry_with(
     let (_, dataset_id) = odf::DatasetID::new_generated_ed25519();
 
     DatasetEntry::new(
-        odf::DatasetHandle::new(
+        odf::DatasetHandle::new_with_seeded_id(
             odf::ResourceOwnerHandle::new_user(
                 owner.resource_id,
                 owner.id.clone(),
@@ -111,7 +111,7 @@ pub(crate) async fn init_dataset_entry(
     let dataset_entry_repo = catalog.get_one::<dyn DatasetEntryRepository>().unwrap();
     dataset_entry_repo
         .save_dataset_entry(&DatasetEntry {
-            handle: odf::DatasetHandle::new(
+            handle: odf::DatasetHandle::new_with_seeded_id(
                 odf::ResourceOwnerHandle::new_user(
                     odf::ResourceID::new(uuid::Uuid::new_v4()),
                     account_id.clone(),

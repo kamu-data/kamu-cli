@@ -156,6 +156,7 @@ impl DatasetEntryIndexer {
             let dataset_entry = DatasetEntry::new(
                 DatasetHandle::new(
                     owner_handle,
+                    DatasetEntry::generate_resource_id(),
                     storage_entry.did,
                     storage_entry.alias.dataset_name,
                     storage_entry.kind,

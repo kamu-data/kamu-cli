@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.resource_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE (d.owner_id, lower(d.resource_name)) IN (\n                SELECT input_owner_id, lower(input_dataset_name)\n                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))\n            ORDER BY a.account_name, d.resource_name\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "did: _",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "dataset_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "resource_id: _",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "owner_id!: _",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "owner_did: _",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "owner_name!: _",
+        "type_info": "Varchar",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "name: _",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "resource_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "dataset_kind",
+            "kind": {
+              "Enum": [
+                "root",
+                "derivative"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "dataset_entries",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f78897165b7a1af994b77e38a9de2a9380e2b51d9a0ba4b40686ee19bbc10283"
+}

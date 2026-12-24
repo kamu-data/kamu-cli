@@ -7,8 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::hash::{Hash, Hasher};
 
 use crate::*;
 
@@ -216,12 +218,43 @@ impl From<auth::ResourceOwnerRef> for resources::ResourceRef {
     }
 }
 
+impl auth::ResourceOwnerRef {
+    /// Whether every field this reference gives agrees with `handle`. A type
+    /// given by its short name is compared with the last segment of the
+    /// handle's canonical type URI (`.../{context}/{version}/{TypeName}`).
+    pub fn matches(&self, handle: &auth::ResourceOwnerHandle) -> bool {
+        let Self {
+            r#type,
+            id,
+            did,
+            name,
+        } = self;
+
+        let type_matches = match r#type {
+            Some(resources::TypeRef::Uri(uri)) => *uri == handle.r#type,
+            Some(resources::TypeRef::Name(type_name)) => handle
+                .r#type
+                .as_str()
+                .rsplit_once('/')
+                .is_some_and(|(_, last_segment)| {
+                    type_name.as_str().eq_ignore_ascii_case(last_segment)
+                }),
+            None => true,
+        };
+
+        type_matches
+            && id.is_none_or(|id| id == handle.id)
+            && did.as_ref().is_none_or(|did| *did == handle.did)
+            && name.as_ref().is_none_or(|name| *name == handle.name)
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // ResourceOwnerHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-impl std::hash::Hash for auth::ResourceOwnerHandle {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+impl Hash for auth::ResourceOwnerHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
         // self.r#type.hash(state);
         self.id.hash(state);
         // self.did.hash(state);
@@ -381,6 +414,22 @@ impl From<auth::PrincipalHandle> for resources::ResourceRef {
     }
 }
 
+impl auth::PrincipalHandle {
+    /// Whether the principal is the node, acting in system work
+    pub fn is_node(&self) -> bool {
+        self.r#type == *auth::Node::type_uri()
+    }
+
+    /// The account of a principal that is a user; `None` for any other
+    /// principal
+    pub fn user_account_did(&self) -> Option<AccountID> {
+        if self.r#type != *auth::User::type_uri() {
+            return None;
+        }
+        self.did.clone().map(AccountID::from)
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // DatasetRef
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -443,9 +492,117 @@ impl From<datasets::DatasetRef> for resources::ResourceRef {
     }
 }
 
+impl datasets::DatasetRef {
+    /// Whether every field this reference gives agrees with `handle`
+    pub fn matches(&self, handle: &datasets::DatasetHandle) -> bool {
+        let Self {
+            account,
+            id,
+            did,
+            name,
+        } = self;
+
+        account
+            .as_ref()
+            .is_none_or(|account| account.matches(&handle.account))
+            && id.is_none_or(|id| id == handle.id)
+            && did.as_ref().is_none_or(|did| *did == handle.did)
+            && name.as_ref().is_none_or(|name| *name == handle.name)
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // DatasetHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl datasets::DatasetHandle {
+    pub fn new(
+        account: auth::ResourceOwnerHandle,
+        id: resources::ResourceID,
+        did: datasets::DatasetDid,
+        name: DatasetName,
+        kind: datasets::DatasetKind,
+    ) -> Self {
+        Self {
+            account,
+            id,
+            did,
+            name,
+            kind,
+        }
+    }
+
+    /// Handle for tests, with a resource ID derived from the DID, so handles
+    /// built separately for one dataset compare equal
+    #[cfg(feature = "testing")]
+    pub fn new_with_seeded_id(
+        account: auth::ResourceOwnerHandle,
+        did: datasets::DatasetDid,
+        name: DatasetName,
+        kind: datasets::DatasetKind,
+    ) -> Self {
+        let id = resources::ResourceID::new_seeded(did.as_did_str().to_string().as_bytes());
+        Self::new(account, id, did, name, kind)
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn new_seeded(
+        account: auth::ResourceOwnerHandle,
+        name: impl AsRef<str>,
+        kind: datasets::DatasetKind,
+    ) -> Self {
+        let did = {
+            let mut seed = Vec::new();
+            seed.extend(account.name.as_bytes());
+            seed.extend(name.as_ref().as_bytes());
+            datasets::DatasetDid::new_seeded_ed25519(&seed)
+        };
+
+        Self::new_with_seeded_id(
+            account,
+            did,
+            DatasetName::new_unchecked(&name.as_ref()),
+            kind,
+        )
+    }
+
+    pub fn alias(&self) -> DatasetAliasResolved {
+        DatasetAliasResolved {
+            account_name: self.account.name.cheap_clone(),
+            dataset_name: self.name.cheap_clone(),
+        }
+    }
+
+    pub fn as_local_ref(&self) -> DatasetRef {
+        DatasetRef::from(self)
+    }
+
+    pub fn as_any_ref(&self) -> DatasetRefAny {
+        DatasetRefAny::from(self)
+    }
+
+    // TODO: Create a by-ref version of alias
+    pub fn cmp_by_alias(&self, other: &Self) -> Ordering {
+        let ord = self.account.name.cmp(&other.account.name);
+        if !ord.is_eq() {
+            ord
+        } else {
+            self.name.cmp(&other.name)
+        }
+    }
+}
+
+impl Display for datasets::DatasetHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.account.name, self.name)
+    }
+}
+
+impl Hash for datasets::DatasetHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
 
 impl From<datasets::DatasetHandle> for resources::ResourceRef {
     fn from(value: datasets::DatasetHandle) -> Self {

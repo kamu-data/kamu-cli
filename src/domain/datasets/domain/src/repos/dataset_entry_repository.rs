@@ -44,6 +44,11 @@ pub trait DatasetEntryRepository: Send + Sync {
         dataset_id: &odf::DatasetID,
     ) -> Result<DatasetEntry, GetDatasetEntryError>;
 
+    async fn find_dataset_entry_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<DatasetEntry>, InternalError>;
+
     async fn get_multiple_dataset_entries<'a>(
         &'a self,
         dataset_ids: &[Cow<'a, odf::DatasetID>],
@@ -97,15 +102,6 @@ pub struct DatasetEntriesResolution {
 }
 
 impl DatasetEntriesResolution {
-    pub fn resolved_entries_owner_ids(&self) -> HashSet<odf::AccountID> {
-        self.resolved_entries
-            .iter()
-            .fold(HashSet::new(), |mut acc, entry| {
-                acc.insert(entry.handle.account.did.cheap_clone());
-                acc
-            })
-    }
-
     pub fn into_resolution_map(self) -> HashMap<odf::DatasetID, Option<DatasetEntry>> {
         let mut map =
             HashMap::with_capacity(self.resolved_entries.len() + self.unresolved_entries.len());

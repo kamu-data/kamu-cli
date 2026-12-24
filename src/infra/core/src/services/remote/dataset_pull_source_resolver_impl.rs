@@ -45,7 +45,7 @@ impl DatasetPullSourceResolverImpl {
 
 #[async_trait::async_trait]
 impl DatasetPullSourceResolver for DatasetPullSourceResolverImpl {
-    #[tracing::instrument(level = "debug", skip_all, fields(?target))]
+    #[tracing::instrument(level = "debug", skip_all, fields(%target))]
     async fn has_pull_source(&self, target: &odf::DatasetHandle) -> Result<bool, InternalError> {
         let remote_aliases = self
             .remote_alias_registry
@@ -54,7 +54,7 @@ impl DatasetPullSourceResolver for DatasetPullSourceResolverImpl {
         Ok(!remote_aliases.is_empty(RemoteAliasKind::Pull))
     }
 
-    #[tracing::instrument(level = "debug", skip_all, fields(?target))]
+    #[tracing::instrument(level = "debug", skip_all, fields(%target))]
     async fn find_pull_alias(
         &self,
         target: &odf::DatasetHandle,
@@ -70,7 +70,7 @@ impl DatasetPullSourceResolver for DatasetPullSourceResolverImpl {
         }
     }
 
-    #[tracing::instrument(level = "debug", skip_all, fields(?target))]
+    #[tracing::instrument(level = "debug", skip_all, fields(%target))]
     async fn resolve_pull_source(
         &self,
         target: &odf::DatasetHandle,

@@ -242,52 +242,149 @@ pub async fn test_resources_bare_id_selector(ctx: ResourceCtx) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Scenario: `--include-deleting` on `get` and `list`
+// Scenario: `--include-deleted`
 //
-// The flag also shows resources whose deletion waits for their controllers.
-// The controllers clean up once the delete command has finished, so a deleted
-// resource is gone with or without the flag.
+// Deletions are completed before the checks, so nothing is shown as `Deleting`.
+//
+// IMPORTANT: this scenario applies a `SecretSet` resource, so it must be wired
+// with `Options::with_kamu_config(fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG)`.
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub async fn test_resources_include_deleting(ctx: ResourceCtx) {
-    let kept = "kept-vars";
+pub async fn test_resources_deletion_visibility(ctx: ResourceCtx) {
+    let live = "live-vars";
+    let reused = "reused-vars";
     let gone = "gone-vars";
-    let vs_schema = fixtures::VARIABLE_SET_SCHEMA.to_string();
 
-    ctx.apply_variable_set(kept, "one").await;
-    ctx.apply_variable_set(gone, "two").await;
-
-    assert_eq!(
-        ctx.get_idents(["get", "vs/%", "--include-deleting"]).await,
-        vec![
-            (vs_schema.clone(), gone.to_string()),
-            (vs_schema.clone(), kept.to_string()),
-        ]
-    );
+    ctx.apply_variable_set(live, "one").await;
+    ctx.apply_variable_set(reused, "two").await;
+    ctx.apply_variable_set(gone, "three").await;
+    let reused_id = ctx.resource_id("vs", reused).await;
+    let gone_id = ctx.resource_id("vs", gone).await;
 
     ctx.assert_deleted(
         ["delete", "vs", gone, "--force"],
         &["VariableSet/gone-vars"],
     )
     .await;
+    ctx.wait_until_deleted(&gone_id).await;
+    ctx.assert_deleted(
+        ["delete", "vs", reused, "--force"],
+        &["VariableSet/reused-vars"],
+    )
+    .await;
+    ctx.wait_until_deleted(&reused_id).await;
+    ctx.apply_variable_set(reused, "four").await;
+    let new_id = ctx.resource_id("vs", reused).await;
 
+    // -- 1. A name finds deleted resources only when asked for ----------------
     ctx.assert_failure(
-        ["get", "vs", gone, "--include-deleting"],
+        ["get", "vs", gone],
         Some(&[&format!(
             "Resource '{gone}' of type 'VariableSet' was not found"
         )]),
     )
     .await;
+    assert_eq!(ctx.resource_id("vs", reused).await, new_id);
     assert_eq!(
-        ctx.get_idents(["get", "vs/%", "--include-deleting"]).await,
-        vec![(vs_schema, kept.to_string())]
+        ctx.get_ids_and_phases(&["vs", gone, "--include-deleted"])
+            .await,
+        [(gone_id.clone(), "Deleted".to_string())]
+    );
+    let reused_phases = ctx
+        .get_ids_and_phases(&["vs", reused, "--include-deleted"])
+        .await;
+    assert_eq!(
+        reused_phases.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        [&new_id, &reused_id],
+        "the live resource comes first"
     );
 
-    let listed = ctx.stdout(["list", "vs", "--include-deleting"]).await;
-    assert!(
-        listed.contains(kept) && !listed.contains(gone),
-        "`list vs --include-deleting` should show only {kept}, got:\n{listed}"
+    // -- 2. An id finds a resource in any state -------------------------------
+    for args in [vec![gone_id.as_str()], vec!["vs", gone_id.as_str()]] {
+        assert_eq!(
+            ctx.get_ids_and_phases(&args).await,
+            [(gone_id.clone(), "Deleted".to_string())]
+        );
+    }
+    ctx.assert_failure(
+        ["delete", &gone_id, "--force"],
+        Some(&[r"Resource with id .+ was not found"]),
+    )
+    .await;
+
+    // -- 3. Deleted resources are listed last, newest deletion first ----------
+    let expected = [(live, false), (reused, false), (reused, true), (gone, true)];
+    for (args, expected) in [
+        (["%", "--include-deleted"].as_slice(), expected.as_slice()),
+        (
+            &["vs", "--include-deleted", "--max-results", "3"],
+            &expected[..3],
+        ),
+    ] {
+        let listed = ctx.list_names_and_phases(args).await;
+        assert_eq!(
+            listed
+                .iter()
+                .map(|(name, phase)| (name.as_str(), phase == "Deleted"))
+                .collect::<Vec<_>>(),
+            expected,
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        ctx.list_names_and_phases(&["vs"])
+            .await
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+        [live, reused]
     );
+    assert_eq!(
+        ctx.list_names_and_phases(&[&gone_id]).await,
+        [(gone, "Deleted")].map(to_owned_pair)
+    );
+
+    // -- 4. The summary counts deleted resources ------------------------------
+    assert_eq!(ctx.summary_count(fixtures::VARIABLE_SET_SCHEMA).await, 4);
+    let summary = ctx.stdout(["summary", "-o", "table"]).await;
+    assert_output_contains_all(&summary, &["Deleting", "Deleted"], "summary -o table");
+
+    // -- 5. Datasets do not take the option -----------------------------------
+    ctx.assert_failure(
+        ["list", "datasets", "--include-deleted"],
+        Some(&["--include-deleted is supported only when listing resources"]),
+    )
+    .await;
+
+    // -- 6. Deleted secrets are not revealed ----------------------------------
+    let secrets = "gone-secrets";
+    ctx.apply_secret_set(secrets, "some-token", "some-password")
+        .await;
+    let secrets_id = ctx.resource_id("ss", secrets).await;
+    ctx.assert_deleted(
+        ["delete", "ss", secrets, "--force"],
+        &["SecretSet/gone-secrets"],
+    )
+    .await;
+    ctx.wait_until_deleted(&secrets_id).await;
+
+    for format in [["-o", "yaml"].as_slice(), &["-o", "yaml", "--spec"]] {
+        let encrypted = ctx
+            .stdout(["get", &secrets_id].iter().chain(format).copied())
+            .await;
+        assert!(
+            encrypted.contains("jwe") && !encrypted.contains("some-password"),
+            "the spec of a deleted secret set stays readable encrypted, got:\n{encrypted}"
+        );
+        ctx.assert_failure(
+            ["get", &secrets_id, "--revealed"]
+                .iter()
+                .chain(format)
+                .copied(),
+            Some(&[r"Resource .+ is deleted, its spec cannot be revealed"]),
+        )
+        .await;
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -307,6 +404,12 @@ async fn seed_delete_fixtures(
         .await;
     ctx.apply_secret_set(temp_secrets, "temp-token", "temp-password")
         .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn to_owned_pair((name, phase): (&str, &str)) -> (String, String) {
+    (name.to_string(), phase.to_string())
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

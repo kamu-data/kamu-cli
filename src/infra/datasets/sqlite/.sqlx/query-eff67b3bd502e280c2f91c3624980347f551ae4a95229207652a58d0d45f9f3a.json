@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO dataset_entries(dataset_id, resource_id, owner_id, resource_name, created_at, kind)\n                VALUES ($1, $2, $3, $4, $5, $6)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "eff67b3bd502e280c2f91c3624980347f551ae4a95229207652a58d0d45f9f3a"
+}

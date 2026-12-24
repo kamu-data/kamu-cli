@@ -841,7 +841,8 @@ Returns manifest representation of a resource
   Default value: `100`
 * `--unbounded` — Disable the limit for expanding selectors
 * `-l`, `--label <LABEL_SELECTOR>` — Narrow the selection to resources carrying all of the given labels, as `key=value` pairs (repeatable, or comma-separated)
-* `--include-deleting` — Also include resources whose deletion is in progress
+* `--owner <OWNER>` — Narrow the selection to resources owned by the given one: `type/name`, `type/<id>` or `<id>`. A name must be that of a live resource; an ID also finds the resources of an owner that is gone
+* `--include-deleted` — Also include deleted resources, until they are purged
 
 Returns the current state of one or more resources as YAML or JSON.
 
@@ -1105,10 +1106,11 @@ List datasets or resources
     Parquet columnar storage. Only available when exporting to file(s)
 
 * `-w`, `--wide` — Show more details (repeat for more)
-* `--max-results <N>` — Maximum number of results to list
+* `--max-results <N>` — Maximum number of results to list. Resources are kept by last update, newest first, and then sorted by name, so the limit may leave out the live resource of a name in favor of one being deleted
 * `--unbounded` — Disable the result limit
 * `-l`, `--label <LABEL_SELECTOR>` — Narrow the listing to resources carrying all of the given labels, as `key=value` pairs (repeatable, or comma-separated)
-* `--include-deleting` — Also include resources whose deletion is in progress
+* `--owner <OWNER>` — Narrow the listing to resources owned by the given one: `type/name`, `type/<id>` or `<id>`. A name must be that of a live resource; an ID also finds the resources of an owner that is gone
+* `--include-deleted` — Also include deleted resources, until they are purged
 
 **Examples:**
 
@@ -1156,6 +1158,10 @@ To list only resources carrying a label:
 To require several labels at once:
 
     kamu list variablesets -l environment=production,tier=backend
+
+To list the resources of any type that a resource owns:
+
+    kamu list '%' --owner variablesets/app-config
 
 To get a machine-readable list of all resources:
 

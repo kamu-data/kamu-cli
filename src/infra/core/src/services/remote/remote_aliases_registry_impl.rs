@@ -66,7 +66,7 @@ impl RemoteAliasesRegistryImpl {
 
 #[async_trait::async_trait]
 impl RemoteAliasesRegistry for RemoteAliasesRegistryImpl {
-    #[tracing::instrument(level = "debug", skip_all, fields(?dataset_handle))]
+    #[tracing::instrument(level = "debug", skip_all, fields(%dataset_handle))]
     async fn get_remote_aliases(
         &self,
         dataset_handle: &odf::DatasetHandle,

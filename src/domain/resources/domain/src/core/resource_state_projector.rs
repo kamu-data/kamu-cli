@@ -115,7 +115,7 @@ where
             headers.deleted_at = Some(e.event_time);
             headers.status_generation += 1;
             headers.updated_at = e.event_time;
-            headers.name = e.tombstone_name;
+            s.status_mut().mark_deleted();
             align_phase(&mut s);
 
             Ok(s)

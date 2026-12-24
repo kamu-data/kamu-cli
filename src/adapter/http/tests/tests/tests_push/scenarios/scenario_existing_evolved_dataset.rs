@@ -61,7 +61,7 @@ impl<TServerHarness: ServerSideHarness> SmartPushExistingEvolvedDatasetScenario<
 
         let foo_name = odf::DatasetName::new_unchecked("foo");
 
-        let server_dataset_handle = odf::DatasetHandle::new(
+        let server_dataset_handle = odf::DatasetHandle::new_with_seeded_id(
             server_harness.server_account_handle(),
             client_create_result.handle.did.clone(),
             foo_name.clone(),

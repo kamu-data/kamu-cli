@@ -179,6 +179,22 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         Ok(self.with_current_owner(entry).await?)
     }
 
+    async fn find_dataset_entry_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<DatasetEntry>, InternalError> {
+        let maybe_entry = self.state.rows.read(self.transaction_id, |rows| {
+            rows.iter()
+                .map(|(_, entry)| entry)
+                .find(|entry| &entry.handle.id == resource_id)
+                .cloned()
+        });
+        match maybe_entry {
+            Some(entry) => Ok(Some(self.with_current_owner(entry).await?)),
+            None => Ok(None),
+        }
+    }
+
     async fn get_multiple_dataset_entries<'a>(
         &'a self,
         dataset_ids: &[Cow<'a, odf::DatasetID>],
@@ -277,6 +293,18 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                         handle.name.clone(),
                     )
                     .into());
+                }
+                if rows
+                    .view()
+                    .iter()
+                    .any(|(_, entry)| entry.handle.id == handle.id)
+                {
+                    // A resource ID is generated per new entry; a reused one is a bug
+                    return InternalError::bail(format!(
+                        "Dataset resource ID {} is already taken",
+                        handle.id
+                    ))
+                    .map_err(SaveDatasetEntryError::Internal);
                 }
 
                 names.put(name_key.clone(), handle.did.clone());

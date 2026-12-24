@@ -79,23 +79,6 @@ impl DatasetEnvVar {
         }
         Ok(std::str::from_utf8(&self.value).unwrap().to_string())
     }
-
-    pub fn generate_new_value(
-        &self,
-        dataset_env_var_new_value: &DatasetEnvVarValue,
-        encryption_key: &str,
-    ) -> Result<(Vec<u8>, Option<Vec<u8>>), EncryptionError> {
-        let new_value_and_nonce = match dataset_env_var_new_value {
-            DatasetEnvVarValue::Secret(secret_value) => {
-                let encryptor = AesGcmEncryptor::try_new(encryption_key)?;
-                let encryption_res =
-                    encryptor.encrypt_bytes(secret_value.expose_secret().as_bytes())?;
-                (encryption_res.0, Some(encryption_res.1))
-            }
-            DatasetEnvVarValue::Regular(value) => (value.as_bytes().to_vec(), None),
-        };
-        Ok(new_value_and_nonce)
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -157,7 +140,7 @@ impl SecretsEncryptionConfig {
 
     /// Build a [`SecretCryptor`] from the configured encryption key.
     ///
-    /// Used by `SecretSet` secret handling (sanitizer, reveal, controller) to
+    /// Used by `SecretSet` secret handling (pre-apply hook, reveal, controller) to
     /// produce/consume `contentEncoding: "jwe"` values and to decrypt the
     /// legacy `contentEncoding: "aes256gcm"` form emitted by the env-var
     /// backfill migrations, and to encrypt/decrypt the read-side projection's

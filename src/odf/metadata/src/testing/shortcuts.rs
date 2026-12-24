@@ -8,8 +8,8 @@
 // by the Apache License, Version 2.0.
 
 use crate::auth::{AccountDid, AccountName};
-use crate::datasets::DatasetKind;
-use crate::datasets::legacy::{DatasetAlias, DatasetHandle, DatasetName};
+use crate::datasets::legacy::{DatasetAlias, DatasetName};
+use crate::datasets::{DatasetHandle, DatasetKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

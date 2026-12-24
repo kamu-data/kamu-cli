@@ -17,6 +17,7 @@ use kamu_datasets::{
     CreateDatasetResult,
     CreateDatasetUseCase,
     CreateDatasetUseCaseOptions,
+    DatasetEntry,
     ResolvedDataset,
 };
 
@@ -60,14 +61,16 @@ impl CreateDatasetUseCase for CreateDatasetUseCaseImpl {
 
         let dataset_handle = odf::DatasetHandle::new(
             account_handle,
+            DatasetEntry::generate_resource_id(),
             seed_block.event.dataset_id.clone(),
             dataset_alias.dataset_name.clone(),
             seed_block.event.dataset_kind,
         );
 
         // Dataset entry goes first, this guarantees name collision check
-        self.create_helper
-            .create_dataset_entry(&dataset_handle)
+        let dataset_handle = self
+            .create_helper
+            .create_dataset_entry(dataset_handle)
             .await?;
 
         // Make storage level dataset (no HEAD yet)
