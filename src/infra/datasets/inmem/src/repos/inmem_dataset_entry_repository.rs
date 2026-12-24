@@ -186,7 +186,7 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         let maybe_entry = self.state.rows.read(self.transaction_id, |rows| {
             rows.iter()
                 .map(|(_, entry)| entry)
-                .find(|entry| &entry.resource_id == resource_id)
+                .find(|entry| &entry.handle.id == resource_id)
                 .cloned()
         });
         match maybe_entry {
@@ -297,12 +297,12 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
                 if rows
                     .view()
                     .iter()
-                    .any(|(_, entry)| entry.resource_id == dataset_entry.resource_id)
+                    .any(|(_, entry)| entry.handle.id == handle.id)
                 {
                     // A resource ID is generated per new entry; a reused one is a bug
                     return InternalError::bail(format!(
                         "Dataset resource ID {} is already taken",
-                        dataset_entry.resource_id
+                        handle.id
                     ))
                     .map_err(SaveDatasetEntryError::Internal);
                 }

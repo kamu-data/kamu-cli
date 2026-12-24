@@ -115,7 +115,7 @@ mod tests {
         }
 
         fn existing_root(&self) -> odf::DatasetHandle {
-            odf::DatasetHandle::new(
+            odf::DatasetHandle::new_with_seeded_id(
                 odf::ResourceOwnerHandle::new_user_seeded("kamu"),
                 self.id(b"existing"),
                 odf::DatasetName::new_unchecked("foo"),

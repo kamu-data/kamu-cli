@@ -65,7 +65,7 @@ async fn do_test_sync(
     mock_dataset_entry_writer_bar
         .expect_create_entry()
         .times(1)
-        .returning(|_| Ok(()));
+        .returning(|handle| Ok(handle.id));
 
     let catalog_bar = SyncWorkspaceCatalog::new(tmp_workspace_dir_bar)
         .with_ipfs(ipfs_gateway, ipfs_client)

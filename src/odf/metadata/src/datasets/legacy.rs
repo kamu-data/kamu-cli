@@ -19,6 +19,7 @@ use url::Url;
 use super::*;
 use crate::auth::AccountName;
 use crate::formats::*;
+use crate::resources::ResourceID;
 use crate::storage::RepoName;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -36,6 +37,9 @@ use crate::storage::RepoName;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct DatasetHandle {
     pub account: crate::auth::ResourceOwnerHandle,
+    /// ID of the dataset resource, permanent once assigned and local to the
+    /// node, unlike `did`
+    pub id: ResourceID,
     pub did: DatasetDid,
     pub name: DatasetName,
     pub kind: DatasetKind,
@@ -44,16 +48,31 @@ pub struct DatasetHandle {
 impl DatasetHandle {
     pub fn new(
         account: crate::auth::ResourceOwnerHandle,
+        id: ResourceID,
         did: DatasetDid,
         name: DatasetName,
         kind: DatasetKind,
     ) -> Self {
         Self {
             account,
+            id,
             did,
             name,
             kind,
         }
+    }
+
+    /// Handle for tests, with a resource ID derived from the DID, so handles
+    /// built separately for one dataset compare equal
+    #[cfg(feature = "testing")]
+    pub fn new_with_seeded_id(
+        account: crate::auth::ResourceOwnerHandle,
+        did: DatasetDid,
+        name: DatasetName,
+        kind: DatasetKind,
+    ) -> Self {
+        let id = ResourceID::new_seeded(did.as_did_str().to_string().as_bytes());
+        Self::new(account, id, did, name, kind)
     }
 
     #[cfg(feature = "testing")]
@@ -69,12 +88,12 @@ impl DatasetHandle {
             DatasetDid::new_seeded_ed25519(&seed)
         };
 
-        Self {
+        Self::new_with_seeded_id(
             account,
             did,
-            name: DatasetName::new_unchecked(&name.as_ref()),
+            DatasetName::new_unchecked(&name.as_ref()),
             kind,
-        }
+        )
     }
 
     pub fn alias(&self) -> DatasetAliasResolved {

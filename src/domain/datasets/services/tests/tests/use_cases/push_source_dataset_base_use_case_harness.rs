@@ -139,7 +139,7 @@ impl PushSourceDatasetBaseUseCaseHarness {
         .await
         .unwrap();
 
-        let handle = odf::DatasetHandle::new(
+        let handle = odf::DatasetHandle::new_with_seeded_id(
             odf::ResourceOwnerHandle::new_user_seeded(&DEFAULT_ACCOUNT_NAME),
             store_result.did,
             alias.dataset_name,

@@ -229,7 +229,6 @@ impl FlowHarness {
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
             handle: handle.clone(),
             created_at: self.now(),
-            resource_id: DatasetEntry::generate_resource_id(),
         });
 
         self.outbox
@@ -267,7 +266,6 @@ impl FlowHarness {
         self.fake_dataset_entry_service.add_entry(DatasetEntry {
             handle: handle.clone(),
             created_at: self.now(),
-            resource_id: DatasetEntry::generate_resource_id(),
         });
 
         self.outbox

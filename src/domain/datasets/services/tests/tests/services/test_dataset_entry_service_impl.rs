@@ -162,7 +162,7 @@ async fn test_indexes_datasets_correctly(tenancy_config: TenancyConfig) {
     dataset_entries.sort_by(|l, r| l.handle.name.cmp(&r.handle.name));
 
     // Each indexed entry gets a resource ID of its own
-    let resource_ids: Vec<_> = dataset_entries.iter().map(|e| e.resource_id).collect();
+    let resource_ids: Vec<_> = dataset_entries.iter().map(|e| e.handle.id).collect();
     assert_eq!(resource_ids.iter().collect::<HashSet<_>>().len(), 3);
 
     assert_eq!(
@@ -174,11 +174,11 @@ async fn test_indexes_datasets_correctly(tenancy_config: TenancyConfig) {
                         owner_account_id_1.clone(),
                         odf::AccountName::new_unchecked("user1")
                     ),
+                    resource_ids[0],
                     dataset_id_1,
                     odf::DatasetName::new_unchecked(dataset_name_1),
                     odf::DatasetKind::Root,
                 ),
-                resource_id: resource_ids[0],
                 created_at: frozen_time_point(),
             },
             DatasetEntry {
@@ -188,11 +188,11 @@ async fn test_indexes_datasets_correctly(tenancy_config: TenancyConfig) {
                         owner_account_id_1.clone(),
                         odf::AccountName::new_unchecked("user1")
                     ),
+                    resource_ids[1],
                     dataset_id_2,
                     odf::DatasetName::new_unchecked(dataset_name_2),
                     odf::DatasetKind::Root,
                 ),
-                resource_id: resource_ids[1],
                 created_at: frozen_time_point(),
             },
             DatasetEntry {
@@ -202,11 +202,11 @@ async fn test_indexes_datasets_correctly(tenancy_config: TenancyConfig) {
                         owner_account_id_2.clone(),
                         odf::AccountName::new_unchecked("user2")
                     ),
+                    resource_ids[2],
                     dataset_id_3,
                     odf::DatasetName::new_unchecked(dataset_name_3),
                     odf::DatasetKind::Root,
                 ),
-                resource_id: resource_ids[2],
                 created_at: frozen_time_point(),
             }
         ],
@@ -333,7 +333,7 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
         (&account_4_not_created, "dataset-6-not-created"),
     ]
     .map(|(account, dataset_name)| {
-        odf::DatasetHandle::new(
+        odf::DatasetHandle::new_with_seeded_id(
             account.clone().into(),
             odf::DatasetID::new_seeded_ed25519(dataset_name.as_bytes()),
             odf::DatasetName::new_unchecked(dataset_name),
@@ -652,6 +652,37 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
             );
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_create_entry_again_keeps_the_resource_id() {
+    let harness = DatasetEntryServiceHarness::new(
+        TestDatasetEntryRepository::InMemory,
+        TenancyConfig::MultiTenant,
+    );
+    let created = harness.create_dataset("alice", "foo").await;
+
+    let again = odf::DatasetHandle {
+        id: DatasetEntry::generate_resource_id(),
+        ..created.clone()
+    };
+    let id = harness
+        .dataset_entry_writer
+        .create_entry(&again)
+        .await
+        .unwrap();
+
+    assert_eq!(id, created.id);
+    assert_eq!(
+        harness
+            .resolve(&created.did.as_local_ref())
+            .await
+            .unwrap()
+            .id,
+        created.id
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1079,7 +1110,7 @@ impl DatasetEntryServiceHarness {
         let account = Account::test(odf::AccountID::new_generated_ed25519().1, account_name);
         self.account_repo.save_account(&account).await.unwrap();
 
-        let dataset_handle = odf::DatasetHandle::new(
+        let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
             account.into(),
             odf::DatasetID::new_seeded_ed25519(dataset_name.as_bytes()),
             odf::DatasetName::new_unchecked(dataset_name),

@@ -1905,7 +1905,7 @@ const HAS_MORE_TESTER_SCRIPT: &str = indoc! {r#"
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 fn mock_dataset_handle() -> odf::DatasetHandle {
-    odf::DatasetHandle::new(
+    odf::DatasetHandle::new_with_seeded_id(
         odf::ResourceOwnerHandle::new_user_seeded("kamu"),
         odf::DatasetID::new_seeded_ed25519(b"foo"),
         odf::DatasetName::new_unchecked("foo"),

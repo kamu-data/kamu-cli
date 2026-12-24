@@ -28,6 +28,7 @@ pub use sync::*;
 pub use transform::*;
 pub use watermark::*;
 
+#[cfg(feature = "testing")]
 mod dataset_registry_solo_unit_bridge;
 mod dataset_update_kind_resolver_impl;
 mod export_service_impl;
@@ -41,6 +42,7 @@ mod schema_service_impl;
 mod session_context_builder;
 mod verification_service_impl;
 
+#[cfg(feature = "testing")]
 pub use dataset_registry_solo_unit_bridge::*;
 pub use dataset_update_kind_resolver_impl::*;
 pub use export_service_impl::*;

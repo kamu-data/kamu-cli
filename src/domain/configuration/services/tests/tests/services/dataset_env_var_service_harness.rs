@@ -131,7 +131,7 @@ impl DatasetEnvVarServiceHarness {
             .unwrap();
 
         repo.save_dataset_entry(&DatasetEntry::new(
-            odf::DatasetHandle::new(
+            odf::DatasetHandle::new_with_seeded_id(
                 odf::ResourceOwnerHandle::new(
                     odf::meta::auth::User::type_uri().clone(),
                     ResourceID::new(uuid::Uuid::new_v4()),
@@ -142,7 +142,6 @@ impl DatasetEnvVarServiceHarness {
                 odf::DatasetName::new_unchecked("test-dataset"),
                 odf::DatasetKind::Root,
             ),
-            DatasetEntry::generate_resource_id(),
             Utc::now(),
         ))
         .await

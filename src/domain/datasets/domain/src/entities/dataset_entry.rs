@@ -15,22 +15,12 @@ use chrono::{DateTime, Utc};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetEntry {
     pub handle: odf::DatasetHandle,
-    /// ID of the dataset resource, permanent once assigned
-    pub resource_id: odf::ResourceID,
     pub created_at: DateTime<Utc>,
 }
 
 impl DatasetEntry {
-    pub fn new(
-        handle: odf::DatasetHandle,
-        resource_id: odf::ResourceID,
-        created_at: DateTime<Utc>,
-    ) -> Self {
-        Self {
-            handle,
-            resource_id,
-            created_at,
-        }
+    pub fn new(handle: odf::DatasetHandle, created_at: DateTime<Utc>) -> Self {
+        Self { handle, created_at }
     }
 
     /// A fresh resource ID for a new entry; an existing entry keeps its own
@@ -45,7 +35,7 @@ impl DatasetEntry {
     ) -> odf::metadata::datasets::DatasetHandle {
         odf::metadata::datasets::DatasetHandle {
             account,
-            id: self.resource_id,
+            id: self.handle.id,
             did: self.handle.did.clone(),
             name: odf::metadata::resources::ResourceName::new_unchecked(self.handle.name.as_str()),
             kind: self.handle.kind,
@@ -83,7 +73,6 @@ impl From<DatasetEntryRowModel> for DatasetEntry {
         }: DatasetEntryRowModel,
     ) -> Self {
         Self {
-            resource_id,
             handle: odf::DatasetHandle {
                 account: odf::ResourceOwnerHandle {
                     r#type: odf::meta::auth::User::type_uri().cheap_clone(),
@@ -91,6 +80,7 @@ impl From<DatasetEntryRowModel> for DatasetEntry {
                     did: owner_did,
                     name: owner_name,
                 },
+                id: resource_id,
                 did,
                 name,
                 kind,

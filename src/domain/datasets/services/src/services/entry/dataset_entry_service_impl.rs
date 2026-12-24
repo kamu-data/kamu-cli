@@ -1025,24 +1025,20 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
     async fn create_entry(
         &self,
         dataset_handle: &odf::DatasetHandle,
-    ) -> Result<(), CreateDatasetEntryError> {
+    ) -> Result<odf::ResourceID, CreateDatasetEntryError> {
         match self
             .dataset_entry_repo
             .get_dataset_entry(&dataset_handle.did)
             .await
         {
-            Ok(_) => return Ok(()), // idempotent handling of duplicates
+            Ok(entry) => return Ok(entry.handle.id), // idempotent handling of duplicates
             Err(GetDatasetEntryError::NotFound(_)) => { /* happy case, create record */ }
             Err(GetDatasetEntryError::Internal(e)) => {
                 return Err(CreateDatasetEntryError::Internal(e));
             }
         }
 
-        let entry = DatasetEntry::new(
-            dataset_handle.clone(),
-            DatasetEntry::generate_resource_id(),
-            self.time_source.now(),
-        );
+        let entry = DatasetEntry::new(dataset_handle.clone(), self.time_source.now());
 
         self.dataset_entry_repo
             .save_dataset_entry(&entry)
@@ -1057,7 +1053,7 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
 
         self.update_entries_cache(std::iter::once(&entry));
 
-        Ok(())
+        Ok(entry.handle.id)
     }
 
     async fn rename_entry(

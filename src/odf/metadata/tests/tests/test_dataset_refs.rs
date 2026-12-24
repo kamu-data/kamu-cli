@@ -89,7 +89,7 @@ fn test_dataset_ref_pattern_match() {
 
     // Test match of DatasetRefPattern is Pattern type
     let dataset_name = "net.example.com";
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),
@@ -99,7 +99,7 @@ fn test_dataset_ref_pattern_match() {
     assert!(!pattern.matches(&dataset_handle));
 
     let dataset_name = "net.example.odf";
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),
@@ -110,7 +110,7 @@ fn test_dataset_ref_pattern_match() {
 
     let dataset_name = "net.example.odf";
     let dataset_account = "account1";
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded(dataset_account),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),
@@ -125,7 +125,7 @@ fn test_dataset_ref_pattern_match() {
 
     let expression = format!("{dataset_account}/{dataset_name_pattern}");
     let pattern = DatasetRefPattern::from_str(expression.as_str()).unwrap();
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded(dataset_account),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),
@@ -135,7 +135,7 @@ fn test_dataset_ref_pattern_match() {
     assert!(pattern.matches(&dataset_handle));
 
     let dataset_account = "account2";
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded(dataset_account),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),
@@ -147,7 +147,7 @@ fn test_dataset_ref_pattern_match() {
     // Test match of DatasetRefPattern is Ref type
     let pattern = DatasetRefPattern::from_str(dataset_id_str).unwrap();
     let dataset_name = "net.example.com";
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),
@@ -158,7 +158,7 @@ fn test_dataset_ref_pattern_match() {
 
     let expression = "net.example.com";
     let pattern = DatasetRefPattern::from_str(expression).unwrap();
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         DatasetName::from_str(expression).unwrap(),
@@ -169,7 +169,7 @@ fn test_dataset_ref_pattern_match() {
     let expression = "nEt.eXample%";
     let dataset_name = "net.example.com";
     let pattern = DatasetRefPattern::from_str(expression).unwrap();
-    let dataset_handle = DatasetHandle::new(
+    let dataset_handle = DatasetHandle::new_with_seeded_id(
         ResourceOwnerHandle::new_user_seeded("kamu"),
         default_dataset_id.clone(),
         DatasetName::from_str(dataset_name).unwrap(),

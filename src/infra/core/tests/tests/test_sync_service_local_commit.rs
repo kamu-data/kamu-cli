@@ -506,7 +506,7 @@ impl LocalPullHarness {
                     )
                     .into())
                 } else {
-                    Ok(())
+                    Ok(handle.id)
                 }
             });
 
@@ -908,7 +908,7 @@ impl LocalPullHarness {
             .store_dataset(seed_block, odf::dataset::StoreDatasetOpts::default())
             .await
             .unwrap();
-        let handle = odf::DatasetHandle::new(
+        let handle = odf::DatasetHandle::new_with_seeded_id(
             odf::ResourceOwnerHandle::new_user_seeded("kamu"),
             stored.did,
             odf::DatasetName::new_unchecked(dataset_name),

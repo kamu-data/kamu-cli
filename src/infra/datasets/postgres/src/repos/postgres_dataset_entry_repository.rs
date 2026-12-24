@@ -431,7 +431,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 VALUES ($1, $2, $3, $4, $5, ($6::text)::dataset_kind)
             "#,
             stack_dataset_id.as_str(),
-            *dataset_entry.resource_id.as_ref(),
+            *dataset_entry.handle.id.as_ref(),
             stack_owner_id.as_str(),
             dataset_entry.handle.name.as_str(),
             dataset_entry.created_at,

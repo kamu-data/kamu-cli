@@ -416,7 +416,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
         let stack_owner_id = dataset_entry.handle.account.did.as_stack_string();
         let owner_id_as_str = stack_owner_id.as_str();
         let dataset_name_as_str = dataset_entry.handle.name.as_str();
-        let resource_id = dataset_entry.resource_id.as_ref();
+        let resource_id = dataset_entry.handle.id.as_ref();
 
         sqlx::query!(
             r#"

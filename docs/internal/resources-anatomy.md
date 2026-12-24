@@ -176,8 +176,8 @@ The behaviorally-significant consequences of adopting these shapes:
   a resource yet; `resource_id` is an artificial, stable id assigned per account
   (`kamu_accounts::Account::resource_id`) in preparation for `Account` eventually becoming a
   projection of an account resource — no account-resource events/history exist today.
-- **Datasets have resource ids too, without being resources.** `DatasetEntry::resource_id` is a
-  random UUID created with the entry (`DatasetEntry::generate_resource_id`) and stored on
+- **Datasets have resource ids too, without being resources.** `odf::DatasetHandle::id` is a random
+  UUID created with the dataset entry (`DatasetEntry::generate_resource_id`) and stored on
   `dataset_entries.resource_id` (unique). Renames and owner renames keep it; it is the id datasets
   keep when they become resources, because immutable specs refer to it.
   `DatasetEntryService::resolve_dataset_handle` turns an ODF `datasets::DatasetRef` into the

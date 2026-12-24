@@ -23,6 +23,7 @@ use kamu_datasets::{
     CreateDatasetFromSnapshotUseCase,
     CreateDatasetResult,
     CreateDatasetUseCaseOptions,
+    DatasetEntry,
     DatasetRegistry,
     ResolvedDataset,
 };
@@ -117,14 +118,16 @@ impl CreateDatasetFromSnapshotUseCase for CreateDatasetFromSnapshotUseCaseImpl {
 
         let dataset_handle = odf::DatasetHandle::new(
             account_handle,
+            DatasetEntry::generate_resource_id(),
             dataset_did,
             snapshot.name.dataset_name,
             snapshot.kind,
         );
 
         // Dataset entry goes first, this guarantees name collision check
-        self.create_helper
-            .create_dataset_entry(&dataset_handle)
+        let dataset_handle = self
+            .create_helper
+            .create_dataset_entry(dataset_handle)
             .await?;
 
         if let Some(did_secret_encryption_key) = &self.did_secret_encryption_key {

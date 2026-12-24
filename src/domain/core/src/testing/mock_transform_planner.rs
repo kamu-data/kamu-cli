@@ -83,7 +83,7 @@ impl MockTransformPlanner {
     ) -> Self {
         self.make_expect_elaborate_transform_error(target_alias, || {
             InvalidInputIntervalError {
-                input_dataset: Self::diverged_input(),
+                input_dataset: Self::diverged_input().into(),
                 head: odf::Multihash::from_digest_sha3_256(b"head"),
                 tail: odf::Multihash::from_digest_sha3_256(b"tail"),
             }

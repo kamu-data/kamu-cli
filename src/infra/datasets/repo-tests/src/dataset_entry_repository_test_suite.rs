@@ -95,7 +95,7 @@ pub async fn test_find_dataset_entry_by_resource_id(catalog: &dill::Catalog) {
 
     assert_matches!(
         dataset_entry_repo
-            .find_dataset_entry_by_resource_id(&dataset_entry.resource_id)
+            .find_dataset_entry_by_resource_id(&dataset_entry.handle.id)
             .await,
         Ok(None)
     );
@@ -105,7 +105,7 @@ pub async fn test_find_dataset_entry_by_resource_id(catalog: &dill::Catalog) {
     }
     assert_eq!(
         dataset_entry_repo
-            .find_dataset_entry_by_resource_id(&dataset_entry.resource_id)
+            .find_dataset_entry_by_resource_id(&dataset_entry.handle.id)
             .await
             .unwrap(),
         Some(dataset_entry.clone())
@@ -125,7 +125,7 @@ pub async fn test_find_dataset_entry_by_resource_id(catalog: &dill::Catalog) {
     account_repo.update_account(&renamed_account).await.unwrap();
 
     let found = dataset_entry_repo
-        .find_dataset_entry_by_resource_id(&dataset_entry.resource_id)
+        .find_dataset_entry_by_resource_id(&dataset_entry.handle.id)
         .await
         .unwrap()
         .unwrap();
@@ -157,10 +157,8 @@ pub async fn test_try_save_dataset_entry_with_taken_resource_id(catalog: &dill::
         .await
         .unwrap();
 
-    let other_entry = DatasetEntry {
-        resource_id: dataset_entry.resource_id,
-        ..new_dataset_entry_with(&account, "other", odf::DatasetKind::Root)
-    };
+    let mut other_entry = new_dataset_entry_with(&account, "other", odf::DatasetKind::Root);
+    other_entry.handle.id = dataset_entry.handle.id;
 
     // A reused ID is a bug, so how it is reported is left to the storage
     assert_matches!(
