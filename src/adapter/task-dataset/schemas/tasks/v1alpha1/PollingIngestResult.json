@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngestResult",
+  "title": "Polling ingest result",
+  "description": "The result of a successful PollingIngest task: what one iteration committed to the root dataset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "oldBlockHash",
+    "newBlockHash",
+    "numBlocks",
+    "numRecords",
+    "hasMore"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "PollingIngestResult"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset before the ingest"
+    },
+    "newBlockHash": {
+      "type": "string",
+      "description": "Head of the dataset after the ingest"
+    },
+    "numBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks the ingest appended"
+    },
+    "numRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records the ingest appended"
+    },
+    "newWatermark": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Watermark of the dataset, when the ingest changed it"
+    },
+    "hasMore": {
+      "type": "boolean",
+      "description": "The source has more data than this iteration fetched; another task can fetch it"
+    }
+  }
+}

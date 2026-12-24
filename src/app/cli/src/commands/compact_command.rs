@@ -13,6 +13,7 @@ use database_common::transaction;
 use futures::TryStreamExt as _;
 use kamu::domain::{
     CompactionJob,
+    CompactionJobAttempt,
     CompactionMultiListener,
     CompactionOptions,
     TenancyConfig,
@@ -81,7 +82,8 @@ impl CompactCommand {
         listener.finish();
         draw_thread.join().unwrap();
 
-        result.outcome.map_err(CLIError::failure)
+        result.outcome.map_err(CLIError::failure)?;
+        Ok(())
     }
 }
 
@@ -153,7 +155,12 @@ impl Command for CompactCommand {
         for hdl in &dataset_handles {
             if let Err(e) = self
                 .compaction_job
-                .run(hdl, options.clone(), listener.begin_compact(hdl))
+                .run(
+                    hdl,
+                    options.clone(),
+                    listener.begin_compact(hdl),
+                    CompactionJobAttempt::untracked(),
+                )
                 .await
             {
                 errors.push((e, format!("Failed to compact {}", hdl.as_local_ref())));

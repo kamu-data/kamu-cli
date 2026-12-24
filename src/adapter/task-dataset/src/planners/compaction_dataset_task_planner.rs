@@ -14,12 +14,12 @@ use kamu_core::CompactionOptions;
 use kamu_datasets::DatasetRegistry;
 use kamu_task_system::*;
 
-use super::task_planning::resolve_task_dataset;
 use crate::{
     LogicalPlanDatasetHardCompact,
     LogicalPlanDatasetResetToMetadata,
     TaskDefinitionDatasetHardCompact,
     TaskDefinitionDatasetResetToMetadata,
+    resolve_task_dataset,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

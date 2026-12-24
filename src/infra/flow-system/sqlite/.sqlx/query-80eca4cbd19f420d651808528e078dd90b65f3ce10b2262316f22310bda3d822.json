@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO flows (flow_id, resource_id, flow_type, scope_data, initiator, flow_status, last_event_id)\n                VALUES ($1, $2, $3, $4, $5, 'waiting', NULL)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "80eca4cbd19f420d651808528e078dd90b65f3ce10b2262316f22310bda3d822"
+}

@@ -36,7 +36,9 @@ impl FlowTriggerServiceImpl {
         mut flow_trigger: FlowTrigger,
     ) -> Result<FlowTriggerState, InternalError> {
         flow_trigger.pause(request_time).int_err()?;
-        self.save_trigger(request_time, flow_trigger).await
+        self.save_trigger(request_time, flow_trigger)
+            .await
+            .int_err()
     }
 
     async fn stop_given_trigger(
@@ -45,7 +47,9 @@ impl FlowTriggerServiceImpl {
         mut flow_trigger: FlowTrigger,
     ) -> Result<FlowTriggerState, InternalError> {
         flow_trigger.stop(request_time).int_err()?;
-        self.save_trigger(request_time, flow_trigger).await
+        self.save_trigger(request_time, flow_trigger)
+            .await
+            .int_err()
     }
 
     async fn resume_given_trigger(
@@ -54,20 +58,21 @@ impl FlowTriggerServiceImpl {
         mut flow_trigger: FlowTrigger,
     ) -> Result<FlowTriggerState, InternalError> {
         flow_trigger.resume(request_time).int_err()?;
-        self.save_trigger(request_time, flow_trigger).await
+        self.save_trigger(request_time, flow_trigger)
+            .await
+            .int_err()
     }
 
     async fn save_trigger(
         &self,
         request_time: DateTime<Utc>,
         mut flow_trigger: FlowTrigger,
-    ) -> Result<FlowTriggerState, InternalError> {
+    ) -> Result<FlowTriggerState, SaveError> {
         // Skip saving and publishing events if nothing changed
         if flow_trigger.has_updates() {
             flow_trigger
                 .save(self.flow_trigger_event_store.as_ref())
-                .await
-                .int_err()?;
+                .await?;
 
             self.publish_trigger_updated(&flow_trigger, request_time)
                 .await?;
@@ -203,22 +208,6 @@ impl FlowTriggerService for FlowTriggerServiceImpl {
         })
     }
 
-    async fn find_triggers(
-        &self,
-        flow_bindings: &[FlowBinding],
-    ) -> Result<Vec<FlowTriggerState>, InternalError> {
-        let flow_triggers =
-            FlowTrigger::load_multi_simple(flow_bindings, self.flow_trigger_event_store.as_ref())
-                .await
-                .int_err()?;
-
-        Ok(flow_triggers
-            .into_iter()
-            .filter(|ft| ft.is_alive())
-            .map(Into::into)
-            .collect())
-    }
-
     async fn set_trigger(
         &self,
         request_time: DateTime<Utc>,
@@ -252,6 +241,7 @@ impl FlowTriggerService for FlowTriggerServiceImpl {
         // Save trigger
         self.save_trigger(request_time, flow_trigger)
             .await
+            .int_err()
             .map_err(Into::into)
     }
 
@@ -284,6 +274,27 @@ impl FlowTriggerService for FlowTriggerServiceImpl {
             self.pause_given_trigger(request_time, flow_trigger)
                 .await
                 .int_err()?;
+        }
+
+        Ok(())
+    }
+
+    async fn pause_active_schedule(
+        &self,
+        request_time: DateTime<Utc>,
+        flow_binding: &FlowBinding,
+    ) -> Result<(), SaveError> {
+        let maybe_flow_trigger =
+            FlowTrigger::try_load(flow_binding, self.flow_trigger_event_store.as_ref())
+                .await
+                .int_err()?;
+
+        if let Some(mut flow_trigger) = maybe_flow_trigger
+            && flow_trigger.try_get_schedule_rule().is_some()
+        {
+            // Changes only an active trigger
+            flow_trigger.pause(request_time).int_err()?;
+            self.save_trigger(request_time, flow_trigger).await?;
         }
 
         Ok(())

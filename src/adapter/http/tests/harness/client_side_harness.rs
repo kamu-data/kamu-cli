@@ -216,6 +216,7 @@ impl ClientSideHarness {
         b.add::<CreateDatasetUseCaseImpl>();
         b.add::<PullDatasetUseCaseImpl>();
         b.add::<DatasetOperationGuardImpl>();
+        b.add::<TransformInputsAccessCheckerImpl>();
         b.add::<CompactionJobImpl>();
         b.add::<PollingIngestJobImpl>();
         b.add::<TransformJobImpl>();
@@ -426,8 +427,10 @@ impl ClientSideHarness {
             .run(
                 &PullLocalTarget::existing(dataset_handle.clone()),
                 &src_ref,
+                &odf::dataset::RemoteAccess::node(),
                 SyncOptions::default(),
                 None,
+                SyncFromJobAttempt::untracked(),
             )
             .await
             .unwrap()

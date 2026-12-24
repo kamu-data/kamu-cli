@@ -63,6 +63,14 @@ impl Flow {
     }
 
     #[graphql(skip)]
+    pub async fn build_one(flow_state: fs::FlowState, ctx: &Context<'_>) -> Result<Self> {
+        Ok(Self::build_batch(vec![flow_state], ctx)
+            .await?
+            .pop()
+            .unwrap())
+    }
+
+    #[graphql(skip)]
     async fn load_flow_related_triggers(
         flow_states: &[fs::FlowState],
         ctx: &Context<'_>,
@@ -120,11 +128,7 @@ impl Flow {
     /// Outcome of the flow (Finished state only)
     async fn outcome(&self, ctx: &Context<'_>) -> Result<Option<FlowOutcome>> {
         match self.flow_state.outcome {
-            Some(ref outcome) => Ok(Some(
-                FlowOutcome::from_flow_outcome(ctx, outcome)
-                    .await
-                    .int_err()?,
-            )),
+            Some(ref outcome) => Ok(Some(FlowOutcome::from_flow_outcome(ctx, outcome).await?)),
             None => Ok(None),
         }
     }
@@ -164,9 +168,15 @@ impl Flow {
             .await
             .int_err()?;
 
+        let task_records =
+            fs::FlowTaskRecord::from_flow_events(flow_events.iter().map(|(_, event)| event));
+
         let mut history = Vec::new();
         for (event_id, flow_event) in flow_events {
-            history.push(FlowEvent::build(event_id, flow_event, &self.flow_state, ctx).await?);
+            history.push(
+                FlowEvent::build(event_id, flow_event, &self.flow_state, &task_records, ctx)
+                    .await?,
+            );
         }
         Ok(history)
     }

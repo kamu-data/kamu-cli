@@ -11,18 +11,27 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use internal_error::ResultIntoInternal;
 use kamu_accounts::Principal;
 use kamu_core::{
     ResetError,
     ResetExecutionError,
     ResetExecutor,
     ResetJob,
+    ResetJobAttempt,
     ResetPlanner,
     ResetResult,
 };
-use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
+use kamu_datasets::{
+    DatasetOperation,
+    DatasetOperationGuard,
+    DatasetPermissionError,
+    DatasetRegistry,
+    ResolvedDataset,
+    TransformInputsAccessChecker,
+};
 
-use super::job_target::authorize_and_resolve_job_target;
+use super::JobTarget;
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -35,10 +44,39 @@ pub struct ResetJobImpl {
 }
 
 impl ResetJobImpl {
+    /// The block to reset to may be under another transform than `HEAD`
+    async fn check_activated_transform(
+        &self,
+        transform_inputs_access_checker: &dyn TransformInputsAccessChecker,
+        dataset: &ResolvedDataset,
+        result: &ResetResult,
+    ) -> Result<(), ResetError> {
+        // Moving `HEAD` reports a missing block
+        if !dataset
+            .as_metadata_chain()
+            .contains_block(&result.new_head)
+            .await
+            .int_err()?
+        {
+            return Ok(());
+        }
+        transform_inputs_access_checker
+            .check_activated_transform(
+                &self.principal,
+                dataset,
+                result.old_head.as_ref(),
+                &result.new_head,
+            )
+            .await
+            .map_err(DatasetPermissionError::from)?;
+        Ok(())
+    }
+
     fn span_outcome(result: &Result<ResetResult, ResetError>) -> SpanOutcome {
         use odf::dataset::SetChainRefError as E;
 
         match result {
+            Ok(result) if result.is_unchanged() => SpanOutcome::UpToDate,
             Ok(_) => SpanOutcome::Updated,
             Err(ResetError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::CASFailed(
@@ -48,6 +86,7 @@ impl ResetJobImpl {
                 ResetError::Access(_)
                 | ResetError::Execution(ResetExecutionError::SetReferenceFailed(E::Access(_))),
             ) => SpanOutcome::NotAllowed,
+            Err(ResetError::Hook(e)) => SpanOutcome::from(e),
             Err(
                 ResetError::Planning(_)
                 | ResetError::Execution(ResetExecutionError::SetReferenceFailed(
@@ -68,24 +107,44 @@ impl ResetJob for ResetJobImpl {
         target: &odf::DatasetHandle,
         maybe_new_head: Option<&odf::Multihash>,
         maybe_old_head: Option<&odf::Multihash>,
+        attempt: ResetJobAttempt<'_>,
     ) -> Result<ResetResult, ResetError> {
         // The block to reset to already exists, so planning and moving `HEAD`
         // share one short transaction
-        let result = transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+        let result = transaction!(|transaction_catalog,
+                                   dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                                    dataset_registry: Arc<dyn DatasetRegistry>,
+                                   transform_inputs_access_checker: Arc<
+            dyn TransformInputsAccessChecker,
+        >,
                                    planner: Arc<dyn ResetPlanner>,
                                    executor: Arc<dyn ResetExecutor>|
          -> Result<ResetResult, ResetError> {
-            let dataset = authorize_and_resolve_job_target::<ResetError>(
-                dataset_operation_guard.as_ref(),
-                dataset_registry.as_ref(),
-                &self.principal,
-                target,
-                DatasetOperation::Reset,
-            )
-            .await?;
+            let dataset = JobTarget::new(dataset_registry.as_ref(), target)
+                .authorize_and_resolve::<ResetError>(
+                    dataset_operation_guard.as_ref(),
+                    &self.principal,
+                    DatasetOperation::Reset,
+                )
+                .await?;
             let plan = planner
                 .plan_reset(dataset.clone(), maybe_new_head, maybe_old_head)
+                .await?;
+
+            let result = ResetResult::from(&plan);
+            if result.is_unchanged() {
+                return Ok(result);
+            }
+            self.check_activated_transform(
+                transform_inputs_access_checker.as_ref(),
+                &dataset,
+                &result,
+            )
+            .await?;
+
+            attempt
+                .hooks
+                .on_commit(&transaction_catalog, &result)
                 .await?;
             Ok(executor.execute(dataset, plan).await?)
         });

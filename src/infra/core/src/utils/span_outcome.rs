@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::InternalError;
+use job_hooks::JobHookError;
 use kamu_core::{PullError, PullResponse, PullResult, SyncError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -24,6 +25,8 @@ pub(crate) enum SpanOutcome {
     DatasetDeleted,
     RefMoved,
     NotAllowed,
+    /// The caller of the job ended it before it committed
+    Stopped,
     Failed,
 }
 
@@ -43,6 +46,15 @@ impl SpanOutcome {
                 Err(e) => e.into(),
             },
             Err(_) => Self::Failed,
+        }
+    }
+}
+
+impl From<&JobHookError> for SpanOutcome {
+    fn from(error: &JobHookError) -> Self {
+        match error {
+            JobHookError::Stopped | JobHookError::Interrupted => Self::Stopped,
+            JobHookError::Internal(_) => Self::Failed,
         }
     }
 }

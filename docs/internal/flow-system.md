@@ -64,6 +64,7 @@ links** from each upstream flow to the downstream flows it started.
     - [Startup recovery](#startup-recovery)
     - [Main loop](#main-loop)
     - [Activation](#activation)
+    - [Progress of a task](#progress-of-a-task)
     - [Consumed messages](#consumed-messages)
     - [Run, cancel, query](#run-cancel-query)
   - [8. Sensors and propagation](#8-sensors-and-propagation)
@@ -100,7 +101,8 @@ links** from each upstream flow to the downstream flows it started.
 The flow system owns **when and why** work happens: schedules, reactions to upstream changes,
 manual runs, batching, throttling, retries, and the health of each recurring job. It never touches
 datasets or sends HTTP requests itself; that is the [task system](task-system.md)'s job, reached only
-through `TaskScheduler::create_task` / `cancel_task` and `TaskProgressMessage`.
+through `TaskScheduler::create_task` / `cancel_task` and `TaskProgressMessage`, or, if
+configured, by creating [`Task` resources](#activation).
 
 Covered elsewhere:
 
@@ -155,8 +157,8 @@ flowchart TD
     SVC -- implements --> TRAITS
     INFRA -- implements --> TRAITS
     ADP -- "controllers/sensors via dill metadata" --> TRAITS
-    SVC -- "create_task / cancel_task" --> TASKS
-    TASKS -. "TaskProgressMessage (outbox)" .-> SVC
+    SVC -- "create_task / cancel_task,<br/>apply of Task resources" --> TASKS
+    TASKS -. "TaskProgressMessage,<br/>StatusUpdated of Task resources (outbox)" .-> SVC
 ```
 
 | Crate | Path |
@@ -213,6 +215,16 @@ stateDiagram-v2
     Finished --> [*]
 ```
 
+A `Task` resource can finish without having run, for example when it is rejected or cancelled in the
+queue. `TaskFinished` then applies to a `Waiting` or `Retrying` flow as it does to a `Running` one.
+
+### Resource ID of a flow
+
+A flow is not stored as a resource, but has a permanent resource ID by which the tasks it owns refer
+to it ([owner references](resources-framework.md#owner-references)). `FlowEventStore` assigns it when
+the flow is first saved and finds either ID by the other. It is kept only in the `flows` row, not in
+the events.
+
 ### Events
 
 | Event | Effect |
@@ -223,11 +235,22 @@ stateDiagram-v2
 | `ScheduledForActivation` | Sets the planned activation time. Rejected once a task awaits an executor |
 | `ConfigSnapshotModified` | Replaces the snapshot: a forced configuration merged into a pending flow, or a configuration change before the flow has a task |
 | `RetryPolicyModified` | Replaces the retry policy after a configuration change. Rejected once the flow has a task |
-| `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time |
-| `TaskRunning` | Sets `running_since`, clears the start condition |
-| `TaskFinished` | Success → outcome `Success`; cancelled → `Aborted`; failure with `next_attempt_at` → back to waiting with that activation time (`Retrying`); failure without → outcome `Failed` |
-| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes |
+| `TaskScheduled` | Appends a task ID; sets `first_activated_at` the first time. Also names the `Task` resource that runs the task, or none for a task of the legacy task system |
+| `TaskRunning` | Sets `running_since`, clears the start condition. Recorded once per task |
+| `TaskFinished` | Clears the start condition; sets the outcome or a retry (below). Rejected unless a task awaits or has an executor |
+| `Completed` | Emitted right after a final non-aborted `TaskFinished`; carries the outcome and the late causes. Also ends a flow whose next task is refused (below) |
 | `Aborted` | Outcome `Aborted`; idempotent; rejected after success |
+
+What `TaskFinished` does, by how the task finished:
+
+- success: outcome `Success`;
+- cancelled: outcome `Aborted`;
+- failure with `next_attempt_at`: back to waiting, with that activation time (`Retrying`);
+- failure without it: outcome `Failed`.
+
+`Completed` also ends a flow with a `Failed` outcome while it awaits no task, when the task of its next
+attempt is refused (`Flow::fail_before_task`). This clears the planned activation time, and the stores
+drop the flow from the due ones.
 
 `Flow::on_task_finished` computes `next_attempt_at` from the retry policy only for
 **recoverable** failures, with the attempt number equal to the number of tasks so far — so
@@ -349,6 +372,9 @@ from these (schedule ticks, retry delays, batching deadlines, throttling boundar
 | None (manual, late causes) | `max(boundary, activation_time)` | moved earlier if the boundary is before the planned time, and only then a forced configuration replaces the snapshot |
 | Reactive | batching evaluation, below | re-evaluated only if it still waits on a `Reactive` condition. A new input moves it earlier only; a changed rule moves it earlier or later, unless the flow is requested on demand |
 
+A pending flow whose task is queued or running is neither moved nor reconfigured, whatever the context:
+it only records the [late cause](#state).
+
 `Schedule::TimeDelta { every }` gives `max(now, last_attempt + every)`, or `now` when the binding
 never ran — so a new trigger on a fresh binding runs at once.
 `Schedule::Cron` gives the next tick after now (5-field expression, seconds prepended).
@@ -423,30 +449,152 @@ fires when a flow's `scheduled_for_activation_at` moves (details in
 
 ### Activation
 
-`activate_flows` → `schedule_flow_task` finds the controller for the flow type, calls
-`build_task_logical_plan`, creates the task with `METADATA_TASK_FLOW_ID`, sets the `Executor`
-start condition and records `TaskScheduled`. A concurrent modification of the flow rolls back the
-whole activation, including the task.
+`activate_flows` → `schedule_flow_task` finds the controller for the flow type, creates the task,
+sets the `Executor` start condition and records `TaskScheduled`. A concurrent modification of the flow
+rolls back the whole activation, including the task.
+
+`flowSystem.taskSystem` in the CLI config chooses the task system, per task:
+
+| Mode | The controller builds a `Task` resource | It does not |
+| --- | --- | --- |
+| `Legacy` (default) | Legacy task | Legacy task |
+| `New` | `Task` resource | Legacy task |
+
+- **A legacy task** comes from `build_task_logical_plan` and names its flow in the metadata
+  `METADATA_TASK_FLOW_ID`.
+- **A `Task` resource:**
+  - Its spec and account come from `FlowController::build_task_request`. `None` means that the flow runs
+    only in the legacy task system; which controllers build one is in [Flow types](#10-flow-types).
+  - `FlowTaskService` applies the resource on behalf of the node.
+  - Its owner references hold the [flow's resource ID](#resource-id-of-a-flow).
+  - The task [runs with the permissions](task-resources.md#whom-a-task-runs-as) of that account, so a
+    flow fails once the owner of its dataset loses access to an input.
+  - Its numeric task ID comes from the sequence of the legacy tasks, so one history can hold both.
+  - A refusal to apply fails the flow for good, with the refusal as an unrecoverable error, since apply
+    would refuse the same task again. An example is a secret set that a push names, deleted after the
+    trigger.
+
+### Progress of a task
+
+`FlowTaskProgressService` moves the flow on for both task systems: it records the task's event, and when
+that completes the flow, calls [`propagate_success`](#propagation) for a success with a non-empty result
+and records the completion metrics.
+`Flow` itself decides [which progress it ignores](#repeated-and-skipped-states). Each task system has
+its own consumer in front:
+
+| | Legacy task | `Task` resource |
+| --- | --- | --- |
+| Consumer | `FlowAgentImpl` | `FlowTaskMessageConsumer` |
+| Message | `TaskProgressMessage` | `ResourceLifecycleMessage::StatusUpdated` that sets `TaskStatus` |
+| Finds the flow by | `METADATA_TASK_FLOW_ID` | The `FlowRun` owner reference |
+| On a concurrent change of the flow, or of a flow its success is passed on to | Stops at the message | Processes the message again, in a new transaction |
+
+`FlowTaskMessageConsumer` takes the progress from the message and never reads the resource, so a flow
+completes even if its task was purged meanwhile. It ignores a task that is not the latest of the flow
+(`FlowState::last_task_resource_id`). `FlowController::map_task_outcome` turns the outcome into the one
+the flow records, so that flows store the same for both task systems:
+
+| Outcome of the resource | Outcome on the flow, by default | For a `Transform` or `PollingIngest` |
+| --- | --- | --- |
+| `Success` | `Success` with an empty result | `TaskResultDatasetUpdate::Updated` |
+| `NoOp` | `Success` with an empty result | `TaskResultDatasetUpdate::UpToDate` |
+| `Failed` with `InputDatasetCompacted`, of a `Transform` | as any failure | `TaskErrorDatasetUpdate::InputDatasetCompacted` |
+| `Failed` with `HeadMoved` | as any failure | `TaskErrorDatasetCommit::RefMoved` |
+| Any other `Failed` | `Failed` with `TaskError::general`, which keeps the message | the default |
+| `Cancelled` | `Cancelled` | the default |
+
+A `Compaction` or `ResetToMetadata` becomes `TaskResultDatasetHardCompact` or
+`TaskResultDatasetResetToMetadata`: with `CompactionResult::Success` for a `Success`, and `NothingToDo` for a
+`NoOp`. `HeadMoved` becomes `TaskErrorDatasetCommit::RefMoved`, as above.
+
+A `Verify` becomes `TaskResultDatasetVerify`. A failure with `VerificationFailed` becomes
+`TaskErrorDatasetVerify::Inconsistent`, any other the general error (`TaskErrorDatasetVerify::task_error_of`,
+which the runner of the legacy task uses as well).
+
+A `SyncTo` of a push flow becomes `TaskResultDatasetPush`: with the `SyncResult` for a `Success`, and none for a
+`NoOp`. Any failure becomes the general error with its message, as the runner of the legacy task records it.
+
+A `Reset` becomes `TaskResultDatasetReset`. A `NoOp` has no heads, so the result repeats the new head of the
+configuration, or its old head for a reset to the `Seed`, as both heads. Of its failures:
+
+| Outcome of the `Reset` | Outcome on the flow |
+| --- | --- |
+| `Failed` with `HeadMoved`, not recoverable: the head was not the configured one | `TaskErrorDatasetReset::OldHeadMismatch` |
+| `Failed` with `HeadMoved`, recoverable: it moved during the task | `TaskErrorDatasetCommit::RefMoved`, as above |
+| `Failed` with `ResetHeadNotFound` | `TaskErrorDatasetReset::ResetHeadNotFound` |
+
+A `WebhookDelivery` follows the defaults, except that `Failed` with `WebhookDeliveryFailed` becomes
+`TaskErrorWebhookDelivery`. That error names the receiver's URL, which the task
+[leaves out](task-resources.md#webhookdelivery), so `FlowControllerWebhookDeliver` reads it from the
+subscription, a removed one included. If it finds none, the flow records the general error.
+
+A `NoOp` does not say whether the ingest skipped its source as [uncacheable](polling-ingest.md#4-call-sequence),
+which the flow shows. `FlowControllerIngest` asks the metadata of the dataset (`IngestFlowEvaluator`). If that
+fails, it logs the error and records the source as cacheable: an error here would keep the flow from finishing.
+
+An outcome the controller cannot convert, such as a result that does not decode, fails the flow for good with the
+general error "The outcome of the task could not be read". `FlowTaskMessageConsumer` logs why: an error there would
+stop the consumer, and with it every flow of the new task system.
+
+#### Repeated and skipped states
+
+A task can be queued again after its worker stopped, can finish without running, and its messages can
+be delivered again:
+
+| Progress | Effect |
+| --- | --- |
+| `Pending`, `Queued` | None; a flow whose task is queued again stays `Running` |
+| `Running` again | Ignored; `running_since` keeps the first start |
+| `Finished` without `Running` | The outcome is recorded, without a running time |
+| `Finished` again, also while the flow waits for its retry | Ignored |
+| Any, of an earlier task or after the flow has its outcome | Ignored |
+| Any, of a task the flow never scheduled | Error for a legacy task; a `Task` resource is ignored |
+
+`Flow::on_task_running` and `on_task_finished` ignore progress before they record an event, and return
+`false`. The projection accepts a repeated `TaskRunning`, as stored histories contain them.
+
+A `Task` resource whose flow does not exist has nobody to report to: `FlowTaskMessageConsumer` requests
+its deletion, which cancels it, unless it already finished.
+
+#### Cancellation
+
+| Started by | Effect on the other side |
+| --- | --- |
+| Abort of the flow (`FlowAbortHelper::abort_flow`) | Cancels the unfinished task of the flow, as the next table says for each task system |
+| Deletion of the `Task` resource | Once the task finishes as `Cancelled`, the flow is aborted and its active schedule paused, as if the flow was cancelled. If the worker completes its work anyway, the flow takes that outcome and the schedule goes on |
+
+How an abort of the flow reaches its task:
+
+| | Legacy task | `Task` resource |
+| --- | --- | --- |
+| When | In the transaction that aborts the flow | Later: the abort only says what happened to the flow |
+| How | Cancelled directly | The projector of the [process state](#projector-reactions) posts `FlowProcessLifecycleMessage::FlowAborted`; `FlowTaskMessageConsumer` requests the deletion of the task |
+| Which task | The one the flow waits for (`FlowState::awaited_task_id`), which can only be its latest | The flow's latest task (`FlowState::last_task_resource_id`) |
+| Left alone | — | A finished task, such as the attempt of a flow aborted while waiting for its retry, or one whose deletion was requested already |
+| A worker writing to the resource at that moment | — | The consumer retries on the conflict |
+
+The snapshot of the resource says whether its task finished or its deletion was requested. The deletion is not requested inside the abort, as a conflict there would roll the abort back,
+and stop a consumer that started it.
 
 ### Consumed messages
 
 | Message | Handling |
 | --- | --- |
-| `TaskProgressMessage::Running` | `flow.on_task_running` |
-| `TaskProgressMessage::Finished` | `flow.on_task_finished`; if the outcome is final and successful with a non-empty result, `propagate_success`; then completion metrics |
+| `TaskProgressMessage::{Running, Finished}` | `FlowTaskProgressService` moves the flow on ([progress of a task](#progress-of-a-task)) |
 | `FlowTriggerUpdatedMessage`, active | `activate_flow_trigger`: schedule → enqueue an auto-polling flow, or re-plan the pending one ([§6](#deciding-the-activation-time)); reactive → `ensure_flow_sensor`, then a pending flow still batching is re-evaluated under the new rule |
-| `FlowTriggerUpdatedMessage`, inactive | `FlowAbortHelper::deactivate_flow_trigger`: abort the pending flow (cancelling its tasks) and unregister the sensor |
+| `FlowTriggerUpdatedMessage`, inactive | `FlowAbortHelper::deactivate_flow_trigger`: abort the pending flow (cancelling its task) and unregister the sensor |
+| `FlowProcessLifecycleMessage::FlowAborted` | `FlowTaskMessageConsumer` cancels the `Task` resource of the flow ([cancellation](#cancellation)) |
 | `FlowConfigurationUpdatedMessage` | `apply_configuration_to_pending_flow`: `Flow::apply_configuration`: the pending flow takes the new rule and retry policy as described in [§4](#state). Posted by `FlowConfigurationServiceImpl::set_configuration` |
 
 ### Run, cancel, query
 
 `FlowRunServiceImpl`: `run_flow_manually` (a `Manual` cause, optional forced configuration),
 `run_flow_automatically` (used by sensors and the ingest controller), and `cancel_flow_run`, which
-aborts the flow via `FlowAbortHelper::abort_flow` (`Aborted` + `TaskScheduler::cancel_task` for each
-task) and, if the binding has an active schedule, **pauses** the trigger as a user pause.
+aborts the flow via `FlowAbortHelper::abort_flow` (`Aborted`, and [cancellation](#cancellation) of its
+unfinished task) and, if the binding has an active schedule, **pauses** the trigger as a user pause
+(`FlowTriggerService::pause_active_schedule`).
 
-`FlowQueryServiceImpl` is a thin read wrapper over `FlowEventStore`: list all flows with an order,
-list scoped flows with filters (type, status, initiator) and order, list initiators, filter scopes
+`FlowQueryServiceImpl` is a thin read wrapper over `FlowEventStore`: list scoped flows with filters (type, status, initiator) and order, list initiators, filter scopes
 that have flows, get one flow or several by ID (missing ones are skipped with a warning). It also
 returns a flow's downstream activation links from `FlowActivationLinkRepository`.
 
@@ -488,8 +636,10 @@ trigger; batching itself happens in scheduling ([§6](#reactive-batching)), not 
 
 ### Propagation
 
-When a flow succeeds with a non-empty result, the flow agent calls the controller's
-`propagate_success`. Dataset controllers turn the task result into a `ResourceUpdate` cause whose
+When a flow succeeds with a non-empty result, `FlowTaskProgressService` calls the controller's
+`propagate_success`. A concurrent change of a downstream flow comes back as `SaveError::ConcurrentModification`,
+through the sensors (`FlowSensorSensitizationError::ConcurrentModification`) and `RunFlowError`, so that the
+consumer of a `Task` resource's progress can [process the message again](#progress-of-a-task). Dataset controllers turn the task result into a `ResourceUpdate` cause whose
 source is `UpstreamFlow` and dispatch it with their own binding as input:
 
 | Controller | Result → cause |
@@ -499,6 +649,8 @@ source is `UpstreamFlow` and dispatch it with their own binding as input:
 | Compact | `Success` → `Breaking`; `NothingToDo` → nothing |
 | Reset | head changed → `Breaking` |
 | Reset to metadata | `Success` → `Breaking`, then re-activates the dataset's own sensor, so a derivative with a reactive trigger schedules its rebuild from its inputs immediately, under that trigger's batching rule, instead of waiting for the next input change |
+| Verify | nothing: the dataset did not change |
+| Push | nothing: the dataset did not change |
 
 Breaking changes therefore cascade: with `Recover`, each downstream dataset resets to metadata in
 turn, which dispatches `Breaking` again. With `NoAction`, the downstream transform will next fail
@@ -569,6 +721,7 @@ stop policy, `consecutive_failures`, `last_success_at`, `last_failure_at`, `last
 | Flow `ScheduledForActivation` | `next_planned_at` (enabled only) | — |
 | Flow `TaskRunning` | `running_since` | — |
 | Flow `Completed` | while enabled: success resets failures (and self-heals an auto-stop); failure counts up unless already auto-stopped | see below |
+| Flow `Aborted`, or `TaskFinished` as cancelled | clears `running_since`; a process already deleted with its scope is not created again | posts `FlowProcessLifecycleMessage::FlowAborted` |
 | Trigger `AutoStopped` / `ScopeRemoved`, configuration events | ignored | — |
 
 On `Completed`:
@@ -586,11 +739,12 @@ On `Completed`:
 So **the projector is not read-only**: periodic continuation and auto-stop both depend on the
 flow-system event agent running. Its writes produce new events that come back through it later.
 
-`FlowProcessLifecycleMessage` has no consumer in this repository.
+Of `FlowProcessLifecycleMessage`, this repository consumes only `FlowAborted`
+([cancellation](#cancellation)).
 
 ### Queries
 
-`FlowProcessStateQuery`: `try_get_process_state`, `has_any_process_states`, `list_processes`
+`FlowProcessStateQuery`: `try_get_process_state`, `list_processes`
 (filter by scope query, flow types, effective states, last-attempt window, last failure, next planned window, minimum failures;
 ordered by last attempt, next planned, last failure, failures, state or type) and `rollup` (counts
 per effective state and the worst failure streak).
@@ -623,24 +777,60 @@ entry, so one bad event never blocks the projector; only internal errors make it
 **Backfill.** The migration `*_flow_activation_links_backfill.sql` (both engines) derives links
 from the stored flow events with the same rules in SQL, then seeds the projector's watermark at
 the newest event, so the projector starts there without a replay. That SQL encodes today's serde
-shape of `FlowEvent`, `FlowActivationCause` and `DatasetUpdateSource`;
-`FlowActivationLinksBackfillScenario` in `kamu-flow-system-repo-tests` pins it against events
-written by the real event store. The projector's name is persisted with that watermark and must
+shape of `FlowEvent`, `FlowActivationCause` and `DatasetUpdateSource`. The projector's name is persisted with that watermark and must
 not change.
 
 ---
 
 ## 10. Flow types
 
-| Flow type | Controller | Scope | Configuration rule | Task plan | Sensor |
+| Flow type | Controller | Scope | Configuration rule | Legacy task plan | Sensor |
 | --- | --- | --- | --- | --- | --- |
 | `dev.kamu.flow.dataset.ingest` | `FlowControllerIngest` | dataset | `FlowConfigRuleIngest` (`IngestRule`): `fetch_uncacheable`, `fetch_next_iteration` | `LogicalPlanDatasetUpdate` | — |
 | `dev.kamu.flow.dataset.transform` | `FlowControllerTransform` | dataset | — | `LogicalPlanDatasetUpdate { fetch_uncacheable: false }` | `DerivedDatasetFlowSensor` |
 | `dev.kamu.flow.dataset.compact` | `FlowControllerCompact` | dataset | `FlowConfigRuleCompact` (`CompactionRule`): max slice size and records, both > 0 | `LogicalPlanDatasetHardCompact` (limits `None` without a rule) | — |
 | `dev.kamu.flow.dataset.reset` | `FlowControllerReset` | dataset | `FlowConfigRuleReset` (`ResetRule`): optional new and old heads; the rule itself is **required** | `LogicalPlanDatasetReset` | — |
 | `dev.kamu.flow.dataset.reset_to_metadata` | `FlowControllerResetToMetadata` | dataset | — | `LogicalPlanDatasetResetToMetadata` | — |
+| `dev.kamu.flow.dataset.verify` | `FlowControllerVerify` | dataset | `FlowConfigRuleVerify` (`VerifyRule`): `replay_transform`, off without a rule | `LogicalPlanDatasetVerify` | — |
+| `dev.kamu.flow.dataset.push` | `FlowControllerPush` | dataset | `FlowConfigRulePush` (`PushRule`): destination, `force`, `create_if_not_exists`, given with each run | `LogicalPlanDatasetPush` | — |
 | `dev.kamu.flow.webhook.deliver` | `FlowControllerWebhookDeliver` | webhook subscription | — | `LogicalPlanWebhookDeliver` | `DatasetUpdatedWebhookSensor` |
 | `dev.kamu.flow.system.gc` | `FlowControllerSystemGC` | system | — | `LogicalPlanProbe` (a 20 s placeholder) | — |
+
+Each controller also builds a `Task` resource:
+
+- **`FlowControllerSystemGC`**: a `Probe` with the same 20 seconds, owned by the
+  [node](identity.md#the-principal).
+- **`FlowControllerTransform`**: a `Transform` of the dataset, in the account of its owner.
+- **`FlowControllerIngest`**: a `PollingIngest` of the dataset, in the account of its owner, with
+  `fetch_uncacheable` of the configuration.
+- Both, for a dataset with a pull alias: a [`SyncFrom`](task-resources.md#syncfrom) from the alias's URL,
+  without `auth`, so it uses the node's credentials. The flow records its result as that of a legacy pull.
+- **`FlowControllerCompact`**: a `Compaction` of the dataset, in the account of its owner, with the limits of
+  the configuration, if any.
+- **`FlowControllerReset`**: a `Reset` of the dataset, in the account of its owner, with the heads of the
+  configuration.
+- **`FlowControllerResetToMetadata`**: a `ResetToMetadata` of the dataset, in the account of its owner.
+- **`FlowControllerVerify`**: a `Verify` of the dataset, in the account of its owner, with `replay_transform` of the
+  configuration.
+- **`FlowControllerPush`**: a `SyncTo` of the dataset, in the account of its owner, with the destination and options
+  of the configuration. The node creates it, yet it may not use what the node has access to
+  ([`SyncFrom`](task-resources.md#syncfrom)): whoever started the flow, it sends only the credentials it names.
+- **`FlowControllerWebhookDeliver`**: a `WebhookDelivery` to the subscription, in the account of the
+  owner of its dataset. The flow of a subscription without a dataset, or of a deleted one, stays in the
+  legacy task system.
+
+Some pulled datasets stay in the legacy task system, which reports the failure if there is one:
+
+| Pull alias | Why |
+| --- | --- |
+| Several | It is ambiguous (`DatasetUpdateKindResolver`) |
+| Of an `odf+` repository, without an account | Its URL needs a call to the remote, and a flow builds its task inside a transaction (`RemoteDatasetUrlResolver::resolve_dataset_url_without_calls`) |
+| Named by ID, or of an unknown repository | It has no URL |
+| A URL with a user name, a password, a query or a fragment | Every reader of the task would see it (`SyncEndpointRules`) |
+
+Any flow of a deleted dataset stays there too.
+
+No API sets a trigger for the GC flow.
 
 Flow type strings, scope attribute names and configuration `TYPE_ID`s are persisted in events;
 use the `kamu-renaming-a-concept` skill before changing any of them.
@@ -654,11 +844,11 @@ The webhook deliver flow is entirely driven by flow-system machinery:
   stop policy `AfterConsecutiveFailures(webhooks.maxConsecutiveFailures)`); disabling pauses it.
   `WebhookTriggerStartupRecoveryJob` reconciles triggers with subscription statuses on startup
   ([webhooks.md](webhooks.md#8-flow-integration)).
-- **Payload.** Built by `build_task_logical_plan` from all the flow's `ResourceUpdate` causes, so a
+- **Payload.** Built with the task from all the flow's `ResourceUpdate` causes, so a
   batch of updates is one delivery, from the head the receiver already knows to the dataset's head
   when the delivery is built; its shape is in [webhooks.md](webhooks.md#payload).
 - **Failure.** Delivery errors are recoverable task errors
-  ([task-system.md](task-system.md#74-webhook-delivery)), retried only under a default retry policy
+  ([webhooks.md](webhooks.md#6-delivery)), retried only under a default retry policy
   for the flow type (`flowSystem.defaultRetryPolicies`, empty unless configured), since webhook
   bindings have no configuration; after the stop policy's consecutive failures the trigger is
   auto-stopped, and `FlowWebhooksEventBridge`, seeing `StoppedAutomatically` on a subscription
@@ -680,7 +870,7 @@ dataset's webhook subscription scopes are not covered
 | --- | --- |
 | `FlowTriggerServiceImpl` | triggers → `ScopeRemoved` (no `FlowTriggerUpdatedMessage`) |
 | `FlowConfigurationServiceImpl` | configurations → `ScopeRemoved`: hidden from `find_configuration` and the active list until set again, which makes them active |
-| `FlowAbortHelper` | aborts pending flows in the scope, cancelling their tasks |
+| `FlowAbortHelper` | aborts pending flows in the scope, cancelling their unfinished tasks |
 | `FlowSensorDispatcherImpl` | drops the scope's sensor and its indexes |
 | `FlowProcessStateProjector` | deletes the scope's process states |
 
@@ -732,14 +922,15 @@ flowchart LR
 
 ### Flow types in the schema
 
-`DatasetFlowType` (`INGEST`, `EXECUTE_TRANSFORM`, `HARD_COMPACTION`, `RESET`, `RESET_TO_METADATA`)
+`DatasetFlowType` (`INGEST`, `EXECUTE_TRANSFORM`, `HARD_COMPACTION`, `RESET`, `RESET_TO_METADATA`, `VERIFY`)
 maps to the flow type strings of [§10](#10-flow-types) in `scalars/flow_scalars.rs`
 (`encode_dataset_flow_type` / `decode_dataset_flow_type`). The Rust `SystemFlowType` (only `GC`) is
 not part of the schema. Webhook delivery flows have no enum value: they surface as webhook
 processes and through run filters.
 
 `ensure_expected_dataset_kind` (`mutations/flows_mut/flows_mut_utils.rs`) restricts types by dataset
-kind: ingest and hard compaction need a root dataset, transform a derivative one, the resets any.
+kind: ingest and hard compaction need a root dataset, transform a derivative one, the resets and
+verification any.
 
 ### Queries
 
@@ -747,12 +938,12 @@ kind: ingest and hard compaction need a root dataset, transform a derivative one
 | --- | --- | --- |
 | `Dataset.flows.configs.byType(datasetFlowType)` | `queries/datasets/dataset_flow_configs.rs` | `FlowConfigurationService::find_configuration` |
 | `Dataset.flows.triggers.byType(datasetFlowType)` | `queries/datasets/dataset_flow_triggers.rs` | `FlowTriggerService::find_trigger` |
-| `Dataset.flows.runs.getFlow(flowId)` | `queries/datasets/dataset_flow_runs.rs` | `FlowQueryService::get_flow`, after checking the flow's scope is this dataset; otherwise `FlowNotFound` |
-| `Dataset.flows.runs.listFlows(page, perPage, filters, order)` | same | `FlowQueryService::list_scoped_flows` |
+| `Dataset.flows.runs.getFlow(flowId)` | `queries/datasets/dataset_flow_runs.rs` | `FlowQueryService::get_flow`, after checking the flow's scope is this dataset; otherwise `FlowNotFound`. A push or webhook delivery flow is `FlowNotFound` without `Maintain` too, as it shows a destination |
+| `Dataset.flows.runs.listFlows(page, perPage, filters, order)` | same | `FlowQueryService::list_scoped_flows`, without push and webhook delivery flows for a caller without `Maintain` (`flow_types_visible_without_maintain`) |
 | `Dataset.flows.runs.listFlowInitiators` | same | `list_scoped_flow_initiators` + `AccountService` |
 | `Dataset.flows.processes.primary` | `queries/datasets/dataset_flow_processes.rs` | `FlowProcessStateQuery::try_get_process_state` for the ingest (root) or transform (derivative) binding; synthesizes an `Unconfigured` state if none |
 | `Dataset.flows.processes.webhooks { rollup, subprocesses }` | `queries/webhooks/webhook_flow_subprocess_group.rs` | `FlowProcessStateQuery::rollup` / `list_processes` over the dataset's subscription scopes |
-| `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets |
+| `Account.flows.runs.listFlows(…)` | `queries/accounts/account_flow_runs.rs` | `list_scoped_flows` over the account's owned datasets. `Account.flows` is open only to the account itself or an administrator, so every flow type shows |
 | `Account.flows.runs.listDatasetsWithFlow` | same | `FlowQueryService::list_flow_scopes_matching_scope_query` with the scope query `listFlows` uses unfiltered |
 | `Account.flows.processes.{primaryRollup, webhookRollup, fullRollup}` | `queries/accounts/account_flow_processes.rs` | `FlowProcessStateQuery::rollup` |
 | `Account.flows.processes.{primaryCards, webhookCards, allCards}` | same | `FlowProcessStateQuery::list_processes`; `allCards` returns the union `AccountFlowProcessCard = Dataset \| Webhook` |
@@ -782,15 +973,30 @@ Dataset mutations live under `mutations/flows_mut/`. Each leaf requires a logged
 | `runs.triggerCompactionFlow(compactionConfigInput?)` | same | root; config validated |
 | `runs.triggerResetFlow(resetConfigInput?)` | same | only with a reset config: the dataset has a head; a custom new head is a stored block other than the current head; an expected old head is the current head. Without an expected old head, the current head is passed |
 | `runs.triggerResetToMetadataFlow` | same | — |
+| `runs.triggerVerifyFlow(verifyConfigInput?)` | same | only with `replayTransform`: the replayed inputs are readable by the caller (below) |
+| `runs.triggerPushFlow(pushConfigInput)` | same | no pending push flow; the destination's address; the sets that `auth` names (below) |
 | `runs.cancelFlowRun(flowId)` | `FlowRunService::cancel_flow_run` | the flow belongs to this dataset |
 | `triggers.setTrigger(datasetFlowType, triggerRuleInput, triggerStopPolicyInput)` | `FlowTriggerService::set_trigger` | schedules only for ingest and hard compaction, reactive rules only for transform; dataset kind; valid cron or batching; valid stop policy; flow preconditions |
-| `triggers.pauseFlow(type)` / `resumeFlow(type)` | `pause_flow_trigger` / `resume_flow_trigger` | — |
-| `triggers.pauseFlows` / `resumeFlows` | `pause_/resume_flow_triggers_for_scopes` | — |
+| `triggers.pauseFlow(type)` / `pauseFlows` | `pause_flow_trigger` / `pause_flow_triggers_for_scopes` | — |
+| `triggers.resumeFlow(type)` / `resumeFlows` | `resume_flow_trigger` / `resume_flow_triggers_for_scopes` | flow preconditions of each trigger it resumes, which for `resumeFlow` includes a trigger of a [removed scope](#11-scope-removal-and-external-events) it revives; `resumeFlows` resumes none if one fails |
 | `configs.setIngestConfig(ingestConfigInput, retryPolicyInput?)` | `FlowConfigurationService::set_configuration` | root, flow preconditions |
 | `configs.setCompactionConfig(compactionConfigInput, retryPolicyInput?)` | same | root, config validated |
 
+`triggerVerifyFlow` with `replayTransform` checks that the caller can read every input of the replayed
+transforms, also of transforms replaced since (`TransformInputsAccessChecker::check_replayed_inputs`). A
+root has nothing to replay.
+
+`triggerPushFlow` checks:
+
+- no push flow of the dataset is pending, as it would take the trigger in without its destination;
+- the destination has a network address, of at most 1 KiB;
+- each set that `auth` names is in the account of the dataset's owner and usable by the caller. Its
+  references become handles in the configuration (`SyncEndpointResolver`, which applying a task uses
+  too).
+
 A manual run passes the given configuration as a forced snapshot ([§6](#6-scheduling)); the stored
-configuration is untouched. Reset configuration can only be passed this way — there is no setter.
+configuration is untouched. Reset, verify and push configurations can only be passed this way — there is no
+setter, and a push flow takes no trigger.
 Retry policies are set only together with an ingest or compaction configuration. Webhook flows are
 driven by subscription mutations in the webhooks domain, which reach flows through
 `FlowWebhooksEventBridge` ([§10](#webhook-delivery)).
@@ -799,7 +1005,13 @@ Expected failures are returned as typed results, all with a `message`: `TriggerF
 `SetFlowTriggerResult`, `SetFlowConfigResult`, `CancelFlowRunResult`, `GetFlowResult`, with variants
 such as `FlowIncompatibleDatasetKind`, `FlowPreconditionsNotMet`, `FlowTypeIsNotSupported`,
 `FlowInvalidRunConfigurations`, `FlowInvalidConfigInputError`, `FlowNotFound`. Only internal
-errors become GraphQL errors.
+errors and a refused resume become GraphQL errors: the resume mutations return a `Boolean`.
+
+The flow preconditions of a transform include `Read` on every input for the caller
+(`TransformInputsAccessChecker`, which also checks every [transform that becomes
+active](dataset-sync.md#activated-transforms)). It names every input that fails, missing or unreadable
+alike. A verification with a replay checks the inputs that the replay reads instead
+(`TransformPlanner::get_verification_inputs`), by the rule of `VerifyJob`, and names them by ID.
 
 ### Types
 
@@ -807,16 +1019,24 @@ errors become GraphQL errors.
 | --- | --- | --- |
 | `Flow` | `queries/flows/flow.rs` | `FlowState`, built in batches by `Flow::build_batch` |
 | `FlowStatus` | `scalars/flow_scalars.rs` | `WAITING`, `RUNNING`, `RETRYING`, `FINISHED` |
-| `FlowDescription` union | `queries/flows/flow_description.rs` | per scope and flow type: polling ingest, push ingest, transform, hard compaction, reset, reset to metadata, unknown; system GC; webhook deliver (target URL, label, event type). Successful task results appear here ([task-system.md](task-system.md#11-graphql-api)) |
+| `FlowDescription` union | `queries/flows/flow_description.rs` | per scope and flow type: polling ingest, push ingest, transform, hard compaction, reset, reset to metadata, verify, push, unknown; system GC; webhook deliver (target URL, label, event type). Successful task results appear here ([task-system.md](task-system.md#11-graphql-api)) |
 | `FlowOutcome` union | `queries/flows/flow_outcome.rs` | `Success`, `Failed { reason: TaskFailureReason }`, `Aborted` |
-| `FlowEvent` interface | `queries/flows/flow_event.rs` | one per domain event; `TaskScheduled`, `TaskRunning` and `TaskFinished` fold into `FlowEventTaskChanged { taskStatus, nextAttemptAt, task }`; `FlowEventCompleted.downstreamFlows` lists the flows the completion activated |
+| `FlowEvent` interface | `queries/flows/flow_event.rs` | one per domain event; `TaskScheduled`, `TaskRunning` and `TaskFinished` fold into `FlowEventTaskChanged { taskStatus, nextAttemptAt, task }` ([task details](#task-details-in-the-history)); `FlowEventCompleted.downstreamFlows` lists the flows the completion activated |
 | `FlowDownstreamLink` | `queries/flows/flow_downstream_link.rs` | an activation link ([§9](#flow-activation-links)), also reachable as `Flow.downstreamFlows`: `flowId`, `activatedAt`, `datasetId` from the downstream scope, `dataset` as a `DatasetAccessResult` (`NotAccessible { id }` when deleted or unreadable), and `flow`, null unless the caller can read the dataset — and, for a webhook delivery, which exposes the target URL, maintain it |
 | `FlowActivationCause` union | `queries/flows/flow_activation_cause.rs` | `Manual { initiator }`, `AutoPolling`, `DatasetUpdate { datasetId, dataset, source }`, `IterationFinished`; `dataset` is null when deleted or unreadable |
 | `FlowStartCondition` union | `queries/flows/flow_start_condition.rs` | `Schedule`, `Throttling`, `Reactive` (batching rule, deadline, accumulated records, watermark change), `Executor { taskId }` |
 | `FlowTrigger`, `FlowTriggerRuleInput`, `FlowTriggerStopPolicyInput` | `scalars/flow_trigger.rs` | schedule (`timeDelta` or `cron5ComponentExpression`) or reactive (`forNewData`: `immediate` / `buffering`; `forBreakingChange`: `NO_ACTION` / `RECOVER`); stop policy `never` / `afterConsecutiveFailures` |
-| `FlowConfiguration`, `FlowConfigRule`, config inputs | `scalars/flow_configuration.rs` | ingest, compaction, reset (`custom { newHeadHash }` or `toSeed`, plus `oldHeadHash`) |
+| `FlowConfiguration`, `FlowConfigRule`, config inputs | `scalars/flow_configuration.rs`, `scalars/flow_config_push_input.rs` | ingest, compaction, reset (`custom { newHeadHash }` or `toSeed`, plus `oldHeadHash`), verify (`replayTransform`), push (destination URL and `auth` by set type, name and key; `force`; `createIfNotExists`) |
 | `FlowRetryPolicy`, `FlowRetryPolicyInput` | `scalars/flow_retry_policy.rs` | max attempts, minimum delay, backoff type |
 | `FlowProcessSummary`, `FlowProcessGroupRollup` | `scalars/flow_process_summary.rs`, `scalars/flow_process_group_rollup.rs` | `FlowProcessState`, rollups |
+
+#### Task details in the history
+
+`FlowEventTaskChanged.task` reads a task of the legacy task system from its own events. A task that
+runs as a `Task` resource may have been purged, so its details come from the flow's events
+(`FlowTaskRecord`). A flow does not follow its task once it is aborted: a task unfinished by then
+shows as cancelled at that moment. A cancellation request that did not stop the task is not shown, and
+`cancellationRequestedAt` of a cancelled task is when it finished, not when cancelling was requested.
 
 `Dataset.permissions.flows` (`scalars/dataset/dataset_permissions.rs`) tells the UI what the caller
 may do: `canView` (logged in with read access) and `canRun` (maintain access).
@@ -844,7 +1064,7 @@ and `base_gql_flow_runs_harness.rs`.
 
 | Store | Postgres table(s) | Notes |
 | --- | --- | --- |
-| `FlowEventStore` | `flow_events`, `flows` | `flows` is a denormalized row per flow: type, scope, initiator, status, `last_event_id`, `scheduled_for_activation_at` |
+| `FlowEventStore` | `flow_events`, `flows` | `flows` is a denormalized row per flow: type, scope, initiator, status, `last_event_id`, `scheduled_for_activation_at`, and its permanent `resource_id` ([resource ID](#resource-id-of-a-flow)) |
 | `FlowTriggerEventStore` | `flow_trigger_events` | keyed by flow type + scope; the first event of each saved batch stores the event it was based on (`prev_event_id`, 0 for none), unique per binding, so concurrent writers collide |
 | `FlowConfigurationEventStore` | `flow_configuration_events` | keyed by flow type + scope; the first event of each saved batch stores the event it was based on (`prev_event_id`, 0 for none), unique per binding, so concurrent writers collide |
 | `FlowSystemEventBridge` | view `flow_system_events`, `flow_system_projected_offsets` | union of the three event tables; per-projector watermark |
@@ -884,7 +1104,9 @@ Wakeup channels and their SQLite polling equivalents are in
 4. **Configuration rule**, if the flow needs options: `flow_config_struct!` with a stable
    `TYPE_ID`. `from_flow_config` does not check the type, so check `rule_type` before decoding.
 5. **Controller**: a dill component implementing `FlowController` with `FlowControllerMeta`.
-   `build_task_logical_plan` reads the scope and the config snapshot; `propagate_success`
+   `build_task_logical_plan` reads the scope and the config snapshot; `build_task_request` does the
+   same for a task that can run as a `Task` resource ([§7](#activation)), and `map_task_outcome` converts
+   its typed results and errors ([§7](#progress-of-a-task)); `propagate_success`
    dispatches to sensors if others depend on this flow. Override `ensure_flow_sensor` if the type
    supports reactive triggers.
 6. **Sensor**, for reactive triggers: implement `FlowSensor`; keep it idempotent, since it is
@@ -909,12 +1131,12 @@ Wakeup channels and their SQLite polling equivalents are in
 | Area | What happens |
 | --- | --- |
 | Throttling input | Throttling reads `last_attempt_at` from the asynchronous projection; if the projector lags or is stuck, throttling uses stale data |
-| Continuation depends on the projector | A stuck flow-system event agent stops periodic flows, late-cause flows and auto-stop, while flows already scheduled still run |
+| Continuation depends on the projector | A stuck flow-system event agent stops periodic flows, late-cause flows, auto-stop and the cancellation of `Task` resources of aborted flows, while flows already scheduled still run |
 | Activation links lag | Links appear only after the projector applies the downstream flow's events; a stuck projector leaves `downstreamFlows` incomplete |
 | Configuration changes | A pending flow takes a new rule and retry policy only until its first task is formed, so a retrying flow keeps both; a flow requested on demand keeps its rule even before that ([§4](#state)) |
 | Late causes | Dropped when a flow ends unsuccessfully with its trigger stopped, or is aborted ([§5](#5-life-of-a-flow)) |
 | Unconfigured bindings | Without a trigger, failures are not counted and nothing auto-stops |
-| Manual cancel | Cancelling a flow pauses the binding's schedule trigger as a user pause |
+| Manual cancel | Cancelling a flow, or deleting its `Task` resource, pauses the binding's schedule trigger as a user pause |
 | Scope-removed triggers | Modifying a removed trigger revives it, so that a scope re-added with the same ID works again. `set_trigger` and `resume_flow_trigger` do not check liveness; callers that must not revive a trigger have to check |
 
 ---

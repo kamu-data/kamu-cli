@@ -586,6 +586,8 @@ pub fn configure_base_catalog(
     kamu_configuration_services::register_dependencies(&mut b);
     kamu_storage_services::register_dependencies(&mut b);
     kamu_task_system_services::register_dependencies(&mut b);
+    kamu_adapter_task_dataset::register_worker_dependencies(&mut b);
+    kamu_adapter_task_webhook::register_worker_dependencies(&mut b);
 
     kamu_auth_rebac_services::register_dependencies(&mut b, workspace_status.is_indexing_needed());
 
@@ -672,6 +674,9 @@ pub fn configure_process_catalog(
 pub fn configure_background_catalog(cli_base_catalog: &dill::Catalog) -> dill::CatalogBuilder {
     let mut b = dill::CatalogBuilder::new_chained(cli_base_catalog);
     b.add_value(Principal::Node);
+    b.add_value(kamu_task_system_services::TaskExecutionParentCatalog::new(
+        cli_base_catalog.clone(),
+    ));
     b
 }
 
@@ -1010,6 +1015,11 @@ pub fn register_config_in_catalog(
         config.webhooks.secret_encryption_key.clone(),
         is_e2e_testing,
     ));
+
+    // E2E tests sync between local nodes, and must never reach another host
+    catalog_builder.add_value(kamu_adapter_task_dataset::SyncAddressConfig {
+        loopback_hosts_only: is_e2e_testing,
+    });
     //
 
     // Search configuration

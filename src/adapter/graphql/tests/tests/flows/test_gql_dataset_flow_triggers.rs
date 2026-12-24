@@ -7,9 +7,21 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use async_graphql::value;
+use async_graphql::{Response, Variables, value};
+use chrono::{Duration, Utc};
 use indoc::indoc;
+use kamu_adapter_flow_dataset::{FLOW_TYPE_DATASET_COMPACT, FlowScopeDataset};
+use kamu_adapter_graphql::{Schema, schema_quiet};
 use kamu_core::TenancyConfig;
+use kamu_flow_system::{
+    FlowBinding,
+    FlowScopeRemovalHandler,
+    FlowTriggerRule,
+    FlowTriggerService,
+    FlowTriggerStopPolicy,
+    Schedule,
+    ScheduleTimeDelta,
+};
 use kamu_flow_system_services::FlowTriggerServiceImpl;
 use pretty_assertions::assert_eq;
 
@@ -29,7 +41,7 @@ async fn test_crud_time_delta_root_dataset() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     for flow_type in ["INGEST", "HARD_COMPACTION"] {
         let res = FlowTriggerHarness::query_flow_trigger(&create_result.handle.did, flow_type)
             .execute(&schema, &harness.catalog_authorized)
@@ -135,7 +147,7 @@ async fn test_time_delta_validation() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     // These cases exceed unit boundary, but must return the same "every" & "unit"
     for test_case in [
@@ -195,7 +207,7 @@ async fn test_crud_cron_root_dataset() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     for flow_type in ["INGEST", "HARD_COMPACTION"] {
         let res = FlowTriggerHarness::query_flow_trigger(&create_result.handle.did, flow_type)
             .execute(&schema, &harness.catalog_authorized)
@@ -365,7 +377,7 @@ async fn test_crud_reactive_buffering_derived_dataset() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     let res = FlowTriggerHarness::query_flow_trigger(
         &create_derived_result.handle.did,
         "EXECUTE_TRANSFORM",
@@ -449,7 +461,7 @@ async fn test_crud_reactive_immediate_derived_dataset() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
     let res = FlowTriggerHarness::query_flow_trigger(
         &create_derived_result.handle.did,
         "EXECUTE_TRANSFORM",
@@ -526,7 +538,7 @@ async fn test_reactive_buffering_trigger_validation() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     for test_case in [
         (
@@ -585,7 +597,7 @@ async fn test_reactive_buffering_trigger_validation() {
 async fn test_pause_resume_dataset_flows() {
     async fn check_flow_config_status(
         harness: &FlowTriggerHarness,
-        schema: &kamu_adapter_graphql::Schema,
+        schema: &Schema,
         dataset_id: &odf::DatasetID,
         dataset_flow_type: &str,
         expect_paused: bool,
@@ -625,7 +637,7 @@ async fn test_pause_resume_dataset_flows() {
         .create_derived_dataset(bar_alias, &[foo_alias])
         .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     harness
         .set_time_delta_trigger(&create_root_result.handle.did, "INGEST", (1, "DAYS"), None)
@@ -807,7 +819,7 @@ async fn test_conditions_not_met_for_flows() {
 
     ////
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let response = harness
         .set_reactive_trigger_buffering(
@@ -829,7 +841,7 @@ async fn test_conditions_not_met_for_flows() {
                         "triggers": {
                             "setTrigger": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetTransform event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetTransform event defined'",
                             }
                         }
                     }
@@ -859,7 +871,7 @@ async fn test_conditions_not_met_for_flows() {
                         "triggers": {
                             "setTrigger": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetPollingSource event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetPollingSource event defined'",
                             }
                         }
                     }
@@ -878,7 +890,7 @@ async fn test_stop_policies() {
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     //// Set ingest trigger stop policy with non-default consecutive failures
 
@@ -986,7 +998,7 @@ async fn test_stop_policies_validation() {
 
     //// Set ingest trigger stop policy with incorrect consecutive failures
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let response = harness
         .set_time_delta_trigger(
@@ -1029,7 +1041,7 @@ async fn test_stop_policies_validation() {
 async fn test_anonymous_setters_fail() {
     let harness = FlowTriggerHarness::make().await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
@@ -1050,6 +1062,151 @@ async fn test_anonymous_setters_fail() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_unreadable_inputs_is_neither_set_nor_resumed() {
+    let harness = FlowTriggerHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let schema = schema_quiet();
+    for request in [
+        harness.set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false),
+        harness.pause_flow_trigger(&bar_id, "EXECUTE_TRANSFORM"),
+    ] {
+        request.execute(&schema, &harness.catalog_authorized).await;
+    }
+    harness.set_paused_compaction_trigger(&bar_id).await;
+
+    // A maintainer of the transform who may not read its input
+    let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+
+    let response = harness
+        .set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false)
+        .execute(&schema, &maintainer_catalog)
+        .await;
+    assert_eq!(
+        response.data,
+        value!({
+            "datasets": {
+                "byId": {
+                    "flows": {
+                        "triggers": {
+                            "setTrigger": {
+                                "__typename": "FlowPreconditionsNotMet",
+                                "message": BaseGQLFlowHarness::UNREADABLE_FOO,
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    );
+
+    for request in [
+        harness
+            .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+            .expect_error(),
+        harness.resume_all_flow_triggers(&bar_id).expect_error(),
+    ] {
+        let response = request.execute(&schema, &maintainer_catalog).await;
+        assert_eq!(
+            FlowTriggerHarness::error_messages(&response),
+            [BaseGQLFlowHarness::UNREADABLE_FOO]
+        );
+        for flow_type in ["EXECUTE_TRANSFORM", "HARD_COMPACTION"] {
+            assert_eq!(
+                harness.is_paused(&schema, &bar_id, flow_type).await,
+                Some(true)
+            );
+        }
+    }
+
+    // Whoever may read the input resumes it
+    harness
+        .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+        .execute(&schema, &harness.catalog_authorized)
+        .await;
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        Some(false)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_transform_flow_of_unreadable_inputs_is_not_revived_with_its_scope() {
+    let harness = FlowTriggerHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let schema = schema_quiet();
+    harness
+        .set_reactive_trigger_immediate(&bar_id, "EXECUTE_TRANSFORM", false)
+        .execute(&schema, &harness.catalog_authorized)
+        .await;
+
+    // The dataset was removed, and is back under the same ID
+    harness.remove_flow_scope(&bar_id).await;
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        None
+    );
+
+    let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+    let response = harness
+        .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+        .expect_error()
+        .execute(&schema, &maintainer_catalog)
+        .await;
+    assert_eq!(
+        FlowTriggerHarness::error_messages(&response),
+        [BaseGQLFlowHarness::UNREADABLE_FOO]
+    );
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        None
+    );
+
+    // Whoever may read the input revives it
+    harness
+        .resume_flow_trigger(&bar_id, "EXECUTE_TRANSFORM")
+        .execute(&schema, &harness.catalog_authorized)
+        .await;
+    assert_eq!(
+        harness
+            .is_paused(&schema, &bar_id, "EXECUTE_TRANSFORM")
+            .await,
+        Some(false)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_has_no_triggers() {
+    let harness = FlowTriggerHarness::make().await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let schema = schema_quiet();
+
+    for request in [
+        harness.set_time_delta_trigger(&bar_id, "VERIFY", (1, "DAYS"), None),
+        harness.set_reactive_trigger_immediate(&bar_id, "VERIFY", false),
+    ] {
+        let response = request.execute(&schema, &harness.catalog_authorized).await;
+        let response_json = response.data.into_json().unwrap();
+        assert_eq!(
+            response_json["datasets"]["byId"]["flows"]["triggers"]["setTrigger"]["__typename"],
+            "FlowTypeIsNotSupported"
+        );
+    }
+    assert_eq!(harness.is_paused(&schema, &bar_id, "VERIFY").await, None);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[oop::extend(BaseGQLFlowHarness, base_gql_flow_harness)]
 struct FlowTriggerHarness {
     base_gql_flow_harness: BaseGQLFlowHarness,
@@ -1057,8 +1214,12 @@ struct FlowTriggerHarness {
 
 impl FlowTriggerHarness {
     async fn make() -> Self {
+        Self::with_tenancy(TenancyConfig::SingleTenant).await
+    }
+
+    async fn with_tenancy(tenancy_config: TenancyConfig) -> Self {
         let base_gql_harness = BaseGQLDatasetHarness::builder()
-            .tenancy_config(TenancyConfig::SingleTenant)
+            .tenancy_config(tenancy_config)
             .build();
 
         let base_gql_flow_catalog =
@@ -1076,6 +1237,67 @@ impl FlowTriggerHarness {
         Self {
             base_gql_flow_harness,
         }
+    }
+
+    /// `None` when the dataset shows no trigger of the type
+    async fn is_paused(
+        &self,
+        schema: &Schema,
+        dataset_id: &odf::DatasetID,
+        flow_type: &str,
+    ) -> Option<bool> {
+        let response = Self::query_flow_trigger(dataset_id, flow_type)
+            .execute(schema, &self.catalog_authorized)
+            .await;
+        response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["triggers"]["byType"]
+            ["paused"]
+            .as_bool()
+    }
+
+    /// A paused schedule of hard compaction, set past the API, which allows a
+    /// derived dataset no trigger but that of its transform
+    async fn set_paused_compaction_trigger(&self, dataset_id: &odf::DatasetID) {
+        let flow_trigger_service = self
+            .catalog_authorized
+            .get_one::<dyn FlowTriggerService>()
+            .unwrap();
+        let flow_binding = FlowBinding::new(
+            FLOW_TYPE_DATASET_COMPACT,
+            FlowScopeDataset::make_scope(dataset_id),
+        );
+        flow_trigger_service
+            .set_trigger(
+                Utc::now(),
+                flow_binding.clone(),
+                FlowTriggerRule::Schedule(Schedule::TimeDelta(ScheduleTimeDelta {
+                    every: Duration::hours(1),
+                })),
+                FlowTriggerStopPolicy::default(),
+            )
+            .await
+            .unwrap();
+        flow_trigger_service
+            .pause_flow_trigger(Utc::now(), &flow_binding)
+            .await
+            .unwrap();
+    }
+
+    /// What deleting the dataset does to its triggers
+    async fn remove_flow_scope(&self, dataset_id: &odf::DatasetID) {
+        self.catalog_authorized
+            .get_one::<FlowTriggerServiceImpl>()
+            .unwrap()
+            .handle_flow_scope_removal(&FlowScopeDataset::make_scope(dataset_id))
+            .await
+            .unwrap();
+    }
+
+    fn error_messages(response: &Response) -> Vec<&str> {
+        response
+            .errors
+            .iter()
+            .map(|error| error.message.as_str())
+            .collect()
     }
 
     fn extract_time_delta_from_response(response_json: &serde_json::Value) -> (u64, &str) {
@@ -1113,7 +1335,7 @@ impl FlowTriggerHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string(),
                 "flowType": dataset_flow_type,
             })),
@@ -1169,7 +1391,7 @@ impl FlowTriggerHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": dataset_id.to_string(),
                 "datasetFlowType": dataset_flow_type,
             })),

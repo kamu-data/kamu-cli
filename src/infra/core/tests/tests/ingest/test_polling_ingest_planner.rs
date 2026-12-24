@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::{TimeZone, Utc};
+use chrono::Utc;
 use internal_error::InternalError;
 use kamu::testing::BaseRepoHarness;
 use kamu::*;
@@ -40,8 +40,6 @@ async fn test_plan_ingest_at_current_head() {
     let plan = harness.plan(&foo).await.unwrap();
 
     assert_eq!(plan.expected_head(), &foo.head);
-    // The snapshot's last event is the polling source
-    assert_eq!(plan.source_block(), &foo.head);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -72,98 +70,21 @@ async fn test_plan_ingest_without_polling_source() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[tokio::test]
-async fn test_rebuild_ingest_at_expected_head() {
-    let harness = PollingIngestPlannerHarness::new();
-    let foo = harness
-        .create_root_dataset(&BaseRepoHarness::alias("foo"))
-        .await;
-    harness
-        .append_schema_and_watermark(&foo, Utc.with_ymd_and_hms(2050, 1, 1, 0, 0, 0).unwrap())
-        .await;
-    let stored = harness.payload(&foo).await;
-
-    let rebuilt = harness.rebuild(&foo, &stored).await.unwrap();
-
-    assert_eq!(harness.payload_of(&foo, &rebuilt), stored);
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_rebuild_ingest_after_head_moved() {
-    let harness = PollingIngestPlannerHarness::new();
-    let foo = harness
-        .create_root_dataset(&BaseRepoHarness::alias("foo"))
-        .await;
-    let stored = harness.payload(&foo).await;
-    let new_head = harness.move_head_concurrently(&foo).await;
-
-    let res = harness.rebuild(&foo, &stored).await;
-
-    assert_matches!(
-        res,
-        Err(PollingIngestRebuildError::HeadMoved(e))
-            if e.expected_head == foo.head && e.actual_head == new_head
-    );
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_rebuild_ingest_that_differs_from_stored_plan() {
-    let harness = PollingIngestPlannerHarness::new();
-    let foo = harness
-        .create_root_dataset(&BaseRepoHarness::alias("foo"))
-        .await;
-    let stored = PollingIngestPlanPayload {
-        prev_offset: Some(10),
-        ..harness.payload(&foo).await
-    };
-
-    let res = harness.rebuild(&foo, &stored).await;
-
-    assert_matches!(res, Err(PollingIngestRebuildError::Mismatch(_)));
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_rebuild_ingest_of_plan_for_another_dataset() {
+async fn test_plan_ingest_of_derivative() {
     let harness = PollingIngestPlannerHarness::new();
     let foo = harness
         .create_root_dataset(&BaseRepoHarness::alias("foo"))
         .await;
     let bar = harness
-        .create_root_dataset(&BaseRepoHarness::alias("bar"))
+        .create_derived_dataset(
+            &BaseRepoHarness::alias("bar"),
+            vec![foo.handle.as_local_ref()],
+        )
         .await;
-    let stored = harness.payload(&foo).await;
 
-    let res = harness.rebuild(&bar, &stored).await;
+    let res = harness.plan(&bar).await;
 
-    assert_matches!(res, Err(PollingIngestRebuildError::Mismatch(_)));
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[tokio::test]
-async fn test_rebuild_ingest_without_polling_source() {
-    let harness = PollingIngestPlannerHarness::new();
-    let foo = harness
-        .create_root_dataset(&BaseRepoHarness::alias("foo"))
-        .await;
-    let bar = harness
-        .create_root_dataset_without_source(&BaseRepoHarness::alias("bar"))
-        .await;
-    // A plan pinned to a head that has no polling source
-    let stored = PollingIngestPlanPayload {
-        dataset_id: bar.handle.did.clone(),
-        expected_head: bar.head.clone(),
-        ..harness.payload(&foo).await
-    };
-
-    let res = harness.rebuild(&bar, &stored).await;
-
-    assert_matches!(res, Err(PollingIngestRebuildError::Mismatch(_)));
+    assert_matches!(res, Err(PollingIngestPlanError::SourceNotDefined(_)));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -258,35 +179,6 @@ impl PollingIngestPlannerHarness {
         self.planner
             .plan_ingest(ResolvedDataset::from_created(created))
             .await
-    }
-
-    async fn rebuild(
-        &self,
-        created: &CreateDatasetResult,
-        stored: &PollingIngestPlanPayload,
-    ) -> Result<PollingIngestPlan, PollingIngestRebuildError> {
-        self.planner
-            .rebuild_ingest(ResolvedDataset::from_created(created), stored)
-            .await
-    }
-
-    /// The stored form of a plan made now
-    async fn payload(&self, created: &CreateDatasetResult) -> PollingIngestPlanPayload {
-        let plan = self.plan(created).await.unwrap();
-        self.payload_of(created, &plan)
-    }
-
-    fn payload_of(
-        &self,
-        created: &CreateDatasetResult,
-        plan: &PollingIngestPlan,
-    ) -> PollingIngestPlanPayload {
-        PollingIngestPlanPayload::from_plan(
-            created.handle.did.clone(),
-            plan,
-            &PollingIngestOptions::default(),
-        )
-        .unwrap()
     }
 
     async fn resolve_env_vars(&self, created: &CreateDatasetResult) -> IngestEnvVars {

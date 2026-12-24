@@ -17,7 +17,7 @@ use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
 use kamu_flow_system::*;
 use kamu_flow_system_inmem::InMemoryFlowProcessState;
 use kamu_flow_system_services::*;
-use kamu_task_system::{TaskError, TaskResult};
+use kamu_task_system::{TaskError, TaskID, TaskOutcome, TaskResult};
 use messaging_outbox::{MockOutbox, Outbox};
 use time_source::SystemTimeSourceDefault;
 
@@ -1106,6 +1106,104 @@ async fn test_flow_self_healed() {
         s.last_failure_at().is_some() && // still stays
         s.next_planned_at().is_none()
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_aborted_flows_stop_running_and_are_announced() {
+    let flow_binding = ingest_dataset_binding(&odf::DatasetID::new_seeded_ed25519(b"foo"));
+    let event_time = Utc::now();
+    let finished = |flow_id, task_outcome| {
+        FlowEvent::TaskFinished(FlowEventTaskFinished {
+            event_time,
+            flow_id: FlowID::new(flow_id),
+            flow_binding: flow_binding.clone(),
+            task_id: TaskID::new(flow_id),
+            task_outcome,
+            next_attempt_at: None,
+        })
+    };
+    let running = |flow_id| {
+        FlowEvent::TaskRunning(FlowEventTaskRunning {
+            event_time,
+            flow_id: FlowID::new(flow_id),
+            flow_binding: flow_binding.clone(),
+            task_id: TaskID::new(flow_id),
+        })
+    };
+    let aborted = FlowEvent::Aborted(FlowEventAborted {
+        event_time,
+        flow_id: FlowID::new(1),
+        flow_binding: flow_binding.clone(),
+    });
+    // Each event with `running_since` of the process after it. The success of a
+    // task alone does not end the run: the completion of the flow does
+    let events = [
+        (running(1), Some(event_time)),
+        (aborted, None),
+        (running(2), Some(event_time)),
+        (finished(2, TaskOutcome::Cancelled), None),
+        (running(3), Some(event_time)),
+        (
+            finished(3, TaskOutcome::Success(TaskResult::empty())),
+            Some(event_time),
+        ),
+    ];
+
+    let mut mock_outbox = MockOutbox::new();
+    for aborted_flow_id in [1, 2] {
+        let expected_message = serde_json::to_value(FlowProcessLifecycleMessage::flow_aborted(
+            event_time,
+            flow_binding.clone(),
+            FlowID::new(aborted_flow_id),
+        ))
+        .unwrap();
+        mock_outbox
+            .expect_post_message_as_json()
+            .times(1)
+            .withf(move |producer, message, _version| {
+                producer == MESSAGE_PRODUCER_KAMU_FLOW_PROCESS_STATE_PROJECTOR
+                    && *message == expected_message
+            })
+            .returning(|_, _, _| Ok(()));
+    }
+    let mut mock_flow_trigger_service = MockFlowTriggerService::new();
+    mock_flow_trigger_service
+        .expect_find_trigger()
+        .times(3)
+        .returning(|_| Ok(None));
+    let harness = FlowProcessStateProjectorHarness::new(
+        mock_flow_trigger_service,
+        MockFlowSchedulingService::new(),
+        mock_outbox,
+    );
+
+    for (event_id, (flow_event, expected_running_since)) in (1..).zip(events) {
+        harness
+            .projector
+            .apply(&FlowSystemEvent {
+                event_id: EventID::new(event_id),
+                tx_id: 1,
+                source_type: FlowSystemEventSourceType::Flow,
+                occurred_at: event_time,
+                payload: serde_json::to_value(flow_event).unwrap(),
+            })
+            .await
+            .unwrap();
+
+        let state = harness
+            .flow_process_state_query
+            .try_get_process_state(&flow_binding)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state.running_since(),
+            expected_running_since,
+            "event {event_id}"
+        );
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

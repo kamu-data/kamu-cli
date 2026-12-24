@@ -40,6 +40,8 @@ pub enum FlowConfigRule {
     Ingest(FlowConfigRuleIngest),
     Compaction(FlowConfigRuleCompaction),
     Reset(FlowConfigRuleReset),
+    Verify(FlowConfigRuleVerify),
+    Push(FlowConfigRulePush),
 }
 
 impl From<fs::FlowConfigurationRule> for FlowConfigRule {
@@ -58,6 +60,16 @@ impl From<fs::FlowConfigurationRule> for FlowConfigRule {
             afs::FlowConfigRuleCompact::TYPE_ID => {
                 let compaction_rule = afs::FlowConfigRuleCompact::from_flow_config(&value).unwrap();
                 Self::Compaction(compaction_rule.into())
+            }
+
+            afs::FlowConfigRuleVerify::TYPE_ID => {
+                let verify_rule = afs::FlowConfigRuleVerify::from_flow_config(&value).unwrap();
+                Self::Verify(verify_rule.into())
+            }
+
+            afs::FlowConfigRulePush::TYPE_ID => {
+                let push_rule = afs::FlowConfigRulePush::from_flow_config(&value).unwrap();
+                Self::Push(push_rule.into())
             }
 
             _ => panic!(
@@ -191,6 +203,48 @@ impl FlowConfigResetInput {
                 Some(custom_args.new_head_hash.clone())
             }
             FlowConfigInputResetPropagationMode::ToSeed(_) => None,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Settings of a push flow
+#[derive(SimpleObject, Debug, Clone, PartialEq, Eq)]
+pub struct FlowConfigRulePush {
+    /// URL of the remote dataset
+    pub destination_url: String,
+    /// Whether the push may replace a remote history that diverged
+    pub force: bool,
+    /// Whether the push may create the remote dataset
+    pub create_if_not_exists: bool,
+}
+
+impl From<afs::FlowConfigRulePush> for FlowConfigRulePush {
+    fn from(value: afs::FlowConfigRulePush) -> Self {
+        Self {
+            destination_url: value.destination.url,
+            force: value.force,
+            create_if_not_exists: value.create_if_not_exists,
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Settings of a verify flow
+#[derive(SimpleObject, InputObject, Debug, Copy, Clone, PartialEq, Eq)]
+#[graphql(input_name = "FlowConfigVerifyInput")]
+pub struct FlowConfigRuleVerify {
+    /// Whether to also replay the transformation of a derivative dataset and
+    /// compare the results
+    pub replay_transform: bool,
+}
+
+impl From<afs::FlowConfigRuleVerify> for FlowConfigRuleVerify {
+    fn from(value: afs::FlowConfigRuleVerify) -> Self {
+        Self {
+            replay_transform: value.replay_transform,
         }
     }
 }

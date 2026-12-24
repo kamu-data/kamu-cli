@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use format_utils::truncate_to_json_len;
 use odf::metadata::resources::ResourceExtensionType as _;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -28,10 +29,6 @@ pub const RECONCILIATION_ERROR_CODE_CLEANUP_FAILED: &str = "cleanup-failed";
 /// errors of any length, so [`new_reconciliation_error`] truncates it to fit
 pub const RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE: usize = 8 * 1024;
 
-const TRUNCATION_MARK: char = '…';
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 /// A reconciliation error whose message is cut at a character boundary, with
 /// a trailing `…`, when the condition would exceed
 /// [`RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE`]. Codes are short identifiers
@@ -46,28 +43,13 @@ pub fn new_reconciliation_error(code: String, message: String) -> Reconciliation
     let ReconciliationError { code, message } = error;
     let overhead = serialized_size(&ReconciliationError {
         code: code.clone(),
-        message: TRUNCATION_MARK.to_string(),
+        message: String::new(),
     });
-    let mut budget = RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE.saturating_sub(overhead);
-
-    let mut truncated = String::new();
-    for c in message.chars() {
-        let escaped_len = serde_json::to_string(&c)
-            .expect("a character always serializes")
-            .len()
-            - 2;
-        if escaped_len > budget {
-            break;
-        }
-        budget -= escaped_len;
-        truncated.push(c);
-    }
-    truncated.push(TRUNCATION_MARK);
-
-    ReconciliationError {
-        code,
-        message: truncated,
-    }
+    let message = truncate_to_json_len(
+        message,
+        RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE.saturating_sub(overhead),
+    );
+    ReconciliationError { code, message }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -84,6 +66,8 @@ fn serialized_size(error: &ReconciliationError) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use format_utils::TRUNCATION_MARK;
+
     use super::*;
 
     #[test]

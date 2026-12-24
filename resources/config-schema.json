@@ -236,6 +236,7 @@
           "default": {
             "concurrency": 1,
             "concurrencyByKind": {},
+            "executionIdentity": "Enforce",
             "maxRescheduleAttempts": 3
           },
           "description": "Agents running queued tasks, one per task kind, in the API server"
@@ -279,6 +280,11 @@
           "default": {},
           "description": "Tasks running at once, by task kind. 0 is treated as 1",
           "type": "object"
+        },
+        "executionIdentity": {
+          "$ref": "#/$defs/TaskExecutionIdentityConfig",
+          "default": "Enforce",
+          "description": "Whose permissions a task that the node creates runs with, such as one of\na flow"
         },
         "maxRescheduleAttempts": {
           "default": 3,
@@ -804,9 +810,22 @@
           "description": "Minimal time between two runs of the same flow",
           "format": "int64",
           "type": "integer"
+        },
+        "taskSystem": {
+          "$ref": "#/$defs/FlowTaskSystemConfig",
+          "default": "Legacy",
+          "description": "Which task system runs the tasks of flows"
         }
       },
       "type": "object"
+    },
+    "FlowTaskSystemConfig": {
+      "description": "`Legacy` runs every flow task in the legacy task system. `New` runs the\nkinds that support it as `Task` resources, and the others in the legacy\ntask system",
+      "enum": [
+        "Legacy",
+        "New"
+      ],
+      "type": "string"
     },
     "FrontendConfig": {
       "additionalProperties": false,
@@ -1331,6 +1350,14 @@
       },
       "type": "object"
     },
+    "TaskExecutionIdentityConfig": {
+      "description": "`Enforce` runs a task of a flow as the account that owns the flow, with the\npermissions of that account. `LogOnly` runs it as the node, which may do\neverything, and logs and counts what the account would be denied. A task\nthat someone creates directly always runs as its creator",
+      "enum": [
+        "Enforce",
+        "LogOnly"
+      ],
+      "type": "string"
+    },
     "UploadsConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1429,6 +1456,7 @@
         "taskWorkers": {
           "concurrency": 1,
           "concurrencyByKind": {},
+          "executionIdentity": "Enforce",
           "maxRescheduleAttempts": 3
         }
       },
@@ -1496,7 +1524,8 @@
       "default": {
         "awaitingStepSecs": 1,
         "defaultRetryPolicies": {},
-        "mandatoryThrottlingPeriodSecs": 60
+        "mandatoryThrottlingPeriodSecs": 60,
+        "taskSystem": "Legacy"
       },
       "description": "Configuration for flow system"
     },

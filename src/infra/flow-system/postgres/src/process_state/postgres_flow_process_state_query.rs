@@ -63,20 +63,6 @@ impl PostgresFlowProcessStateQuery {
 
 #[async_trait::async_trait]
 impl FlowProcessStateQuery for PostgresFlowProcessStateQuery {
-    #[tracing::instrument(level = "debug", skip_all)]
-    async fn has_any_process_states(&self) -> Result<bool, InternalError> {
-        let mut tr = self.transaction.lock().await;
-        let connection_mut = tr.connection_mut().await?;
-
-        let has_any: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM flow_process_states) AS has_any")
-                .fetch_one(connection_mut)
-                .await
-                .int_err()?;
-
-        Ok(has_any)
-    }
-
     #[tracing::instrument(level = "debug", skip_all, fields(?flow_binding))]
     async fn try_get_process_state(
         &self,

@@ -7,7 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::{fs, iter};
 
 use background_agent_host::{BackgroundAgent, BackgroundAgentHost};
 use database_common::{DatabaseConnectionSettings, SqlitePoolOptions, TransactionRef};
@@ -15,15 +17,69 @@ use dill::CatalogBuilder;
 use kamu::domain::{KamuBackgroundCatalog, ServerUrlConfig, TenancyConfig};
 use kamu_accounts::{CurrentAccountSubject, JwtAuthenticationConfig, Principal};
 use kamu_adapter_flight_sql::SessionId;
+use kamu_adapter_flow_dataset::{
+    FLOW_TYPE_DATASET_COMPACT,
+    FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_PUSH,
+    FLOW_TYPE_DATASET_RESET,
+    FLOW_TYPE_DATASET_RESET_TO_METADATA,
+    FLOW_TYPE_DATASET_TRANSFORM,
+    FLOW_TYPE_DATASET_VERIFY,
+};
+use kamu_adapter_flow_webhook::FLOW_TYPE_WEBHOOK_DELIVER;
 use kamu_adapter_http::AccessToken;
 use kamu_adapter_oauth::GithubAuthenticationConfig;
+use kamu_adapter_task_dataset::{
+    CompactionTaskWorker,
+    PollingIngestTaskWorker,
+    ResetTaskWorker,
+    ResetToMetadataTaskWorker,
+    SyncFromTaskWorker,
+    SyncToTaskWorker,
+    TransformTaskWorker,
+    VerifyTaskWorker,
+};
+use kamu_adapter_task_webhook::WebhookDeliveryTaskWorker;
 use kamu_cli::config::CLIConfig;
 use kamu_cli::services::config::DatabaseConfig;
 use kamu_cli::{self, Interact, OutputConfig, WorkspaceLayout, WorkspaceStatus};
-use kamu_task_system::TaskKind;
-use kamu_task_system_services::{ProbeTaskWorker, TaskWorker, TaskWorkerRegistry};
+use kamu_flow_system::{FLOW_TYPE_SYSTEM_GC, FlowController, get_flow_controller_from_catalog};
+use kamu_task_system::{
+    TaskKind,
+    TaskKindDocuments,
+    TaskKindSpec,
+    TaskResourceSpec,
+    TaskWorkerDescriptor,
+};
+use kamu_task_system_services::{
+    ProbeTaskWorker,
+    TaskExecutionParentCatalog,
+    TaskWorker,
+    TaskWorkerRegistry,
+};
+use kamu_webhooks::{WebhookDeliveryService, WebhookSender, WebhookSubscriptionQueryService};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The kind and the agent name of every task worker the application registers
+const TASK_WORKERS: [(&str, &str); 10] = [
+    worker::<ProbeTaskWorker>(),
+    worker::<TransformTaskWorker>(),
+    worker::<PollingIngestTaskWorker>(),
+    worker::<CompactionTaskWorker>(),
+    worker::<ResetToMetadataTaskWorker>(),
+    worker::<ResetTaskWorker>(),
+    worker::<VerifyTaskWorker>(),
+    worker::<SyncFromTaskWorker>(),
+    worker::<SyncToTaskWorker>(),
+    worker::<WebhookDeliveryTaskWorker>(),
+];
+
+const fn worker<T: TaskWorker>() -> (&'static str, &'static str) {
+    (T::KIND, T::AGENT_NAME)
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -72,6 +128,43 @@ test_di_permutations!(test_di_background_catalog_acts_as_node);
 test_di_permutations!(test_di_server_background_catalog_acts_as_node);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The flow agent looks a controller up by flow type only when it activates a
+/// flow, so the validation of the graph does not notice a missing one
+#[test_log::test(tokio::test)]
+async fn test_di_server_background_catalog_has_every_flow_controller() {
+    // Neither tenancy nor storage decides which controllers are registered
+    let harness = DiGraphHarness::new(TenancyConfig::SingleTenant, RepositoriesConfig::InMemory);
+    let background_catalog = harness.server_background_catalog_builder().build();
+
+    let flow_types = [
+        FLOW_TYPE_DATASET_COMPACT,
+        FLOW_TYPE_DATASET_INGEST,
+        FLOW_TYPE_DATASET_PUSH,
+        FLOW_TYPE_DATASET_RESET,
+        FLOW_TYPE_DATASET_RESET_TO_METADATA,
+        FLOW_TYPE_DATASET_TRANSFORM,
+        FLOW_TYPE_DATASET_VERIFY,
+        FLOW_TYPE_SYSTEM_GC,
+        FLOW_TYPE_WEBHOOK_DELIVER,
+    ];
+    for flow_type in flow_types {
+        let controller = get_flow_controller_from_catalog(&background_catalog, flow_type).unwrap();
+        assert_eq!(controller.flow_type(), flow_type);
+    }
+
+    // A new controller belongs in `flow_types`
+    let controllers = background_catalog
+        .get::<dill::AllOf<dyn FlowController>>()
+        .unwrap();
+    assert_eq!(controllers.len(), flow_types.len());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+test_di_permutations!(test_di_task_executions_run_as_their_own_principal);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Implementations
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -99,7 +192,39 @@ fn test_di_cli_graph_validates(
         .build()
         .get_one::<TaskWorkerRegistry>()
         .unwrap();
-    assert!(registry.serves(&TaskKind::try_new(ProbeTaskWorker::KIND).unwrap()));
+    for (task_kind, _) in TASK_WORKERS {
+        assert!(
+            registry.serves(&TaskKind::try_new(task_kind).unwrap()),
+            "{task_kind}"
+        );
+    }
+
+    // Apply asks the plug-ins in CLI commands too, and loses its step for every
+    // kind when one of them cannot be built
+    let with_plug_in: BTreeSet<String> = harness
+        .cli_catalog_builder()
+        .build()
+        .get::<dill::AllOf<dyn TaskKindSpec>>()
+        .unwrap()
+        .iter()
+        .map(|kind| {
+            TaskResourceSpec::queue_kind(kind.kind())
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let with_worker: BTreeSet<String> = harness
+        .cli_catalog_builder()
+        .build()
+        .get::<dill::AllOf<dyn TaskWorkerDescriptor>>()
+        .unwrap()
+        .iter()
+        .map(|worker| worker.task_kind().to_string())
+        .collect();
+    // Apply accepts it, and admission refuses it until it has a worker
+    let without_worker = BTreeSet::from(["GarbageCollection".to_string()]);
+    assert_eq!(&with_plug_in - &with_worker, without_worker);
+    assert_eq!(&with_worker - &with_plug_in, BTreeSet::new());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -184,14 +309,94 @@ fn test_di_server_background_catalog_acts_as_node(
     let background_agents = background_catalog
         .get::<dill::AllOf<dyn BackgroundAgent>>()
         .unwrap();
-    assert!(
-        background_agents
-            .iter()
-            .any(|agent| agent.agent_name() == ProbeTaskWorker::AGENT_NAME)
+    for (_, agent_name) in TASK_WORKERS {
+        assert!(
+            background_agents
+                .iter()
+                .any(|agent| agent.agent_name() == agent_name),
+            "{agent_name}"
+        );
+    }
+
+    // What a webhook delivery asks the catalog for as it runs. The database ones
+    // need a transaction, so they are only looked up
+    background_catalog.get_one::<dyn WebhookSender>().unwrap();
+    assert_eq!(
+        background_catalog
+            .builders_for::<dyn WebhookDeliveryService>()
+            .count(),
+        1
+    );
+    assert_eq!(
+        background_catalog
+            .builders_for::<dyn WebhookSubscriptionQueryService>()
+            .count(),
+        1
     );
 
     // What `api-server` runs them with
     background_catalog.get_one::<BackgroundAgentHost>().unwrap();
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The catalog of an execution is built when a task is claimed, beside the
+/// background catalog the workers' agents are resolved from
+fn test_di_task_executions_run_as_their_own_principal(
+    tenancy_config: TenancyConfig,
+    repositories_config: RepositoriesConfig,
+) {
+    let harness = DiGraphHarness::new(tenancy_config, repositories_config);
+    let background_catalog = harness.server_background_catalog_builder().build();
+    let principal = Principal::new_test();
+
+    let mut execution_catalog_builder = background_catalog
+        .get_one::<TaskExecutionParentCatalog>()
+        .unwrap()
+        .builder_as(principal.clone());
+    let validate_result = execution_catalog_builder.validate();
+    assert!(validate_result.is_ok(), "{}", validate_result.unwrap_err());
+
+    let execution_catalog = execution_catalog_builder.build();
+    assert_eq!(
+        *execution_catalog.get_one::<Principal>().unwrap(),
+        principal
+    );
+    assert!(
+        execution_catalog
+            .get_one::<CurrentAccountSubject>()
+            .is_err()
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_group::group(resourcegen)]
+#[test_log::test(tokio::test)]
+async fn update_task_spec_documents() {
+    let harness = DiGraphHarness::new(TenancyConfig::MultiTenant, RepositoriesConfig::InMemory);
+    let kind_documents = harness.task_kind_documents();
+
+    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.push("../../../resources/schemas/tasks");
+    fs::create_dir_all(&path).unwrap();
+
+    let stored_ids = kind_documents.iter().map(|documents| documents.stored);
+    let input_ids = kind_documents.iter().map(|documents| documents.input);
+    for (name, document) in [
+        (
+            "TaskSpec",
+            DiGraphHarness::task_spec_document("TaskSpec", stored_ids),
+        ),
+        (
+            "TaskSpecInput",
+            DiGraphHarness::task_spec_document("TaskSpecInput", input_ids),
+        ),
+    ] {
+        let mut text = serde_json::to_string_pretty(&document).unwrap();
+        text.push('\n');
+        fs::write(path.join(format!("{name}.json")), text).unwrap();
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -284,6 +489,53 @@ impl DiGraphHarness {
                 transaction_ref.register(b);
             }
         }
+    }
+
+    /// The published documents of every registered Kamu kind, in the order of
+    /// their IDs
+    fn task_kind_documents(&self) -> Vec<TaskKindDocuments> {
+        let mut documents: Vec<_> = self
+            .cli_catalog_builder()
+            .build()
+            .get::<dill::AllOf<dyn TaskKindSpec>>()
+            .unwrap()
+            .iter()
+            .filter_map(|kind| kind.documents())
+            .collect();
+        documents.sort_by_key(|documents| Self::document_id(documents.stored));
+        documents
+    }
+
+    fn document_id(document: &str) -> String {
+        let document: serde_json::Value = serde_json::from_str(document).unwrap();
+        document["$id"].as_str().unwrap().to_string()
+    }
+
+    /// ODF's document `name` with the Kamu kinds added. Every spec valid against
+    /// ODF's document is valid against it
+    fn task_spec_document<'a>(
+        name: &str,
+        kind_documents: impl Iterator<Item = &'a str>,
+    ) -> serde_json::Value {
+        let refs: Vec<_> = iter::once(format!(
+            "https://opendatafabric.org/schemas/tasks/v1alpha1/{name}"
+        ))
+        .chain(kind_documents.map(Self::document_id))
+        .map(|id| serde_json::json!({"$ref": id}))
+        .collect();
+        let mut document = serde_json::json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": format!("https://kamu.dev/schemas/tasks/v1alpha1/{name}"),
+            "description": format!(
+                "ODF's {name} with Kamu's task kinds added, named by URI. Every spec valid \
+                 against ODF's schema is valid here."
+            ),
+            "oneOf": refs,
+        });
+        if name == "TaskSpecInput" {
+            document["canonicalType"] = "https://kamu.dev/schemas/tasks/v1alpha1/TaskSpec".into();
+        }
+        document
     }
 
     /// The catalog a CLI command runs in

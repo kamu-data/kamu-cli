@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadataInput",
+  "canonicalType": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata",
+  "title": "Reset to metadata task",
+  "description": "Drops all data of a dataset and keeps its metadata, so a derivative can be recomputed from scratch. Unlike ODF's `Reset`, which moves a reference back to an earlier block and drops the metadata after it too, this rewrites the chain without its data blocks.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpecInput#/$defs/Transform"
+    }
+  ],
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata"
+    },
+    "target": {
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetRef",
+      "description": "Dataset to reset",
+      "unevaluatedProperties": false
+    }
+  },
+  "unevaluatedProperties": false
+}

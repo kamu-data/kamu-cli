@@ -19,6 +19,7 @@ use odf::dataset::MetadataChainExt;
 use url::Url;
 
 use super::WsSmartTransferProtocolClient;
+use crate::smart_protocol::RemoteRequestAccess;
 use crate::smart_protocol::remote_dataset_id::try_fetch_remote_dataset_id;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -28,10 +29,10 @@ impl WsSmartTransferProtocolClient {
     /// Returns `None` when they match or the remote ID is unavailable.
     pub(super) async fn find_pull_dataset_id_mismatch(
         http_src_url: &Url,
-        maybe_access_token: Option<&str>,
+        src_access: &RemoteRequestAccess,
         dst: &ResolvedDataset,
     ) -> Option<DatasetIdMismatchError> {
-        let src_dataset_id = try_fetch_remote_dataset_id(http_src_url, maybe_access_token).await?;
+        let src_dataset_id = try_fetch_remote_dataset_id(http_src_url, src_access).await?;
         let dst_dataset_id = &dst.get_handle().did;
 
         (src_dataset_id != *dst_dataset_id).then(|| DatasetIdMismatchError {
@@ -43,9 +44,9 @@ impl WsSmartTransferProtocolClient {
     /// Compares the ID of a local source with the remote destination's.
     /// Returns `None` when they match or either ID is unavailable.
     pub(super) async fn find_push_dataset_id_mismatch(
-        &self,
         src: &dyn odf::Dataset,
         http_dst_url: &Url,
+        dst_access: &RemoteRequestAccess,
     ) -> Option<DatasetIdMismatchError> {
         let src_dataset_id = match src
             .as_metadata_chain()
@@ -59,9 +60,7 @@ impl WsSmartTransferProtocolClient {
             }
         };
 
-        let maybe_access_token = self.access_token(http_dst_url);
-        let dst_dataset_id =
-            try_fetch_remote_dataset_id(http_dst_url, maybe_access_token.as_deref()).await?;
+        let dst_dataset_id = try_fetch_remote_dataset_id(http_dst_url, dst_access).await?;
 
         (src_dataset_id != dst_dataset_id).then_some(DatasetIdMismatchError {
             src_dataset_id,
@@ -78,12 +77,13 @@ impl WsSmartTransferProtocolClient {
         &self,
         local_chain: &dyn odf::MetadataChain,
         remote_url: &Url,
+        remote_access: &odf::dataset::RemoteAccess,
         remote_is_src: bool,
         e: &odf::dataset::InvalidIntervalError,
     ) -> Option<SyncError> {
         let remote = self
             .dataset_factory()
-            .get_dataset(remote_url, false)
+            .get_dataset_with_access(remote_url, remote_access, false)
             .await
             .inspect_err(|err| tracing::debug!(error = ?err, "Failed to open the remote dataset"))
             .ok()?;

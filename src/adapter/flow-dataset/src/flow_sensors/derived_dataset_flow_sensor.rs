@@ -62,7 +62,7 @@ impl DerivedDatasetFlowSensor {
         activation_time: DateTime<Utc>,
         activation_causes: Vec<fs::FlowActivationCause>,
         flow_run_service: &dyn fs::FlowRunService,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let flow_binding =
             fs::FlowBinding::new(FLOW_TYPE_DATASET_TRANSFORM, self.flow_scope.clone());
 
@@ -74,8 +74,7 @@ impl DerivedDatasetFlowSensor {
                 Some(fs::FlowTriggerRule::Reactive(self.reactive_rule())),
                 None,
             )
-            .await
-            .int_err()?;
+            .await?;
 
         Ok(())
     }
@@ -85,7 +84,7 @@ impl DerivedDatasetFlowSensor {
         activation_time: DateTime<Utc>,
         activation_cause: &fs::FlowActivationCause,
         flow_run_service: &dyn fs::FlowRunService,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         let target_flow_binding =
             fs::FlowBinding::new(FLOW_TYPE_DATASET_RESET_TO_METADATA, self.flow_scope.clone());
         flow_run_service
@@ -96,8 +95,7 @@ impl DerivedDatasetFlowSensor {
                 None,
                 None,
             )
-            .await
-            .int_err()?;
+            .await?;
 
         Ok(())
     }
@@ -147,7 +145,7 @@ impl fs::FlowSensor for DerivedDatasetFlowSensor {
         &self,
         catalog: &dill::Catalog,
         activation_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), fs::SaveError> {
         tracing::info!(?self.flow_scope, "Derived dataset flow sensor activated");
 
         // Evaluate if there is a need to run the transform flow

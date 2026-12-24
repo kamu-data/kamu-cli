@@ -12,20 +12,16 @@ include = { workspace = true }
 edition = { workspace = true }
 publish = { workspace = true }
 
-
 # The in-process FTP test server is used only with the `ingest-ftp` feature,
 # and dev-dependencies cannot be optional
 [package.metadata.cargo-udeps.ignore]
 development = ["libunftp", "unftp-sbe-fs"]
 
-
 [lints]
 workspace = true
 
-
 [lib]
 doctest = false
-
 
 [features]
 default = [
@@ -69,14 +65,13 @@ testing = [
     "odf/testing",
 ]
 
-
 [dependencies]
 common-macros = { workspace = true }
 container-runtime = { workspace = true }
 database-common = { workspace = true }
 file-utils = { workspace = true }
-init-on-startup = { workspace = true }
 internal-error = { workspace = true }
+job-hooks = { workspace = true }
 kamu-accounts = { workspace = true }
 kamu-auth-rebac = { workspace = true }
 kamu-core = { workspace = true }
@@ -113,7 +108,6 @@ flatbuffers = "25"
 flate2 = "1" # GZip decoder
 futures = "0.3"
 glob = "0.3" # Used for glob fetch
-hex = "0.4"
 http = "1"
 indoc = { version = "2" }
 object_store = { version = "0.13", features = [
@@ -191,12 +185,12 @@ oop = { optional = true, version = "0.0.2" }
 rumqttc = { optional = true, version = "0.25", default-features = false, features = [
 ] }
 
-
 [target.'cfg(unix)'.dependencies]
 libc = "0.2" # For getting uid:gid
 
-
 [dev-dependencies]
+hex = "0.4"
+init-on-startup = { workspace = true }
 kamu-accounts = { workspace = true, default-features = false, features = [
     "testing",
 ] }

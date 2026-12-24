@@ -26,6 +26,7 @@ use kamu_task_system::{
     ClaimToken,
     ClaimedTaskQueueEntry,
     CompleteTaskError,
+    ConcurrencyKey,
     EnqueueTaskError,
     NewTaskQueueEntry,
     RemoveTaskError,
@@ -37,6 +38,7 @@ use kamu_task_system::{
     TaskResource,
     TaskResourceReconcileError,
     TaskResourceState,
+    VerifyClaimError,
     WorkerId,
 };
 
@@ -71,12 +73,14 @@ impl TaskQueueService {
         }
     }
 
-    /// Queues the task to run under `identity`: `Queued`, its queue time and
-    /// its execution identity are recorded with the entry
+    /// Queues the task to run under `identity`, behind the tasks of
+    /// `concurrency_key`: `Queued`, its queue time and its execution identity
+    /// are recorded with the entry
     pub async fn enqueue(
         &self,
         task: &TaskResourceState,
         identity: TaskExecutionIdentity,
+        concurrency_key: Option<ConcurrencyKey>,
         now: DateTime<Utc>,
     ) -> Result<TaskResourceState, TaskQueueError> {
         let conditions = TaskLifecycleConditions::read(&task.status().conditions)?;
@@ -84,11 +88,10 @@ impl TaskQueueService {
             .update_conditions(task, &conditions.queued(identity, now))
             .await?;
 
-        let spec = task.spec();
         let entry = NewTaskQueueEntry {
             task_id: *task.id(),
-            task_kind: spec.task_kind(),
-            concurrency_key: spec.concurrency_key(),
+            task_kind: task.spec().task_kind(),
+            concurrency_key,
         };
         self.task_queue_repository.enqueue(entry, now).await?;
         Ok(queued)
@@ -287,7 +290,8 @@ impl TaskQueueService {
 #[derive(Debug, thiserror::Error)]
 pub enum TaskQueueError {
     /// Another writer changed the task or its queue entry since the caller
-    /// read it: the transaction is to be rolled back and the step redone
+    /// read it, or on SQLite anything in the database: the transaction is to
+    /// be rolled back and the step redone
     #[error("Task changed concurrently")]
     Interrupted,
 
@@ -363,6 +367,16 @@ impl From<ResourceConditionUpdateError<TaskResource>> for TaskQueueError {
             | E::LoadFailed(_)
             | E::Lifecycle(_)
             | E::Internal(_)) => Self::Internal(err.int_err()),
+        }
+    }
+}
+
+impl From<VerifyClaimError> for TaskQueueError {
+    fn from(err: VerifyClaimError) -> Self {
+        use VerifyClaimError as E;
+        match err {
+            E::ConcurrentWrite => Self::Interrupted,
+            E::Internal(err) => Self::Internal(err),
         }
     }
 }

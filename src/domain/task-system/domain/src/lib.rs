@@ -17,6 +17,8 @@ mod messages;
 pub mod repos;
 pub mod resources;
 pub mod services;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod values;
 pub mod workers;
 

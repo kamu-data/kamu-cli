@@ -48,6 +48,7 @@ serde = { version = "1", features = [
     "derive",
 ] }
 serde_json = { version = "1", default-features = false }
+serde_with = { version = "3", default-features = false }
 thiserror = { version = "2", default-features = false }
 tracing = "0.1"
 
@@ -59,6 +60,12 @@ kamu = { workspace = true, features = [
     "testing",
 ] }
 kamu-accounts = { workspace = true }
+kamu-adapter-flow-dataset = { workspace = true, features = [
+    "testing",
+] }
+kamu-core = { workspace = true, features = [
+    "testing",
+] }
 kamu-datasets-services = { workspace = true, features = [
     "testing",
 ] }

@@ -9,11 +9,13 @@
 
 use internal_error::{BoxedError, ErrorIntoInternal, InternalError};
 use kamu_core::{NameCollisionError, OverwriteSeedBlockError, SyncError, SyncRefMovedError};
+use kamu_datasets::InaccessibleTransformInputsError;
 use reqwest::StatusCode;
 use thiserror::Error;
 
 use super::messages::{
     DatasetPushCompleteError,
+    DatasetPushInaccessibleTransformInputsError,
     DatasetPushMetadataError,
     DatasetPushObjectsNotUploadedError,
     DatasetPushObjectsTransferError,
@@ -134,6 +136,11 @@ pub enum PushServerError {
     #[error(transparent)]
     ObjectsNotUploaded(ObjectsNotUploadedError),
 
+    /// The pushed blocks make a transform active whose inputs the pusher may
+    /// not read; nothing was committed
+    #[error(transparent)]
+    InaccessibleTransformInputs(InaccessibleTransformInputsError),
+
     #[error(transparent)]
     Internal(PhaseInternalError),
 }
@@ -180,6 +187,9 @@ pub enum PushClientError {
     ObjectsNotUploaded(DestinationMissingObjectsError),
 
     #[error(transparent)]
+    InaccessibleTransformInputs(DestinationInaccessibleInputsError),
+
+    #[error(transparent)]
     Internal(
         #[from]
         #[backtrace]
@@ -198,6 +208,9 @@ impl From<PushClientError> for SyncError {
             PushClientError::InvalidHead(e) => Self::RefMoved(e.into()),
             PushClientError::UpdatedConcurrently(_) => {
                 Self::RefMoved(SyncRefMovedError::unreported(odf::BlockRef::Head))
+            }
+            PushClientError::InaccessibleTransformInputs(e) => {
+                Self::Access(odf::AccessError::Unauthorized(e.into()))
             }
             e @ (PushClientError::ReadFailed(_)
             | PushClientError::WriteFailed(_)
@@ -258,6 +271,11 @@ impl From<DatasetPushCompleteError> for PushClientError {
             DatasetPushCompleteError::ObjectsNotUploaded(DatasetPushObjectsNotUploadedError {
                 num_objects,
             }) => Self::ObjectsNotUploaded(DestinationMissingObjectsError { num_objects }),
+            DatasetPushCompleteError::InaccessibleTransformInputs(
+                DatasetPushInaccessibleTransformInputsError { num_inputs },
+            ) => {
+                Self::InaccessibleTransformInputs(DestinationInaccessibleInputsError { num_inputs })
+            }
         }
     }
 }
@@ -281,6 +299,20 @@ pub struct DestinationUpdatedConcurrentlyError;
 )]
 pub struct DestinationMissingObjectsError {
     pub num_objects: usize,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The destination refused to commit the pushed blocks, because their
+/// transform reads datasets of the destination that the pusher may not read;
+/// nothing was committed
+#[derive(Error, Debug)]
+#[error(
+    "Destination refused the commit: the transform reads {num_inputs} dataset(s) that you have no \
+     access to there"
+)]
+pub struct DestinationInaccessibleInputsError {
+    pub num_inputs: usize,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

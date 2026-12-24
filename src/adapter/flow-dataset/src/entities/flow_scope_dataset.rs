@@ -7,6 +7,8 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use internal_error::{InternalError, ResultIntoInternal};
+use kamu_datasets::DatasetEntryService;
 use kamu_flow_system as fs;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -90,6 +92,17 @@ impl<'a> FlowScopeDataset<'a> {
         Self::maybe_dataset_id_in_scope(self.0).unwrap_or_else(|| {
             panic!("FlowScopeDataset must have a '{FLOW_SCOPE_ATTRIBUTE_DATASET_ID}' attribute")
         })
+    }
+
+    /// The handle of the dataset. `None` for a deleted one
+    pub(crate) async fn resolve_handle(
+        &self,
+        dataset_entry_service: &dyn DatasetEntryService,
+    ) -> Result<Option<odf::DatasetHandle>, InternalError> {
+        dataset_entry_service
+            .resolve_dataset_handle(&self.dataset_id().into(), None)
+            .await
+            .int_err()
     }
 
     pub fn maybe_dataset_id_in_scope(scope: &fs::FlowScope) -> Option<odf::DatasetID> {

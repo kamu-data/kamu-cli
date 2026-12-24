@@ -7,18 +7,41 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use dill::{component, interface, scope};
+use dill::{component, interface};
+use kamu_accounts::Principal;
 use kamu_datasets::{
     AppendDatasetMetadataBatchUseCase,
     AppendDatasetMetadataBatchUseCaseError,
     AppendDatasetMetadataBatchUseCaseOptions,
     ResolvedDataset,
+    TransformInputsAccessChecker,
 };
 
 use super::ConcurrentReferenceMove;
 use crate::AppendDatasetMetadataBatchUseCaseImpl;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// What [`RacingAppendDatasetMetadataBatchUseCase`] does before its next append
+#[derive(Default)]
+pub struct MetadataBatchAppendRace {
+    concurrent_reference_move: Mutex<Option<ConcurrentReferenceMove>>,
+}
+
+impl MetadataBatchAppendRace {
+    /// Arms the next `execute` to move `HEAD` to `concurrent_head` first, in a
+    /// transaction of its own made from `catalog`
+    pub fn move_head_before_next_append(
+        &self,
+        catalog: &dill::Catalog,
+        concurrent_head: odf::Multihash,
+    ) {
+        *self.concurrent_reference_move.lock().unwrap() =
+            Some(ConcurrentReferenceMove::new(catalog, concurrent_head));
+    }
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -29,29 +52,24 @@ use crate::AppendDatasetMetadataBatchUseCaseImpl;
 /// that decision
 pub struct RacingAppendDatasetMetadataBatchUseCase {
     inner: AppendDatasetMetadataBatchUseCaseImpl,
-    concurrent_reference_move: Mutex<Option<ConcurrentReferenceMove>>,
+    race: Arc<MetadataBatchAppendRace>,
 }
 
 #[component(pub)]
 #[interface(dyn AppendDatasetMetadataBatchUseCase)]
-#[scope(dill::Singleton)]
 impl RacingAppendDatasetMetadataBatchUseCase {
-    pub fn new() -> Self {
+    pub fn new(
+        principal: Arc<Principal>,
+        transform_inputs_access_checker: Arc<dyn TransformInputsAccessChecker>,
+        race: Arc<MetadataBatchAppendRace>,
+    ) -> Self {
         Self {
-            inner: AppendDatasetMetadataBatchUseCaseImpl {},
-            concurrent_reference_move: Mutex::new(None),
+            inner: AppendDatasetMetadataBatchUseCaseImpl::new(
+                principal,
+                transform_inputs_access_checker,
+            ),
+            race,
         }
-    }
-
-    /// Arms the next `execute` to move `HEAD` to `concurrent_head` first, in a
-    /// transaction of its own made from `catalog`
-    pub fn move_head_before_next_append(
-        &self,
-        catalog: &dill::Catalog,
-        concurrent_head: odf::Multihash,
-    ) {
-        *self.concurrent_reference_move.lock().unwrap() =
-            Some(ConcurrentReferenceMove::new(catalog, concurrent_head));
     }
 }
 
@@ -65,7 +83,7 @@ impl AppendDatasetMetadataBatchUseCase for RacingAppendDatasetMetadataBatchUseCa
         >,
         options: AppendDatasetMetadataBatchUseCaseOptions,
     ) -> Result<Option<odf::Multihash>, AppendDatasetMetadataBatchUseCaseError> {
-        let concurrent_reference_move = self.concurrent_reference_move.lock().unwrap().take();
+        let concurrent_reference_move = self.race.concurrent_reference_move.lock().unwrap().take();
         if let Some(concurrent_reference_move) = concurrent_reference_move {
             concurrent_reference_move
                 .apply(target.get_id(), &odf::BlockRef::Head)

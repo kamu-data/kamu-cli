@@ -1,0 +1,584 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use std::assert_matches;
+use std::collections::VecDeque;
+use std::iter::repeat_with;
+use std::sync::{Arc, Mutex};
+
+use internal_error::InternalError;
+use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
+use kamu_adapter_task_dataset::*;
+use kamu_core::engine::*;
+use kamu_core::*;
+use kamu_resources::ResourceID;
+use kamu_task_system::TaskExecutionIdentityMode;
+use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use kamu_task_system_services::{TaskExecution, TaskWorker as _};
+use pretty_assertions::{assert_eq, assert_ne};
+use serde_json::json;
+
+use crate::tests::utils::{DerivativeTaskWorkerHarness, JobTaskWorkerHarness};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Real job
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_records_what_it_commits() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let old_head = harness.head("bar").await;
+
+    let id = harness.run_new_task().await;
+
+    let new_head = harness.head("bar").await;
+    assert_ne!(new_head, old_head);
+    let result = harness.result(&id).await;
+    assert_eq!(result.old_block_hash, old_head);
+    assert_eq!(result.new_block_hash, new_head);
+    assert_eq!(result.num_records, 0);
+    assert!(result.new_watermark.is_some());
+    assert_eq!(harness.plan(&id).await.unwrap().old_block_hash, old_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_without_new_data_is_a_no_op() {
+    let never_pulled = TransformTaskWorkerHarness::new().await;
+    let id = never_pulled.run_new_task().await;
+    assert_matches!(
+        never_pulled.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
+    assert_eq!(never_pulled.plan(&id).await, None);
+
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    harness.run_new_task().await;
+    let head = harness.head("bar").await;
+
+    let id = harness.run_new_task().await;
+
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
+    assert_eq!(harness.head("bar").await, head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_retried_after_a_crash_follows_its_saved_plan() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.queue_task().await;
+
+    // The execution is cut off while the engine runs
+    harness.engine().hang(true);
+    let mut crashed = harness.claim_task(&id).await;
+    harness.run_until_engine_hangs(&mut crashed).await;
+    assert_eq!(harness.engine().running(), 0);
+    BaseTaskServiceHarness::abandon_claim(&crashed).await;
+    let saved_plan = harness.plan(&id).await.unwrap();
+
+    harness.append_info("foo").await;
+    harness.advance_clock(TaskExecution::CANCELLATION_CHECK_INTERVAL);
+    harness.engine().hang(false);
+    harness.run_task(&id).await;
+
+    assert_eq!(harness.plan(&id).await, Some(saved_plan));
+    let result = harness.result(&id).await;
+    assert_eq!(result.new_block_hash, harness.head("bar").await);
+    // Each attempt works in a place of its own
+    let operation_ids = harness.engine().operation_ids();
+    assert_eq!(operation_ids.len(), 2);
+    assert_ne!(operation_ids[0], operation_ids[1]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_of_a_flow_needs_the_permissions_of_its_owner() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.run_new_task_of_flow().await;
+    assert_eq!(
+        harness.result(&id).await.new_block_hash,
+        harness.head("bar").await
+    );
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 0);
+
+    harness.append_input_data().await;
+    harness.revoke_owner_of("foo");
+    let head = harness.head("bar").await;
+    let id = harness.run_new_task_of_flow().await;
+
+    harness.assert_denied(&id, "foo").await;
+    assert_eq!(harness.head("bar").await, head);
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_retried_with_its_plan_is_authorized_again() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.queue_task_of_flow().await;
+    let head = harness.head("bar").await;
+
+    harness.engine().hang(true);
+    let mut crashed = harness.claim_task(&id).await;
+    harness.run_until_engine_hangs(&mut crashed).await;
+    BaseTaskServiceHarness::abandon_claim(&crashed).await;
+    assert!(harness.plan(&id).await.is_some());
+
+    harness.revoke_owner_of("foo");
+    harness.engine().hang(false);
+    harness.run_task(&id).await;
+
+    harness.assert_denied(&id, "foo").await;
+    assert_eq!(harness.head("bar").await, head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_log_only_transform_task_succeeds_and_reports_what_it_would_be_denied() {
+    let harness =
+        TransformTaskWorkerHarness::with_input_data_in(TaskExecutionIdentityMode::LogOnly).await;
+    harness.revoke_owner_of("foo");
+
+    let id = harness.run_new_task_of_flow().await;
+
+    assert_eq!(
+        harness.result(&id).await.new_block_hash,
+        harness.head("bar").await
+    );
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::LogOnly), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_applied_directly_runs_as_its_creator_in_log_only() {
+    let harness =
+        TransformTaskWorkerHarness::with_input_data_in(TaskExecutionIdentityMode::LogOnly).await;
+    let id = harness.queue_task_by_owner().await;
+    harness.revoke_owner_of("foo");
+
+    harness.run_task(&id).await;
+
+    harness.assert_denied(&id, "foo").await;
+    assert_eq!(harness.denials(TaskExecutionIdentityMode::Enforce), 1);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_plans_afresh_when_its_dataset_changed() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.queue_task().await;
+
+    harness.engine().hang(true);
+    let mut crashed = harness.claim_task(&id).await;
+    harness.run_until_engine_hangs(&mut crashed).await;
+    BaseTaskServiceHarness::abandon_claim(&crashed).await;
+
+    let moved_head = harness.append_info("bar").await;
+    harness.engine().hang(false);
+    harness.run_task(&id).await;
+
+    assert_eq!(harness.plan(&id).await.unwrap().old_block_hash, moved_head);
+    assert_eq!(harness.result(&id).await.old_block_hash, moved_head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_fails_when_another_writer_commits_first() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let expected_head = harness.head("bar").await;
+    let concurrent_head = harness.race_next_commit("bar").await;
+
+    let id = harness.run_new_task().await;
+
+    // The success recorded in the same transaction was rolled back
+    harness
+        .assert_head_moved(&id, true, Some(expected_head), concurrent_head.clone())
+        .await;
+    assert_eq!(harness.head("bar").await, concurrent_head);
+    assert!(harness.queue_is_empty().await);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_cancelled_during_the_engine_run() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let head = harness.head("bar").await;
+    let id = harness.queue_task().await;
+
+    harness.engine().hang(true);
+    harness
+        .cancel_after(
+            harness.worker().as_ref(),
+            &id,
+            harness.engine().wait_running(),
+        )
+        .await;
+
+    assert_eq!(harness.engine().running(), 0);
+    assert_eq!(harness.head("bar").await, head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_stops_its_engine_on_a_shutdown() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let id = harness.queue_task().await;
+
+    harness.engine().hang(true);
+    harness
+        .shut_down_after(
+            harness.worker().as_ref(),
+            &id,
+            harness.engine().wait_running(),
+        )
+        .await;
+
+    assert_eq!(harness.engine().running(), 0);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_that_lost_its_claim_commits_nothing() {
+    let harness = TransformTaskWorkerHarness::with_input_data().await;
+    let head = harness.head("bar").await;
+    let id = harness.queue_task().await;
+
+    harness
+        .execute_with_lost_claim(harness.worker().as_ref(), &id)
+        .await;
+
+    assert_eq!(harness.head("bar").await, head);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Scripted job
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_job_interrupted_by_another_writer_runs_again() {
+    let harness = TransformTaskWorkerHarness::with_job_ending([
+        Err(JobHookError::Interrupted.into()),
+        Ok(TransformResult::UpToDate),
+    ])
+    .await;
+
+    let id = harness.run_new_task().await;
+
+    assert_matches!(
+        harness.outcome(&id).await,
+        odf::metadata::tasks::TaskOutcome::NoOp(_)
+    );
+    let operation_ids = harness.job_script().operation_ids();
+    assert_eq!(operation_ids.len(), 2);
+    assert_ne!(operation_ids[0], operation_ids[1]);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_failures() {
+    let input = MockTransformPlanner::diverged_input();
+    let hash = || odf::Multihash::from_digest_sha3_256(b"hash");
+    let access_message = "A dataset that the task needs does not exist, or the task may not use it";
+    let denied = |dataset_id: &odf::DatasetID| json!({"kind": "ExecutionDenied", "dataset": {"did": dataset_id.to_string()}});
+
+    let cases: [(
+        &str,
+        TransformJobError,
+        &str,
+        bool,
+        Option<serde_json::Value>,
+    ); 8] = [
+        (
+            "not found",
+            odf::DatasetNotFoundError::new(input.as_local_ref()).into(),
+            access_message,
+            false,
+            Some(denied(&input.did)),
+        ),
+        (
+            "access refused",
+            odf::AccessError::Unauthorized("secret reason".into()).into(),
+            access_message,
+            false,
+            Some(denied(&JobTaskWorkerHarness::dataset_id("bar"))),
+        ),
+        (
+            "input deleted",
+            TransformElaborateError::from(odf::DatasetNotFoundError::new(input.as_local_ref()))
+                .into(),
+            access_message,
+            false,
+            Some(denied(&input.did)),
+        ),
+        (
+            "input compacted",
+            TransformElaborateError::from(InvalidInputIntervalError {
+                input_dataset: Box::new(input.clone()),
+                head: hash(),
+                tail: hash(),
+            })
+            .into(),
+            "An input dataset was compacted or reset, so the transform cannot continue from the \
+             data it processed last",
+            false,
+            Some(
+                json!({"kind": "InputDatasetCompacted", "inputDataset": {"did": input.did.to_string()}}),
+            ),
+        ),
+        (
+            "no transform",
+            TransformElaborateError::from(TransformNotDefinedError {}).into(),
+            "The dataset does not define a transform",
+            false,
+            None,
+        ),
+        (
+            "invalid query",
+            TransformExecuteError::from(EngineError::from(InvalidQueryError::new(
+                "no such column, valid ones are secret",
+                vec!["/secret/engine.log".into()],
+            )))
+            .into(),
+            "The engine rejected the query",
+            false,
+            None,
+        ),
+        (
+            "engine process",
+            TransformExecuteError::from(EngineError::from(ProcessError::new(
+                Some(1),
+                vec!["/secret/engine.log".into()],
+            )))
+            .into(),
+            "The engine failed to run the transform",
+            true,
+            None,
+        ),
+        (
+            "head moved",
+            TransformJobError::RefCASFailed(odf::dataset::RefCASError {
+                reference: odf::BlockRef::Head,
+                expected: Some(hash()),
+                actual: None,
+            }),
+            "The dataset was changed by another writer during the transform",
+            true,
+            Some(
+                json!({"kind": "HeadMoved", "expectedHead": hash().to_string(), "actualHead": null}),
+            ),
+        ),
+    ];
+
+    for (case, error, message, recoverable, expected_error) in cases {
+        let harness = TransformTaskWorkerHarness::with_job_ending([Err(error)]).await;
+
+        let id = harness.run_new_task().await;
+
+        let failed = harness.failure(&id).await;
+        assert_eq!(failed.message, message, "{case}");
+        assert_eq!(failed.recoverable, recoverable, "{case}");
+        assert_eq!(
+            failed.error.map(|error| json!(error.entries)),
+            expected_error,
+            "{case}"
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_job_interrupted_every_time_ends_with_an_error() {
+    let harness = TransformTaskWorkerHarness::with_job_ending(
+        repeat_with(|| Err(JobHookError::Interrupted.into())).take(MAX_INTERRUPTED_TRIES),
+    )
+    .await;
+    let id = harness.queue_task().await;
+
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
+        .await;
+    assert_eq!(
+        harness.job_script().operation_ids().len(),
+        MAX_INTERRUPTED_TRIES
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[tokio::test]
+async fn test_transform_task_leaves_an_internal_error_to_the_agent() {
+    let harness =
+        TransformTaskWorkerHarness::with_job_ending([Err(InternalError::new("broken").into())])
+            .await;
+    let id = harness.queue_task().await;
+
+    harness
+        .assert_left_to_agent(harness.worker().as_ref(), &id)
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Harness
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// `Transform` tasks of derivative `bar`
+#[oop::extend(DerivativeTaskWorkerHarness, base)]
+struct TransformTaskWorkerHarness {
+    base: DerivativeTaskWorkerHarness,
+}
+
+impl TransformTaskWorkerHarness {
+    async fn new() -> Self {
+        Self {
+            base: DerivativeTaskWorkerHarness::new(TaskExecutionIdentityMode::Enforce).await,
+        }
+    }
+
+    async fn with_input_data() -> Self {
+        Self::with_input_data_in(TaskExecutionIdentityMode::Enforce).await
+    }
+
+    async fn with_input_data_in(execution_identity: TaskExecutionIdentityMode) -> Self {
+        Self {
+            base: DerivativeTaskWorkerHarness::with_input_data(execution_identity).await,
+        }
+    }
+
+    /// The job is a script that ends each run as given
+    async fn with_job_ending(
+        ends: impl IntoIterator<Item = Result<TransformResult, TransformJobError>>,
+    ) -> Self {
+        let harness = Self {
+            base: DerivativeTaskWorkerHarness::without_datasets(|b| {
+                b.add_value(TransformJobScript::default())
+                    .add::<ScriptedTransformJob>();
+            })
+            .await,
+        };
+        harness.job_script().ends.lock().unwrap().extend(ends);
+        harness
+    }
+
+    fn worker(&self) -> Arc<TransformTaskWorker> {
+        self.catalog().get_one().unwrap()
+    }
+
+    fn job_script(&self) -> Arc<TransformJobScript> {
+        self.catalog().get_one().unwrap()
+    }
+
+    fn task_spec() -> serde_json::Value {
+        json!({"kind": "Transform", "target": "Dataset:alice/bar"})
+    }
+
+    async fn queue_task(&self) -> ResourceID {
+        self.queue(Self::task_spec()).await
+    }
+
+    async fn queue_task_of_flow(&self) -> ResourceID {
+        self.queue_as_flow(Self::task_spec()).await
+    }
+
+    async fn queue_task_by_owner(&self) -> ResourceID {
+        self.queue_by_owner(Self::task_spec()).await
+    }
+
+    fn denials(&self, mode: TaskExecutionIdentityMode) -> u64 {
+        self.denials_total(TransformTaskWorker::KIND, mode)
+    }
+
+    async fn run_task(&self, id: &ResourceID) {
+        self.run_with(self.worker().as_ref(), id).await;
+    }
+
+    async fn run_new_task(&self) -> ResourceID {
+        let id = self.queue_task().await;
+        self.run_task(&id).await;
+        id
+    }
+
+    async fn run_new_task_of_flow(&self) -> ResourceID {
+        let id = self.queue_task_of_flow().await;
+        self.run_task(&id).await;
+        id
+    }
+
+    /// Cuts the execution off once its engine runs
+    async fn run_until_engine_hangs(&self, execution: &mut TaskExecution) {
+        self.run_until(
+            self.worker().as_ref(),
+            execution,
+            self.engine().wait_running(),
+        )
+        .await;
+    }
+
+    async fn result(&self, id: &ResourceID) -> TransformResultPayload {
+        self.base.result(id).await
+    }
+
+    async fn plan(&self, id: &ResourceID) -> Option<TransformPlanPayload> {
+        self.base.plan(id).await
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Default)]
+struct TransformJobScript {
+    ends: Mutex<VecDeque<Result<TransformResult, TransformJobError>>>,
+    operation_ids: Mutex<Vec<String>>,
+}
+
+impl TransformJobScript {
+    fn operation_ids(&self) -> Vec<String> {
+        self.operation_ids.lock().unwrap().clone()
+    }
+}
+
+#[dill::component]
+#[dill::interface(dyn TransformJob)]
+struct ScriptedTransformJob {
+    script: Arc<TransformJobScript>,
+}
+
+#[async_trait::async_trait]
+impl TransformJob for ScriptedTransformJob {
+    async fn run(
+        &self,
+        _target: &odf::DatasetHandle,
+        _maybe_listener: Option<Arc<dyn TransformListener>>,
+        attempt: TransformJobAttempt<'_>,
+    ) -> Result<TransformResult, TransformJobError> {
+        self.script
+            .operation_ids
+            .lock()
+            .unwrap()
+            .push(attempt.operation_id);
+        self.script.ends.lock().unwrap().pop_front().unwrap()
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

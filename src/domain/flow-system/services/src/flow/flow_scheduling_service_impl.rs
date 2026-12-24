@@ -105,6 +105,7 @@ impl FlowSchedulingServiceImpl {
             None,
         )
         .await
+        .int_err()
     }
 
     /// Brings a configuration change into the pending flow of the binding,
@@ -139,7 +140,7 @@ impl FlowSchedulingServiceImpl {
         maybe_trigger_rule: Option<FlowTriggerRule>,
         activation_causes: Vec<FlowActivationCause>,
         maybe_forced_flow_config_rule: Option<FlowConfigurationRule>,
-    ) -> Result<FlowState, InternalError> {
+    ) -> Result<FlowState, SaveError> {
         assert!(
             !activation_causes.is_empty(),
             "At least one activation cause is required"
@@ -166,22 +167,28 @@ impl FlowSchedulingServiceImpl {
         };
 
         // Is a pending flow present for this config?
-        let (mut flow, maybe_next_activation_time) =
-            match self.find_pending_flow(flow_binding).await? {
-                // Already pending flow
-                Some(flow_id) => {
-                    // Load, merge triggers, update activation time
-                    let mut flow = Flow::load(flow_id, self.flow_event_store.as_ref())
-                        .await
+        let (mut flow, maybe_next_activation_time) = match self
+            .find_pending_flow(flow_binding)
+            .await?
+        {
+            // Already pending flow
+            Some(flow_id) => {
+                // Load, merge triggers, update activation time
+                let mut flow = Flow::load(flow_id, self.flow_event_store.as_ref())
+                    .await
+                    .int_err()?;
+
+                // Only merge unique triggers, ignore identical
+                for activation_cause in activation_causes {
+                    flow.add_activation_cause_if_unique(trigger_time, activation_cause)
                         .int_err()?;
+                }
 
-                    // Only merge unique triggers, ignore identical
-                    for activation_cause in activation_causes {
-                        flow.add_activation_cause_if_unique(trigger_time, activation_cause)
-                            .int_err()?;
-                    }
-
-                    let maybe_next_activation_time = match trigger_context {
+                let maybe_next_activation_time = if flow.awaited_task_id().is_some() {
+                    // Activated already: too late to move or to configure it
+                    None
+                } else {
+                    match trigger_context {
                         FlowTriggerContext::Reactive(reactive_rule) => {
                             // Is this rule still waited?
                             if matches!(flow.start_condition, Some(FlowStartCondition::Reactive(_)))
@@ -247,69 +254,70 @@ impl FlowSchedulingServiceImpl {
                                 None
                             }
                         }
-                    };
+                    }
+                };
 
-                    (flow, maybe_next_activation_time)
-                }
+                (flow, maybe_next_activation_time)
+            }
 
-                // Otherwise, initiate a new flow and schedule it for activation
-                None => {
-                    // Initiate new flow
-                    let mut flow = self
-                        .make_new_flow(
+            // Otherwise, initiate a new flow and schedule it for activation
+            None => {
+                // Initiate new flow
+                let mut flow = self
+                    .make_new_flow(
+                        trigger_time,
+                        self.flow_event_store.as_ref(),
+                        flow_binding.clone(),
+                        activation_causes,
+                        maybe_forced_flow_config_rule,
+                    )
+                    .await?;
+
+                // Decide when to activate it
+                let maybe_next_activation_time = match trigger_context {
+                    FlowTriggerContext::Reactive(reactive_rule) => {
+                        // Don't activate if reactive condition not satisfied
+                        self.evaluate_flow_reactive_rule(
+                            activation_time,
+                            &mut flow,
+                            &reactive_rule,
+                            throttling_boundary_time,
+                        )?
+                    }
+
+                    FlowTriggerContext::Scheduled(schedule) => {
+                        Some(self.plan_scheduled_activation(
                             trigger_time,
-                            self.flow_event_store.as_ref(),
-                            flow_binding.clone(),
-                            activation_causes,
-                            maybe_forced_flow_config_rule,
-                        )
-                        .await?;
+                            &mut flow,
+                            &schedule,
+                            activation_time,
+                            maybe_last_attempt_time,
+                            throttling_boundary_time,
+                        )?)
+                    }
 
-                    // Decide when to activate it
-                    let maybe_next_activation_time = match trigger_context {
-                        FlowTriggerContext::Reactive(reactive_rule) => {
-                            // Don't activate if reactive condition not satisfied
-                            self.evaluate_flow_reactive_rule(
-                                activation_time,
-                                &mut flow,
-                                &reactive_rule,
-                                throttling_boundary_time,
-                            )?
-                        }
+                    FlowTriggerContext::Unconditional => {
+                        // Apply throttling boundary
+                        let next_activation_time =
+                            std::cmp::max(throttling_boundary_time, activation_time);
 
-                        FlowTriggerContext::Scheduled(schedule) => {
-                            Some(self.plan_scheduled_activation(
+                        // Set throttling activity as start condition
+                        if throttling_boundary_time > activation_time {
+                            self.indicate_throttling_activity(
                                 trigger_time,
                                 &mut flow,
-                                &schedule,
-                                activation_time,
-                                maybe_last_attempt_time,
                                 throttling_boundary_time,
-                            )?)
+                                activation_time,
+                            )?;
                         }
 
-                        FlowTriggerContext::Unconditional => {
-                            // Apply throttling boundary
-                            let next_activation_time =
-                                std::cmp::max(throttling_boundary_time, activation_time);
+                        Some(next_activation_time)
+                    }
+                };
 
-                            // Set throttling activity as start condition
-                            if throttling_boundary_time > activation_time {
-                                self.indicate_throttling_activity(
-                                    trigger_time,
-                                    &mut flow,
-                                    throttling_boundary_time,
-                                    activation_time,
-                                )?;
-                            }
-
-                            Some(next_activation_time)
-                        }
-                    };
-
-                    (flow, maybe_next_activation_time)
-                }
-            };
+                (flow, maybe_next_activation_time)
+            }
+        };
 
         // Schedule for activation, if needed
         if let Some(next_activation_time) = maybe_next_activation_time
@@ -317,10 +325,10 @@ impl FlowSchedulingServiceImpl {
         {
             flow.schedule_for_activation(trigger_time, next_activation_time)
                 .int_err()?;
-            flow.save(self.flow_event_store.as_ref()).await.int_err()?;
+            flow.save(self.flow_event_store.as_ref()).await?;
         } else {
             // Save flow state, even if not scheduled
-            flow.save(self.flow_event_store.as_ref()).await.int_err()?;
+            flow.save(self.flow_event_store.as_ref()).await?;
         }
 
         Ok(flow.into())
@@ -660,7 +668,8 @@ impl FlowSchedulingService for FlowSchedulingServiceImpl {
             late_activation_causes.to_vec(),
             None,
         )
-        .await?;
+        .await
+        .int_err()?;
 
         Ok(())
     }
@@ -697,7 +706,8 @@ impl FlowSchedulingService for FlowSchedulingServiceImpl {
                 )],
                 None,
             )
-            .await?;
+            .await
+            .int_err()?;
         }
 
         Ok(())

@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::fs::{read_dir, remove_file};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
@@ -809,6 +810,29 @@ impl DatasetApi<'_> {
         .await;
 
         create_response
+    }
+
+    /// Ingests the second chunk of player scores, after the one of
+    /// [`Self::create_player_scores_dataset_with_data`]
+    pub async fn ingest_player_scores_chunk_2(&self, dataset_alias: &odf::DatasetAlias) {
+        self.ingest_data(
+            dataset_alias,
+            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
+        )
+        .await;
+    }
+
+    /// Loses the data files of the dataset, past the API
+    pub fn delete_data_files(&self, dataset_id: &odf::DatasetID) {
+        let data_dir = self
+            .client
+            .get_workspace_path()
+            .join(".kamu/datasets")
+            .join(dataset_id.as_multibase().to_stack_string())
+            .join("data");
+        for file in read_dir(data_dir).unwrap() {
+            remove_file(file.unwrap().path()).unwrap();
+        }
     }
 
     pub async fn create_leaderboard(&self) -> CreateDatasetResponse {
@@ -1884,6 +1908,34 @@ impl FlowApi<'_> {
         }
     }
 
+    /// Triggers a push of the dataset to `url`, with the bearer token at
+    /// `API_TOKEN` of the secret set `secret_set` of the dataset's owner
+    pub async fn trigger_push(
+        &self,
+        dataset_id: &odf::DatasetID,
+        url: &str,
+        secret_set: &str,
+    ) -> FlowTriggerResponse {
+        let arguments = format!(
+            r#"(pushConfigInput: {{ destination: {{ url: "{url}", auth: {{ bearer: {{ token: {{ type: SECRET_SET, name: "{secret_set}", path: "API_TOKEN" }} }} }} }} }})"#
+        );
+        self.trigger_flow_with(dataset_id, "triggerPushFlow", &arguments)
+            .await
+    }
+
+    /// Triggers a push flow, as [`Self::trigger_push`], and waits for it to
+    /// finish
+    pub async fn run_push(
+        &self,
+        dataset_id: &odf::DatasetID,
+        url: &str,
+        secret_set: &str,
+    ) -> FlowSummary {
+        let trigger_response = self.trigger_push(dataset_id, url, secret_set).await;
+        self.wait_for_triggered_flow(dataset_id, trigger_response)
+            .await
+    }
+
     pub async fn trigger_ingest(&self, dataset_id: &odf::DatasetID) -> FlowTriggerResponse {
         self.trigger_flow(dataset_id, "triggerIngestFlow").await
     }
@@ -1963,6 +2015,20 @@ impl FlowApi<'_> {
     /// Triggers a reset to metadata only and waits for it to finish
     pub async fn run_reset_to_metadata_only(&self, dataset_id: &odf::DatasetID) -> FlowSummary {
         let trigger_response = self.trigger_reset_to_metadata_only(dataset_id).await;
+        self.wait_for_triggered_flow(dataset_id, trigger_response)
+            .await
+    }
+
+    /// Triggers a verify flow and waits for it to finish
+    pub async fn run_verify(
+        &self,
+        dataset_id: &odf::DatasetID,
+        replay_transform: bool,
+    ) -> FlowSummary {
+        let arguments = format!("(verifyConfigInput: {{ replayTransform: {replay_transform} }})");
+        let trigger_response = self
+            .trigger_flow_with(dataset_id, "triggerVerifyFlow", &arguments)
+            .await;
         self.wait_for_triggered_flow(dataset_id, trigger_response)
             .await
     }
@@ -2239,6 +2305,12 @@ impl FlowApi<'_> {
                                           }
                                         }
                                       }
+                                      ... on FlowDescriptionDatasetVerify {
+                                        verifyResult {
+                                          verifiedHead
+                                          replayedTransform
+                                        }
+                                      }
                                     }
                                     status
                                     taskIds
@@ -2248,6 +2320,10 @@ impl FlowApi<'_> {
                                         reason {
                                           ... on TaskFailureReasonGeneral {
                                             recoverable
+                                          }
+                                          ... on TaskFailureReasonVerificationFailed {
+                                            problem
+                                            blockHash
                                           }
                                         }
                                       }
@@ -2307,6 +2383,8 @@ impl FlowApi<'_> {
                     outcome: node["outcome"]["__typename"]
                         .as_str()
                         .map(ToOwned::to_owned),
+                    verify_result: node["description"]["verifyResult"].clone(),
+                    failure_reason: node["outcome"]["reason"].clone(),
                     failure_recoverable: node["outcome"]["reason"]["recoverable"].as_bool(),
                     task_ids: node["taskIds"]
                         .as_array()
@@ -2426,6 +2504,10 @@ pub struct FlowSummary {
     pub status: String,
     /// GraphQL type name of the outcome, if the flow finished
     pub outcome: Option<String>,
+    /// Result of a verify flow, null until it succeeds
+    pub verify_result: serde_json::Value,
+    /// Fields of the failure's type, null unless the flow failed
+    pub failure_reason: serde_json::Value,
     pub failure_recoverable: Option<bool>,
     pub task_ids: Vec<String>,
     /// GraphQL type name of the start condition, if the flow waits for one

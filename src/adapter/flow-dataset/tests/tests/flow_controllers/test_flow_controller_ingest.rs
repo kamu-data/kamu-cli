@@ -7,22 +7,22 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::Arc;
-
 use chrono::Utc;
-use kamu_accounts::TEST_ACCOUNT_ID;
+use internal_error::InternalError;
 use kamu_adapter_flow_dataset::*;
-use kamu_adapter_task_dataset::{LogicalPlanDatasetUpdate, TaskResultDatasetUpdate};
-use kamu_core::{PollingIngestResultUpToDate, PullResultUpToDate};
-use kamu_datasets_services::testing::FakeDatasetEntryService;
+use kamu_adapter_task_dataset::{
+    LogicalPlanDatasetUpdate,
+    PollingIngestResultPayload,
+    PollingIngestTaskKind,
+    TaskResultDatasetUpdate,
+};
+use kamu_core::{DatasetUpdateKind, PollingIngestResultUpToDate, PullResultUpToDate};
 use kamu_flow_system::*;
-use kamu_flow_system_inmem::*;
-use kamu_task_system::LogicalPlan;
-use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use kamu_task_system::{LogicalPlan, TaskOutcome, TaskPayload};
 use odf::dataset::MetadataChainIncrementInterval;
 use serde_json::json;
-use time_source::SystemTimeSourceDefault;
-use wakeup_listener::WakeupListenerMetrics;
+
+use crate::tests::flow_controllers::{DatasetUpdateFlowControllerHarness, ResolveUpdateKind};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -32,9 +32,7 @@ async fn test_ingest_logical_plan() {
 
     let foo_dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
 
-    let ingest_flow = harness
-        .make_ingest_flow(FlowID::new(1), &foo_dataset_id, None)
-        .await;
+    let ingest_flow = harness.make_default_flow(&foo_dataset_id).await;
 
     let logical_plan = harness.build_task_logical_plan(&ingest_flow).await;
     pretty_assertions::assert_eq!(
@@ -92,16 +90,15 @@ async fn test_ingest_propagate_success_up_to_date_causes_no_interaction() {
 
     let foo_dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
 
-    let ingest_flow = harness
-        .make_ingest_flow(FlowID::new(1), &foo_dataset_id, None)
-        .await;
+    let ingest_flow = harness.make_default_flow(&foo_dataset_id).await;
 
     harness
         .propagate_success(
             &ingest_flow,
             TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::PollingIngest(
                 PollingIngestResultUpToDate { uncacheable: false },
-            )),
+            ))
+            .into_task_result(),
         )
         .await;
 }
@@ -158,7 +155,8 @@ async fn test_ingest_propagate_success_updated_notifies_dispatcher() {
                     num_records: 5,
                     updated_watermark: None,
                 },
-            },
+            }
+            .into_task_result(),
         )
         .await;
 }
@@ -197,16 +195,212 @@ async fn test_ingest_propagate_success_with_more_data_runs_next_iteration() {
                     num_records: 5,
                     updated_watermark: None,
                 },
-            },
+            }
+            .into_task_result(),
         )
         .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_ingest_task_resource_takes_its_options_from_the_configuration() {
+    for (maybe_config, expected) in [
+        (None, false),
+        (
+            Some(FlowConfigRuleIngest {
+                fetch_uncacheable: true,
+                fetch_next_iteration: false,
+            }),
+            true,
+        ),
+    ] {
+        let harness =
+            FlowControllerIngestHarness::with_update_kind(|| Ok(DatasetUpdateKind::PollingIngest));
+        let dataset_id = harness.add_root("alice", "foo");
+        let flow = harness
+            .make_ingest_flow(
+                FlowID::new(1),
+                &dataset_id,
+                maybe_config.map(FlowConfigRuleIngest::into_flow_config),
+            )
+            .await;
+
+        let task = harness.build_task_request(&flow).await.unwrap();
+
+        pretty_assertions::assert_eq!(
+            task.account,
+            odf::ResourceOwnerHandle::new_user_seeded("alice")
+        );
+        let spec =
+            DatasetUpdateFlowControllerHarness::read_spec::<PollingIngestTaskKind>(&task.spec);
+        let target = spec.params.target.unwrap();
+        assert_eq!(target.did, dataset_id);
+        assert_eq!(target.account, task.account);
+        assert_eq!(spec.params.fetch_uncacheable, Some(expected));
+        // The configuration of the node applies
+        assert_eq!(spec.params.target_records_per_slice, None);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_flow_of_a_synced_dataset_pulls_from_its_alias() {
+    let harness = FlowControllerIngestHarness::with_update_kind(
+        DatasetUpdateFlowControllerHarness::synced_from_url(),
+    );
+    let dataset_id = harness.add_root("alice", "foo");
+    let flow = harness.make_default_flow(&dataset_id).await;
+
+    let task = harness.build_task_request(&flow).await.unwrap();
+
+    DatasetUpdateFlowControllerHarness::assert_sync_from_task(&task, &dataset_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_flow_of_some_synced_datasets_stays_in_the_legacy_task_system() {
+    for resolve in DatasetUpdateFlowControllerHarness::legacy_pull_sources() {
+        let harness = FlowControllerIngestHarness::with_update_kind(resolve);
+        let dataset_id = harness.add_root("alice", "foo");
+        let flow = harness.make_default_flow(&dataset_id).await;
+
+        assert!(harness.build_task_request(&flow).await.is_none());
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_flow_records_the_outcomes_of_a_pull_as_those_of_a_legacy_pull() {
+    let harness = FlowControllerIngestHarness::with_update_kind(
+        DatasetUpdateFlowControllerHarness::synced_from_url(),
+    );
+    let dataset_id = harness.add_root("alice", "foo");
+    let flow = harness.make_default_flow(&dataset_id).await;
+
+    for (outcome, expected) in DatasetUpdateFlowControllerHarness::sync_outcomes() {
+        pretty_assertions::assert_eq!(harness.map_task_outcome(&flow, outcome).await, expected);
+    }
+    pretty_assertions::assert_eq!(
+        harness.map_synced_no_op(&flow).await,
+        DatasetUpdateFlowControllerHarness::synced_up_to_date()
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() {
+    let harness = FlowControllerIngestHarness::new();
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"deleted");
+    let flow = harness.make_default_flow(&dataset_id).await;
+
+    assert!(harness.build_task_request(&flow).await.is_none());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_task_outcomes_are_recorded_as_those_of_legacy_tasks() {
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+    let old_head = odf::Multihash::from_digest_sha3_256(b"old");
+    let new_head = odf::Multihash::from_digest_sha3_256(b"new");
+    let watermark = Utc::now();
+
+    let successes = [false, true].map(|has_more| {
+        (
+            TaskPayload::to_success(&PollingIngestResultPayload {
+                old_block_hash: old_head.clone(),
+                new_block_hash: new_head.clone(),
+                num_blocks: 1,
+                num_records: 5,
+                new_watermark: Some(watermark),
+                has_more,
+            })
+            .unwrap(),
+            TaskOutcome::Success(
+                TaskResultDatasetUpdate::Updated {
+                    old_head: Some(old_head.clone()),
+                    new_head: new_head.clone(),
+                    has_more,
+                    increment: MetadataChainIncrementInterval {
+                        num_blocks: 1,
+                        num_records: 5,
+                        updated_watermark: Some(watermark),
+                    },
+                }
+                .into_task_result(),
+            ),
+        )
+    });
+
+    let harness = FlowControllerIngestHarness::new();
+    let flow = harness.make_default_flow(&dataset_id).await;
+    for (outcome, expected) in
+        successes
+            .into_iter()
+            .chain(DatasetUpdateFlowControllerHarness::common_outcomes(
+                &dataset_id,
+            ))
+    {
+        pretty_assertions::assert_eq!(harness.map_task_outcome(&flow, outcome).await, expected);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_ingest_task_without_new_data_tells_whether_its_source_is_uncacheable() {
+    let cases: [(IsUncacheable, bool); 3] = [
+        (|| Ok(false), false),
+        (|| Ok(true), true),
+        // The flow finishes all the same
+        (|| Err(InternalError::new("broken")), false),
+    ];
+    for (evaluate, uncacheable) in cases {
+        let harness = FlowControllerIngestHarness::with_uncacheable(evaluate);
+        let flow = harness
+            .make_default_flow(&odf::DatasetID::new_seeded_ed25519(b"foo"))
+            .await;
+
+        let outcome = harness
+            .map_task_outcome(
+                &flow,
+                odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {}),
+            )
+            .await;
+
+        pretty_assertions::assert_eq!(
+            outcome,
+            TaskOutcome::Success(
+                TaskResultDatasetUpdate::UpToDate(PullResultUpToDate::PollingIngest(
+                    PollingIngestResultUpToDate { uncacheable },
+                ))
+                .into_task_result()
+            )
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+type IsUncacheable = fn() -> Result<bool, InternalError>;
+
+/// By default, no mock expects a call
+#[derive(Default)]
+struct IngestControllerOverrides {
+    mock_flow_sensor_dispatcher: MockFlowSensorDispatcher,
+    mock_flow_run_service: MockFlowRunService,
+    mock_ingest_flow_evaluator: MockIngestFlowEvaluator,
+    maybe_resolve: Option<ResolveUpdateKind>,
+}
+
+#[oop::extend(DatasetUpdateFlowControllerHarness, base)]
 struct FlowControllerIngestHarness {
-    controller: Arc<FlowControllerIngest>,
-    flow_event_store: Arc<dyn FlowEventStore>,
+    base: DatasetUpdateFlowControllerHarness,
 }
 
 impl FlowControllerIngestHarness {
@@ -215,7 +409,30 @@ impl FlowControllerIngestHarness {
     }
 
     fn with_overrides(mock_flow_sensor_dispatcher: MockFlowSensorDispatcher) -> Self {
-        Self::with_mocks(mock_flow_sensor_dispatcher, MockFlowRunService::new())
+        Self::build(IngestControllerOverrides {
+            mock_flow_sensor_dispatcher,
+            ..IngestControllerOverrides::default()
+        })
+    }
+
+    fn with_update_kind(resolve: ResolveUpdateKind) -> Self {
+        Self::build(IngestControllerOverrides {
+            maybe_resolve: Some(resolve),
+            ..IngestControllerOverrides::default()
+        })
+    }
+
+    /// Expects one check of whether the source is uncacheable
+    fn with_uncacheable(uncacheable: IsUncacheable) -> Self {
+        let mut mock_ingest_flow_evaluator = MockIngestFlowEvaluator::new();
+        mock_ingest_flow_evaluator
+            .expect_is_source_uncacheable()
+            .times(1)
+            .returning(move |_| uncacheable());
+        Self::build(IngestControllerOverrides {
+            mock_ingest_flow_evaluator,
+            ..IngestControllerOverrides::default()
+        })
     }
 
     /// Expects one dispatch of the flow's success and one automatic run of
@@ -253,31 +470,37 @@ impl FlowControllerIngestHarness {
                 },
             );
 
-        Self::with_mocks(mock_flow_sensor_dispatcher, mock_flow_run_service)
+        Self::build(IngestControllerOverrides {
+            mock_flow_sensor_dispatcher,
+            mock_flow_run_service,
+            ..IngestControllerOverrides::default()
+        })
     }
 
-    fn with_mocks(
-        mock_flow_sensor_dispatcher: MockFlowSensorDispatcher,
-        mock_flow_run_service: MockFlowRunService,
-    ) -> Self {
-        let mut b = dill::CatalogBuilder::new();
-        b.add::<FlowControllerIngest>()
-            .add::<InMemoryFlowEventStore>()
-            .add_value(mock_flow_run_service)
-            .bind::<dyn FlowRunService, MockFlowRunService>()
-            .add::<InMemoryFlowSystemEventBridge>()
-            .add::<InMemoryWakeupHub>()
-            .add::<WakeupListenerMetrics>()
-            .add_value(mock_flow_sensor_dispatcher)
-            .bind::<dyn FlowSensorDispatcher, MockFlowSensorDispatcher>()
-            .add::<FakeDatasetEntryService>()
-            .add::<SystemTimeSourceDefault>();
-
-        let catalog = b.build();
+    fn build(overrides: IngestControllerOverrides) -> Self {
         Self {
-            controller: catalog.get_one().unwrap(),
-            flow_event_store: catalog.get_one().unwrap(),
+            base: DatasetUpdateFlowControllerHarness::new(
+                overrides.mock_flow_sensor_dispatcher,
+                overrides.maybe_resolve,
+                |b| {
+                    b.add::<FlowControllerIngest>()
+                        .add_value(overrides.mock_flow_run_service)
+                        .bind::<dyn FlowRunService, MockFlowRunService>()
+                        .add_value(overrides.mock_ingest_flow_evaluator)
+                        .bind::<dyn IngestFlowEvaluator, MockIngestFlowEvaluator>();
+                },
+            ),
         }
+    }
+
+    fn add_root(&self, owner: &str, name: &str) -> odf::DatasetID {
+        self.add_dataset(owner, name, odf::DatasetKind::Root)
+    }
+
+    /// Without a configuration
+    async fn make_default_flow(&self, dataset_id: &odf::DatasetID) -> FlowState {
+        self.make_ingest_flow(FlowID::new(1), dataset_id, None)
+            .await
     }
 
     async fn make_ingest_flow(
@@ -286,33 +509,12 @@ impl FlowControllerIngestHarness {
         dataset_id: &odf::DatasetID,
         maybe_config_snapshot: Option<FlowConfigurationRule>,
     ) -> FlowState {
-        let mut flow = Flow::new(
-            Utc::now(),
+        self.make_flow(
             flow_id,
             ingest_dataset_binding(dataset_id),
-            FlowActivationCause::Manual(FlowActivationCauseManual {
-                activation_time: Utc::now(),
-                initiator_account_id: TEST_ACCOUNT_ID.clone(),
-            }),
             maybe_config_snapshot,
-            None,
-        );
-        flow.save(self.flow_event_store.as_ref()).await.unwrap();
-        flow.into()
-    }
-
-    async fn build_task_logical_plan(&self, flow_state: &FlowState) -> LogicalPlan {
-        self.controller
-            .build_task_logical_plan(flow_state)
-            .await
-            .unwrap()
-    }
-
-    async fn propagate_success(&self, flow_state: &FlowState, update: TaskResultDatasetUpdate) {
-        self.controller
-            .propagate_success(flow_state, &update.into_task_result(), Utc::now())
-            .await
-            .unwrap();
+        )
+        .await
     }
 }
 

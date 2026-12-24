@@ -10,21 +10,18 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use kamu_accounts::TEST_ACCOUNT_ID;
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_task_dataset::{
     LogicalPlanDatasetResetToMetadata,
+    ResetToMetadataResultPayload,
     TaskResultDatasetResetToMetadata,
 };
 use kamu_core::CompactionResult;
-use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_flow_system::*;
-use kamu_flow_system_inmem::*;
-use kamu_task_system::LogicalPlan;
-use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use kamu_task_system::{LogicalPlan, TaskOutcome, TaskPayload, TaskResourceSpecInput};
 use serde_json::json;
-use time_source::SystemTimeSourceDefault;
-use wakeup_listener::WakeupListenerMetrics;
+
+use crate::tests::flow_controllers::DatasetUpdateFlowControllerHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -167,9 +164,89 @@ async fn test_reset_to_metadata_propagate_success_reactivates_own_sensor() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_reset_to_metadata_task_resource_belongs_to_the_owner_of_the_dataset() {
+    let harness = FlowControllerResetToMetadataHarness::new();
+    let dataset_id = harness.add_dataset("alice", "foo", odf::DatasetKind::Derivative);
+    let flow = harness
+        .make_reset_to_metadata_flow(FlowID::new(1), &dataset_id)
+        .await;
+
+    let task = harness.build_task_request(&flow).await.unwrap();
+
+    pretty_assertions::assert_eq!(
+        task.account,
+        odf::ResourceOwnerHandle::new_user_seeded("alice")
+    );
+    let TaskResourceSpecInput::Canonical(spec) = task.spec else {
+        panic!("The spec is not canonical: {:?}", task.spec);
+    };
+    assert_eq!(
+        spec.kind(),
+        "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata"
+    );
+    assert_eq!(spec.target().unwrap().did, dataset_id);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_reset_to_metadata_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() {
+    let harness = FlowControllerResetToMetadataHarness::new();
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"deleted");
+    let flow = harness
+        .make_reset_to_metadata_flow(FlowID::new(1), &dataset_id)
+        .await;
+
+    assert!(harness.build_task_request(&flow).await.is_none());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_reset_to_metadata_task_outcomes_are_recorded_as_those_of_legacy_tasks() {
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+    let (chain, result) = DatasetUpdateFlowControllerHarness::rewritten_chain();
+    let succeeded = |result: CompactionResult| {
+        TaskOutcome::Success(
+            TaskResultDatasetResetToMetadata {
+                compaction_metadata_only_result: result,
+            }
+            .into_task_result(),
+        )
+    };
+
+    let cases = [
+        (
+            TaskPayload::to_success(&ResetToMetadataResultPayload { chain }).unwrap(),
+            succeeded(result),
+        ),
+        (
+            odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {}),
+            succeeded(CompactionResult::NothingToDo),
+        ),
+    ];
+
+    let harness = FlowControllerResetToMetadataHarness::new();
+    let flow = harness
+        .make_reset_to_metadata_flow(FlowID::new(1), &dataset_id)
+        .await;
+    for (outcome, expected) in
+        cases
+            .into_iter()
+            .chain(DatasetUpdateFlowControllerHarness::common_outcomes(
+                &dataset_id,
+            ))
+    {
+        pretty_assertions::assert_eq!(harness.map_task_outcome(&flow, outcome).await, expected);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[oop::extend(DatasetUpdateFlowControllerHarness, base)]
 struct FlowControllerResetToMetadataHarness {
-    controller: Arc<FlowControllerResetToMetadata>,
-    flow_event_store: Arc<dyn FlowEventStore>,
+    base: DatasetUpdateFlowControllerHarness,
 }
 
 impl FlowControllerResetToMetadataHarness {
@@ -178,21 +255,10 @@ impl FlowControllerResetToMetadataHarness {
     }
 
     fn with_overrides(mock_flow_sensor_dispatcher: MockFlowSensorDispatcher) -> Self {
-        let mut b = dill::CatalogBuilder::new();
-        b.add::<FlowControllerResetToMetadata>()
-            .add::<InMemoryFlowEventStore>()
-            .add::<InMemoryFlowSystemEventBridge>()
-            .add::<InMemoryWakeupHub>()
-            .add::<WakeupListenerMetrics>()
-            .add_value(mock_flow_sensor_dispatcher)
-            .bind::<dyn FlowSensorDispatcher, MockFlowSensorDispatcher>()
-            .add::<FakeDatasetEntryService>()
-            .add::<SystemTimeSourceDefault>();
-
-        let catalog = b.build();
         Self {
-            controller: catalog.get_one().unwrap(),
-            flow_event_store: catalog.get_one().unwrap(),
+            base: DatasetUpdateFlowControllerHarness::new(mock_flow_sensor_dispatcher, None, |b| {
+                b.add::<FlowControllerResetToMetadata>();
+            }),
         }
     }
 
@@ -215,42 +281,16 @@ impl FlowControllerResetToMetadataHarness {
         flow_id: FlowID,
         dataset_id: &odf::DatasetID,
     ) -> FlowState {
-        let mut flow = Flow::new(
-            Utc::now(),
-            flow_id,
-            reset_to_metadata_dataset_binding(dataset_id),
-            FlowActivationCause::Manual(FlowActivationCauseManual {
-                activation_time: Utc::now(),
-                initiator_account_id: TEST_ACCOUNT_ID.clone(),
-            }),
-            None,
-            None,
-        );
-        flow.save(self.flow_event_store.as_ref()).await.unwrap();
-        flow.into()
-    }
-
-    async fn build_task_logical_plan(&self, flow_state: &FlowState) -> LogicalPlan {
-        self.controller
-            .build_task_logical_plan(flow_state)
+        self.make_flow(flow_id, reset_to_metadata_dataset_binding(dataset_id), None)
             .await
-            .unwrap()
     }
 
-    async fn propagate_success(
-        &self,
-        flow_state: &FlowState,
-        compaction_metadata_only_result: CompactionResult,
-    ) {
+    async fn propagate_success(&self, flow_state: &FlowState, compaction_result: CompactionResult) {
         let task_result = TaskResultDatasetResetToMetadata {
-            compaction_metadata_only_result,
+            compaction_metadata_only_result: compaction_result,
         }
         .into_task_result();
-
-        self.controller
-            .propagate_success(flow_state, &task_result, Utc::now())
-            .await
-            .unwrap();
+        self.base.propagate_success(flow_state, task_result).await;
     }
 }
 

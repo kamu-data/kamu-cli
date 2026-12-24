@@ -41,6 +41,7 @@ chrono = { version = "0.4", default-features = false }
 hex = { version = "0.4", default-features = false, features = [
     "std",
 ] }
+secrecy = { version = "0.10", default-features = false }
 serde = { version = "1.0", features = [
     "derive",
 ] }

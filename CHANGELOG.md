@@ -12,6 +12,56 @@ Recommendation: for ease of reading, use the following format:
 ### Changed
 ### Fixed
 -->
+## [Unreleased] - Task IaC Stage 4
+### Added
+- Tasks as resources run the work of datasets: `Transform`, `PollingIngest`, `Compaction`,
+  `ResetToMetadata`, `Reset`, `Verify`, `SyncFrom` and `SyncTo` tasks, and `WebhookDelivery` tasks
+  of a dataset's webhook subscriptions. Whoever has `Maintain` on a dataset can apply them for it;
+  a task runs with the permissions of the account that applied it
+- Config: `flowSystem.taskSystem` chooses which task system runs the tasks of flows. `Legacy`, the
+  default, keeps the current behaviour; `New` runs them as `Task` resources in the account of the
+  dataset's owner, and their flow history shows why a task failed
+- Config: `backgroundAgents.taskWorkers.executionIdentity` decides whose permissions a task of a
+  flow runs with: `Enforce`, the default, those of the dataset's owner, or `LogOnly`, those of the
+  node, logging each operation the owner may not do
+- `SyncFrom` and `SyncTo` tasks name their remote by URL, with credentials from secret and variable
+  sets (`Bearer`, AWS keys or headers). Without credentials, only tasks of administrators and the
+  pulls of flows use the tokens and cloud credentials the node stores. Other tasks may sync only
+  over `odf+http(s)`, `http(s)` (pull only) and `s3` URLs that lead to public addresses
+- GraphQL: `triggerPushFlow` pushes a dataset to a remote one, with credentials from sets of the
+  dataset's owner that the caller may use; `triggerVerifyFlow` checks the integrity of a dataset.
+  Both need `Maintain`, and `DatasetFlowType` has the new values `PUSH` and `VERIFY`
+- Prometheus metrics: `task_worker_denials_total` counts operations denied to a task while it
+  ran, and `flow_agent_activations_total` has a new `refused` outcome for a flow whose task the
+  node refused to queue
+### Changed
+- Breaking: GraphQL `TaskFailureReasonInputDatasetCompacted.inputDataset` returns
+  `DatasetAccessResult!` instead of `Dataset!`, so that a compacted input that the caller may not
+  see is not shown
+- A push, a pull or a reset is refused when it activates a transform that reads a dataset the
+  person may not read, and creating a dataset from a snapshot reports such an input as missing
+- Flows that push a dataset or deliver a webhook are shown only to those with `Maintain` on the
+  dataset, as their target URL may be private
+- Listing the tasks of a dataset needs `Maintain` on it. A task is still readable by ID for those
+  who may read the dataset, except `SyncFrom` and `SyncTo` tasks
+- GraphQL `resumeFlow` and `resumeFlows` fail when a flow no longer meets the preconditions of
+  setting its trigger, such as `Read` on every input of a transform; `resumeFlows` then resumes
+  none
+- A new schedule or a manual run no longer reconfigures a flow whose task is queued or running; it
+  applies to the next run
+- Triggering a reset flow without settings on a dataset that has no data fails with
+  `FlowPreconditionsNotMet`
+- `kamu verify` reports a missing data file or checkpoint, with its block, as a verification
+  problem
+- `kamu pull` does not reuse a savepoint of a container or EVM source made before the upgrade,
+  which costs at most one more download each. The error log of a prepare command is kept in the
+  directory of its ingest and removed once the ingest succeeds
+- Webhooks, with `flowSystem.taskSystem: New`: `x-webhook-delivery-attempt` counts the attempts
+  of a delivery, and a subscription disabled or removed before its delivery runs gets nothing sent
+### Fixed
+- `runningSince` of a flow process is cleared when its flow is cancelled
+- A reset to the current head no longer posts a message that the dataset's reference changed
+
 ## [Unreleased] - Task IaC Stage 3
 ### Added
 - Tasks as resources, a preview: an administrator can apply a `Task` manifest, and

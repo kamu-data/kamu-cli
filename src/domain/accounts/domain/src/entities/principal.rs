@@ -7,17 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::LazyLock;
-
-use crate::{Account, AccountHandle, CurrentAccountSubject};
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// Reserved name of the local node (RFC-020, Appendix C)
-const NODE_PRINCIPAL_NAME: &str = "node";
-
-static NODE_PRINCIPAL_RESOURCE_ID: LazyLock<odf::ResourceID> =
-    LazyLock::new(|| Account::seed_resource_id_from_name(NODE_PRINCIPAL_NAME));
+use crate::{AccountHandle, CurrentAccountSubject};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -52,9 +42,11 @@ impl Principal {
             Self::Node => Ok(odf::metadata::auth::PrincipalHandle {
                 r#type: odf::metadata::auth::Node::type_uri().clone(),
                 account: None,
-                id: *NODE_PRINCIPAL_RESOURCE_ID,
+                id: odf::metadata::auth::Node::resource_id(),
                 did: None,
-                name: odf::metadata::resources::ResourceName::new_unchecked(NODE_PRINCIPAL_NAME),
+                name: odf::metadata::resources::ResourceName::new_unchecked(
+                    odf::metadata::auth::Node::NAME,
+                ),
             }),
             Self::Anonymous => Err(AnonymousPrincipalError),
         }
@@ -131,7 +123,7 @@ mod tests {
     use pretty_assertions::{assert_eq, assert_matches};
 
     use super::*;
-    use crate::AnonymousAccountReason;
+    use crate::{Account, AnonymousAccountReason};
 
     #[test]
     fn test_principal_from_subject() {

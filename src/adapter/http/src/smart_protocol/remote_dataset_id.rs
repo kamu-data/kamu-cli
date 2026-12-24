@@ -8,7 +8,10 @@
 // by the Apache License, Version 2.0.
 
 use internal_error::{InternalError, ResultIntoInternal};
+use odf::storage::http::http_client_for;
 use url::Url;
+
+use crate::smart_protocol::RemoteRequestAccess;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -18,9 +21,9 @@ use url::Url;
 /// unreachable, or reports no seed.
 pub(crate) async fn try_fetch_remote_dataset_id(
     http_dataset_url: &Url,
-    maybe_access_token: Option<&str>,
+    access: &RemoteRequestAccess,
 ) -> Option<odf::DatasetID> {
-    match fetch_remote_dataset_id(http_dataset_url, maybe_access_token).await {
+    match fetch_remote_dataset_id(http_dataset_url, access).await {
         Ok(maybe_dataset_id) => maybe_dataset_id,
         Err(e) => {
             tracing::debug!(%http_dataset_url, error = ?e, "Failed to fetch remote dataset ID");
@@ -33,17 +36,15 @@ pub(crate) async fn try_fetch_remote_dataset_id(
 
 async fn fetch_remote_dataset_id(
     http_dataset_url: &Url,
-    maybe_access_token: Option<&str>,
+    access: &RemoteRequestAccess,
 ) -> Result<Option<odf::DatasetID>, InternalError> {
     let mut metadata_url = http_dataset_url.join("metadata").int_err()?;
     metadata_url.set_query(Some("include=Seed"));
+    access.addresses.check_ip_host(&metadata_url).int_err()?;
 
-    let mut request = reqwest::Client::new().get(metadata_url);
-    if let Some(access_token) = maybe_access_token {
-        request = request.bearer_auth(access_token);
-    }
-
-    let response = request
+    let response = http_client_for(&access.headers, access.addresses)
+        .get(metadata_url)
+        .headers(access.headers.clone())
         .send()
         .await
         .int_err()?

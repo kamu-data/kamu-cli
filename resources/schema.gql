@@ -1575,6 +1575,38 @@ enum CompressionFormat {
 }
 
 """
+Type of a set of configuration values
+"""
+enum ConfigSetType {
+	"""
+	Set of secret values
+	"""
+	SECRET_SET
+	"""
+	Set of plain values
+	"""
+	VARIABLE_SET
+}
+
+"""
+Value of a set of the dataset's owner
+"""
+input ConfigValueRefInput {
+	"""
+	Type of the set
+	"""
+	type: ConfigSetType!
+	"""
+	Name of the set
+	"""
+	name: String!
+	"""
+	Key of the value in the set
+	"""
+	path: String!
+}
+
+"""
 Access token was not created: the account already has a token with this name
 """
 type CreateAccessTokenResultDuplicate implements CreateTokenResult {
@@ -2637,6 +2669,15 @@ type DatasetFlowRunsMut {
 	"""
 	triggerResetToMetadataFlow: TriggerFlowResult!
 	"""
+	Manually triggers a flow that checks the integrity of the dataset
+	"""
+	triggerVerifyFlow(verifyConfigInput: FlowConfigVerifyInput): TriggerFlowResult!
+	"""
+	Manually triggers a flow that pushes the dataset to a remote one, with
+	credentials from sets of the dataset's owner that the caller may use
+	"""
+	triggerPushFlow(pushConfigInput: FlowConfigPushInput!): TriggerFlowResult!
+	"""
 	Cancels a scheduled or running flow of this dataset
 	"""
 	cancelFlowRun(flowId: FlowID!): CancelFlowRunResult!
@@ -2669,11 +2710,13 @@ type DatasetFlowTriggersMut {
 	"""
 	pauseFlows: Boolean!
 	"""
-	Resumes the trigger of a flow type
+	Resumes the trigger of a flow type. Fails if the flow no longer meets
+	the preconditions of setting its trigger
 	"""
 	resumeFlow(datasetFlowType: DatasetFlowType!): Boolean!
 	"""
-	Resumes triggers of all flow types of the dataset
+	Resumes triggers of all flow types of the dataset. Fails, resuming
+	none, if one of them no longer meets the preconditions of setting it
 	"""
 	resumeFlows: Boolean!
 }
@@ -2702,6 +2745,14 @@ enum DatasetFlowType {
 	Drops the dataset's data while keeping its metadata
 	"""
 	RESET_TO_METADATA
+	"""
+	Checks the integrity of a dataset
+	"""
+	VERIFY
+	"""
+	Pushes the dataset to a remote one
+	"""
+	PUSH
 }
 
 """
@@ -4037,6 +4088,24 @@ input FlowConfigInputResetPropagationModeToSeed {
 }
 
 """
+Settings of a push flow
+"""
+input FlowConfigPushInput {
+	"""
+	Remote dataset to push to
+	"""
+	destination: SyncEndpointInput!
+	"""
+	Whether to replace a remote history that diverged
+	"""
+	force: Boolean! = false
+	"""
+	Whether to create the remote dataset when it does not exist
+	"""
+	createIfNotExists: Boolean! = true
+}
+
+"""
 Settings of a reset flow
 """
 input FlowConfigResetInput {
@@ -4080,7 +4149,7 @@ type FlowConfigResetPropagationModeToSeed {
 """
 Settings specific to the flow type
 """
-union FlowConfigRule = FlowConfigRuleIngest | FlowConfigRuleCompaction | FlowConfigRuleReset
+union FlowConfigRule = FlowConfigRuleIngest | FlowConfigRuleCompaction | FlowConfigRuleReset | FlowConfigRuleVerify | FlowConfigRulePush
 
 """
 Settings of a compaction flow
@@ -4112,6 +4181,24 @@ type FlowConfigRuleIngest {
 }
 
 """
+Settings of a push flow
+"""
+type FlowConfigRulePush {
+	"""
+	URL of the remote dataset
+	"""
+	destinationUrl: String!
+	"""
+	Whether the push may replace a remote history that diverged
+	"""
+	force: Boolean!
+	"""
+	Whether the push may create the remote dataset
+	"""
+	createIfNotExists: Boolean!
+}
+
+"""
 Settings of a reset flow
 """
 type FlowConfigRuleReset {
@@ -4124,6 +4211,17 @@ type FlowConfigRuleReset {
 	skip the check
 	"""
 	oldHeadHash: Multihash
+}
+
+"""
+Settings of a verify flow
+"""
+type FlowConfigRuleVerify {
+	"""
+	Whether to also replay the transformation of a derivative dataset and
+	compare the results
+	"""
+	replayTransform: Boolean!
 }
 
 """
@@ -4142,6 +4240,17 @@ type FlowConfigSnapshotModified implements FlowEvent {
 	New configuration of the flow
 	"""
 	configSnapshot: FlowConfigRule!
+}
+
+"""
+Settings of a verify flow
+"""
+input FlowConfigVerifyInput {
+	"""
+	Whether to also replay the transformation of a derivative dataset and
+	compare the results
+	"""
+	replayTransform: Boolean!
 }
 
 """
@@ -4183,7 +4292,7 @@ type FlowConnection {
 """
 What a flow does, with its result once it succeeded
 """
-union FlowDescription = FlowDescriptionUnknown | FlowDescriptionDatasetPollingIngest | FlowDescriptionDatasetPushIngest | FlowDescriptionDatasetExecuteTransform | FlowDescriptionDatasetHardCompaction | FlowDescriptionDatasetReset | FlowDescriptionDatasetResetToMetadata | FlowDescriptionSystemGC | FlowDescriptionWebhookDeliver
+union FlowDescription = FlowDescriptionUnknown | FlowDescriptionDatasetPollingIngest | FlowDescriptionDatasetPushIngest | FlowDescriptionDatasetExecuteTransform | FlowDescriptionDatasetHardCompaction | FlowDescriptionDatasetReset | FlowDescriptionDatasetResetToMetadata | FlowDescriptionDatasetVerify | FlowDescriptionDatasetPush | FlowDescriptionSystemGC | FlowDescriptionWebhookDeliver
 
 """
 Flow that runs the transformation of a derivative dataset
@@ -4221,6 +4330,16 @@ type FlowDescriptionDatasetPollingIngest {
 	Polling source the data is fetched from
 	"""
 	pollingSource: SetPollingSource!
+}
+
+"""
+Flow that pushes a dataset to a remote one
+"""
+type FlowDescriptionDatasetPush {
+	"""
+	Result of the push, null until the flow succeeds
+	"""
+	pushResult: FlowDescriptionPushResult
 }
 
 """
@@ -4264,6 +4383,54 @@ type FlowDescriptionDatasetResetToMetadata {
 	Result of the reset, null until the flow succeeds
 	"""
 	resetToMetadataResult: FlowDescriptionDatasetReorganizationResult
+}
+
+"""
+Flow that checks the integrity of a dataset
+"""
+type FlowDescriptionDatasetVerify {
+	"""
+	Result of the verification, null until the flow succeeds
+	"""
+	verifyResult: FlowDescriptionVerifyResult
+}
+
+"""
+Result of a push flow
+"""
+union FlowDescriptionPushResult = FlowDescriptionPushResultUpToDate | FlowDescriptionPushResultSuccess
+
+"""
+Dataset was pushed to the remote one
+"""
+type FlowDescriptionPushResultSuccess {
+	"""
+	Head of the remote dataset before the push, null for a remote without
+	the dataset
+	"""
+	oldHead: Multihash
+	"""
+	Head of the remote dataset after the push
+	"""
+	newHead: Multihash!
+	"""
+	Number of metadata blocks pushed
+	"""
+	numBlocks: Int!
+	"""
+	Number of data records pushed
+	"""
+	numRecords: Int!
+}
+
+"""
+The remote dataset already had every block, so nothing was pushed
+"""
+type FlowDescriptionPushResultUpToDate {
+	"""
+	Fixed status text
+	"""
+	message: String!
 }
 
 """
@@ -4363,6 +4530,22 @@ type FlowDescriptionUpdateResultUpToDate {
 	The value indicates whether the api cache was used
 	"""
 	uncacheable: Boolean!
+}
+
+"""
+Dataset was verified and found consistent
+"""
+type FlowDescriptionVerifyResult {
+	"""
+	Hash of the head block when the verification started: every block up to
+	it was verified
+	"""
+	verifiedHead: Multihash!
+	"""
+	Whether transformations were replayed: not for a root dataset, nor for a
+	derivative one whose transformation never ran
+	"""
+	replayedTransform: Boolean!
 }
 
 """
@@ -8920,6 +9103,96 @@ type StartUploadVersionSuccess implements StartUploadVersionResult {
 }
 
 """
+AWS credentials of an S3 endpoint
+"""
+input SyncAuthAwsInput {
+	"""
+	Endpoint of an S3-compatible storage, AWS when null
+	"""
+	endpoint: String
+	"""
+	Region of the bucket
+	"""
+	region: String
+	"""
+	Access key, given together with the secret key; anonymous access when
+	both are null
+	"""
+	accessKey: ConfigValueRefInput
+	"""
+	Secret key, given together with the access key
+	"""
+	secretKey: ConfigValueRefInput
+}
+
+"""
+Bearer token in the `Authorization` header
+"""
+input SyncAuthBearerInput {
+	"""
+	The token
+	"""
+	token: ConfigValueRefInput!
+}
+
+"""
+HTTP header
+"""
+input SyncAuthHeaderInput {
+	"""
+	Name of the header
+	"""
+	name: String!
+	"""
+	Value of the header
+	"""
+	value: ConfigValueRefInput!
+}
+
+"""
+HTTP headers
+"""
+input SyncAuthHeadersInput {
+	"""
+	The headers, each with its value
+	"""
+	headers: [SyncAuthHeaderInput!]!
+}
+
+"""
+Credentials of a remote dataset, as values of sets of the dataset's owner
+"""
+input SyncAuthInput @oneOf {
+	"""
+	Bearer token in the `Authorization` header
+	"""
+	bearer: SyncAuthBearerInput
+	"""
+	HTTP headers
+	"""
+	headers: SyncAuthHeadersInput
+	"""
+	AWS credentials of an S3 endpoint
+	"""
+	aws: SyncAuthAwsInput
+}
+
+"""
+Remote dataset, with the credentials to reach it
+"""
+input SyncEndpointInput {
+	"""
+	URL of the remote dataset, without a user name, password, query or
+	fragment
+	"""
+	url: String!
+	"""
+	Credentials to send, none when null
+	"""
+	auth: SyncAuthInput
+}
+
+"""
 Unit of work executed on behalf of a flow
 """
 type Task {
@@ -8949,7 +9222,8 @@ type Task {
 	"""
 	ranAt: DateTime
 	"""
-	Time when cancellation of task was requested
+	Time when cancellation of task was requested. For a task of a flow that
+	runs as a `Task` resource, the time it finished as cancelled
 	"""
 	cancellationRequestedAt: DateTime
 	"""
@@ -8961,7 +9235,7 @@ type Task {
 """
 Cause of a task failure
 """
-union TaskFailureReason = TaskFailureReasonGeneral | TaskFailureReasonInputDatasetCompacted | TaskFailureReasonWebhookDeliveryProblem
+union TaskFailureReason = TaskFailureReasonGeneral | TaskFailureReasonInputDatasetCompacted | TaskFailureReasonWebhookDeliveryProblem | TaskFailureReasonVerificationFailed
 
 """
 Task failed for a reason without a dedicated type
@@ -8982,9 +9256,28 @@ Transform failed because an input dataset was compacted
 """
 type TaskFailureReasonInputDatasetCompacted {
 	"""
-	Input dataset that was compacted
+	Input dataset that was compacted, shown by ID only when it is gone or
+	not readable by the caller
 	"""
-	inputDataset: Dataset!
+	inputDataset: DatasetAccessResult!
+	"""
+	Human-readable description of the failure
+	"""
+	message: String!
+}
+
+"""
+Dataset was verified and found inconsistent
+"""
+type TaskFailureReasonVerificationFailed {
+	"""
+	What is wrong with the dataset
+	"""
+	problem: VerificationProblem!
+	"""
+	Hash of the block that has the problem
+	"""
+	blockHash: Multihash!
 	"""
 	Human-readable description of the failure
 	"""
@@ -9526,6 +9819,36 @@ type UpsertDatasetEnvVarUpToDate implements UpsertDatasetEnvVarResult {
 URL is a String implementing the [URL Standard](http://url.spec.whatwg.org/)
 """
 scalar Url
+
+"""
+What a verification found to be wrong with a dataset
+"""
+enum VerificationProblem {
+	"""
+	Dataset does not store the block
+	"""
+	BLOCK_NOT_FOUND
+	"""
+	Block has a version that the node does not support
+	"""
+	BLOCK_VERSION
+	"""
+	Block cannot be read, or may not follow the one before it
+	"""
+	BLOCK_MALFORMED
+	"""
+	Data file of the block is missing, or is not the one it describes
+	"""
+	DATA_DOES_NOT_MATCH_METADATA
+	"""
+	Checkpoint of the block is missing, or is not the one it describes
+	"""
+	CHECKPOINT_DOES_NOT_MATCH_METADATA
+	"""
+	Replaying the transformation gives another result than the block records
+	"""
+	TRANSFORM_NOT_REPRODUCIBLE
+}
 
 """
 Versioned file archetype view of a dataset, where each version is a file

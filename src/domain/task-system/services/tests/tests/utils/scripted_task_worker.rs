@@ -42,11 +42,12 @@ impl ScriptedTaskKind for ProbeKind {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub struct TransformKind;
+/// The kind of [`FakeDatasetTaskKind`](kamu_task_system_services::testing::FakeDatasetTaskKind)
+pub struct FakeDatasetKind;
 
-impl ScriptedTaskKind for TransformKind {
-    const KIND: &'static str = "Transform";
-    const AGENT_NAME: &'static str = "test.TaskWorker.Transform";
+impl ScriptedTaskKind for FakeDatasetKind {
+    const KIND: &'static str = "FakeDataset";
+    const AGENT_NAME: &'static str = "test.TaskWorker.FakeDataset";
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -97,9 +98,7 @@ impl<K: ScriptedTaskKind> TaskWorker for ScriptedTaskWorker<K> {
                 let outcome = odf::metadata::tasks::TaskOutcome::NoOp(
                     odf::metadata::tasks::TaskOutcomeNoOp {},
                 );
-                execution
-                    .finish(outcome, OnCancellation::Finish, |_| async { Ok(()) })
-                    .await?;
+                execution.finish(outcome, OnCancellation::Finish).await?;
                 Ok(TaskExecutionEnd::Finished)
             }
             WorkerCommand::Fail => Err(InternalError::new("scripted failure").into()),

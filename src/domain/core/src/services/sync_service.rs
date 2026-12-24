@@ -50,11 +50,17 @@ pub trait SyncService: Send + Sync {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A push of a dataset of this node into a destination outside it
+/// A push of a dataset of this node into a destination outside it. The heads
+/// fix what is pushed and what it replaces, however either side moves
+/// meanwhile. A push to IPNS publishes the dataset as it is stored, so it reads
+/// both heads itself
 #[derive(Debug, Clone)]
 pub struct SyncToRequest {
     pub src: ResolvedDataset,
+    pub src_head: odf::Multihash,
     pub dst: SyncRefRemote,
+    /// `None` for a destination without the dataset
+    pub dst_head: Option<odf::Multihash>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -64,6 +70,7 @@ pub struct SyncToRequest {
 #[derive(Debug, Clone)]
 pub struct SyncFromRequest {
     pub src: odf::DatasetRefRemote,
+    pub src_access: odf::dataset::RemoteAccess,
     pub dst: SyncFromTarget,
 }
 
@@ -111,6 +118,7 @@ impl SyncFromTarget {
 #[derive(Clone)]
 pub struct SyncRefRemote {
     pub url: Arc<Url>,
+    pub access: odf::dataset::RemoteAccess,
     pub dataset: Arc<dyn odf::Dataset>,
 }
 
@@ -124,6 +132,7 @@ impl std::fmt::Debug for SyncRefRemote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncRefRemote")
             .field("url", &self.url)
+            .field("access", &self.access)
             .finish_non_exhaustive()
     }
 }
@@ -339,8 +348,8 @@ pub enum SyncError {
     OverwriteSeedBlock(#[from] OverwriteSeedBlockError),
     #[error(transparent)]
     Corrupted(#[from] CorruptedSourceError),
-    /// The destination moved its reference after the sync read it, so nothing
-    /// was committed
+    /// A reference moved after the sync read it, so nothing was committed: the
+    /// destination's, or the source's `HEAD` away from a planned push
     #[error(transparent)]
     RefMoved(#[from] SyncRefMovedError),
     #[error(transparent)]
@@ -518,8 +527,8 @@ pub struct DatasetIdMismatchError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// The destination's reference was not where the sync expected it when the
-/// sync committed
+/// A reference was not where the sync expected it: the destination's when the
+/// sync committed, or the source's `HEAD` when a push followed its plan
 #[derive(Error, Eq, PartialEq, Debug)]
 pub struct SyncRefMovedError {
     pub block_ref: odf::BlockRef,
@@ -588,13 +597,15 @@ pub struct CorruptedSourceError {
 
 impl From<DatasetPermissionError> for SyncError {
     fn from(v: DatasetPermissionError) -> Self {
-        use DatasetPermissionError as E;
+        v.into_error()
+    }
+}
 
-        match v {
-            E::NotFound(e) => Self::DatasetNotFound(e.into()),
-            E::Access(e) => Self::Access(e),
-            E::Internal(e) => Self::Internal(e),
-        }
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl From<odf::DatasetNotFoundError> for SyncError {
+    fn from(v: odf::DatasetNotFoundError) -> Self {
+        Self::DatasetNotFound(v.into())
     }
 }
 

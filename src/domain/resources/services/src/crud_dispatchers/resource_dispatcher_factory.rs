@@ -116,6 +116,16 @@ impl ResourceDispatcherFactory {
             .collect()
     }
 
+    /// Whether things of this type are stored as resources
+    pub(crate) fn is_resource_type(&self, schema: &TypeUri) -> bool {
+        self.catalog
+            .builders_for_with_meta::<dyn ResourceCrudDispatcher, _>(
+                |meta: &ResourceDispatcherMeta| meta.schema == schema.as_str(),
+            )
+            .next()
+            .is_some()
+    }
+
     /// Resolves a CRUD dispatcher for a schema that came from unvalidated input
     /// (e.g. the `$schema` of a user-supplied manifest), so an unknown schema
     /// is a user-facing error rather than an internal one.

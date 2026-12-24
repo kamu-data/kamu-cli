@@ -487,19 +487,25 @@ impl ResourceCtx {
             .to_string()
     }
 
+    /// Applies the manifest via stdin, asserting success
+    pub async fn apply_manifest(&self, manifest: &str) {
+        self.assert_success_with_stdin(["apply", "--stdin"], manifest, None)
+            .await;
+    }
+
     /// Apply a canonical `VariableSet` fixture via stdin, asserting success.
     pub async fn apply_variable_set(&self, name: &str, value: &str) {
-        let manifest = fixtures::variable_set_manifest_yaml(name, value);
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+        self.apply_manifest(&fixtures::variable_set_manifest_yaml(name, value))
             .await;
     }
 
     /// Apply a `VariableSet` fixture carrying a populated
     /// `labels`/`annotations` block via stdin, asserting success.
     pub async fn apply_variable_set_with_labels(&self, name: &str, value: &str) {
-        let manifest = fixtures::variable_set_manifest_yaml_with_labels(name, value);
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
-            .await;
+        self.apply_manifest(&fixtures::variable_set_manifest_yaml_with_labels(
+            name, value,
+        ))
+        .await;
     }
 
     /// Apply a canonical `SecretSet` fixture via stdin, asserting success.
@@ -508,8 +514,7 @@ impl ResourceCtx {
     /// `fixtures::SECRETS_ENCRYPTION_KAMU_CONFIG`; `SecretSet` encryption
     /// happens inside the CLI/API process that receives the command.
     pub async fn apply_secret_set(&self, name: &str, token: &str, password: &str) {
-        let manifest = fixtures::secret_set_manifest_yaml(name, token, password);
-        self.assert_success_with_stdin(["apply", "--stdin"], &manifest, None)
+        self.apply_manifest(&fixtures::secret_set_manifest_yaml(name, token, password))
             .await;
     }
 

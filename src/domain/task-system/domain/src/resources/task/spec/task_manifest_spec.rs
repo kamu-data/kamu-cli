@@ -9,206 +9,76 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{
-    KamuTaskKind,
-    KamuTaskSpec,
-    ResetToMetadataParams,
-    TaskResourceSpec,
-    TaskSpecCanonicalizationError,
-    TaskSpecCommon,
-    TaskSpecFields,
-    TaskSpecInputPollingIngest,
-    TaskSpecInputProbe,
-    TaskSpecInputResetToMetadata,
-    TaskSpecInputWebhookDelivery,
-};
+use crate::{TaskResourceSpec, TaskSpecCommonInput};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-/// A task spec as a manifest gives it: references not resolved yet
+/// A task spec as a manifest gives it: the target by reference, and the fields
+/// of its kind as JSON, which may name more references for the kind to resolve
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TaskManifestSpec {
-    Odf(odf::metadata::tasks::TaskSpecInput),
-    PollingIngest(TaskSpecInputPollingIngest),
-    ResetToMetadata(TaskSpecInputResetToMetadata),
-    WebhookDelivery(TaskSpecInputWebhookDelivery),
-    Probe(TaskSpecInputProbe),
+pub struct TaskManifestSpec {
+    pub kind: String,
+    pub common: TaskSpecCommonInput,
+    pub target: Option<odf::metadata::datasets::DatasetRef>,
+    pub params: serde_json::Map<String, serde_json::Value>,
 }
 
 impl TaskManifestSpec {
-    /// `kind` as written: an ODF kind's short name or a Kamu kind's URI
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Odf(spec) => spec.into(),
-            Self::PollingIngest(_) => KamuTaskKind::PollingIngest.uri(),
-            Self::ResetToMetadata(_) => KamuTaskKind::ResetToMetadata.uri(),
-            Self::WebhookDelivery(_) => KamuTaskKind::WebhookDelivery.uri(),
-            Self::Probe(_) => KamuTaskKind::Probe.uri(),
+    /// Every field but `kind`, as the kind's typed manifest form reads them
+    pub fn to_fields(
+        &self,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Error> {
+        use serde::ser::Error as _;
+
+        let serde_json::Value::Object(mut fields) = serde_json::to_value(&self.common)? else {
+            return Err(serde_json::Error::custom(
+                "the common fields of a task spec must form an object",
+            ));
+        };
+        if let Some(target) = &self.target {
+            fields.insert(
+                TaskResourceSpec::TARGET_FIELD.to_string(),
+                serde_json::to_value(odf::metadata::serde::yaml::StructOrString::<
+                    odf::metadata::serde::yaml::datasets::DatasetRef,
+                >::from(target.clone()))?,
+            );
         }
-    }
-
-    /// The dataset reference, for kinds that have one
-    pub fn target(&self) -> Option<&odf::metadata::datasets::DatasetRef> {
-        use odf::metadata::tasks::TaskSpecInput as OdfInput;
-
-        match self {
-            Self::Odf(OdfInput::Ingest(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::Transform(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::SyncFrom(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::SyncTo(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::Compaction(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::Reset(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::GarbageCollection(s)) => s.target.as_ref(),
-            Self::Odf(OdfInput::Verify(s)) => s.target.as_ref(),
-            Self::PollingIngest(s) => s.params.target.as_ref(),
-            Self::ResetToMetadata(s) => s.params.target.as_ref(),
-            Self::Odf(OdfInput::WebhookCall(_)) | Self::WebhookDelivery(_) | Self::Probe(_) => None,
-        }
-    }
-
-    /// The stored form, before the target is resolved; kinds the node cannot
-    /// resolve yet are refused
-    pub(crate) fn into_unresolved(self) -> Result<TaskResourceSpec, TaskSpecCanonicalizationError> {
-        use TaskSpecCanonicalizationError as E;
-        use odf::metadata::tasks::{TaskSpec as Odf, TaskSpecInput as OdfInput};
-
-        Ok(match self {
-            Self::Odf(OdfInput::Transform(s)) => {
-                TaskResourceSpec::Odf(Odf::Transform(odf::metadata::tasks::TaskSpecTransform {
-                    name: s.name,
-                    target: None,
-                    service_account: TaskSpecCommon::check_no_service_account(
-                        s.service_account.is_some(),
-                    )?,
-                    on_no_op: s.on_no_op,
-                    on_failure: s.on_failure,
-                }))
-            }
-            Self::Odf(OdfInput::Compaction(s)) => {
-                TaskResourceSpec::Odf(Odf::Compaction(odf::metadata::tasks::TaskSpecCompaction {
-                    name: s.name,
-                    target: None,
-                    service_account: TaskSpecCommon::check_no_service_account(
-                        s.service_account.is_some(),
-                    )?,
-                    on_no_op: s.on_no_op,
-                    on_failure: s.on_failure,
-                    max_slice_size: s.max_slice_size,
-                    max_slice_records: s.max_slice_records,
-                }))
-            }
-            Self::Odf(OdfInput::Reset(s)) => {
-                TaskResourceSpec::Odf(Odf::Reset(odf::metadata::tasks::TaskSpecReset {
-                    name: s.name,
-                    target: None,
-                    service_account: TaskSpecCommon::check_no_service_account(
-                        s.service_account.is_some(),
-                    )?,
-                    on_no_op: s.on_no_op,
-                    on_failure: s.on_failure,
-                    r#ref: s.r#ref,
-                    new_block_hash: s.new_block_hash,
-                    old_block_hash: s.old_block_hash,
-                }))
-            }
-            Self::Odf(OdfInput::GarbageCollection(s)) => TaskResourceSpec::Odf(
-                Odf::GarbageCollection(odf::metadata::tasks::TaskSpecGarbageCollection {
-                    name: s.name,
-                    target: None,
-                    service_account: TaskSpecCommon::check_no_service_account(
-                        s.service_account.is_some(),
-                    )?,
-                    on_no_op: s.on_no_op,
-                    on_failure: s.on_failure,
-                }),
-            ),
-            Self::Odf(OdfInput::Verify(s)) => {
-                TaskResourceSpec::Odf(Odf::Verify(odf::metadata::tasks::TaskSpecVerify {
-                    name: s.name,
-                    target: None,
-                    service_account: TaskSpecCommon::check_no_service_account(
-                        s.service_account.is_some(),
-                    )?,
-                    on_no_op: s.on_no_op,
-                    on_failure: s.on_failure,
-                    replay_transform: s.replay_transform,
-                }))
-            }
-            Self::Odf(
-                spec @ (OdfInput::Ingest(_)
-                | OdfInput::SyncFrom(_)
-                | OdfInput::SyncTo(_)
-                | OdfInput::WebhookCall(_)),
-            ) => {
-                return Err(E::KindNotSupported {
-                    kind: (&spec).into(),
-                });
-            }
-            Self::PollingIngest(KamuTaskSpec { common, params }) => {
-                TaskResourceSpec::PollingIngest(KamuTaskSpec {
-                    common: common.into_unresolved()?,
-                    params: params.into_unresolved(),
-                })
-            }
-            Self::ResetToMetadata(KamuTaskSpec { common, params: _ }) => {
-                TaskResourceSpec::ResetToMetadata(KamuTaskSpec {
-                    common: common.into_unresolved()?,
-                    params: ResetToMetadataParams { target: None },
-                })
-            }
-            Self::WebhookDelivery(KamuTaskSpec { common, params }) => {
-                TaskResourceSpec::WebhookDelivery(KamuTaskSpec {
-                    common: common.into_unresolved()?,
-                    params,
-                })
-            }
-            Self::Probe(KamuTaskSpec { common, params }) => TaskResourceSpec::Probe(KamuTaskSpec {
-                common: common.into_unresolved()?,
-                params,
-            }),
-        })
+        fields.extend(self.params.clone());
+        Ok(fields)
     }
 
     pub(crate) fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
-        let fields = match self {
-            Self::Odf(spec) => {
-                return serde_json::to_value(
-                    odf::metadata::serde::yaml::tasks::TaskSpecInput::from(spec.clone()),
-                );
-            }
-            Self::PollingIngest(s) => s.to_fields(self.kind())?,
-            Self::ResetToMetadata(s) => s.to_fields(self.kind())?,
-            Self::WebhookDelivery(s) => s.to_fields(self.kind())?,
-            Self::Probe(s) => s.to_fields(self.kind())?,
-        };
+        let mut fields = serde_json::Map::new();
+        fields.insert("kind".to_string(), self.kind.clone().into());
+        fields.extend(self.to_fields()?);
         Ok(serde_json::Value::Object(fields))
     }
 
     pub(crate) fn from_json(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         use serde::de::Error as _;
 
-        match TaskSpecFields::split(value)? {
-            TaskSpecFields::Odf(value) => {
-                let proxy: odf::metadata::serde::yaml::tasks::TaskSpecInput =
-                    serde_json::from_value(value)?;
-                proxy
-                    .try_into()
-                    .map(Self::Odf)
-                    .map_err(serde_json::Error::custom)
-            }
-            TaskSpecFields::Kamu(kind, fields) => match kind {
-                KamuTaskKind::PollingIngest => {
-                    KamuTaskSpec::from_fields(fields).map(Self::PollingIngest)
-                }
-                KamuTaskKind::ResetToMetadata => {
-                    KamuTaskSpec::from_fields(fields).map(Self::ResetToMetadata)
-                }
-                KamuTaskKind::WebhookDelivery => {
-                    KamuTaskSpec::from_fields(fields).map(Self::WebhookDelivery)
-                }
-                KamuTaskKind::Probe => KamuTaskSpec::from_fields(fields).map(Self::Probe),
-            },
-        }
+        let (kind, mut fields) = TaskResourceSpec::split_kind(value)?;
+        TaskResourceSpec::queue_kind(&kind)
+            .map_err(|_| serde_json::Error::custom(format!("invalid task kind '{kind}'")))?;
+        let common = TaskSpecCommonInput::take_from(&mut fields)?;
+        let target = match fields.remove(TaskResourceSpec::TARGET_FIELD) {
+            Some(target) => Some(
+                serde_json::from_value::<
+                    odf::metadata::serde::yaml::StructOrString<
+                        odf::metadata::serde::yaml::datasets::DatasetRef,
+                    >,
+                >(target)?
+                .try_into()
+                .map_err(serde_json::Error::custom)?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            kind,
+            common,
+            target,
+            params: fields,
+        })
     }
 }
 

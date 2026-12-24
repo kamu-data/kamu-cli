@@ -411,11 +411,13 @@ async fn test_plan_delete_recursive_foreign_downstream_blocks_without_force() {
     );
 
     let harness = DeleteUseCaseHarness::new(
-        MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
-            DatasetPermission::Own,
-            1,
-            HashSet::from([alias_foo.clone()]),
-        ),
+        MockDatasetPermissionChecker::new()
+            .expect_check_read_a_dataset(1, true)
+            .make_expect_classify_datasets_by_allowance(
+                DatasetPermission::Own,
+                1,
+                HashSet::from([alias_foo.clone()]),
+            ),
         None,
     )
     .await;
@@ -463,11 +465,13 @@ async fn test_plan_delete_recursive_force_orphans_foreign_downstream() {
     );
 
     let harness = DeleteUseCaseHarness::new(
-        MockDatasetPermissionChecker::new().make_expect_classify_datasets_by_allowance(
-            DatasetPermission::Own,
-            1,
-            HashSet::from([alias_foo.clone()]),
-        ),
+        MockDatasetPermissionChecker::new()
+            .expect_check_read_a_dataset(1, true)
+            .make_expect_classify_datasets_by_allowance(
+                DatasetPermission::Own,
+                1,
+                HashSet::from([alias_foo.clone()]),
+            ),
         None,
     )
     .await;

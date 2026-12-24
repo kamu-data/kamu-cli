@@ -485,9 +485,12 @@ async fn test_failed_object_download_is_recoverable() {
     let api_server_handle = server_harness.api_server_run();
 
     let client_handle = async {
-        let import_result =
-            dataset_import_object_file(test_case.dataset.as_ref(), pull_strategy_missing_slice)
-                .await;
+        let import_result = dataset_import_object_file(
+            test_case.dataset.as_ref(),
+            pull_strategy_missing_slice,
+            odf::storage::RemoteAddresses::Any,
+        )
+        .await;
 
         assert_matches!(import_result, Err(e @ SyncError::Internal(_)) if e.is_recoverable());
     };

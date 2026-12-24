@@ -8,11 +8,9 @@
 // by the Apache License, Version 2.0.
 
 mod running_agent;
-mod scripted_task_queue_repository;
 mod scripted_task_worker;
 mod task_worker_agent_harness;
 
 pub use running_agent::*;
-pub use scripted_task_queue_repository::*;
 pub use scripted_task_worker::*;
 pub use task_worker_agent_harness::*;

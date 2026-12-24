@@ -15,19 +15,20 @@ use kamu_accounts::Principal;
 use kamu_core::{
     DataWriterMetadataState,
     PollingIngestJob,
+    PollingIngestJobAttempt,
     PollingIngestJobError,
     PollingIngestListener,
     PollingIngestOptions,
     PollingIngestPlan,
     PollingIngestPlanError,
+    PollingIngestPlanPayload,
     PollingIngestPlanner,
     PollingIngestResult,
     PollingIngestService,
 };
 use kamu_datasets::{DatasetOperation, DatasetOperationGuard, DatasetRegistry};
-use random_strings::get_random_name;
 
-use super::job_target::{authorize_and_resolve_job_target, commit_job_head};
+use super::{JobTarget, retry_interrupted_commit};
 use crate::IngestEnvVarsResolver;
 use crate::utils::span_outcome::SpanOutcome;
 
@@ -48,21 +49,22 @@ impl PollingIngestJobImpl {
         options: PollingIngestOptions,
         maybe_continuation: Option<Box<DataWriterMetadataState>>,
         maybe_listener: Option<Arc<dyn PollingIngestListener>>,
+        attempt: PollingIngestJobAttempt<'_>,
     ) -> Result<PollingIngestResult, PollingIngestJobError> {
         // 1: Authorize and plan
         let (target, plan, env_vars) =
-            transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+            transaction!(|transaction_catalog,
+                          dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn PollingIngestPlanner>,
                           env_vars_resolver: Arc<IngestEnvVarsResolver>| {
-                let target = authorize_and_resolve_job_target::<PollingIngestJobError>(
-                    dataset_operation_guard.as_ref(),
-                    dataset_registry.as_ref(),
-                    &self.principal,
-                    target_handle,
-                    DatasetOperation::PollingIngest,
-                )
-                .await?;
+                let target = JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .authorize_and_resolve::<PollingIngestJobError>(
+                        dataset_operation_guard.as_ref(),
+                        &self.principal,
+                        DatasetOperation::PollingIngest,
+                    )
+                    .await?;
                 let plan = match maybe_continuation {
                     Some(metadata_state) => PollingIngestPlan::new(target_handle, metadata_state)
                         .map_err(PollingIngestPlanError::from)?,
@@ -73,6 +75,12 @@ impl PollingIngestJobImpl {
                     .await
                     .map_err(PollingIngestPlanError::Internal)?;
                 target.detach_from_transaction();
+
+                let payload = PollingIngestPlanPayload::from_plan(target_handle.did.clone(), &plan);
+                attempt
+                    .hooks
+                    .on_planned(&transaction_catalog, &payload)
+                    .await?;
 
                 (target, plan, env_vars)
             });
@@ -85,26 +93,36 @@ impl PollingIngestJobImpl {
                 plan,
                 options,
                 &env_vars,
-                &get_random_name(None, 10),
+                &attempt.operation_id,
                 maybe_listener,
             )
             .await?;
 
-        // 3: Commit, if the iteration appended blocks
-        if let PollingIngestResult::Updated {
+        let PollingIngestResult::Updated {
             old_head, new_head, ..
         } = &result
-        {
-            transaction!(|dataset_registry: Arc<dyn DatasetRegistry>| {
-                commit_job_head::<PollingIngestJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                    Some(old_head),
-                    new_head,
-                )
-                .await?;
-            });
-        }
+        else {
+            return Ok(result);
+        };
+
+        // 3: Commit the appended blocks. An interrupted commit is redone alone: some
+        // sources, such as MQTT, do not deliver the same data to another fetch
+        let attempt = &attempt;
+        let committing = &result;
+        retry_interrupted_commit(move || async move {
+            transaction!(|transaction_catalog,
+                          dataset_registry: Arc<dyn DatasetRegistry>|
+             -> Result<_, PollingIngestJobError> {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, committing)
+                    .await?;
+                JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .commit_head::<PollingIngestJobError>(Some(old_head), new_head)
+                    .await
+            })
+        })
+        .await?;
 
         Ok(result)
     }
@@ -116,6 +134,7 @@ impl PollingIngestJobImpl {
             Err(PollingIngestJobError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(PollingIngestJobError::RefCASFailed(_)) => SpanOutcome::RefMoved,
             Err(PollingIngestJobError::Access(_)) => SpanOutcome::NotAllowed,
+            Err(PollingIngestJobError::Hook(e)) => SpanOutcome::from(e),
             // A dataset without a polling source has nothing to ingest, which its callers report
             // as up to date
             Err(PollingIngestJobError::Planning(PollingIngestPlanError::SourceNotDefined(_))) => {
@@ -142,9 +161,10 @@ impl PollingIngestJob for PollingIngestJobImpl {
         options: PollingIngestOptions,
         maybe_continuation: Option<Box<DataWriterMetadataState>>,
         maybe_listener: Option<Arc<dyn PollingIngestListener>>,
+        attempt: PollingIngestJobAttempt<'_>,
     ) -> Result<PollingIngestResult, PollingIngestJobError> {
         let result = self
-            .ingest_and_commit(target, options, maybe_continuation, maybe_listener)
+            .ingest_and_commit(target, options, maybe_continuation, maybe_listener, attempt)
             .await;
         Self::span_outcome(&result).record();
         result

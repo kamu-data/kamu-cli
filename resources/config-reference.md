@@ -45,6 +45,7 @@
   &quot;taskWorkers&quot;: {
     &quot;concurrency&quot;: 1,
     &quot;concurrencyByKind&quot;: {},
+    &quot;executionIdentity&quot;: &quot;Enforce&quot;,
     &quot;maxRescheduleAttempts&quot;: 3
   }
 }</code></pre></td>
@@ -111,7 +112,8 @@
 <td><pre><code class="language-json">{
   &quot;awaitingStepSecs&quot;: 1,
   &quot;defaultRetryPolicies&quot;: {},
-  &quot;mandatoryThrottlingPeriodSecs&quot;: 60
+  &quot;mandatoryThrottlingPeriodSecs&quot;: 60,
+  &quot;taskSystem&quot;: &quot;Legacy&quot;
 }</code></pre></td>
 <td>Configuration for flow system</td>
 </tr>
@@ -560,6 +562,7 @@ on a shutdown, before they are aborted
 <td><pre><code class="language-json">{
   &quot;concurrency&quot;: 1,
   &quot;concurrencyByKind&quot;: {},
+  &quot;executionIdentity&quot;: &quot;Enforce&quot;,
   &quot;maxRescheduleAttempts&quot;: 3
 }</code></pre></td>
 <td>Agents running queued tasks, one per task kind, in the API server</td>
@@ -612,6 +615,17 @@ the kind. 0 is treated as 1
 <td><code>object</code></td>
 <td><code class="language-json">{}</code></td>
 <td>Tasks running at once, by task kind. 0 is treated as 1</td>
+</tr>
+<tr>
+<td><code>executionIdentity</code></td>
+<td><a href="#taskexecutionidentityconfig"><code>TaskExecutionIdentityConfig</code></a></td>
+<td><code class="language-json">&quot;Enforce&quot;</code></td>
+<td>
+
+Whose permissions a task that the node creates runs with, such as one of
+a flow
+
+</td>
 </tr>
 <tr>
 <td><code>maxRescheduleAttempts</code></td>
@@ -1310,6 +1324,26 @@ activations retried after it. Not a polling period
 <td><code class="language-json">60</code></td>
 <td>Minimal time between two runs of the same flow</td>
 </tr>
+<tr>
+<td><code>taskSystem</code></td>
+<td><a href="#flowtasksystemconfig"><code>FlowTaskSystemConfig</code></a></td>
+<td><code class="language-json">&quot;Legacy&quot;</code></td>
+<td>Which task system runs the tasks of flows</td>
+</tr>
+</tbody>
+</table>
+
+## `FlowTaskSystemConfig`
+
+`Legacy` runs every flow task in the legacy task system. `New` runs the
+kinds that support it as `Task` resources, and the others in the legacy
+task system
+
+<table>
+<thead><tr><th>Variants</th></tr></thead>
+<tbody>
+<tr><td><code>Legacy</code></td></tr>
+<tr><td><code>New</code></td></tr>
 </tbody>
 </table>
 
@@ -2028,6 +2062,21 @@ iteration. This ensures that one data slice doesn't become too big.
 
 </td>
 </tr>
+</tbody>
+</table>
+
+## `TaskExecutionIdentityConfig`
+
+`Enforce` runs a task of a flow as the account that owns the flow, with the
+permissions of that account. `LogOnly` runs it as the node, which may do
+everything, and logs and counts what the account would be denied. A task
+that someone creates directly always runs as its creator
+
+<table>
+<thead><tr><th>Variants</th></tr></thead>
+<tbody>
+<tr><td><code>Enforce</code></td></tr>
+<tr><td><code>LogOnly</code></td></tr>
 </tbody>
 </table>
 

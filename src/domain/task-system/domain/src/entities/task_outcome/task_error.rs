@@ -24,6 +24,26 @@ pub struct TaskError {
 
 impl TaskError {
     pub const TASK_ERROR_EMPTY: &str = "Empty";
+    pub const TASK_ERROR_GENERAL: &str = "General";
+
+    const GENERAL_MESSAGE_FIELD: &str = "message";
+
+    /// A failure without a type of its own, described for people
+    pub fn general(message: impl Into<String>, recoverable: bool) -> Self {
+        TaskError {
+            error_type: Self::TASK_ERROR_GENERAL.to_string(),
+            payload: serde_json::json!({ Self::GENERAL_MESSAGE_FIELD: message.into() }),
+            recoverable,
+        }
+    }
+
+    /// The message of a [`Self::general`] error
+    pub fn general_message(&self) -> Option<&str> {
+        if self.error_type != Self::TASK_ERROR_GENERAL {
+            return None;
+        }
+        self.payload.get(Self::GENERAL_MESSAGE_FIELD)?.as_str()
+    }
 
     pub fn empty_recoverable() -> Self {
         TaskError {
@@ -51,6 +71,13 @@ impl TaskError {
 
     pub fn is_empty(&self) -> bool {
         self.error_type == Self::TASK_ERROR_EMPTY
+    }
+}
+
+/// A failure in the task's own words; its type-specific details are not kept
+impl From<odf::metadata::tasks::TaskOutcomeFailed> for TaskError {
+    fn from(failed: odf::metadata::tasks::TaskOutcomeFailed) -> Self {
+        Self::general(failed.message, failed.recoverable)
     }
 }
 
@@ -199,6 +226,18 @@ mod tests {
     #[test]
     fn test_task_error_rejects_bare_string() {
         serde_json::from_value::<TaskError>(serde_json::json!("Empty")).unwrap_err();
+    }
+
+    #[test]
+    fn test_general_error_keeps_its_message_when_stored() {
+        let error = TaskError::general("Connection refused", true);
+
+        let stored = serde_json::to_string(&error).unwrap();
+        let restored: TaskError = serde_json::from_str(&stored).unwrap();
+
+        assert_eq!(restored, error);
+        assert_eq!(restored.general_message(), Some("Connection refused"));
+        assert_eq!(TaskError::empty_recoverable().general_message(), None);
     }
 }
 

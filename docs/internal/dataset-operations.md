@@ -77,15 +77,40 @@ flowchart LR
   each time (the shared steps are in
   [`job_target.rs`](../../src/infra/core/src/dataset_jobs/job_target.rs)). Jobs own these transactions; nothing above them opens one around an operation
   ([database-transactions.md](database-transactions.md#31-who-owns-a-transaction)).
+- **Job hooks** let a caller that records progress write it in the job's own transactions
+  ([below](#job-hooks)).
 - **Use cases** that cover several operations (`PullDatasetUseCase`, `PushDatasetUseCase`) plan
   over many datasets, run the jobs in order and report per-dataset results. `kamu system compact`,
   `kamu reset` and `kamu verify` run their one job directly. `PushIngestDataUseCase` is not a job:
   it runs in the request's or the command's transaction ([push-ingest.md](push-ingest.md)).
-- **Task runners** map a task definition to a job and the job's result to a task outcome. They run
-  as `Principal::Node` ([§5](#5-who-runs-it)).
+- **Task runners** of the legacy task system map a task definition to a job and the job's result to a
+  task outcome. **Task workers** do the same for `Task` resources
+  ([task-resources.md](task-resources.md#6-running-a-task)). [§5](#5-who-runs-it) says whom each runs as.
 - **Telemetry:** each job records one `outcome` on its `<Job>Impl_run` span
   ([`span_outcome.rs`](../../src/infra/core/src/utils/span_outcome.rs)). `dataset_deleted` also
-  covers a dataset the principal can no longer read, which the guard reports as not found.
+  covers a dataset the principal can no longer read, which the guard reports as not found;
+  `stopped` is a job that a hook of its caller ended.
+
+### Job hooks
+
+A caller that records progress passes hooks (`JobHooks`) that write it in the job's own
+transactions: the plan in the first, the result in the one that moves `HEAD`. Every job takes them
+except `VerifyJob`. The workers of `Task` resources use them (`TaskJobHooks`); `kamu pull` and the
+task runners pass `JobAttempt::untracked()`, whose hooks do nothing.
+
+A hook that fails rolls its transaction back and ends the job. A moved `HEAD` is no interruption:
+the work is based on the old one, so the job fails.
+
+| Job | Reports through its hooks | Commit interrupted |
+| --- | --- | --- |
+| `PollingIngestJob`, `TransformJob`, `SyncFromJob`, `CompactionJob` | its plan, then its result | the commit is redone, see below |
+| `ResetJob` | its result only: a single transaction and no plan to report | it ends, and its caller may run it again |
+| `SyncToJob` | its plan only, before the transfer, as the remote commits ([dataset-sync.md](dataset-sync.md#push-to-a-remote)) | no commit of this node to interrupt |
+| `VerifyJob` | nothing: it takes no hooks and commits nothing | an interrupted verification starts over at the head of that moment |
+
+Only a commit that another writer interrupted is redone, alone and with at most 3 tries in all. It
+takes no second engine run, nor a second fetch, which could lose the data of a source that delivers
+it once, such as MQTT, nor a second transfer of a pull.
 
 ---
 
@@ -136,7 +161,8 @@ How each operation fills in the steps:
 | Push ingest | — | `PushIngestPlanner` | the push ingest executor | in the same transaction as the plan: the request's or the command's |
 
 Reset and push ingest run in one transaction from plan to commit. `SyncToJob` and `VerifyJob`
-change no local `HEAD`: they authorize and resolve in one transaction and then run with none open.
+change no local `HEAD`: they authorize and resolve in one transaction and then run with none
+open, except a short one in which `SyncToJob` reports its plan.
 The task-side view of the same table, with the outcome of each commit, is in
 [task-system.md](task-system.md#who-moves-head).
 
@@ -225,9 +251,10 @@ Consequences shared by every operation:
 | Entry point | Principal | Where access is checked |
 | --- | --- | --- |
 | CLI command, GraphQL mutation, REST request | the caller | in the job, through `DatasetOperationGuard`, per operation and dataset; `kamu pull` and `kamu push` also check the whole batch before running any job |
-| Task run by a flow | `Principal::Node` | when the flow is configured or triggered, by the GraphQL mutations ([flow-system.md](flow-system.md#12-graphql-api)); the job's own check always passes for the node |
+| Legacy task of a flow | `Principal::Node` | when the flow is configured or triggered, by the GraphQL mutations ([flow-system.md](flow-system.md#12-graphql-api)); the job's own check always passes for the node |
+| `Task` resource, applied directly or by a flow | [the task's own identity](task-resources.md#whom-a-task-runs-as) | at apply, for the creator ([task-resources.md](task-resources.md#2-task-resource)), and in the job, for the identity |
 
-Why background work runs as the node, and how its catalog is built, is owned by
+Why other background work runs as the node, and how its catalog is built, is owned by
 [identity.md](identity.md#background-work-runs-as-the-node). The permission each operation needs is
 in its page's authorization or entry-point section.
 

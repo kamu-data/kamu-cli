@@ -338,6 +338,7 @@ pub enum DatasetPushCompleteError {
     Internal(TransferInternalError),
     UpdatedConcurrently(DatasetPushUpdatedConcurrentlyError),
     ObjectsNotUploaded(DatasetPushObjectsNotUploadedError),
+    InaccessibleTransformInputs(DatasetPushInaccessibleTransformInputsError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -360,6 +361,16 @@ pub struct DatasetPushUpdatedConcurrentlyError {}
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub struct DatasetPushObjectsNotUploadedError {
     pub num_objects: usize,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The pushed blocks make a transform active that reads datasets of the server
+/// which the pusher may not read; nothing was committed. It travels as the
+/// close frame reason, so it carries only their number
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct DatasetPushInaccessibleTransformInputsError {
+    pub num_inputs: usize,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

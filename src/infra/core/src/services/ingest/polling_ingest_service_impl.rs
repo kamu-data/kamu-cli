@@ -23,6 +23,7 @@ use odf::dataset::MetadataChainExt;
 use odf::metadata::serde::yaml::legacy::Manifest;
 use odf::utils::data::DataFrameExt;
 use random_strings::get_random_name;
+use tempfile::TempPath;
 use time_source::SystemTimeSource;
 
 use super::*;
@@ -57,6 +58,7 @@ impl PollingIngestServiceImpl {
         listener: Arc<dyn PollingIngestListener>,
     ) -> Result<PollingIngestResult, PollingIngestError> {
         let polling_source = plan.polling_source().clone();
+        let uncacheable = plan.is_uncacheable();
 
         let ctx = ingest_common::new_session_context(
             &self.engine_config,
@@ -88,6 +90,7 @@ impl PollingIngestServiceImpl {
             options,
             env_vars,
             polling_source,
+            uncacheable,
             listener,
             ctx: new_ctx,
             data_writer: &mut data_writer,
@@ -158,10 +161,7 @@ impl PollingIngestServiceImpl {
         args.listener
             .on_stage_progress(PollingIngestStage::CheckCache, 0, TotalSteps::Exact(1));
 
-        let uncacheable = args.data_writer.prev_offset().is_some()
-            && args.data_writer.prev_source_state().is_none()
-            && !matches!(args.polling_source.fetch, odf::metadata::FetchStep::Mqtt(_));
-
+        let uncacheable = args.uncacheable;
         if uncacheable && !args.options.fetch_uncacheable {
             tracing::info!("Skipping fetch of uncacheable source");
             return Ok(PollingIngestResult::UpToDate { uncacheable });
@@ -177,22 +177,15 @@ impl PollingIngestServiceImpl {
         args.listener
             .on_stage_progress(PollingIngestStage::Prepare, 0, TotalSteps::Exact(1));
 
-        let prepare_result = self
-            .prepare(&args, &savepoint, self.run_info_dir.clone())
-            .await?;
+        let prepare_result = self.prepare(&args, &savepoint).await?;
 
         let stage_result = self
             .read_and_stage(&args, &savepoint, &prepare_result)
             .await;
 
-        // Clean up intermediate files
-        // Note that we are leaving the fetch data and savepoint intact
-        // in case user wants to iterate on the dataset.
-        if prepare_result.data != savepoint.data
-            && let Err(err) = prepare_result.data.remove_owned(&self.cache_dir)
-        {
-            tracing::warn!(error = %err, "Failed to remove the prepared data");
-        }
+        // The prepared data is removed, while the fetched data and its savepoint
+        // stay, in case the user wants to iterate on the dataset
+        drop(prepare_result);
 
         match stage_result? {
             Ok(staged) => {
@@ -323,8 +316,13 @@ impl PollingIngestServiceImpl {
             .prev_source_state()
             .and_then(PollingSourceState::try_from_source_state);
 
-        let savepoint_path =
-            self.get_savepoint_path(args.target.get_id(), fetch_step, prev_source_state.as_ref());
+        let savepoint_path = self.get_savepoint_path(
+            args.target.get_id(),
+            fetch_step,
+            self.fetch_service
+                .target_records_per_slice(args.options.target_records_per_slice),
+            prev_source_state.as_ref(),
+        );
         let savepoint = self.read_fetch_savepoint(&savepoint_path)?;
 
         if let Some(savepoint) = savepoint {
@@ -353,13 +351,16 @@ impl PollingIngestServiceImpl {
         }
 
         let data_cache_key = get_random_name(Some("fetch-"), 10);
-        let target_path = self.cache_dir.join(&data_cache_key);
+        // Removed unless a savepoint keeps it, also when the ingest is aborted
+        let target_path =
+            TempPath::try_from_path(self.cache_dir.join(&data_cache_key)).int_err()?;
 
         // Note: Boxing the fetch service to reduce stack usage
         let fetch_result = Box::pin(self.fetch_service.fetch(
             args.target.get_handle(),
             &args.operation_id,
             fetch_step,
+            args.options.target_records_per_slice,
             prev_source_state.as_ref(),
             &target_path,
             &args.system_time,
@@ -371,17 +372,10 @@ impl PollingIngestServiceImpl {
         .await;
 
         match fetch_result {
-            Err(e) => {
-                Self::discard_fetch_target(&target_path);
-                Err(e)
-            }
-            Ok(FetchResult::UpToDate) => {
-                Self::discard_fetch_target(&target_path);
-                Ok(FetchStepResult::UpToDate)
-            }
+            Err(e) => Err(e),
+            Ok(FetchResult::UpToDate) => Ok(FetchStepResult::UpToDate),
             Ok(FetchResult::Updated(upd)) => {
                 let (data, keep_savepoint) = if let Some(path) = upd.zero_copy_path {
-                    Self::discard_fetch_target(&target_path);
                     (SavepointData::Ref { path }, false)
                 } else {
                     let data = SavepointData::Owned {
@@ -402,19 +396,21 @@ impl PollingIngestServiceImpl {
                 // holds by then
                 if keep_savepoint {
                     self.write_fetch_savepoint(&savepoint_path, &savepoint)?;
+                    target_path.keep().int_err()?;
                 }
                 Ok(FetchStepResult::Updated(savepoint))
             }
         }
     }
 
-    /// Names the savepoint by a hash of the dataset ID, the fetch step and the
-    /// source state of the previous commit, so a run only resumes a savepoint
-    /// of the same increment
+    /// Names the savepoint by a hash of the dataset ID, the fetch step, the
+    /// slice size of a source that observes it, and the source state of the
+    /// previous commit, so a run only resumes a savepoint of the same increment
     fn get_savepoint_path(
         &self,
         dataset_id: &odf::DatasetID,
         fetch_step: &odf::metadata::FetchStep,
+        target_records_per_slice: u64,
         source_state: Option<&PollingSourceState>,
     ) -> PathBuf {
         use odf::metadata::serde::flatbuffers::{
@@ -435,18 +431,18 @@ impl PollingIngestServiceImpl {
 
         let mut hashed = dataset_id.to_string().into_bytes();
         hashed.extend_from_slice(fb.finished_data());
+        match fetch_step {
+            odf::metadata::FetchStep::Container(_) | odf::metadata::FetchStep::EthereumLogs(_) => {
+                hashed.extend_from_slice(&target_records_per_slice.to_le_bytes());
+            }
+            // Fetched whole, or never resumed from a savepoint
+            odf::metadata::FetchStep::Url(_)
+            | odf::metadata::FetchStep::FilesGlob(_)
+            | odf::metadata::FetchStep::Mqtt(_) => {}
+        }
         let hash = odf::Multihash::from_digest_sha3_256(&hashed);
 
         self.cache_dir.join(format!("fetch-savepoint-{hash}"))
-    }
-
-    /// Removes a fetch target that no savepoint refers to
-    fn discard_fetch_target(target_path: &Path) {
-        if target_path.exists()
-            && let Err(err) = std::fs::remove_file(target_path)
-        {
-            tracing::warn!(error = %err, ?target_path, "Failed to remove the fetch target");
-        }
     }
 
     /// A savepoint that does not parse is ignored, so the source is fetched
@@ -498,39 +494,42 @@ impl PollingIngestServiceImpl {
         &self,
         args: &IngestIterationArgs<'_>,
         fetch_result: &FetchSavepoint,
-        run_info_dir: Arc<RunInfoDir>,
     ) -> Result<PrepStepResult, PollingIngestError> {
         let prep_steps = args.polling_source.prepare.clone().unwrap_or_default();
 
         if prep_steps.is_empty() {
             // Specify input as output
             Ok(PrepStepResult {
-                data: fetch_result.data.clone(),
+                path: fetch_result.data.path(&self.cache_dir),
+                _prepared: None,
             })
         } else {
             let src_path = fetch_result.data.path(&self.cache_dir);
-            let data_cache_key = get_random_name(Some("prepare-"), 10);
-            let target_path = self.cache_dir.join(&data_cache_key);
+            let prepared =
+                TempPath::try_from_path(self.cache_dir.join(get_random_name(Some("prepare-"), 10)))
+                    .int_err()?;
+            let log_dir = args.operation_dir.clone();
 
             tracing::debug!(
                 ?src_path,
-                ?target_path,
+                target_path = ?prepared,
                 ?prep_steps,
                 "Executing prepare step",
             );
 
+            // An abort does not stop the thread, so the thread owns the file it writes:
+            // without a caller left to take the file, it is removed at the end
             // TODO: Make async
-            tokio::task::spawn_blocking(move || {
-                let prep_service = PrepService::new();
-                prep_service.prepare(&prep_steps, &src_path, &target_path, &run_info_dir)
+            let prepared = tokio::task::spawn_blocking(move || {
+                PrepService::new().prepare(&prep_steps, &src_path, &prepared, &log_dir)?;
+                Ok::<_, PollingIngestError>(prepared)
             })
             .await
             .int_err()??;
 
             Ok(PrepStepResult {
-                data: SavepointData::Owned {
-                    cache_key: data_cache_key,
-                },
+                path: prepared.to_path_buf(),
+                _prepared: Some(prepared),
             })
         }
     }
@@ -541,7 +540,7 @@ impl PollingIngestServiceImpl {
         args: &IngestIterationArgs<'_>,
         prep_result: &PrepStepResult,
     ) -> Result<Option<DataFrameExt>, PollingIngestError> {
-        let input_data_path = prep_result.data.path(&self.cache_dir);
+        let input_data_path = &prep_result.path;
 
         let temp_path = args.operation_dir.join("reader.tmp");
         let reader = self
@@ -579,7 +578,7 @@ impl PollingIngestServiceImpl {
             return Ok(None);
         }
 
-        let df = reader.read(&input_data_path).await?;
+        let df = reader.read(input_data_path).await?;
 
         Ok(Some(df))
     }
@@ -615,7 +614,9 @@ pub(crate) enum FetchStepResult {
 }
 
 pub(crate) struct PrepStepResult {
-    pub data: SavepointData,
+    pub path: PathBuf,
+    /// Removes what the prepare steps wrote
+    _prepared: Option<TempPath>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -628,6 +629,7 @@ struct IngestIterationArgs<'a> {
     options: PollingIngestOptions,
     env_vars: &'a IngestEnvVars,
     polling_source: odf::metadata::SetPollingSource,
+    uncacheable: bool,
     listener: Arc<dyn PollingIngestListener>,
     ctx: SessionContext,
     data_writer: &'a mut DataWriterDataFusion,

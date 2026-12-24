@@ -28,6 +28,13 @@ pub fn is_odf_protocol(url: &Url) -> bool {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// IPFS itself or a name published in it
+pub fn is_ipfs_protocol(url: &Url) -> bool {
+    matches!(url.scheme(), "ipfs" | "ipns")
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// Converts an http(s) URL to the odf+http(s) scheme; other URLs are
 /// returned as they are
 pub fn to_odf_protocol(url: &Url) -> Result<Url, InternalError> {

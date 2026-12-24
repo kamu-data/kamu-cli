@@ -22,6 +22,7 @@ use kamu_accounts::{
 };
 use kamu_accounts_inmem::InMemoryAccountRepository;
 use kamu_accounts_services::AccountServiceImpl;
+use kamu_core::testing::ReportedHeads;
 use kamu_core::{
     DidGenerator,
     DidGeneratorDefault,
@@ -334,6 +335,23 @@ impl BaseRepoHarness {
             .await
     }
 
+    /// Appends a block as [`Self::append_unreferenced_block`] and has
+    /// `reported_heads` report the move from the current `HEAD` to it; returns
+    /// the heads before and after
+    pub async fn append_reported_head(
+        &self,
+        created: &CreateDatasetResult,
+        description: &str,
+        reported_heads: &ReportedHeads,
+    ) -> (odf::Multihash, odf::Multihash) {
+        let old_head = self.get_head(created).await;
+        let new_head = self
+            .append_unreferenced_block_after(created, &old_head, description)
+            .await;
+        reported_heads.set(&old_head, &new_head);
+        (old_head, new_head)
+    }
+
     /// Appends a `SetInfo` block after `prev` without moving any reference
     pub async fn append_unreferenced_block_after(
         &self,
@@ -513,6 +531,23 @@ impl BaseRepoHarness {
     pub async fn delete_dataset(&self, created: &CreateDatasetResult) {
         self.dataset_storage_unit_writer
             .delete_dataset(&created.handle.did)
+            .await
+            .unwrap();
+    }
+
+    /// Appends a block at the current head and moves the head to it
+    pub async fn append_event(&self, created: &CreateDatasetResult, event: odf::MetadataEvent) {
+        let chain = created.dataset.as_metadata_chain();
+        let head = self.get_head(created).await;
+        let head_block = chain.get_block(&head).await.unwrap();
+        chain
+            .append(
+                MetadataFactory::metadata_block(event)
+                    .prev(&head, head_block.sequence_number)
+                    .system_time(self.system_time_source.now())
+                    .build(),
+                odf::dataset::AppendOpts::default(),
+            )
             .await
             .unwrap();
     }

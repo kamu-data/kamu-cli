@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use database_common::transaction;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_core::*;
 use kamu_datasets::DatasetRegistry;
 
@@ -60,10 +60,11 @@ impl PullSyncJob {
             Err(SyncFromJobError::TargetDeleted(_)) => {
                 Err(Self::dataset_deleted(&psi, listener.as_deref()))
             }
-            Err(SyncFromJobError::Sync(e)) => {
-                Self::notify(listener.as_deref(), Err(&e));
-                Err(Self::into_pull_error(e))
+            Err(SyncFromJobError::Sync(e)) => Err(Self::sync_failed(e, listener.as_deref())),
+            Err(SyncFromJobError::Access(e)) => {
+                Err(Self::sync_failed(SyncError::Access(e), listener.as_deref()))
             }
+            Err(SyncFromJobError::Hook(e)) => return Err(e.int_err()),
         };
 
         Ok(PullResponse {
@@ -94,6 +95,11 @@ impl PullSyncJob {
         PullError::NotFound(odf::DatasetNotFoundError::new(local_ref))
     }
 
+    fn sync_failed(error: SyncError, listener: Option<&dyn SyncListener>) -> PullError {
+        Self::notify(listener, Err(&error));
+        Self::into_pull_error(error)
+    }
+
     /// A lost commit race is the pull's [`PullError::RefMoved`], the same as
     /// for an ingest or a transform. A local commit always knows the block hashes.
     fn into_pull_error(error: SyncError) -> PullError {
@@ -118,8 +124,10 @@ impl PullSyncJob {
             .run(
                 &psi.local_target,
                 &psi.remote_ref,
+                &odf::dataset::RemoteAccess::node(),
                 options.sync_options,
                 listener,
+                SyncFromJobAttempt::untracked(),
             )
             .await?;
 

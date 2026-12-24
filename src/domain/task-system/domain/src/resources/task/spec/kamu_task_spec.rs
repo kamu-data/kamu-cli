@@ -10,6 +10,8 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::TaskSpecCommon;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// A Kamu task kind: the common fields and the kind's own parameters, written
@@ -25,32 +27,24 @@ where
     C: Serialize + DeserializeOwned,
     P: Serialize + DeserializeOwned,
 {
-    const COMMON_FIELDS: [&'static str; 4] = ["name", "serviceAccount", "onNoOp", "onFailure"];
-
     /// Reads the fields of a spec whose `kind` was already taken out
-    pub(crate) fn from_fields(
+    pub fn from_fields(
         mut fields: serde_json::Map<String, serde_json::Value>,
     ) -> Result<Self, serde_json::Error> {
-        let mut common = serde_json::Map::new();
-        for key in Self::COMMON_FIELDS {
-            if let Some(value) = fields.remove(key) {
-                common.insert(key.to_string(), value);
-            }
-        }
+        let common = TaskSpecCommon::take_fields(&mut fields);
         Ok(Self {
             common: serde_json::from_value(serde_json::Value::Object(common))?,
             params: serde_json::from_value(serde_json::Value::Object(fields))?,
         })
     }
 
-    pub(crate) fn to_fields(
+    /// Writes the fields of the spec, `kind` left out
+    pub fn to_fields(
         &self,
-        kind: &str,
     ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Error> {
         use serde::ser::Error as _;
 
         let mut fields = serde_json::Map::new();
-        fields.insert("kind".to_string(), kind.into());
         for part in [
             serde_json::to_value(&self.common)?,
             serde_json::to_value(&self.params)?,

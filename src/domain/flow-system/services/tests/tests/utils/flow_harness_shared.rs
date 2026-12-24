@@ -20,6 +20,12 @@ use kamu_accounts::{DEFAULT_ACCOUNT_NAME, TEST_ACCOUNT_ID};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::{DatasetRefUpdatedWatermarkProvider, FlowControllerWebhookDeliver};
 use kamu_adapter_task_dataset::TaskResultDatasetUpdate;
+use kamu_core::{
+    DatasetUpdateKindResolver,
+    MockDatasetUpdateKindResolver,
+    MockRemoteDatasetUrlResolver,
+    RemoteDatasetUrlResolver,
+};
 use kamu_datasets::*;
 use kamu_datasets_services::DependencyGraphServiceImpl;
 use kamu_datasets_services::testing::{FakeDatasetEntryService, FakeDatasetReferenceService};
@@ -30,7 +36,12 @@ use kamu_task_system::{Task, TaskEventStore, TaskID, TaskOutcome, TaskProgressMe
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::TaskSchedulerImpl;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
-use kamu_webhooks_inmem::InMemoryWebhookWatermarkRepository;
+use kamu_webhooks::WebhooksConfig;
+use kamu_webhooks_inmem::{
+    InMemoryWebhookSubscriptionEventStore,
+    InMemoryWebhookWatermarkRepository,
+};
+use kamu_webhooks_services::WebhookSubscriptionQueryServiceImpl;
 use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt, OutboxImmediateImpl};
 use time_source::{FakeSystemTimeSource, SystemTimeSource};
 use tokio::task::yield_now;
@@ -131,11 +142,6 @@ impl FlowHarness {
             ))
             .bind::<dyn Outbox, OutboxImmediateImpl>()
             .add::<FlowSystemTestListener>()
-            .add_value(FlowAgentConfig {
-                awaiting_step,
-                mandatory_throttling_period,
-                default_retry_policy_by_flow_type: overrides.default_retry_policy_by_flow_type,
-            })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(overrides.activation_batch_size.unwrap_or(20))
                     .unwrap(),
@@ -145,54 +151,44 @@ impl FlowHarness {
                     .unwrap(),
             })
             .add_value(WakeupListenerConfig {
-                // In-memory stores used to ignore it: keep test timings unchanged
+                // No debounce, so that the scenarios keep their timings
                 min_debounce_interval: std::time::Duration::ZERO,
                 // Scenarios run on virtual time: wall-clock fallback timeouts must never fire,
                 // or they add polls at random moments and reorder same-moment events
                 max_listening_timeout: std::time::Duration::from_hours(1),
             })
             .add::<InMemoryFlowEventStore>()
-            .add::<InMemoryFlowConfigurationEventStore>()
-            .add::<InMemoryFlowTriggerEventStore>()
-            .add::<InMemoryFlowSystemEventBridge>()
-            .add::<InMemoryFlowActivationWakeupSource>()
             .add::<InMemoryWakeupHub>()
             .add::<WakeupListenerMetrics>()
-            .add::<InMemoryFlowProcessState>()
-            .add::<InMemoryFlowActivationLinkRepository>()
             .add_value(fake_system_time_source.clone())
             .bind::<dyn SystemTimeSource, FakeSystemTimeSource>()
             .add_value(mock_dataset_changes)
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
-            .add_value(mock_transform_flow_evaluator)
-            .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
-            .add::<DependencyGraphServiceImpl>()
-            .add::<TaskSchedulerImpl>()
-            .add::<InMemoryTaskEventStore>()
-            .add::<InMemoryTaskQueueWakeupSource>()
+            .add_value(MockIngestFlowEvaluator::new())
+            .bind::<dyn IngestFlowEvaluator, MockIngestFlowEvaluator>()
             .add::<DatabaseTransactionRunner>()
             .add::<FakeDatasetEntryService>()
             .add::<FakeDatasetReferenceService>()
             .add::<FlowControllerWebhookDeliver>()
             .add::<DatasetRefUpdatedWatermarkProvider>()
-            .add::<InMemoryWebhookWatermarkRepository>();
+            .add::<InMemoryWebhookWatermarkRepository>()
+            .add::<InMemoryWebhookSubscriptionEventStore>()
+            .add::<WebhookSubscriptionQueryServiceImpl>()
+            .add_value(WebhooksConfig::default());
 
             NoOpDatabasePlugin::init_database_components(&mut b);
 
-            kamu_flow_system_services::register_dependencies(&mut b);
-            kamu_adapter_flow_dataset::register_dependencies(
+            Self::register_inmem_flow_system(
                 &mut b,
-                kamu_adapter_flow_dataset::FlowDatasetAdapterDependencyOpts {
-                    with_default_transform_evaluator: false,
+                FlowAgentConfig {
+                    awaiting_step,
+                    mandatory_throttling_period,
+                    default_retry_policy_by_flow_type: overrides.default_retry_policy_by_flow_type,
+                    task_system: FlowTaskSystem::Legacy,
                 },
+                MockDatasetUpdateKindResolver::new(),
+                mock_transform_flow_evaluator,
             );
-
-            b.add::<MessageDispatcherT<DatasetLifecycleMessage>>();
-            b.add::<MessageDispatcherT<DatasetDependenciesMessage>>();
-            b.add::<MessageDispatcherT<TaskProgressMessage>>();
-            b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
-            b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
-            b.add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
 
             b.build()
         };
@@ -213,6 +209,49 @@ impl FlowHarness {
             fake_system_time_source,
             catalog,
         }
+    }
+
+    /// The flow system over in-memory stores, with the dataset flows and the
+    /// mocks they ask about datasets. The flow event store and the agents'
+    /// batch sizes are left to the caller
+    pub fn register_inmem_flow_system(
+        b: &mut CatalogBuilder,
+        config: FlowAgentConfig,
+        dataset_update_kind_resolver: MockDatasetUpdateKindResolver,
+        transform_flow_evaluator: MockTransformFlowEvaluator,
+    ) {
+        b.add_value(config)
+            .add::<InMemoryFlowSystemEventBridge>()
+            .add::<InMemoryFlowActivationLinkRepository>()
+            .add::<InMemoryFlowActivationWakeupSource>()
+            .add::<InMemoryFlowConfigurationEventStore>()
+            .add::<InMemoryFlowProcessState>()
+            .add::<InMemoryFlowTriggerEventStore>()
+            .add::<InMemoryTaskEventStore>()
+            .add::<InMemoryTaskQueueWakeupSource>()
+            .add::<TaskSchedulerImpl>()
+            .add::<DependencyGraphServiceImpl>()
+            .add_value(dataset_update_kind_resolver)
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
+            .add_value(MockRemoteDatasetUrlResolver::new())
+            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
+            .add_value(transform_flow_evaluator)
+            .bind::<dyn TransformFlowEvaluator, MockTransformFlowEvaluator>()
+            .add::<MessageDispatcherT<TaskProgressMessage>>()
+            .add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>()
+            .add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>()
+            .add::<MessageDispatcherT<FlowProcessLifecycleMessage>>()
+            .add::<MessageDispatcherT<DatasetLifecycleMessage>>()
+            .add::<MessageDispatcherT<DatasetDependenciesMessage>>()
+            .add::<MessageDispatcherT<DatasetExternallyChangedMessage>>();
+
+        kamu_flow_system_services::register_dependencies(b);
+        kamu_adapter_flow_dataset::register_dependencies(
+            b,
+            FlowDatasetAdapterDependencyOpts {
+                with_default_flow_evaluators: false,
+            },
+        );
     }
 
     pub async fn create_root_dataset(&self, dataset_alias: odf::DatasetAlias) -> odf::DatasetID {

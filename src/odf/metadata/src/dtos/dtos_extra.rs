@@ -8,7 +8,6 @@
 // by the Apache License, Version 2.0.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::fmt::Display;
 use std::hash::{Hash, Hasher};
 
@@ -406,6 +405,20 @@ impl From<auth::PrincipalHandle> for resources::ResourceRef {
     }
 }
 
+impl auth::Node {
+    /// Reserved name of the local node (RFC-020, Appendix C)
+    pub const NAME: &'static str = "node";
+
+    /// The resource ID of the node, as a principal and as an owner of
+    /// resources. Seeded from its name, so it is the same on every node
+    pub fn resource_id() -> resources::ResourceID {
+        resources::ResourceID::new(uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            Self::NAME.as_bytes(),
+        ))
+    }
+}
+
 impl auth::PrincipalHandle {
     /// Whether the principal is the node, acting in system work
     pub fn is_node(&self) -> bool {
@@ -657,11 +670,12 @@ impl_try_from_str!(config::Variable);
 // ValueRef
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// `ValueRef` has no string form: parsing one is refused rather than guessed
 impl std::str::FromStr for config::ValueRef {
     type Err = ::multiformats::ParseError<Self>;
 
-    fn from_str(_s: &str) -> Result<Self, Self::Err> {
-        todo!()
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Err(::multiformats::ParseError::new(s))
     }
 }
 
@@ -691,6 +705,19 @@ impl From<config::ValueRef> for resources::ResourceRef {
 // ValueHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// A reference to the same value, by the ID of its set
+impl From<config::ValueHandle> for config::ValueRef {
+    fn from(value: config::ValueHandle) -> Self {
+        Self {
+            account: None,
+            id: Some(value.id),
+            r#type: Some(value.r#type.into()),
+            name: None,
+            path: value.path,
+        }
+    }
+}
+
 impl From<config::ValueHandle> for resources::ResourceRef {
     fn from(value: config::ValueHandle) -> Self {
         let config::ValueHandle {
@@ -706,6 +733,37 @@ impl From<config::ValueHandle> for resources::ResourceRef {
             id: Some(id),
             did: None,
             name: Some(name),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// SyncAuth
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The same credentials, each value referenced by the ID of its set
+impl From<tasks::SyncAuth> for tasks::SyncAuthInput {
+    fn from(value: tasks::SyncAuth) -> Self {
+        match value {
+            tasks::SyncAuth::Bearer(auth) => Self::Bearer(tasks::SyncAuthInputBearer {
+                token: auth.token.into(),
+            }),
+            tasks::SyncAuth::Aws(auth) => Self::Aws(tasks::SyncAuthInputAws {
+                endpoint: auth.endpoint,
+                region: auth.region,
+                access_key: auth.access_key.map(Into::into),
+                secret_key: auth.secret_key.map(Into::into),
+            }),
+            tasks::SyncAuth::Headers(auth) => Self::Headers(tasks::SyncAuthInputHeaders {
+                headers: auth
+                    .headers
+                    .into_iter()
+                    .map(|header| tasks::SyncAuthHeaderInput {
+                        name: header.name,
+                        value: header.value.into(),
+                    })
+                    .collect(),
+            }),
         }
     }
 }
@@ -818,23 +876,6 @@ impl datasets::ExecuteTransformInput {
         } else {
             0
         }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// SetTransform
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-impl datasets::SetTransform {
-    pub fn as_dataset_ref_alias_map(
-        &self,
-    ) -> HashMap<&crate::datasets::legacy::DatasetRef, &String> {
-        self.inputs.iter().fold(HashMap::new(), |mut acc, input| {
-            if let Some(alias) = input.alias.as_ref() {
-                acc.insert(&input.dataset_ref, alias);
-            }
-            acc
-        })
     }
 }
 

@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
+use job_hooks::{JobAttempt, JobError, JobHookError};
 use kamu_datasets::DatasetPermissionError;
 use thiserror::Error;
 
@@ -17,6 +18,7 @@ use crate::{
     CompactionExecutionError,
     CompactionListener,
     CompactionOptions,
+    CompactionPlanPayload,
     CompactionPlanningError,
     CompactionResult,
     map_set_chain_ref_error,
@@ -27,7 +29,11 @@ use crate::{
 /// Compacts one dataset, or resets it to metadata, from start to end. It
 /// authorizes the operation for the acting principal and plans in a short
 /// transaction, merges with no transaction open, and moves `HEAD` in another
-/// one; see `docs/internal/database-transactions.md`, "Who owns a transaction"
+/// one; see `docs/internal/database-transactions.md`, "Who owns a transaction".
+///
+/// It calls the hooks of `attempt` in both transactions. It always plans at the
+/// current head, whether or not `attempt` has a stored plan, and does not use
+/// the operation ID of `attempt`
 #[async_trait::async_trait]
 pub trait CompactionJob: Send + Sync {
     async fn run(
@@ -35,8 +41,11 @@ pub trait CompactionJob: Send + Sync {
         target: &odf::DatasetHandle,
         options: CompactionOptions,
         maybe_listener: Option<Arc<dyn CompactionListener>>,
+        attempt: CompactionJobAttempt<'_>,
     ) -> Result<CompactionResult, CompactionError>;
 }
+
+pub type CompactionJobAttempt<'a> = JobAttempt<'a, CompactionPlanPayload, CompactionResult>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -70,8 +79,24 @@ pub enum CompactionError {
         odf::AccessError,
     ),
 
+    /// A hook of the attempt ended the job; nothing was committed
+    #[error(transparent)]
+    Hook(#[from] JobHookError),
+
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl JobError for CompactionError {
+    fn hook_error(&self) -> Option<&JobHookError> {
+        if let Self::Hook(e) = self {
+            Some(e)
+        } else {
+            None
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

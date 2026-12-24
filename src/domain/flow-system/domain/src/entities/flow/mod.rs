@@ -15,6 +15,7 @@ mod flow_outcome;
 mod flow_start_condition;
 mod flow_state;
 mod flow_status;
+mod flow_task_record;
 
 pub use flow_activation_cause::*;
 pub use flow_activation_link::*;
@@ -24,3 +25,4 @@ pub use flow_outcome::*;
 pub use flow_start_condition::*;
 pub use flow_state::*;
 pub use flow_status::*;
+pub use flow_task_record::*;

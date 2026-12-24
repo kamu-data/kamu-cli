@@ -201,7 +201,7 @@ impl TaskQueueRepository for InMemoryTaskQueueRepository {
             })
     }
 
-    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, InternalError> {
+    async fn verify_claim(&self, claim_token: &ClaimToken) -> Result<bool, VerifyClaimError> {
         Ok(self.state.entries.write(self.transaction_id, |entries| {
             let Some(task_id) =
                 Self::find_by_claim_token(&entries.view(), claim_token).map(|entry| entry.task_id)

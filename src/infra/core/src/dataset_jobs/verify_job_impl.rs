@@ -21,7 +21,9 @@ use kamu_core::{
     VerificationRequest,
     VerificationResult,
     VerificationService,
+    VerifiedChain,
     VerifyJob,
+    VerifyTransformPlanError,
 };
 use kamu_datasets::{
     DatasetOperation,
@@ -30,7 +32,7 @@ use kamu_datasets::{
     DatasetRegistry,
 };
 
-use super::job_target::resolve_job_target;
+use super::JobTarget;
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -56,8 +58,9 @@ impl VerifyJobImpl {
         self.authorize(dataset_operation_guard, &request.target, Vec::new())
             .await?;
 
-        let target =
-            resolve_job_target::<VerificationError>(dataset_registry, &request.target).await?;
+        let target = JobTarget::new(dataset_registry, &request.target)
+            .resolve::<VerificationError>()
+            .await?;
         let request = VerificationRequest {
             target,
             block_range: request.block_range.clone(),
@@ -77,6 +80,8 @@ impl VerifyJobImpl {
                     )
                     .await?;
                 }
+                // The same as an input that may not be read
+                Err(VerifyTransformPlanError::InputNotFound(e)) => return Err(e.into()),
                 // A replay that cannot be planned reads no input, so none is authorized
                 Err(e) => return VerificationPlan::with_unplanned_replay(request, e).await,
             }
@@ -85,9 +90,9 @@ impl VerifyJobImpl {
         VerificationPlan::build(request, transform_planner).await
     }
 
-    fn span_outcome(outcome: &Result<(), VerificationError>) -> SpanOutcome {
+    fn span_outcome(outcome: &Result<VerifiedChain, VerificationError>) -> SpanOutcome {
         match outcome {
-            Ok(()) => SpanOutcome::Verified,
+            Ok(_) => SpanOutcome::Verified,
             Err(VerificationError::DatasetNotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(VerificationError::Access(_)) => SpanOutcome::NotAllowed,
             Err(

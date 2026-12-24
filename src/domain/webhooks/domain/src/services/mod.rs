@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+mod webhook_delivery_service;
 mod webhook_delivery_worker;
 mod webhook_event_watermark_provider;
 mod webhook_secret_generator;
@@ -14,6 +15,7 @@ mod webhook_sender;
 mod webhook_signer;
 mod webhook_subscription_query_service;
 
+pub use webhook_delivery_service::*;
 pub use webhook_delivery_worker::*;
 pub use webhook_event_watermark_provider::*;
 pub use webhook_secret_generator::*;

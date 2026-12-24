@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/SyncToPlan",
+  "title": "Sync to plan",
+  "description": "A TaskPlan: what a push sends and what it replaces. A later attempt follows it: it pushes the same head, takes a remote already at that head for its own success, and commits nothing if the remote moved anywhere else.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "sourceHead"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "SyncToPlan"
+    },
+    "sourceHead": {
+      "type": "string",
+      "description": "Head of the local dataset that is pushed"
+    },
+    "expectedRemoteHead": {
+      "type": "string",
+      "description": "Head of the remote dataset that the push replaces. Left out for a remote without the dataset"
+    }
+  }
+}

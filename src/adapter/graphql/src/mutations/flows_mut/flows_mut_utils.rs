@@ -7,9 +7,23 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use kamu_accounts::Principal;
 use kamu_adapter_flow_dataset as afs;
-use kamu_auth_rebac::RebacDatasetRegistryFacade;
-use kamu_datasets::{DatasetPermission, ResolvedDataset};
+use kamu_adapter_task_dataset::{
+    ResolveSyncEndpointError,
+    SyncDirection,
+    SyncEndpointResolver,
+    SyncEndpointRights,
+    SyncToTaskKind,
+};
+use kamu_auth_rebac::{RebacService, RebacServiceExt};
+use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
+use kamu_datasets::{
+    CheckTransformInputsError,
+    InaccessibleTransformInputsError,
+    ResolvedDataset,
+    TransformInputsAccessChecker,
+};
 use kamu_flow_system as fs;
 
 use super::FlowNotFound;
@@ -99,7 +113,10 @@ pub(crate) async fn ensure_expected_dataset_kind(
     let maybe_expected_kind = match dataset_flow_type {
         DatasetFlowType::Ingest | DatasetFlowType::HardCompaction => Some(odf::DatasetKind::Root),
         DatasetFlowType::ExecuteTransform => Some(odf::DatasetKind::Derivative),
-        DatasetFlowType::Reset | DatasetFlowType::ResetToMetadata => None,
+        DatasetFlowType::Reset
+        | DatasetFlowType::ResetToMetadata
+        | DatasetFlowType::Verify
+        | DatasetFlowType::Push => None,
     };
 
     match maybe_expected_kind {
@@ -133,23 +150,24 @@ pub(crate) async fn ensure_flow_preconditions(
 
     match dataset_flow_type {
         DatasetFlowType::Ingest => {
-            let metadata_query_service = from_catalog_n!(ctx, dyn kamu_core::MetadataQueryService);
+            let metadata_query_service = from_catalog_n!(ctx, dyn MetadataQueryService);
             let source_res = metadata_query_service
                 .get_active_polling_source(resolved_dataset)
                 .await
                 .int_err()?;
             if source_res.is_none() {
-                return Ok(Some(FlowPreconditionsNotMet {
-                    preconditions: "No SetPollingSource event defined".to_string(),
-                }));
+                return Ok(Some(FlowPreconditionsNotMet::new(
+                    "No SetPollingSource event defined",
+                )));
             }
         }
 
         DatasetFlowType::ExecuteTransform => {
-            let (metadata_query_service, rebac_dataset_registry_facade) = from_catalog_n!(
+            let (metadata_query_service, transform_inputs_access_checker, principal) = from_catalog_n!(
                 ctx,
-                dyn kamu_core::MetadataQueryService,
-                dyn RebacDatasetRegistryFacade
+                dyn MetadataQueryService,
+                dyn TransformInputsAccessChecker,
+                Principal
             );
             let source_res = metadata_query_service
                 .get_active_transform(resolved_dataset)
@@ -157,68 +175,66 @@ pub(crate) async fn ensure_flow_preconditions(
 
             match source_res {
                 Some((_, set_transform_block)) => {
-                    let set_transform = set_transform_block.event;
-                    let inputs_dataset_refs = set_transform
-                        .inputs
-                        .iter()
-                        .map(|input| &input.dataset_ref)
-                        .collect::<Vec<_>>();
-
-                    let classify_response = rebac_dataset_registry_facade
-                        .classify_dataset_refs_by_allowance(
-                            &inputs_dataset_refs,
-                            DatasetPermission::Read,
+                    use CheckTransformInputsError as E;
+                    match transform_inputs_access_checker
+                        .check(
+                            &principal,
+                            dataset_request_state.dataset_handle(),
+                            &set_transform_block.event,
                         )
-                        .await?;
-
-                    if !classify_response.inaccessible_refs.is_empty() {
-                        let dataset_ref_alias_map = set_transform.as_dataset_ref_alias_map();
-
-                        return Ok(Some(FlowPreconditionsNotMet {
-                            preconditions: classify_response
-                                .into_inaccessible_input_datasets_message(&dataset_ref_alias_map),
-                        }));
+                        .await
+                    {
+                        Ok(()) => {}
+                        Err(E::InaccessibleInputs(e)) => {
+                            return Ok(Some(FlowPreconditionsNotMet::new(e.to_string())));
+                        }
+                        Err(E::Internal(e)) => return Err(e.into()),
                     }
                 }
                 None => {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "No SetTransform event defined".to_string(),
-                    }));
+                    return Ok(Some(FlowPreconditionsNotMet::new(
+                        "No SetTransform event defined",
+                    )));
                 }
             }
         }
 
-        DatasetFlowType::HardCompaction | DatasetFlowType::ResetToMetadata => (),
+        // What a verification replays, or where a push goes, is not known here:
+        // see `ensure_transforms_can_be_replayed` and `resolve_push_rule`
+        DatasetFlowType::HardCompaction
+        | DatasetFlowType::ResetToMetadata
+        | DatasetFlowType::Verify
+        | DatasetFlowType::Push => (),
 
         DatasetFlowType::Reset => {
-            if let Some(reset_configuration) = reset_configuration {
-                use odf::dataset::MetadataChainExt as _;
-                let metadata_chain = resolved_dataset.as_metadata_chain();
-                let Some(current_head_hash) = metadata_chain
-                    .try_get_ref(&odf::BlockRef::Head)
-                    .await
-                    .int_err()?
-                else {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "Dataset does not contain any blocks".to_string(),
-                    }));
-                };
+            use odf::dataset::MetadataChainExt as _;
+            let metadata_chain = resolved_dataset.as_metadata_chain();
+            let Some(current_head_hash) = metadata_chain
+                .try_get_ref(&odf::BlockRef::Head)
+                .await
+                .int_err()?
+            else {
+                return Ok(Some(FlowPreconditionsNotMet::new(
+                    "Dataset does not contain any blocks",
+                )));
+            };
 
+            if let Some(reset_configuration) = reset_configuration {
                 if let Some(new_head_hash) = &reset_configuration.new_head_hash() {
                     if !metadata_chain
                         .contains_block(new_head_hash)
                         .await
                         .int_err()?
                     {
-                        return Ok(Some(FlowPreconditionsNotMet {
-                            preconditions: "New head hash not found".to_string(),
-                        }));
+                        return Ok(Some(FlowPreconditionsNotMet::new(
+                            "New head hash not found",
+                        )));
                     }
 
                     if **new_head_hash == current_head_hash {
-                        return Ok(Some(FlowPreconditionsNotMet {
-                            preconditions: "Provided head hash is already a head block".to_string(),
-                        }));
+                        return Ok(Some(FlowPreconditionsNotMet::new(
+                            "Provided head hash is already a head block",
+                        )));
                     }
                 }
 
@@ -227,14 +243,125 @@ pub(crate) async fn ensure_flow_preconditions(
                 if let Some(old_head_hash) = &reset_configuration.old_head_hash
                     && **old_head_hash != current_head_hash
                 {
-                    return Ok(Some(FlowPreconditionsNotMet {
-                        preconditions: "Expected old head hash is not the current head".to_string(),
-                    }));
+                    return Ok(Some(FlowPreconditionsNotMet::new(
+                        "Expected old head hash is not the current head",
+                    )));
                 }
             }
         }
     }
     Ok(None)
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Checks that the caller may read every input that a replay of the dataset's
+/// transforms reads, those of transforms replaced since included. It names
+/// inputs by reference: the caller may not know what an unreadable one is
+/// called
+pub(crate) async fn ensure_transforms_can_be_replayed(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+) -> Result<Option<FlowPreconditionsNotMet>> {
+    let target = dataset_request_state.resolved_dataset(ctx).await?;
+    if target.get_kind() != odf::DatasetKind::Derivative {
+        return Ok(None);
+    }
+
+    let (transform_planner, transform_inputs_access_checker, principal) = from_catalog_n!(
+        ctx,
+        dyn TransformPlanner,
+        dyn TransformInputsAccessChecker,
+        Principal
+    );
+
+    use VerifyTransformPlanError as E;
+    let replayed_inputs = match transform_planner
+        .get_verification_inputs(target.clone(), (None, None))
+        .await
+    {
+        Ok(replayed_inputs) => replayed_inputs,
+        Err(E::InputNotFound(e)) => {
+            let error = InaccessibleTransformInputsError::from_refs([e.dataset_ref]);
+            return Ok(Some(FlowPreconditionsNotMet::new(error.to_string())));
+        }
+        Err(
+            e @ (E::RefNotFound(_)
+            | E::BlockNotFound(_)
+            | E::BlockVersion(_)
+            | E::BlockMalformed(_)
+            | E::InvalidInterval(_)
+            | E::InputsChanged(_)
+            | E::InputNotPulled(_)
+            | E::InvalidInputInterval(_)
+            | E::Access(_)
+            | E::Internal(_)),
+        ) => return Err(e.int_err().into()),
+    };
+
+    match transform_inputs_access_checker
+        .check_replayed_inputs(&principal, target.get_handle(), &replayed_inputs)
+        .await
+    {
+        Ok(()) => Ok(None),
+        Err(CheckTransformInputsError::InaccessibleInputs(e)) => {
+            Ok(Some(FlowPreconditionsNotMet::new(e.to_string())))
+        }
+        Err(CheckTransformInputsError::Internal(e)) => Err(e.into()),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The rule of a push flow, its destination's credentials resolved to handles.
+/// The caller must be allowed to use each set, which is looked up in the
+/// account of the dataset's owner, and only network addresses are allowed: the
+/// flow runs for its owner, whoever starts it. Only an administrator may push
+/// to an address that is not public
+pub(crate) async fn resolve_push_rule(
+    ctx: &Context<'_>,
+    dataset_request_state: &DatasetRequestState,
+    push_config_input: FlowConfigPushInput,
+) -> Result<std::result::Result<afs::FlowConfigRulePush, FlowPreconditionsNotMet>> {
+    use ResolveSyncEndpointError as E;
+
+    let destination = match push_config_input.destination.into_odf() {
+        Ok(destination) => destination,
+        Err(e) => return Ok(Err(FlowPreconditionsNotMet::new(e))),
+    };
+    if let Err(e) = SyncToTaskKind::check_destination_length(&destination.url) {
+        return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
+    }
+
+    let (sync_endpoint_resolver, rebac_service, principal) =
+        from_catalog_n!(ctx, dyn SyncEndpointResolver, dyn RebacService, Principal);
+    let started_by_administrator = rebac_service
+        .is_principal_admin(&principal)
+        .await
+        .int_err()?;
+    let principal = principal.handle().int_err()?;
+
+    match sync_endpoint_resolver
+        .resolve(
+            &principal,
+            destination,
+            &dataset_request_state.dataset_handle().account.did,
+            SyncEndpointRights::of_push_flow(started_by_administrator),
+            SyncDirection::Push,
+        )
+        .await
+    {
+        Ok(destination) => Ok(Ok(afs::FlowConfigRulePush {
+            destination,
+            force: push_config_input.force,
+            create_if_not_exists: push_config_input.create_if_not_exists,
+            started_by_administrator,
+        })),
+        Err(e @ (E::InvalidCredentialRef(_) | E::CredentialNotFound(_) | E::Rejected(_))) => {
+            Ok(Err(FlowPreconditionsNotMet::new(e.to_string())))
+        }
+        Err(E::Internal(e)) => Err(e.into()),
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -247,11 +374,29 @@ pub struct FlowPreconditionsNotMet {
     pub preconditions: String,
 }
 
+impl FlowPreconditionsNotMet {
+    pub(crate) fn new(preconditions: impl Into<String>) -> Self {
+        Self {
+            preconditions: preconditions.into(),
+        }
+    }
+
+    fn text(&self) -> String {
+        format!("Flow didn't meet preconditions: '{}'", self.preconditions)
+    }
+}
+
 #[ComplexObject]
 impl FlowPreconditionsNotMet {
     /// Human-readable error message
     pub async fn message(&self) -> String {
-        format!("Flow didn't met preconditions: '{}'", self.preconditions)
+        self.text()
+    }
+}
+
+impl From<FlowPreconditionsNotMet> for GqlError {
+    fn from(e: FlowPreconditionsNotMet) -> Self {
+        GqlError::gql(e.text())
     }
 }
 

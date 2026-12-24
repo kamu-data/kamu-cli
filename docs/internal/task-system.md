@@ -75,7 +75,7 @@ flowchart TD
 
     SVC["kamu-task-system-services<br/>TaskSchedulerImpl, TaskAgentImpl,<br/>TaskAgentMetrics, probe planner/runner"]
     INFRA["kamu-task-system-{inmem,postgres,sqlite}<br/>*TaskEventStore, *TaskQueueWakeupSource"]
-    ADS["kamu-adapter-task-dataset<br/>Update / HardCompact / Reset /<br/>ResetToMetadata planners + runners"]
+    ADS["kamu-adapter-task-dataset<br/>Update / HardCompact / Reset /<br/>ResetToMetadata / Verify planners + runners"]
     AWH["kamu-adapter-task-webhook<br/>DeliverWebhook planner + runner"]
     CORE["kamu-core / kamu-datasets services"]
     WH["kamu-webhooks<br/>WebhookDeliveryWorker"]
@@ -338,6 +338,8 @@ records it.
 | `LogicalPlanDatasetHardCompact` (`HardCompactDataset`) | `dev.kamu.tasks.dataset.hard_compact` | `CompactionDatasetTaskPlanner` → `CompactionDatasetTaskRunner` | compact |
 | `LogicalPlanDatasetReset` (`ResetDataset`) | `dev.kamu.tasks.dataset.reset` | `ResetDatasetTaskPlanner` → `ResetDatasetTaskRunner` | reset |
 | `LogicalPlanDatasetResetToMetadata` (`ResetDatasetToMetadata`) | `dev.kamu.tasks.dataset.reset_to_metadata` | `CompactionDatasetTaskPlanner` → `CompactionDatasetTaskRunner` | reset to metadata |
+| `LogicalPlanDatasetVerify` (`VerifyDataset`) | `dev.kamu.tasks.dataset.verify` | `VerifyDatasetTaskPlanner` → `VerifyDatasetTaskRunner` | verify |
+| `LogicalPlanDatasetPush` (`PushDataset`) | `dev.kamu.tasks.dataset.push` | `PushDatasetTaskPlanner` → `PushDatasetTaskRunner` | push |
 | `LogicalPlanWebhookDeliver` (`DeliverWebhook`) | `dev.kamu.tasks.webhook.deliver` | `DeliverWebhookTaskPlanner` → `DeliverWebhookTaskRunner` | webhook deliver |
 | `LogicalPlanProbe` (`Probe`) | `dev.kamu.tasks.probe` | `ProbeTaskPlanner` → `ProbeTaskRunner` | system GC (a no-op placeholder), tests |
 
@@ -352,6 +354,7 @@ run, and follows the plan, execute, commit shape of
 [dataset-operations.md](dataset-operations.md#2-plan-execute-commit): the core service writes blocks
 with no transaction open, and the job moves `HEAD` in a short transaction with a CAS. Reset is the
 exception: `ResetJob` plans and moves `HEAD` through `ResetExecutor` in one transaction.
+[Verification](#76-verification) moves nothing.
 
 `runners/task_failure_outcomes.rs` turns a commit that did not happen into the task's outcome, for every
 dataset runner:
@@ -427,7 +430,8 @@ Both run the compaction services and differ only in `CompactionOptions::keep_met
 `false` for hard compaction (root datasets only), `true` for reset to metadata (any kind). What the
 planner and executor do is owned by
 [dataset-hard-compaction.md](dataset-hard-compaction.md#5-planning); what reset to metadata keeps,
-by [dataset-reset.md](dataset-reset.md#6-reset-to-metadata).
+by [dataset-reset.md](dataset-reset.md#6-reset-to-metadata). With `flowSystem.taskSystem: New`,
+[`Task` resources](task-resources.md#compaction-and-resettometadata) do this instead.
 
 **Planning** (`CompactionDatasetTaskPlanner`, one transaction): resolves the dataset's handle and
 stores it in the definition, with the limits from the logical plan (planner defaults when absent;
@@ -457,6 +461,8 @@ task was scheduled fails the task unrecoverably.
 `ResetPlanner::plan_reset` ([dataset-reset.md](dataset-reset.md#5-reset-to-a-block)) and
 `ResetExecutor::execute`, which moves `HEAD` by CAS on the planned `old_head`.
 
+With `flowSystem.taskSystem: New`, a [`Task` resource](task-resources.md#reset) does this instead.
+
 | Error | Becomes |
 | --- | --- |
 | `OldHeadMismatch` — `HEAD` is not at the expected old head | typed `TaskErrorDatasetReset::OldHeadMismatch` with the expected and actual heads, unrecoverable: the expected old head is part of the request, so a retry fails the same way |
@@ -469,6 +475,8 @@ task was scheduled fails the task unrecoverably.
 The success result is `TaskResultDatasetReset { reset_result: ResetResult { old_head, new_head } }`.
 
 ### 7.4 Webhook delivery
+
+With `flowSystem.taskSystem: New`, a [`Task` resource](task-resources.md#webhookdelivery) does this instead.
 
 **Planning** (`DeliverWebhookTaskPlanner`, no database access) copies the subscription ID, event
 type, payload and watermark from the logical plan into `TaskDefinitionWebhookDeliver`, adding the
@@ -493,6 +501,47 @@ repeated failures is the flow system's job ([flow-system.md](flow-system.md#webh
 `ProbeTaskPlanner` fails planning with `fail_planning_with` if given. `ProbeTaskRunner` sleeps for
 `busy_time` if given, then returns `end_with_outcome` or an empty success. Tests use it to script
 outcomes; the system GC flow uses it as a placeholder task.
+
+### 7.6 Verification
+
+`VerifyDatasetTaskPlanner` resolves the dataset's handle. `VerifyDatasetTaskRunner` runs `VerifyJob` as the
+node: what it checks, and with which result, is as for the [`Verify` task](task-resources.md#verify), which
+does this instead with `flowSystem.taskSystem: New`.
+
+The runner sorts errors through `VerifyTaskWorker::failed_outcome`, so both task systems fail alike:
+
+| Error | Becomes |
+| --- | --- |
+| The dataset is inconsistent | typed `TaskErrorDatasetVerify::Inconsistent` with the problem, the block and a message, unrecoverable |
+| The dataset was deleted before planning | empty, unrecoverable |
+| Any other failure of the [`Verify` task](task-resources.md#verify), a dataset deleted after planning included | `TaskError::general` with its message, as recoverable as there |
+| An internal error | empty, recoverable |
+
+The success result is `TaskResultDatasetVerify`.
+
+### 7.7 Push
+
+`PushDatasetTaskPlanner` resolves the dataset's handle. `PushDatasetTaskRunner` pushes it through `SyncToJob`,
+as the [`SyncTo` task](task-resources.md#syncto) does with `flowSystem.taskSystem: New`, with these differences:
+
+| | Push task | `SyncTo` task |
+| --- | --- | --- |
+| Runs as | the node | its identity |
+| Credentials without `auth`, started by an administrator | none | the node's ([rules](task-resources.md#syncfrom)) |
+| Credentials without `auth`, otherwise | none | none |
+| Addresses, started by an administrator | any network address | any but IPFS |
+| Addresses, otherwise | public network ones | public network ones |
+| Values that `auth` names | read as the node; the plan holds them as handles, resolved for the caller who asked for the push | read as the identity |
+| A later attempt | plans afresh | follows the stored `SyncToPlan` |
+
+"Started by an administrator" means, for a push task, that an administrator started the flow
+(`started_by_administrator`, recorded at the trigger), and for a `SyncTo` task, that an administrator
+applied it.
+
+The runner sorts errors through `SyncTaskError::into_outcome` into `TaskError::general` with the same
+message and recoverability; an internal error stays empty and recoverable. The success result is
+`TaskResultDatasetPush`, whose `sync_result` is the `SyncResult` of a `SyncTo` task, or none when the remote was at
+the head already.
 
 ---
 
@@ -653,8 +702,10 @@ straight from `TaskEventStore` (`utils::get_task`), not through `TaskScheduler`.
 
 | `error_type` | GraphQL variant |
 | --- | --- |
-| `UpdateDatasetError` → `InputDatasetCompacted` | `TaskFailureReasonInputDatasetCompacted { inputDataset: Dataset, message }` — resolves the input dataset and its owner |
+| `UpdateDatasetError` → `InputDatasetCompacted` | `TaskFailureReasonInputDatasetCompacted { inputDataset: DatasetAccessResult, message }` — the input as the caller may see it: `NotAccessible { id }` when it is gone or not readable |
 | `WebhookDeliveryError` | `TaskFailureReasonWebhookDeliveryProblem { targetUrl, message }` — timeout, connection failure, or the HTTP status and reason |
+| `VerifyDatasetError` | `TaskFailureReasonVerificationFailed { problem, blockHash, message }` |
+| `General`, which flows record for a failed [`Task` resource](flow-system.md#progress-of-a-task) | `TaskFailureReasonGeneral { message, recoverable }`, with the message of the error |
 | `Empty`, `DatasetCommitError`, `ResetDatasetError` | `TaskFailureReasonGeneral { message, recoverable }`, with a fixed message per variant |
 | anything else | `TaskFailureReasonGeneral { message: "Unexpected task error type", recoverable }`, logged as an error |
 
@@ -667,6 +718,7 @@ description, each into its own GraphQL type:
 | `TaskResultDatasetHardCompact` | `FlowDescriptionDatasetReorganizationResult` | hard compaction |
 | `TaskResultDatasetResetToMetadata` | `FlowDescriptionDatasetReorganizationResult` | reset to metadata |
 | `TaskResultDatasetReset` | `FlowDescriptionResetResult` | reset |
+| `TaskResultDatasetVerify` | `FlowDescriptionVerifyResult { verifiedHead, replayedTransform }` | verify |
 
 Each decoder returns nothing for result types it does not own. The update and reset decoders also
 return nothing for the empty result, while the reorganization decoder renders it as `NothingToDo`.
@@ -675,8 +727,6 @@ return nothing for the empty result, while the reorganization decoder renders it
 
 - **A new typed error needs a GraphQL mapping.** Without a branch in `from_task_error` it shows as
   "Unexpected task error type".
-- **`InputDatasetCompacted` resolves a live dataset.** If the input dataset was deleted since, the
-  handle lookup fails and the whole `outcome` field errors.
 - **The `Task` type is not access-checked by itself.** It inherits the authorization of the flow it
   is reached through.
 

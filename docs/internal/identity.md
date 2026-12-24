@@ -8,7 +8,8 @@ Two values describe who is behind a piece of work, and they are not the same thi
 | `Principal` | The identity **acting** ([RFC-020, Principals](https://github.com/open-data-fabric/open-data-fabric/blob/master/rfcs/020-auth.md#principals)): whose permissions are checked, whose account a bare alias names, who owns what it creates | The auth layer and the components that call it ([Who reads it](#who-reads-it)); the dataset registries, pull planning, dataset creation |
 
 For a request or a CLI command the principal is derived from the caller. Background work has no
-caller and runs as `Principal::Node`.
+caller and runs as `Principal::Node`, except for the work of a `Task`, which runs as the
+[task's own identity](task-resources.md#whom-a-task-runs-as).
 
 ## The principal
 
@@ -24,6 +25,12 @@ caller and runs as `Principal::Node`.
 `Anonymous`. The handle of `Node` has the name `node`, a resource ID seeded from that name, and no
 DID. RFC-020 reserves the name, but account creation does not refuse it, so nothing may look up an
 account by the node's name.
+
+**The node can own resources,** such as the tasks of system flows. `NODE_RESOURCE_OWNER` in
+`kamu-resources` is its handle as an owner, with the type, name and ID of the principal. An owner must
+have a DID, so this one does. It is the same on every node, only labels ownership and proves nothing:
+permissions come from the principal. The node has no row in `accounts`, so the resource repositories
+recognize it by this DID.
 
 Match on `Principal` exhaustively, including in `==` and `matches!` tests: adding a variant must
 fail to compile at every site that decides permissions
@@ -42,7 +49,8 @@ A bare dataset alias (`foo`, no account) names a dataset of one account, chosen 
 
 A dataset is created under the principal's own account unless its alias names another one. A
 `User` creates it; `Node` gets an `Access` error, having no account; `Anonymous` panics. A resource
-manifest without an account selector is placed in the `User`'s account; `Node` must name one.
+manifest without an account selector is placed in the `User`'s account; `Node` must name one. No
+manifest can name the node itself: only code creates resources of the node.
 
 ## Who registers it
 
@@ -55,6 +63,7 @@ the caller is known; that job must not reach the permission layer.
 |---|---|
 | HTTP authentication layer, Flight SQL auth layer, the CLI catalog (`app.rs`) | The caller with `CurrentAccountSubject::register`, which adds `Principal::from(&subject)` beside it |
 | Background catalog (`configure_background_catalog` in `app.rs`) | `Principal::Node` only |
+| Catalog of a task's execution (`TaskExecutionParentCatalog`) | The principal the task runs as ([task-resources.md](task-resources.md#whom-a-task-runs-as)) |
 | `KamuBackgroundCatalog::node_catalog` (search lazy init, the admin index reset) | `Principal::Node` only |
 | Test harnesses | `CurrentAccountSubject::register`; `register_acting_as` (test-only) to act as another principal such as `Node`; a bare `Principal` value where a mock ignores it |
 
@@ -127,13 +136,24 @@ flowchart TD
 - It lives for the whole of `app::run`. A `CatalogWeakRef` falls back to the next live catalog in
   its chain, which holds no principal.
 
+**A `Task` is the exception: its worker runs as the task's own identity.**
+
+- The agent that claims the task and records its progress resolves its components from the background catalog.
+- The task's work resolves them from a catalog of its own for each execution: another sibling on the same parent,
+  which the background catalog holds as `TaskExecutionParentCatalog`.
+
+A singleton that keeps a `CatalogWeakRef` must not be first resolved by a job: its later work would lose its principal
+with the execution. The agents are first resolved by the start of the server; nothing else a job reaches keeps one.
+
 The command itself still resolves from the CLI catalog and runs as the caller.
 
 ## Not modelled
 
 These parts of the [RFC-020](https://github.com/open-data-fabric/open-data-fabric/blob/master/rfcs/020-auth.md) model have no counterpart in `Principal`:
 
-- the node as an account, so it resolves no bare alias and owns no dataset;
+- the node as an account, so it resolves no bare alias, owns no dataset, and cannot be chosen as the
+  account of a resource listing;
+- an identity of the node that differs between nodes and could be proven;
 - remote-server credentials of the user who initiated a background task;
 - a `ServiceAccount` variant;
 - a domain layer free of the caller;

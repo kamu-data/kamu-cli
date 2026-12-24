@@ -12,14 +12,11 @@ include = { workspace = true }
 edition = { workspace = true }
 publish = { workspace = true }
 
-
 [lints]
 workspace = true
 
-
 [lib]
 doctest = false
-
 
 [features]
 default = [
@@ -28,13 +25,11 @@ default = [
 e2e = [
 ]
 
-
 [dependencies]
 background-agent-host = { workspace = true }
 common-macros = { workspace = true }
 database-common = { workspace = true }
 database-common-macros = { workspace = true }
-email-utils = { workspace = true }
 file-utils = { workspace = true }
 http-common = { workspace = true }
 internal-error = { workspace = true }
@@ -51,6 +46,7 @@ kamu-signing = { workspace = true, default-features = false, features = [
 ] }
 messaging-outbox = { workspace = true }
 odf = { workspace = true, features = [
+    "http",
     "utoipa",
 ] }
 s3-utils = { workspace = true }
@@ -66,7 +62,6 @@ axum-extra = { version = "0.12", features = [
     "async-read-body",
     "typed-header",
 ] }
-base64 = { version = "0.23", default-features = false }
 bytes = "1"
 chrono = { version = "0.4", features = [
     "serde",
@@ -131,9 +126,9 @@ uuid = { version = "1", default-features = false, features = [
     "v4",
 ] }
 
-
 [dev-dependencies]
 container-runtime = { workspace = true }
+email-utils = { workspace = true }
 init-on-startup = { workspace = true }
 kamu = { workspace = true, features = [
     "testing",

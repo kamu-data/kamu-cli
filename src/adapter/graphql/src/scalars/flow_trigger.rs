@@ -274,7 +274,9 @@ impl FlowTriggerRuleInput {
                 DatasetFlowType::Ingest | DatasetFlowType::HardCompaction => return Ok(()),
                 DatasetFlowType::ExecuteTransform
                 | DatasetFlowType::Reset
-                | DatasetFlowType::ResetToMetadata => {}
+                | DatasetFlowType::ResetToMetadata
+                | DatasetFlowType::Verify
+                | DatasetFlowType::Push => {}
             },
             Self::Reactive(_) => {
                 if flow_type == DatasetFlowType::ExecuteTransform {

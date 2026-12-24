@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use internal_error::InternalError;
+use kamu_accounts::Principal;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -137,6 +138,17 @@ pub trait RebacServiceExt {
         account_id: &odf::AccountID,
     ) -> Result<bool, GetPropertiesError>;
 
+    /// Whether the principal is an administrator: the node always is, an
+    /// anonymous principal never is
+    async fn is_principal_admin(&self, principal: &Principal) -> Result<bool, GetPropertiesError>;
+
+    /// [`Self::is_principal_admin`] of a principal as ODF names it; one of a
+    /// type this node has no accounts for is no administrator
+    async fn is_principal_handle_admin(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+    ) -> Result<bool, GetPropertiesError>;
+
     async fn can_provision_accounts(
         &self,
         account_id: &odf::AccountID,
@@ -151,6 +163,24 @@ impl<T: RebacService + ?Sized> RebacServiceExt for T {
     ) -> Result<bool, GetPropertiesError> {
         let account_properties = self.get_account_properties(account_id).await?;
         Ok(account_properties.is_admin)
+    }
+
+    async fn is_principal_admin(&self, principal: &Principal) -> Result<bool, GetPropertiesError> {
+        match principal {
+            Principal::Node => Ok(true),
+            Principal::Anonymous => Ok(false),
+            Principal::User(account_handle) => self.is_account_admin(&account_handle.did).await,
+        }
+    }
+
+    async fn is_principal_handle_admin(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+    ) -> Result<bool, GetPropertiesError> {
+        match Principal::try_from(principal) {
+            Ok(principal) => self.is_principal_admin(&principal).await,
+            Err(_) => Ok(false),
+        }
     }
 
     async fn can_provision_accounts(

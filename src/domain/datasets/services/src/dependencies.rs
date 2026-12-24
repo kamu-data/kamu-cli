@@ -65,6 +65,7 @@ pub fn register_dependencies(
     b.add::<DatasetBlocksQueryServiceImpl>();
     b.add::<DatasetIncrementQueryServiceImpl>();
     b.add::<DatasetOperationGuardImpl>();
+    b.add::<TransformInputsAccessCheckerImpl>();
     b.add::<AccountQuotaCheckerStorageImpl>();
 
     b.add::<DatasetAliasUpdateHandler>();

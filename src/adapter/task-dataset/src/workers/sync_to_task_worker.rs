@@ -1,0 +1,125 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use background_agent_host::CancellationToken;
+use internal_error::{InternalError, ResultIntoInternal};
+use kamu_core::{SyncOptions, SyncResult, SyncToJob, SyncToJobAttempt, SyncToJobError};
+use kamu_resources::DeclarativeResourceState;
+use kamu_task_system::{TaskPayload, TypedTaskKind};
+use kamu_task_system_services::{
+    JobTaskWorker,
+    OnCancellation,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskJobHooks,
+    TaskWorker,
+};
+
+use crate::{
+    JobTaskOutcome,
+    SyncDirection,
+    SyncResultPayload,
+    SyncTaskEndpoint,
+    SyncTaskError,
+    SyncToTaskKind,
+};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Pushes a local dataset to a remote one through [`SyncToJob`]. The remote
+/// commits the push, so the task records its success afterwards, also when its
+/// cancellation was requested meanwhile: a push cannot be taken back. A later
+/// attempt follows the saved plan
+#[dill::component(pub)]
+pub struct SyncToTaskWorker {}
+
+#[common_macros::method_names_consts]
+#[async_trait::async_trait]
+impl TaskWorker for SyncToTaskWorker {
+    const KIND: &'static str = "SyncTo";
+    const AGENT_NAME: &'static str = "dev.kamu.adapter.task-dataset.TaskWorkerAgent.SyncTo";
+
+    #[tracing::instrument(level = "info", name = SyncToTaskWorker_execute, skip_all, fields(target, outcome))]
+    async fn execute(
+        &self,
+        execution: &mut TaskExecution,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        self.execute_job(execution, shutdown).await
+    }
+}
+
+#[async_trait::async_trait]
+impl JobTaskWorker for SyncToTaskWorker {
+    type JobResult = SyncResult;
+    type JobError = SyncToTaskError;
+
+    async fn run_job(
+        &self,
+        execution: &TaskExecution,
+        target: &odf::DatasetHandle,
+        operation_id: String,
+    ) -> Result<SyncResult, SyncToTaskError> {
+        let spec = SyncToTaskKind::read(execution.state().spec())?;
+        let endpoint =
+            SyncTaskEndpoint::resolve(execution, &spec.destination, SyncDirection::Push).await?;
+
+        let sync_to_job = execution.catalog().get_one::<dyn SyncToJob>().int_err()?;
+        let hooks = TaskJobHooks::<SyncResultPayload>::new(execution);
+        let attempt = SyncToJobAttempt {
+            operation_id,
+            maybe_stored_plan: execution.stored_plan(),
+            hooks: &hooks,
+        };
+        let options = SyncOptions {
+            create_if_not_exists: spec.create_if_not_exists(),
+            force: spec.force(),
+            ..SyncOptions::default()
+        };
+        sync_to_job
+            .run(
+                target,
+                endpoint.remote_ref,
+                &endpoint.access,
+                options,
+                None,
+                attempt,
+            )
+            .await
+            .map_err(SyncTaskError::Job)
+    }
+
+    fn outcome_of(
+        target: &odf::DatasetHandle,
+        result: Result<SyncResult, SyncToTaskError>,
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
+        match result {
+            Ok(result @ SyncResult::Updated { .. }) => {
+                let payload = SyncResultPayload::try_from(&result)?;
+                Ok(Some(TaskPayload::to_success(&payload).int_err()?))
+            }
+            Ok(SyncResult::UpToDate) => Ok(Some(JobTaskOutcome::no_op())),
+            Err(e) => e.into_outcome(target).map(Some),
+        }
+    }
+
+    fn on_cancellation(outcome: &odf::metadata::tasks::TaskOutcome) -> OnCancellation {
+        match outcome {
+            odf::metadata::tasks::TaskOutcome::Success(_) => OnCancellation::Finish,
+            odf::metadata::tasks::TaskOutcome::NoOp(_)
+            | odf::metadata::tasks::TaskOutcome::Failed(_)
+            | odf::metadata::tasks::TaskOutcome::Cancelled(_) => OnCancellation::Cancel,
+        }
+    }
+}
+
+type SyncToTaskError = SyncTaskError<SyncToJobError>;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

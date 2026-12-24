@@ -47,8 +47,7 @@ impl ResourceSpecViewDispatcher for SecretSetSpecViewDispatcher {
 
         for secret in spec.secrets.entries.values_mut() {
             if secret.is_encrypted() {
-                let decrypted_bytes = secret.decrypt_plaintext_bytes(&cryptor)?;
-                let decrypted_string = String::from_utf8(decrypted_bytes).int_err()?;
+                let decrypted_string = secret.decrypt_plaintext(&cryptor)?;
                 *secret = Secret {
                     value: decrypted_string,
                     content_encoding: None,

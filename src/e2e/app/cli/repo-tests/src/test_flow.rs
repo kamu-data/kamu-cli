@@ -28,6 +28,7 @@ use kamu_cli_e2e_common::{
     city_population_root_snapshot,
 };
 use kamu_cli_puppet::KamuCliPuppet;
+use serde_json::json;
 
 use crate::mock_csv_source::MockCsvSource;
 use crate::resources::ResourceCtx;
@@ -512,7 +513,15 @@ pub async fn test_gql_dataset_trigger_flow(mut kamu_api_server_client: KamuApiSe
                       ... on TaskFailureReasonInputDatasetCompacted {
                         message
                         inputDataset {
-                          ...DatasetBasics
+                          ... on DatasetAccessResultAccessible {
+                            dataset {
+                              ...DatasetBasics
+                              __typename
+                            }
+                          }
+                          ... on DatasetAccessResultNotAccessible {
+                            id
+                          }
                           __typename
                         }
                         __typename
@@ -1049,7 +1058,7 @@ pub async fn test_trigger_flow_ingest_no_polling_source(
             .trigger_ingest(&root_dataset_id)
             .await,
         FlowTriggerResponse::Error(message)
-            if message == "Flow didn't met preconditions: 'No SetPollingSource event defined'"
+            if message == "Flow didn't meet preconditions: 'No SetPollingSource event defined'"
     );
 }
 
@@ -1316,6 +1325,56 @@ pub async fn test_trigger_flow_ingest_fetching_uncacheable(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the flow retries the same, and its task is
+/// a `Task` resource
+pub async fn test_trigger_flow_ingest_from_unreachable_source_retries_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_trigger_flow_ingest_from_unreachable_source_retries(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "city-population",
+        "PollingIngest",
+        &["Failed"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: each iteration is a `Task` resource
+pub async fn test_trigger_flow_ingest_fetches_next_iterations_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_trigger_flow_ingest_fetches_next_iterations(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "city-population",
+        "PollingIngest",
+        &["Success"; 3],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the flow's configuration reaches the
+/// `Task` resource, as only the forced one fetches the changed source
+pub async fn test_trigger_flow_ingest_fetching_uncacheable_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_trigger_flow_ingest_fetching_uncacheable(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "city-population",
+        "PollingIngest",
+        &["Success", "NoOp", "Success"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 const CITY_POPULATION_CSV: &str = "city,population\nA,1000\nB,2000\n";
 
 const QUERY_CITIES: &str = "SELECT city FROM 'city-population' ORDER BY city";
@@ -1409,6 +1468,17 @@ pub async fn test_trigger_flow_execute_transform(mut kamu_api_server_client: Kam
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the flow reports the same, and its work
+/// was a `Task` resource
+pub async fn test_trigger_flow_execute_transform_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_execute_transform(client.clone()).await;
+
+    ResourceCtx::assert_admin_sees_dataset_tasks(&client, "leaderboard", "Transform", &["Success"])
+        .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_trigger_flow_execute_transform_no_set_transform(
     mut kamu_api_server_client: KamuApiServerClient,
 ) {
@@ -1441,7 +1511,7 @@ pub async fn test_trigger_flow_execute_transform_no_set_transform(
             .trigger_transform(&derivative_dataset_id)
             .await,
         FlowTriggerResponse::Error(message)
-            if message == "Flow didn't met preconditions: 'No SetTransform event defined'"
+            if message == "Flow didn't meet preconditions: 'No SetTransform event defined'"
     );
 }
 
@@ -1635,6 +1705,22 @@ pub async fn test_trigger_flow_hard_compaction(mut kamu_api_server_client: KamuA
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// With `flowSystem.taskSystem: New`: the chain is compacted the same, by a
+/// `Task` resource
+pub async fn test_trigger_flow_hard_compaction_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_hard_compaction(client.clone()).await;
+
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "Compaction",
+        &["Success"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerClient) {
     kamu_api_server_client.auth().login_as_kamu().await;
 
@@ -1662,10 +1748,15 @@ pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerCl
             .collect::<Vec<_>>()
     );
 
-    kamu_api_server_client
+    let flow = kamu_api_server_client
         .flow()
         .run_reset(&root_dataset_id)
         .await;
+    pretty_assertions::assert_eq!(
+        Some("FlowSuccessResult"),
+        flow.outcome.as_deref(),
+        "{flow:?}"
+    );
 
     pretty_assertions::assert_eq!(
         vec![(0, odf::metadata::MetadataEventTypeFlags::SEED)],
@@ -1678,6 +1769,17 @@ pub async fn test_trigger_flow_reset(mut kamu_api_server_client: KamuApiServerCl
             .map(|block| (block.sequence_number, block.event))
             .collect::<Vec<_>>()
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the dataset is reset the same, by a `Task`
+/// resource
+pub async fn test_trigger_flow_reset_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_reset(client.clone()).await;
+
+    ResourceCtx::assert_admin_sees_dataset_tasks(&client, "player-scores", "Reset", &["Success"])
+        .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1748,10 +1850,15 @@ pub async fn test_trigger_flow_reset_metadata_only(
             .collect::<Vec<_>>()
     );
 
-    kamu_api_server_client
+    let flow = kamu_api_server_client
         .flow()
         .run_reset_to_metadata_only(&root_dataset_id)
         .await;
+    pretty_assertions::assert_eq!(
+        Some("FlowSuccessResult"),
+        flow.outcome.as_deref(),
+        "{flow:?}"
+    );
 
     pretty_assertions::assert_eq!(
         "", // empty, as we have reset all data records
@@ -1779,6 +1886,92 @@ pub async fn test_trigger_flow_reset_metadata_only(
             .map(|block| (block.sequence_number, block.event))
             .collect::<Vec<_>>()
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the data is dropped the same, by a `Task`
+/// resource
+pub async fn test_trigger_flow_reset_metadata_only_as_task_resource(client: KamuApiServerClient) {
+    test_trigger_flow_reset_metadata_only(client.clone()).await;
+
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "ResetToMetadata",
+        &["Success"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A derivative is verified by replaying its transform with the real engine. A
+/// root whose data file was lost fails, and the flow names the block
+pub async fn test_trigger_flow_verify(mut kamu_api_server_client: KamuApiServerClient) {
+    kamu_api_server_client.auth().login_as_kamu().await;
+    let root = kamu_api_server_client
+        .dataset()
+        .create_player_scores_dataset_with_data()
+        .await;
+    let derivative = kamu_api_server_client.dataset().create_leaderboard().await;
+    kamu_api_server_client
+        .flow()
+        .run_transform(&derivative.dataset_id)
+        .await;
+
+    let flow = kamu_api_server_client
+        .flow()
+        .run_verify(&derivative.dataset_id, true)
+        .await;
+    pretty_assertions::assert_eq!(
+        json!({
+            "verifiedHead": kamu_api_server_client
+                .odf_transfer()
+                .head(&derivative.dataset_alias)
+                .await,
+            "replayedTransform": true,
+        }),
+        flow.verify_result,
+        "{flow:?}"
+    );
+
+    kamu_api_server_client
+        .dataset()
+        .delete_data_files(&root.dataset_id);
+
+    let flow = kamu_api_server_client
+        .flow()
+        .run_verify(&root.dataset_id, false)
+        .await;
+    pretty_assertions::assert_eq!(
+        json!({
+            "problem": "DATA_DOES_NOT_MATCH_METADATA",
+            "blockHash": kamu_api_server_client
+                .odf_transfer()
+                .head(&root.dataset_alias)
+                .await,
+        }),
+        flow.failure_reason,
+        "{flow:?}"
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the flows report the same, and their work
+/// was done by `Task` resources
+pub async fn test_trigger_flow_verify_as_task_resources(client: KamuApiServerClient) {
+    test_trigger_flow_verify(client.clone()).await;
+
+    ResourceCtx::assert_admin_sees_dataset_tasks_of_kinds(
+        &client,
+        "leaderboard",
+        &[("Transform", "Success"), ("Verify", "Success")],
+    )
+    .await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(&client, "player-scores", "Verify", &["Failed"])
+        .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1832,10 +2025,7 @@ pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data(
     // The new root records reach the same offset as the reset ones
     kamu_api_server_client
         .dataset()
-        .ingest_data(
-            &DATASET_ROOT_PLAYER_NAME.as_unqualified_alias(),
-            RequestBody::NdJson(DATASET_ROOT_PLAYER_SCORES_INGEST_DATA_NDJSON_CHUNK_2.into()),
-        )
+        .ingest_player_scores_chunk_2(&DATASET_ROOT_PLAYER_NAME.as_unqualified_alias())
         .await;
 
     kamu_api_server_client
@@ -1884,6 +2074,27 @@ pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data(
                 2000-01-02T00:00:00Z,2,2,Alice,70"#
             )
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the derivative recovers the same, and all
+/// its flows were `Task` resources
+pub async fn test_transform_trigger_recovers_from_input_reset_with_new_data_as_task_resources(
+    client: KamuApiServerClient,
+) {
+    test_transform_trigger_recovers_from_input_reset_with_new_data(client.clone()).await;
+
+    ResourceCtx::assert_admin_sees_dataset_tasks_of_kinds(
+        &client,
+        "leaderboard",
+        &[
+            ("Transform", "Success"),
+            ("ResetToMetadata", "Success"),
+            ("Transform", "Success"),
+        ],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2562,7 +2773,15 @@ fn get_dataset_list_flows_query(dataset_id: &odf::DatasetID) -> String {
               ... on TaskFailureReasonInputDatasetCompacted {
                 message
                 inputDataset {
-                  ...DatasetBasics
+                  ... on DatasetAccessResultAccessible {
+                    dataset {
+                      ...DatasetBasics
+                      __typename
+                    }
+                  }
+                  ... on DatasetAccessResultNotAccessible {
+                    id
+                  }
                   __typename
                 }
                 __typename

@@ -9,7 +9,10 @@
 
 #![feature(error_generic_member_access)]
 
+mod remote_addresses;
 mod repos;
+
+pub use remote_addresses::*;
 pub use repos::*;
 
 #[cfg(any(feature = "testing", test))]

@@ -353,10 +353,13 @@ impl IpnsPushHarness {
         let dataset = self.dataset_factory.get_dataset(&url, true).await.unwrap();
         let request = SyncToRequest {
             src: ResolvedDataset::from_created(created),
+            src_head: created.head.clone(),
             dst: SyncRefRemote {
                 url: Arc::new(url),
+                access: odf::dataset::RemoteAccess::node(),
                 dataset,
             },
+            dst_head: None,
         };
         self.sync_service.sync_to(request, options, None).await
     }

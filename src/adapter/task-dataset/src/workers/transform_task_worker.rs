@@ -1,0 +1,148 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use background_agent_host::CancellationToken;
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
+use kamu_core::{
+    TransformElaborateError,
+    TransformExecuteError,
+    TransformJob,
+    TransformJobAttempt,
+    TransformJobError,
+    TransformResult,
+};
+use kamu_task_system_services::{
+    JobTaskWorker,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskJobHooks,
+    TaskWorker,
+};
+
+use crate::{InputDatasetCompacted, JobTaskOutcome, TransformResultPayload};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Runs the next transform of a derivative through [`TransformJob`], which
+/// commits it together with the success of the task
+#[dill::component(pub)]
+pub struct TransformTaskWorker {}
+
+#[common_macros::method_names_consts]
+#[async_trait::async_trait]
+impl TaskWorker for TransformTaskWorker {
+    const KIND: &'static str = "Transform";
+    const AGENT_NAME: &'static str = "dev.kamu.adapter.task-dataset.TaskWorkerAgent.Transform";
+
+    #[tracing::instrument(level = "info", name = TransformTaskWorker_execute, skip_all, fields(target, outcome))]
+    async fn execute(
+        &self,
+        execution: &mut TaskExecution,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        self.execute_job(execution, shutdown).await
+    }
+}
+
+#[async_trait::async_trait]
+impl JobTaskWorker for TransformTaskWorker {
+    type JobResult = TransformResult;
+    type JobError = TransformJobError;
+
+    async fn run_job(
+        &self,
+        execution: &TaskExecution,
+        target: &odf::DatasetHandle,
+        operation_id: String,
+    ) -> Result<TransformResult, TransformJobError> {
+        let transform_job = execution
+            .catalog()
+            .get_one::<dyn TransformJob>()
+            .int_err()?;
+        let hooks = TaskJobHooks::<TransformResultPayload>::new(execution);
+        let attempt = TransformJobAttempt {
+            operation_id,
+            maybe_stored_plan: execution.stored_plan(),
+            hooks: &hooks,
+        };
+        transform_job.run(target, None, attempt).await
+    }
+
+    fn outcome_of(
+        target: &odf::DatasetHandle,
+        result: Result<TransformResult, TransformJobError>,
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
+        let error = match result {
+            Ok(TransformResult::Updated { .. }) => return Ok(None),
+            Ok(TransformResult::UpToDate) => return Ok(Some(JobTaskOutcome::no_op())),
+            Err(e) => e,
+        };
+
+        let outcome = match &error {
+            TransformJobError::NotFound(e) => JobTaskOutcome::failed_by_missing_dataset(e, target)?,
+            TransformJobError::Access(e) => JobTaskOutcome::failed_by_access(e, target)?,
+            TransformJobError::RefCASFailed(e) => JobTaskOutcome::failed_by_moved_head(
+                e,
+                "The dataset was changed by another writer during the transform",
+            )?,
+            TransformJobError::Elaborate(e) => match e {
+                TransformElaborateError::InvalidInputInterval(e) => JobTaskOutcome::failed_with(
+                    e,
+                    "An input dataset was compacted or reset, so the transform cannot continue \
+                     from the data it processed last",
+                    false,
+                    &InputDatasetCompacted::new(e.input_dataset.did.clone()),
+                )?,
+                TransformElaborateError::TransformNotDefined(_) => JobTaskOutcome::failed(
+                    e,
+                    "The dataset does not define a transform",
+                    e.is_recoverable(),
+                ),
+                TransformElaborateError::InputsChanged(_) => JobTaskOutcome::failed(
+                    e,
+                    "The inputs of the transform were changed after it processed data",
+                    e.is_recoverable(),
+                ),
+                TransformElaborateError::InputNotFound(e) => {
+                    JobTaskOutcome::failed_by_missing_dataset(e, target)?
+                }
+                // The derivative waits for its input, the same as when it is up to date
+                TransformElaborateError::InputNotPulled(e) => {
+                    tracing::info!(
+                        input = %e.dataset_handle,
+                        "Not processing because one of the inputs has no data yet",
+                    );
+                    JobTaskOutcome::no_op()
+                }
+                TransformElaborateError::Internal(_) => return Err(error.int_err()),
+            },
+            TransformJobError::Execute(e) => match e {
+                TransformExecuteError::EngineError(e) => JobTaskOutcome::failed_by_engine(e),
+                TransformExecuteError::EngineProvisioningError(e) => {
+                    JobTaskOutcome::failed_by_engine_provisioning(e)
+                }
+                TransformExecuteError::IncompatibleSchema(_) => JobTaskOutcome::failed(
+                    e,
+                    "The output of the transform does not fit the schema of the dataset",
+                    e.is_recoverable(),
+                ),
+                TransformExecuteError::CommitError(_) | TransformExecuteError::Internal(_) => {
+                    return Err(error.int_err());
+                }
+            },
+            TransformJobError::Hook(_) | TransformJobError::Internal(_) => {
+                return Err(error.int_err());
+            }
+        };
+        Ok(Some(outcome))
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

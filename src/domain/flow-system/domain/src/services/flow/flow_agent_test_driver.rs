@@ -18,13 +18,14 @@ use crate::FlowID;
 
 #[async_trait::async_trait]
 pub trait FlowAgentTestDriver: Sync + Send {
-    /// Pretends it is time to schedule the given flow that was in Queued state
+    /// Pretends it is time to schedule the given flow that was in Queued state.
+    /// `None` if the flow failed instead, as its task was refused
     async fn mimic_flow_scheduled(
         &self,
         target_catalog: &Catalog,
         flow_id: FlowID,
         schedule_time: DateTime<Utc>,
-    ) -> Result<TaskID, InternalError>;
+    ) -> Result<Option<TaskID>, InternalError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

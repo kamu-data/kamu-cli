@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use internal_error::{InternalError, ResultIntoInternal};
 use kamu_task_system as ts;
 
-use crate::{FlowBinding, FlowSensorActivation, FlowState, ReactiveRule};
+use crate::{FlowBinding, FlowSensorActivation, FlowState, ReactiveRule, SaveError};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -41,12 +41,51 @@ pub trait FlowController: Send + Sync {
         flow: &FlowState,
     ) -> Result<ts::LogicalPlan, InternalError>;
 
+    /// The task of the flow as a `Task` resource, or `None` if it can run only
+    /// in the legacy task system
+    async fn build_task_request(
+        &self,
+        flow: &FlowState,
+    ) -> Result<Option<FlowTaskRequest>, InternalError>;
+
+    /// The outcome of a [task built as a resource](Self::build_task_request)
+    /// as the flow records it. A controller whose tasks have typed results or
+    /// errors converts them here
+    async fn map_task_outcome(
+        &self,
+        _flow: &FlowState,
+        outcome: odf::metadata::tasks::TaskOutcome,
+    ) -> Result<ts::TaskOutcome, InternalError> {
+        use odf::metadata::tasks::TaskOutcome as Outcome;
+
+        Ok(match outcome {
+            Outcome::Success(_) | Outcome::NoOp(_) => {
+                ts::TaskOutcome::Success(ts::TaskResult::empty())
+            }
+            Outcome::Failed(failed) => ts::TaskOutcome::Failed(failed.into()),
+            Outcome::Cancelled(_) => ts::TaskOutcome::Cancelled,
+        })
+    }
+
+    /// Passes the success on to the flows that depend on it. Fails with a
+    /// concurrent modification when one of those changed meanwhile
     async fn propagate_success(
         &self,
         success_flow_state: &FlowState,
         task_result: &ts::TaskResult,
         finish_time: DateTime<Utc>,
-    ) -> Result<(), InternalError>;
+    ) -> Result<(), SaveError>;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The `Task` resource to create for a flow
+#[derive(Debug, Clone)]
+pub struct FlowTaskRequest {
+    /// The account the task belongs to: the one owning its target, for a task
+    /// that has a target
+    pub account: odf::ResourceOwnerHandle,
+    pub spec: ts::TaskResourceSpecInput,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

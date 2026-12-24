@@ -24,6 +24,7 @@ use super::transport::{
     read_phase_payload,
     write_phase_payload,
 };
+use crate::smart_protocol::RemoteRequestAccess;
 use crate::smart_protocol::errors::*;
 use crate::smart_protocol::messages::*;
 use crate::smart_protocol::phases::*;
@@ -137,6 +138,7 @@ impl WsSmartTransferProtocolClient {
         src_head: &odf::Multihash,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncError> {
         let missing_objects = collect_object_references_from_interval(
             src,
@@ -155,8 +157,14 @@ impl WsSmartTransferProtocolClient {
             .await
             .inspect_err(|e| tracing::debug!("Push process aborted with error: {e}"))?;
 
-        self.export_group_of_object_files(socket, push_objects_response, src, transfer_options)
-            .await
+        self.export_group_of_object_files(
+            socket,
+            push_objects_response,
+            src,
+            transfer_options,
+            addresses,
+        )
+        .await
     }
 
     async fn push_send_objects_request(
@@ -221,6 +229,7 @@ impl WsSmartTransferProtocolClient {
         push_objects_response: DatasetPushObjectsTransferAccepted,
         src: &dyn odf::Dataset,
         transfer_options: TransferOptions,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncError> {
         let uploaded_files_counter = AtomicI32::new(0);
 
@@ -233,7 +242,7 @@ impl WsSmartTransferProtocolClient {
                     |s| {
                         let counter = &uploaded_files_counter;
                         async move {
-                            let export_result = dataset_export_object_file(src, s).await;
+                            let export_result = dataset_export_object_file(src, s, addresses).await;
                             counter.fetch_add(1, Ordering::Relaxed);
                             export_result
                         }
@@ -346,30 +355,30 @@ impl WsSmartTransferProtocolClient {
     pub(super) async fn push_flow(
         &self,
         src: Arc<dyn odf::Dataset>,
+        src_head: &odf::Multihash,
         http_dst_url: &Url,
+        dst_access: &odf::dataset::RemoteAccess,
         dst_head: Option<&odf::Multihash>,
         transfer_options: TransferOptions,
     ) -> Result<SyncResult, SyncError> {
-        let src_head = src
-            .as_metadata_chain()
-            .resolve_ref(&odf::BlockRef::Head)
-            .await
-            .int_err()?;
+        let remote = RemoteRequestAccess {
+            headers: dst_access.headers_for(http_dst_url, self.dataset_credential_resolver())?,
+            addresses: dst_access.addresses,
+        };
 
         // A forced push skips the head check that would otherwise reveal a
         // different dataset, so compare the IDs before transferring anything
         if transfer_options.force_update_if_diverged
             && dst_head.is_some()
-            && let Some(mismatch) = self
-                .find_push_dataset_id_mismatch(src.as_ref(), http_dst_url)
-                .await
+            && let Some(mismatch) =
+                Self::find_push_dataset_id_mismatch(src.as_ref(), http_dst_url, &remote).await
         {
             return Err(mismatch.into());
         }
 
         let transfer_plan = match prepare_dataset_transfer_plan(
             src.as_metadata_chain(),
-            &src_head,
+            src_head,
             dst_head,
             transfer_options.force_update_if_diverged,
         )
@@ -379,14 +388,19 @@ impl WsSmartTransferProtocolClient {
             Err(PrepareDatasetTransferEstimateError::InvalidInterval(e)) => {
                 // The destination head is missing from the source chain
                 if let Some(err) = self
-                    .compare_heads_with_remote(src.as_metadata_chain(), http_dst_url, false, &e)
+                    .compare_heads_with_remote(
+                        src.as_metadata_chain(),
+                        http_dst_url,
+                        dst_access,
+                        false,
+                        &e,
+                    )
                     .await
                 {
                     return Err(err);
                 }
-                let maybe_mismatch = self
-                    .find_push_dataset_id_mismatch(src.as_ref(), http_dst_url)
-                    .await;
+                let maybe_mismatch =
+                    Self::find_push_dataset_id_mismatch(src.as_ref(), http_dst_url, &remote).await;
                 return Err(Self::diverged_or_id_mismatch(e, maybe_mismatch));
             }
             Err(PrepareDatasetTransferEstimateError::Internal(e)) => {
@@ -400,11 +414,9 @@ impl WsSmartTransferProtocolClient {
         }
 
         // Read before connecting, so a failure here leaves the remote untouched
-        let increment = sync_increment(src.as_metadata_chain(), dst_head, &src_head).await?;
+        let increment = sync_increment(src.as_metadata_chain(), dst_head, src_head).await?;
 
-        let maybe_access_token = self.access_token(http_dst_url);
-        let mut ws_stream =
-            Self::connect(http_dst_url, "push", maybe_access_token.as_deref()).await?;
+        let mut ws_stream = Self::connect(http_dst_url, "push", &remote).await?;
 
         let flow_result = async {
             let ws_stream = &mut ws_stream;
@@ -422,7 +434,7 @@ impl WsSmartTransferProtocolClient {
             self.push_send_metadata_request(
                 ws_stream,
                 src.as_ref(),
-                &src_head,
+                src_head,
                 dst_head,
                 transfer_options.force_update_if_diverged,
             )
@@ -432,9 +444,10 @@ impl WsSmartTransferProtocolClient {
             self.push_objects(
                 ws_stream,
                 src.as_ref(),
-                &src_head,
+                src_head,
                 dst_head,
                 transfer_options,
+                dst_access.addresses,
             )
             .await?;
 
@@ -449,7 +462,7 @@ impl WsSmartTransferProtocolClient {
 
         Ok(SyncResult::Updated {
             old_head: dst_head.cloned(),
-            new_head: src_head,
+            new_head: src_head.clone(),
             num_blocks: u64::from(num_blocks),
             increment,
         })

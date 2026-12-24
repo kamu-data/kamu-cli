@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use crypto_utils::{SecretCryptor, jwe};
-use internal_error::InternalError;
+use internal_error::{ErrorIntoInternal, InternalError};
 use kamu_resources::{ResourceLinterSpec, ResourceValidateSpec, ResourceWarning};
 
 use crate::resources::spec_lints;
@@ -127,6 +127,11 @@ pub trait SecretExt {
     /// `jwe` → JWE-decrypt; `aes256gcm` → legacy hex form; absent → the value
     /// is already plaintext.
     fn decrypt_plaintext_bytes(&self, cryptor: &SecretCryptor) -> Result<Vec<u8>, InternalError>;
+
+    /// Decrypt to a plaintext string, as [`Self::decrypt_plaintext_bytes`].
+    /// A value that is not UTF-8 fails with an error that never holds the
+    /// value.
+    fn decrypt_plaintext(&self, cryptor: &SecretCryptor) -> Result<String, InternalError>;
 }
 
 impl SecretExt for Secret {
@@ -165,6 +170,11 @@ impl SecretExt for Secret {
                 None => InternalError::bail(format!("unknown secret contentEncoding '{other}'")),
             },
         }
+    }
+
+    fn decrypt_plaintext(&self, cryptor: &SecretCryptor) -> Result<String, InternalError> {
+        String::from_utf8(self.decrypt_plaintext_bytes(cryptor)?)
+            .map_err(|e| e.utf8_error().int_err())
     }
 }
 
@@ -839,6 +849,27 @@ mod tests {
 
         let decrypted = secret.decrypt_plaintext_bytes(&cryptor).unwrap();
         assert_eq!(decrypted, b"legacy-secret");
+    }
+
+    #[test]
+    fn decrypting_a_value_that_is_not_utf8_fails_without_revealing_it() {
+        let cryptor = SecretCryptor::try_new(TEST_KEY).unwrap();
+        let plaintext = b"s3cr3t\xff";
+        let secret = Secret {
+            value: cryptor.encrypt_to_jwe(plaintext).unwrap(),
+            content_encoding: Some(CONTENT_ENCODING_JWE.to_string()),
+        };
+
+        let err = secret.decrypt_plaintext(&cryptor).unwrap_err();
+
+        let lossy = String::from_utf8_lossy(plaintext);
+        let bytes = format!("{plaintext:?}");
+        let byte_list = bytes.trim_start_matches('[').trim_end_matches(']');
+        for rendered in [format!("{err:?}"), err.to_string()] {
+            assert!(!rendered.contains("s3cr3t"), "{rendered}");
+            assert!(!rendered.contains(lossy.as_ref()), "{rendered}");
+            assert!(!rendered.contains(byte_list), "{rendered}");
+        }
     }
 
     #[test]

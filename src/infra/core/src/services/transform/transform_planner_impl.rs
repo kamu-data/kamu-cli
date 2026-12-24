@@ -22,7 +22,6 @@ use super::{
     BuildPreliminaryTransformRequestError,
     CollectUnprocessedInputBlocksError,
     TransformPreliminaryPlan,
-    TransformPreliminaryRequestExt,
     build_preliminary_request_ext,
     collect_unprocessed_input_blocks,
     get_transform_input_from_query_input,
@@ -52,13 +51,42 @@ impl TransformPlannerImpl {
     async fn resolve_input(
         &self,
         input: &odf::metadata::TransformInput,
-    ) -> Result<ResolvedDataset, InternalError> {
+    ) -> Result<ResolvedDataset, odf::DatasetRefUnresolvedError> {
         let handle = self
             .dataset_registry
             .resolve_dataset_handle_by_ref(&input.dataset_ref)
-            .await
-            .int_err()?;
+            .await?;
         Ok(self.dataset_registry.get_dataset_by_handle(&handle).await)
+    }
+
+    /// Fails when the input does not have the last block that a recorded
+    /// transform consumed, such as an input pulled only after its compaction
+    async fn ensure_consumed_block_present(
+        query_input: &odf::metadata::ExecuteTransformInput,
+        datasets_map: &ResolvedDatasetsMap,
+    ) -> Result<(), VerifyTransformPlanError> {
+        let Some(consumed_head) = query_input.last_block_hash() else {
+            return Ok(());
+        };
+        let input = datasets_map.get_by_id(&query_input.dataset_id);
+        if input
+            .as_metadata_chain()
+            .contains_block(consumed_head)
+            .await
+            .int_err()?
+        {
+            return Ok(());
+        }
+        Err(InvalidInputIntervalError {
+            input_dataset: Box::new(input.get_handle().clone()),
+            head: consumed_head.clone(),
+            tail: query_input
+                .prev_block_hash
+                .as_ref()
+                .unwrap_or(consumed_head)
+                .clone(),
+        }
+        .into())
     }
 
     /// Reads the derivative's side of the next transform as of `maybe_head`,
@@ -93,28 +121,10 @@ impl TransformPlannerImpl {
             datasets_map,
         } = plan;
 
-        match self
-            .elaborate_preliminary_request(preliminary_request, maybe_pins, &datasets_map)
-            .await?
-        {
-            Some(request) => Ok(TransformElaboration::Elaborated(TransformExecutionPlan {
-                request,
-                datasets_map,
-            })),
-            None => Ok(TransformElaboration::UpToDate),
-        }
-    }
-
-    async fn elaborate_preliminary_request(
-        &self,
-        preliminary_request: TransformPreliminaryRequestExt,
-        maybe_pins: Option<&ElaborationPins>,
-        datasets_map: &ResolvedDatasetsMap,
-    ) -> Result<Option<TransformRequestExt>, TransformElaborateError> {
         use futures::{StreamExt, TryStreamExt};
         let inputs: Vec<_> = futures::stream::iter(preliminary_request.input_states)
             .then(|(input_decl, input_state)| {
-                Self::get_transform_input(input_decl, input_state, maybe_pins, datasets_map)
+                Self::get_transform_input(input_decl, input_state, maybe_pins, &datasets_map)
             })
             .try_collect()
             .await?;
@@ -129,15 +139,19 @@ impl TransformPlannerImpl {
         if inputs.iter().all(|i| !i.has_new_data_or_watermarks())
             && preliminary_request.schema.is_some()
         {
-            return Ok(None);
+            return Ok(TransformElaboration::UpToDate {
+                inputs: inputs
+                    .into_iter()
+                    .map(|input| input.dataset_handle)
+                    .collect(),
+            });
         }
 
-        Ok(Some(TransformRequestExt {
+        let request = TransformRequestExt {
             dataset_handle: preliminary_request.dataset_handle,
             block_ref: preliminary_request.block_ref,
             head: preliminary_request.head,
             transform: preliminary_request.transform,
-            transform_block: preliminary_request.transform_block,
             system_time: match maybe_pins {
                 Some(pins) => pins.system_time,
                 None => self.time_source.now(),
@@ -147,6 +161,10 @@ impl TransformPlannerImpl {
             vocab: preliminary_request.vocab,
             inputs,
             prev_checkpoint: preliminary_request.prev_checkpoint,
+        };
+        Ok(TransformElaboration::Elaborated(TransformExecutionPlan {
+            request,
+            datasets_map,
         }))
     }
 
@@ -228,7 +246,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let head = chain.resolve_ref(&odf::BlockRef::Head).await.int_err()?;
 
         use odf::dataset::MetadataChainExt;
-        let Some((transform_block, set_transform)) = chain
+        let Some(set_transform) = chain
             .accept_one_by_hash(
                 &head,
                 odf::dataset::SearchSetTransformVisitor::new(dataset_kind),
@@ -236,19 +254,18 @@ impl TransformPlanner for TransformPlannerImpl {
             .await
             .int_err()?
             .into_inner()
-            .into_hashed_block()
+            .into_event()
         else {
             return Err(TransformNotDefinedError {}.into());
         };
 
-        let mut inputs = Vec::with_capacity(set_transform.event.inputs.len());
-        for input in &set_transform.event.inputs {
-            inputs.push(self.resolve_input(input).await?.take_handle());
+        let mut inputs = Vec::with_capacity(set_transform.inputs.len());
+        for input in &set_transform.inputs {
+            inputs.push(self.resolve_input(input).await.int_err()?.take_handle());
         }
 
         Ok(TransformDescription {
-            transform_block,
-            transform: set_transform.event.transform,
+            transform: set_transform.transform,
             inputs,
         })
     }
@@ -283,17 +300,17 @@ impl TransformPlanner for TransformPlannerImpl {
             .resolve_ref(&odf::BlockRef::Head)
             .await
             .int_err()?;
-        if actual_head != stored.expected_head {
+        if actual_head != stored.old_block_hash {
             return Err(TransformHeadMovedError {
                 dataset_id,
-                expected_head: stored.expected_head.clone(),
+                expected_head: stored.old_block_hash.clone(),
                 actual_head,
             }
             .into());
         }
 
         let plan = match self
-            .plan_preliminary(target, Some(&stored.expected_head))
+            .plan_preliminary(target, Some(&stored.old_block_hash))
             .await
         {
             Ok(plan) => plan,
@@ -301,6 +318,9 @@ impl TransformPlanner for TransformPlannerImpl {
                 return Err(mismatch(e.to_string()).into());
             }
             Err(BuildPreliminaryTransformRequestError::InputsChanged(e)) => {
+                return Err(mismatch(e.to_string()).into());
+            }
+            Err(BuildPreliminaryTransformRequestError::InputNotFound(e)) => {
                 return Err(mismatch(e.to_string()).into());
             }
             Err(BuildPreliminaryTransformRequestError::Internal(e)) => return Err(e.into()),
@@ -313,12 +333,13 @@ impl TransformPlanner for TransformPlannerImpl {
 
         let plan = match self.elaborate_preliminary(plan, Some(&pins)).await {
             Ok(TransformElaboration::Elaborated(plan)) => plan,
-            Ok(TransformElaboration::UpToDate) => {
+            Ok(TransformElaboration::UpToDate { .. }) => {
                 return Err(mismatch("the rebuilt transform is up to date".to_string()).into());
             }
             Err(
                 e @ (TransformElaborateError::TransformNotDefined(_)
                 | TransformElaborateError::InputsChanged(_)
+                | TransformElaborateError::InputNotFound(_)
                 | TransformElaborateError::InputNotPulled(_)
                 | TransformElaborateError::InvalidInputInterval(_)),
             ) => return Err(mismatch(e.to_string()).into()),
@@ -367,7 +388,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let output_has_schema = plan.preliminary_request.schema.is_some();
         let request = match self.elaborate_preliminary(plan, None).await {
             Ok(TransformElaboration::Elaborated(plan)) => plan.request,
-            Ok(TransformElaboration::UpToDate) => return Ok(TransformStatus::UpToDate),
+            Ok(TransformElaboration::UpToDate { .. }) => return Ok(TransformStatus::UpToDate),
             // The derivative waits for its input
             Err(TransformElaborateError::InputNotPulled(e)) => {
                 tracing::info!(error = %e, "Waiting for an input to be pulled");
@@ -375,7 +396,10 @@ impl TransformPlanner for TransformPlannerImpl {
             }
             Err(TransformElaborateError::TransformNotDefined(e)) => return Err(e.into()),
             Err(TransformElaborateError::InputsChanged(e)) => return Err(e.into()),
-            Err(e @ TransformElaborateError::InvalidInputInterval(_)) => {
+            Err(
+                e @ (TransformElaborateError::InputNotFound(_)
+                | TransformElaborateError::InvalidInputInterval(_)),
+            ) => {
                 return Err(e.int_err().into());
             }
             Err(TransformElaborateError::Internal(e)) => return Err(e.into()),
@@ -415,7 +439,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let mut steps = Vec::with_capacity(history.transforms.len());
         for (block_hash, block) in history.transforms.into_iter().rev() {
             // Each transform is replayed with the metadata in effect when it ran
-            let (transform_block, source) =
+            let source =
                 VerificationHistory::in_effect(&history.set_transforms, block.sequence_number)
                     .ok_or_else(|| {
                         "Expected a derivative dataset but SetTransform block was not found"
@@ -452,6 +476,7 @@ impl TransformPlanner for TransformPlannerImpl {
                     .ok_or_else(|| TransformInputsChangedError {
                         dataset_handle: target.get_handle().clone(),
                     })?;
+                Self::ensure_consumed_block_present(slice, &datasets_map).await?;
 
                 inputs.push(
                     get_transform_input_from_query_input(slice.clone(), alias, &datasets_map)
@@ -465,7 +490,6 @@ impl TransformPlanner for TransformPlannerImpl {
                     block_ref: odf::BlockRef::Head,
                     head: block_t.prev_block_hash.unwrap().clone(),
                     transform: source.transform,
-                    transform_block,
                     system_time: block.system_time,
                     schema,
                     prev_offset: block_t.event.prev_offset,
@@ -495,7 +519,7 @@ impl TransformPlanner for TransformPlannerImpl {
         let mut seen_inputs = HashSet::new();
         let mut inputs = Vec::new();
         for (_, block) in history.transforms.iter().rev() {
-            let (_, source) =
+            let source =
                 VerificationHistory::in_effect(&history.set_transforms, block.sequence_number)
                     .ok_or_else(|| {
                         "Expected a derivative dataset but SetTransform block was not found"
@@ -507,8 +531,7 @@ impl TransformPlanner for TransformPlannerImpl {
                     let handle = self
                         .dataset_registry
                         .resolve_dataset_handle_by_ref(&input.dataset_ref)
-                        .await
-                        .int_err()?;
+                        .await?;
                     inputs.push(handle);
                 }
             }
@@ -535,7 +558,7 @@ struct VerificationHistory {
     tail_sequence_number: Option<u64>,
     transforms: Vec<(odf::Multihash, odf::MetadataBlock)>,
     finished_range: bool,
-    set_transforms: Vec<(u64, (odf::Multihash, odf::metadata::SetTransform))>,
+    set_transforms: Vec<(u64, odf::metadata::SetTransform)>,
     set_schemas: Vec<(u64, odf::metadata::SetDataSchema)>,
     set_vocabs: Vec<(u64, odf::metadata::SetVocab)>,
 }
@@ -606,9 +629,11 @@ impl VerificationHistory {
                             }
                         }
                     }
-                    odf::metadata::MetadataEvent::SetTransform(e) => state
-                        .set_transforms
-                        .push((block.sequence_number, (hash.clone(), e.clone()))),
+                    odf::metadata::MetadataEvent::SetTransform(e) => {
+                        state
+                            .set_transforms
+                            .push((block.sequence_number, e.clone()));
+                    }
                     odf::metadata::MetadataEvent::SetDataSchema(e) => {
                         state.set_schemas.push((block.sequence_number, e.clone()));
                     }

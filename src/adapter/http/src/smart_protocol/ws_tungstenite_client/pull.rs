@@ -24,6 +24,7 @@ use super::transport::{
     read_phase_payload,
     write_phase_payload,
 };
+use crate::smart_protocol::RemoteRequestAccess;
 use crate::smart_protocol::errors::*;
 use crate::smart_protocol::messages::*;
 use crate::smart_protocol::phases::*;
@@ -193,6 +194,7 @@ impl WsSmartTransferProtocolClient {
         dst: &dyn odf::Dataset,
         object_files: Vec<ObjectFileReference>,
         max_parallel_transfers: usize,
+        addresses: odf::storage::RemoteAddresses,
     ) -> Result<(), SyncError> {
         // TODO: analyze sizes and split on stages
         let object_files_transfer_plan = if object_files.is_empty() {
@@ -231,7 +233,7 @@ impl WsSmartTransferProtocolClient {
             futures::stream::iter(dataset_objects_pull_response.object_transfer_strategies)
                 .map(Ok)
                 .try_for_each_concurrent(/* limit */ max_parallel_transfers, |s| async move {
-                    dataset_import_object_file(dst, s).await
+                    dataset_import_object_file(dst, s, addresses).await
                 })
                 .await?;
         }
@@ -277,10 +279,14 @@ impl WsSmartTransferProtocolClient {
     pub(super) async fn pull_flow(
         &self,
         http_src_url: &Url,
+        src_access: &odf::dataset::RemoteAccess,
         dst: &SyncFromTarget,
         transfer_options: TransferOptions,
     ) -> Result<SyncFromTransfer, SyncError> {
-        let maybe_access_token = self.access_token(http_src_url);
+        let remote = RemoteRequestAccess {
+            headers: src_access.headers_for(http_src_url, self.dataset_credential_resolver())?,
+            addresses: src_access.addresses,
+        };
 
         let (dst_dataset, dst_head) = match dst {
             SyncFromTarget::Existing {
@@ -294,18 +300,13 @@ impl WsSmartTransferProtocolClient {
         // different dataset, so compare the IDs before transferring anything
         if transfer_options.force_update_if_diverged
             && let Some(dst_dataset) = dst_dataset
-            && let Some(mismatch) = Self::find_pull_dataset_id_mismatch(
-                http_src_url,
-                maybe_access_token.as_deref(),
-                dst_dataset,
-            )
-            .await
+            && let Some(mismatch) =
+                Self::find_pull_dataset_id_mismatch(http_src_url, &remote, dst_dataset).await
         {
             return Err(mismatch.into());
         }
 
-        let mut ws_stream =
-            Self::connect(http_src_url, "pull", maybe_access_token.as_deref()).await?;
+        let mut ws_stream = Self::connect(http_src_url, "pull", &remote).await?;
 
         let flow_result = async {
             let ws_stream = &mut ws_stream;
@@ -330,6 +331,7 @@ impl WsSmartTransferProtocolClient {
                                         .compare_heads_with_remote(
                                             dst_dataset.as_metadata_chain(),
                                             http_src_url,
+                                            src_access,
                                             true,
                                             &e,
                                         )
@@ -340,7 +342,7 @@ impl WsSmartTransferProtocolClient {
                                             let maybe_mismatch =
                                                 Self::find_pull_dataset_id_mismatch(
                                                     http_src_url,
-                                                    maybe_access_token.as_deref(),
+                                                    &remote,
                                                     dst_dataset,
                                                 )
                                                 .await;
@@ -440,6 +442,7 @@ impl WsSmartTransferProtocolClient {
                     dst_storage.as_ref(),
                     object_files,
                     transfer_options.max_parallel_transfers,
+                    src_access.addresses,
                 )
                 .await?;
 

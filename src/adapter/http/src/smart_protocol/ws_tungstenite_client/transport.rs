@@ -25,6 +25,7 @@ use url::Url;
 
 use super::WsSmartTransferProtocolClient;
 use crate::OdfSmtpVersion;
+use crate::smart_protocol::RemoteRequestAccess;
 use crate::smart_protocol::error_close::ErrorReplyClose;
 use crate::smart_protocol::errors::{PhaseReadError, PhaseWriteError};
 use crate::smart_protocol::messages::*;
@@ -35,13 +36,17 @@ use crate::ws_common::{self, ReadMessageError, WriteMessageError};
 
 impl WsSmartTransferProtocolClient {
     /// Opens the protocol's web socket at `flow` ("pull" or "push") of the
-    /// dataset endpoint
+    /// dataset endpoint. Its host is checked against the addresses of `access`
+    /// before the socket resolves it again to connect
     pub(super) async fn connect(
         http_dataset_url: &Url,
         flow: &str,
-        maybe_access_token: Option<&str>,
+        access: &RemoteRequestAccess,
     ) -> Result<TungsteniteStream, SyncError> {
         let ws_url = Self::generate_ws_url(http_dataset_url, flow);
+        access.addresses.check_host(&ws_url).await.map_err(|e| {
+            odf::dataset::UnsupportedProtocolError::refused_address(http_dataset_url, &e)
+        })?;
 
         tracing::debug!(%ws_url, flow, "Connecting smart protocol web socket");
 
@@ -50,12 +55,7 @@ impl WsSmartTransferProtocolClient {
             OdfSmtpVersion::name(),
             http::HeaderValue::from(SMART_TRANSFER_PROTOCOL_VERSION),
         );
-        if let Some(access_token) = maybe_access_token {
-            request.headers_mut().append(
-                http::header::AUTHORIZATION,
-                http::HeaderValue::from_str(&format!("Bearer {access_token}")).int_err()?,
-            );
-        }
+        request.headers_mut().extend(access.headers.clone());
 
         match connect_async(request).await {
             Ok((ws_stream, _)) => Ok(ws_stream),

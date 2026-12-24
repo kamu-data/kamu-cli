@@ -30,6 +30,9 @@ pub struct FlowState {
     pub timing: FlowTimingRecords,
     /// Associated task IDs
     pub task_ids: Vec<ts::TaskID>,
+    /// The `Task` resource running the last of the tasks, or `None` if that one
+    /// is a legacy task
+    pub last_task_resource_id: Option<odf::ResourceID>,
     /// Flow outcome
     pub outcome: Option<FlowOutcome>,
     /// Flow config snapshot on the moment when flow was initiated
@@ -57,6 +60,23 @@ pub struct FlowTimingRecords {
 }
 
 impl FlowState {
+    /// A flow just initiated by polling
+    #[cfg(feature = "testing")]
+    pub fn new_test(flow_binding: FlowBinding) -> Self {
+        let now = Utc::now();
+        let initiated = FlowEventInitiated {
+            event_time: now,
+            flow_id: FlowID::new(1),
+            flow_binding,
+            activation_cause: FlowActivationCause::AutoPolling(FlowActivationCauseAutoPolling {
+                activation_time: now,
+            }),
+            config_snapshot: None,
+            retry_policy: None,
+        };
+        Self::apply(None, initiated.into()).unwrap()
+    }
+
     /// Nothing but the schedule asked for this flow
     pub fn is_activated_by_schedule_only(&self) -> bool {
         self.activation_causes
@@ -89,6 +109,15 @@ impl FlowState {
             FlowStatus::Running
         } else {
             FlowStatus::Waiting
+        }
+    }
+
+    /// The latest task, if the flow still waits for it to finish
+    pub fn awaited_task_id(&self) -> Option<ts::TaskID> {
+        if self.outcome.is_none() && self.timing.awaiting_executor_since.is_some() {
+            self.task_ids.last().copied()
+        } else {
+            None
         }
     }
 
@@ -155,6 +184,7 @@ impl Projection for FlowState {
                         completed_at: None,
                     },
                     task_ids: vec![],
+                    last_task_resource_id: None,
                     config_snapshot,
                     outcome: None,
                     retry_policy,
@@ -268,6 +298,7 @@ impl Projection for FlowState {
                     E::TaskScheduled(FlowEventTaskScheduled {
                         event_time,
                         task_id,
+                        task_resource_id,
                         ..
                     }) => {
                         if s.outcome.is_some() || s.timing.scheduled_for_activation_at.is_none() {
@@ -277,6 +308,7 @@ impl Projection for FlowState {
                             task_ids.push(task_id);
                             Ok(FlowState {
                                 task_ids,
+                                last_task_resource_id: task_resource_id,
                                 timing: FlowTimingRecords {
                                     first_activated_at: s
                                         .timing
@@ -320,8 +352,7 @@ impl Projection for FlowState {
                         ..
                     }) => {
                         if !s.task_ids.contains(&task_id)
-                            || s.timing.running_since.is_none()
-                            || s.start_condition.is_some()
+                            || s.timing.awaiting_executor_since.is_none()
                         {
                             Err(ProjectionError::new(Some(s), event))
                         } else if s.outcome.is_some() {
@@ -331,6 +362,11 @@ impl Projection for FlowState {
                             let timing = FlowTimingRecords {
                                 last_attempt_finished_at: Some(event_time),
                                 ..s.timing
+                            };
+                            // The start condition is still set if the task never ran
+                            let s = FlowState {
+                                start_condition: None,
+                                ..s
                             };
                             match task_outcome {
                                 ts::TaskOutcome::Success(task_result) => Ok(FlowState {
@@ -375,9 +411,13 @@ impl Projection for FlowState {
                         }
                     }
 
-                    E::Completed(FlowEventCompleted { event_time, .. }) => {
-                        if let Some(outcome) = &s.outcome {
-                            if let FlowOutcome::Aborted = outcome {
+                    E::Completed(FlowEventCompleted {
+                        event_time,
+                        ref outcome,
+                        ..
+                    }) => {
+                        if let Some(own_outcome) = &s.outcome {
+                            if let FlowOutcome::Aborted = own_outcome {
                                 Err(ProjectionError::new(Some(s), event))
                             } else {
                                 let timing = FlowTimingRecords {
@@ -386,6 +426,21 @@ impl Projection for FlowState {
                                 };
                                 Ok(FlowState { timing, ..s })
                             }
+                        } else if let FlowOutcome::Failed(_) = outcome
+                            && s.timing.awaiting_executor_since.is_none()
+                        {
+                            // Failed before it had a task to wait for
+                            Ok(FlowState {
+                                outcome: Some(outcome.clone()),
+                                timing: FlowTimingRecords {
+                                    scheduled_for_activation_at: None,
+                                    last_attempt_finished_at: Some(event_time),
+                                    completed_at: Some(event_time),
+                                    ..s.timing
+                                },
+                                start_condition: None,
+                                ..s
+                            })
                         } else {
                             Err(ProjectionError::new(Some(s), event))
                         }

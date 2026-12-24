@@ -22,9 +22,14 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
 
     catalog_builder.add::<FlowAbortHelper>();
     catalog_builder.add::<FlowSchedulingServiceImpl>();
+    catalog_builder.add::<FlowTaskService>();
+    catalog_builder.add::<FlowTaskProgressService>();
+    catalog_builder.add::<FlowTaskMessageConsumer>();
 
     catalog_builder.add::<FlowProcessStateProjector>();
     catalog_builder.add::<FlowActivationLinkProjector>();
+
+    catalog_builder.add::<FlowControllerSystemGC>();
 
     catalog_builder.add::<FlowAgentImpl>();
     catalog_builder.add::<FlowAgentMetrics>();

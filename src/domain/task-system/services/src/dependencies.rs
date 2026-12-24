@@ -9,7 +9,7 @@
 
 use dill::CatalogBuilder;
 use kamu_resources_services::register_resource_service_layer_without_controller;
-use kamu_task_system::TaskResource;
+use kamu_task_system::{ProbeTaskKind, TaskResource};
 
 use crate::*;
 
@@ -46,6 +46,8 @@ pub fn register_worker_dependencies(catalog_builder: &mut CatalogBuilder) {
 pub fn register_task_resource_dependencies(catalog_builder: &mut CatalogBuilder) {
     register_resource_service_layer_without_controller::<TaskResource>(catalog_builder);
     register_task_condition_schema_dispatchers(catalog_builder);
+    catalog_builder.add::<TaskKindRegistry>();
+    catalog_builder.add::<TypedTaskKindSpec<ProbeTaskKind>>();
     catalog_builder.add::<TaskSpecPreApply>();
     catalog_builder.add::<TaskResourcePlacement>();
     catalog_builder.add::<TaskResourceOperationGuard>();

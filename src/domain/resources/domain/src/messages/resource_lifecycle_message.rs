@@ -228,6 +228,22 @@ impl ResourceLifecycleMessageStatusUpdated {
             && self.status.reconciled_generation == Some(self.resource.headers.generation)
             && self.status.reconciled_at == Some(self.event_time)
     }
+
+    /// The condition `C` as this update set it, when its value travels with
+    /// the message
+    pub fn changed_condition<C: odf::metadata::resources::ResourceConditionType>(
+        &self,
+    ) -> Option<Result<C, serde_json::Error>> {
+        use ResourceLifecycleMessageConditionChange as Change;
+
+        match self
+            .changed_conditions
+            .get(&TypeUri::new_unchecked(C::type_uri_str()))?
+        {
+            Change::Set { value } => Some(C::from_json(value.clone())),
+            Change::SetEmpty | Change::Removed => None,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

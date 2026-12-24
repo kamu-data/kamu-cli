@@ -456,10 +456,16 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
   or purged. Of the other parts, the account and the type must match, since they never change; the
   name is not checked. A reference by name is always resolved, since another resource may have taken
   the name.
+- **An owner may be something that is not stored as a resource,** such as a flow, if it has a
+  permanent resource ID. Only code can name one, in `ApplyResourceParams::non_resource_owner`: it is
+  added after the other owners without a lookup, in the account of the resource, and stored the same
+  way. A manifest can neither add nor drop such an owner: naming a new one is rejected, and omitting
+  a current one keeps it.
 - **The set of owner IDs is what counts as the value:** another order changes nothing. A changed set
   bumps the generation like any headers change.
-- **An apply that omits the references clears them,** as it does labels. Code that rebuilds the
-  headers of an existing resource carries them over, as `DatasetEnvVarMutationAdapter` does.
+- **An apply that omits the references clears them,** as it does labels, except owners that are not
+  resources. Code that rebuilds the headers of an existing resource carries them over, as
+  `DatasetEnvVarMutationAdapter` does.
 - **A dry run of a batch does not see the resources the batch creates,** so it rejects a resource
   owned by one of them, which applying the batch accepts.
 - **The references form a graph that may have cycles.** Only a resource owning itself is rejected:
@@ -785,7 +791,7 @@ owns, and the row goes with the owned resource.
 | How | Tables |
 | --- | --- |
 | By the purge itself | `resource_events` |
-| They outlive the resource, with the reason | `accounts`, `dataset_entries`: the permanent resource IDs of accounts and datasets, which are not stored as resources |
+| They outlive the resource, with the reason | `accounts`, `dataset_entries`, `flows`: the permanent resource IDs of accounts, datasets and flows, which are not stored as resources |
 
 Both lists and the contract test are in the storage tests
 ([`resource_keyed_table.rs`](/src/infra/resources/repo-tests/src/resource_keyed_table.rs)). The
@@ -848,6 +854,8 @@ resolves account selectors; who may act on a resolved account is decided per typ
   (`CurrentAccountSubject`) and checks access for the `Principal` the CLI catalog registers beside
   it ([identity](identity.md#who-registers-it)); the same rules apply for cross-account targeting.
   Background work runs as `Principal::Node`, which the default rule lets target any account.
+- **Resources of the node** belong to the [node as an owner](identity.md#the-principal), not to an
+  account, so no selector finds them. Administrators reach them by UID; others get not-found.
 - **UID belonging to a different account.** A ref with a UID and no account finds the resource in
   any account, for get, render, handles and delete. Then the operation guard decides whether the
   principal may read it there ([below](#per-type-guard-and-placement)), before its type or name is
@@ -896,7 +904,8 @@ Where each operation is decided:
   account from the resource.
 - **An allowed `List` must not include a resource `Read` would hide.** A guard may allow more when
   the search is filtered: `ResourceListTargets.all_readable` says that the principal may read every
-  target dataset, so `Task` lets them list the tasks of those datasets in any account.
+  target dataset, and `Task` lets those who also maintain every target list the tasks of those
+  datasets in any account, as only maintainers read syncs.
 - **The principal of an apply** is the one in its `CreationProvenance`, so internal producers are
   checked as the node.
 - **An apply its caller has authorized** skips the check (`ApplyResourceAccessCheck::CheckedByCaller`).
@@ -2294,6 +2303,24 @@ case-insensitive matching and trip the CLI's duplicate-selector check; see
 | `https://opendatafabric.org/schemas/config/v1alpha1/VariableSet` | `VariableSet` | `variablesets`, `vs` | `spec.variables` (name → `{ value }`; accepts scalar shorthand on input via ODF's `StructOrString`, but always round-trips as the structured `{ value }` form once parsed — RFC-adopted, see [`VariableSetSpec`](/src/domain/configuration/domain/src/resources/variable_set/spec.rs)) | Projects variable entries; status uses the standard ODF resource status. |
 | `https://opendatafabric.org/schemas/config/v1alpha1/SecretSet` | `SecretSet` | `secretsets`, `ss` | `spec.secrets` (name → plaintext / `{ value }` / `{ value, contentEncoding: jwe }`) | Materializes an **encrypted** read-side projection (`SecretSetEntry`) for consumers (see [Secret handling](#secret-handling-invariant) for where encryption actually happens). |
 
+### Values referenced by other resources
+
+A resource that needs a configured value, such as the token of a sync task, names it by an ODF
+`ValueRef`: a set by ID, or by type and name with an optional account, and a `path`, the key of the
+entry. `ConfigValueResolver`
+([`config_value_resolver_impl.rs`](/src/domain/configuration/services/src/services/config_value_resolver_impl.rs))
+serves both steps for a principal:
+
+| Method | Does |
+| --- | --- |
+| `resolve_value_handle` | turns the reference into a `ValueHandle`, looking a name up in the reference's account, or else in the account the caller passes; the key is not checked yet |
+| `get_value` | reads the current value of a handle as a `SecretString`, decrypting a secret |
+
+Both read the accepted **spec**, not the projection: a value can be used as soon as its set is
+applied, even in the same manifest as the resource that uses it. A set being deleted, one of an
+account the principal may not use (`ResourceAccountAccessPort`), and a missing key are all
+`ConfigValueNotFoundError`, so the result does not reveal which sets exist.
+
 ### Legacy dataset association — the `legacy-config-target-dataset` label
 
 > **Temporary.** This label exists only to keep pre-resources ingest flows working, and is expected
@@ -2363,8 +2390,8 @@ security boundary: nothing validates the label value on write, so any account ma
 DID on a resource it owns, and an unscoped lookup would let a stranger inject variables into someone
 else's ingest — or shadow them with a `SecretSet`, which overrides variables regardless of age. The
 query is served by the `resource_labels_projection` covering index
-([label filtering](resources-label-filtering.md#resource_labels_projection-index)), so it is as cheap
-as the association table it replaced.
+([label filtering](resources-label-filtering.md#resource_labels_projection-index)), so it reads
+only that index.
 
 **Ordering.** The binding table had an explicit `binding_order` column. The label has no such field,
 so ties are broken by `created_at ASC, resource_id ASC` — oldest wins within each kind, and secrets

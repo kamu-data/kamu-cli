@@ -19,14 +19,23 @@ use kamu_resources::{
     ResourceSpecPreApplyContext,
     ResourceSpecPreApplyOutcome,
 };
-use kamu_task_system::{TaskResource, TaskResourceSpec, TaskResourceSpecInput};
+use kamu_task_system::{
+    TaskResource,
+    TaskResourceSpec,
+    TaskResourceSpecInput,
+    TaskSpecCanonicalizationError,
+};
 
-use crate::TaskTargetAccessHelper;
+use crate::{TaskKindRegistry, TaskTargetAccessHelper};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Prepares a task's spec for every kind alike: its kind must have a plug-in,
+/// its common fields are canonicalized and its target is resolved, then its
+/// kind's plug-in prepares the rest
 pub struct TaskSpecPreApply {
     dataset_entry_service: Arc<dyn DatasetEntryService>,
+    task_kind_registry: Arc<TaskKindRegistry>,
     target_access_helper: TaskTargetAccessHelper,
 }
 
@@ -35,11 +44,13 @@ pub struct TaskSpecPreApply {
 impl TaskSpecPreApply {
     pub fn new(
         dataset_entry_service: Arc<dyn DatasetEntryService>,
+        task_kind_registry: Arc<TaskKindRegistry>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
             dataset_entry_service,
+            task_kind_registry,
             target_access_helper: TaskTargetAccessHelper::new(
                 dataset_permission_checker,
                 rebac_service,
@@ -165,33 +176,72 @@ impl ResourceSpecPreApply<TaskResource> for TaskSpecPreApply {
     ) -> Result<ResourceSpecPreApplyOutcome<TaskResource>, InternalError> {
         use ApplyResourceRejectionCategory as C;
 
-        let target_ref = new_spec.target_ref();
-        let spec = match new_spec.into_unresolved() {
-            Ok(spec) => spec,
+        let Some(kind) = self.task_kind_registry.get(new_spec.kind()) else {
+            let error = TaskSpecCanonicalizationError::KindNotSupported {
+                kind: new_spec.kind().to_string(),
+            };
+            return Ok(Self::rejected(
+                C::BusinessValidationFailed,
+                error.to_string(),
+            ));
+        };
+
+        let kind_name = kind.kind();
+        let (common, target_ref, params) = match new_spec {
+            TaskResourceSpecInput::Manifest(manifest) => {
+                if let Err(err) = kind.check_manifest(&manifest) {
+                    return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string()));
+                }
+                match manifest.common.into_unresolved() {
+                    Ok(common) => (common, manifest.target, manifest.params),
+                    Err(err) => {
+                        return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string()));
+                    }
+                }
+            }
+            TaskResourceSpecInput::Canonical(spec) => (
+                spec.common().clone(),
+                spec.target().cloned().map(Into::into),
+                spec.params().clone(),
+            ),
+        };
+        let common = match common.canonicalized() {
+            Ok(common) => common,
             Err(err) => return Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
         };
 
-        let target = if spec.has_target_field() {
-            let Some(target_ref) = target_ref else {
-                return Ok(Self::rejected(
-                    C::BusinessValidationFailed,
-                    format!("a task of kind '{}' needs a target", spec.kind()),
-                ));
-            };
-            match self.resolve_target(&target_ref, &context).await? {
+        let target = match (kind.has_target(), target_ref) {
+            (true, Some(target_ref)) => match self.resolve_target(&target_ref, &context).await? {
                 Ok(target) => Some(target),
                 Err(rejection) => return Ok(ResourceSpecPreApplyOutcome::Rejected(rejection)),
+            },
+            (true, None) => {
+                return Ok(Self::rejected(
+                    C::BusinessValidationFailed,
+                    format!("a task of kind '{kind_name}' needs a target"),
+                ));
             }
-        } else {
-            None
+            (false, Some(_)) => {
+                return Ok(Self::rejected(
+                    C::BusinessValidationFailed,
+                    format!("a task of kind '{kind_name}' takes no target"),
+                ));
+            }
+            (false, None) => None,
         };
 
-        match spec.canonicalized(target) {
-            Ok(spec) => Ok(ResourceSpecPreApplyOutcome::Prepared(
-                TaskResourceSpecInput::Canonical(spec),
+        let spec = TaskResourceSpec::new(kind_name, common, target, params);
+        Ok(match kind.prepare(spec, &context).await? {
+            // The stored spec stays when the new one means the same task, so
+            // that apply sees no change
+            Ok(spec) => ResourceSpecPreApplyOutcome::Prepared(TaskResourceSpecInput::Canonical(
+                match context.maybe_current_spec {
+                    Some(current) if kind.same_spec(current, &spec) => current.clone(),
+                    Some(_) | None => spec,
+                },
             )),
-            Err(err) => Ok(Self::rejected(C::BusinessValidationFailed, err.to_string())),
-        }
+            Err(rejection) => ResourceSpecPreApplyOutcome::Rejected(rejection),
+        })
     }
 }
 

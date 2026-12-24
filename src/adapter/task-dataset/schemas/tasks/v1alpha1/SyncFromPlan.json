@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/SyncFromPlan",
+  "title": "Sync from plan",
+  "description": "A TaskPlan: what a pull from a remote dataset starts from. Shown for inspection only: a task that is run again pulls into the dataset as it is by then.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "SyncFromPlan"
+    },
+    "expectedHead": {
+      "type": "string",
+      "description": "Head of the local dataset that the commit expects; the task commits nothing if it has moved. Left out for a dataset without one"
+    }
+  }
+}

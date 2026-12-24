@@ -80,9 +80,10 @@ Transactions are opened at five levels only. Everything else runs in the caller'
   ([resources framework](resources-framework.md#resource-controllers)).
 
 A job is the same code for the CLI and for flows: legacy task runners only map a task definition to
-a job and the job's result to a task outcome. Long-running work is headed for the task system. Task
-workers will take the jobs' place for flows, and CLI commands will submit tasks and wait for them
-rather than call jobs, which makes them work the same against a remote node
+a job and the job's result to a task outcome. The [workers of `Task`
+resources](task-resources.md#6-running-a-task) run the jobs too, and record their progress in the job's own
+transactions, through [job hooks](dataset-operations.md#job-hooks). CLI commands will submit
+tasks and wait for them rather than call jobs, which makes them work the same against a remote node
 ([IaC task system](https://github.com/kamu-data/kamu-node/issues/348)).
 
 ### 3.2 Inside a level

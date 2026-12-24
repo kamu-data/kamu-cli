@@ -12,11 +12,13 @@
 mod projections;
 mod repositories;
 mod resources;
+mod services;
 mod validation;
 mod values;
 
 pub use projections::*;
 pub use repositories::*;
 pub use resources::*;
+pub use services::*;
 pub use validation::*;
 pub use values::*;

@@ -40,9 +40,9 @@ serde_json = { version = "1", default-features = false }
 strum = { version = "0.28", features = [
     "derive",
 ] }
-tokio = { version = "1", default-features = false, features = [
+uuid = { version = "1", default-features = false, features = [
+    "v4",
 ] }
-tracing = { version = "0.1", default-features = false }
 
 
 [dev-dependencies]
@@ -52,4 +52,8 @@ kamu-flow-system-repo-tests = { workspace = true }
 test-group = { version = "1" }
 test-log = { version = "0.2", features = [
     "trace",
+] }
+tokio = { version = "1", default-features = false, features = [
+    "macros",
+    "rt",
 ] }

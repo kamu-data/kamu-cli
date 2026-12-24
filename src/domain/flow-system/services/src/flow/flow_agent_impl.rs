@@ -21,13 +21,22 @@ use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::InternalError;
 use kamu_datasets::JOB_KAMU_DATASETS_DEPENDENCY_GRAPH_INDEXER;
 use kamu_flow_system::*;
+use kamu_resources::ApplyResourceRejection;
 use kamu_task_system::*;
 use messaging_outbox::*;
 use time_source::SystemTimeSource;
 use tracing::Instrument as _;
 use wakeup_listener::{WakeHint, WakeupListener, WakeupListenerConfig};
 
-use crate::{FlowAbortHelper, FlowAgentMetrics, FlowCompletionMetrics, FlowSchedulingServiceImpl};
+use crate::{
+    CreateFlowTaskError,
+    FlowAbortHelper,
+    FlowAgentMetrics,
+    FlowCompletionMetrics,
+    FlowSchedulingServiceImpl,
+    FlowTaskProgressService,
+    FlowTaskService,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -190,7 +199,8 @@ impl FlowAgentImpl {
                             )],
                             None,
                         )
-                        .await?;
+                        .await
+                        .int_err()?;
                 }
             }
         }
@@ -303,8 +313,7 @@ impl FlowAgentImpl {
                 ))]
                 |catalog| -> Result<_, ActivateFlowError> {
                     self.schedule_flow_task(catalog, &mut flow, activation_time)
-                        .await?;
-                    Ok(())
+                        .await
                 }
             );
             self.metrics.on_activation(
@@ -315,7 +324,7 @@ impl FlowAgentImpl {
             );
 
             match result {
-                Ok(()) => {}
+                Ok(_) => {}
                 Err(ActivateFlowError::ConcurrentModification) => {
                     // The store is re-read on the next iteration
                     tracing::info!(
@@ -435,16 +444,94 @@ impl FlowAgentImpl {
         target_catalog: Catalog,
         flow: &mut Flow,
         schedule_time: DateTime<Utc>,
-    ) -> Result<TaskID, ActivateFlowError> {
+    ) -> Result<Option<TaskID>, ActivateFlowError> {
         // Find a controller for this flow type
         let flow_controller =
             get_flow_controller_from_catalog(&target_catalog, &flow.flow_binding.flow_type)?;
 
-        // Controller should create a logical plan that corresponds to the flow type
-        let logical_plan = flow_controller
-            .build_task_logical_plan(flow)
-            .await
+        let maybe_task_resource = match self.agent_config.task_system {
+            FlowTaskSystem::Legacy => None,
+            FlowTaskSystem::New => flow_controller.build_task_request(flow).await?,
+        };
+        let (task_id, maybe_task_resource_id) = match maybe_task_resource {
+            Some(task_resource) => {
+                let flow_task_service = target_catalog.get_one::<FlowTaskService>().unwrap();
+                match flow_task_service
+                    .create_task(flow.flow_id, task_resource)
+                    .await
+                {
+                    Ok((task_id, task_resource_id)) => (task_id, Some(task_resource_id)),
+                    Err(CreateFlowTaskError::Rejected(rejection)) => {
+                        self.fail_flow_before_task(&target_catalog, flow, schedule_time, rejection)
+                            .await?;
+                        return Ok(None);
+                    }
+                    Err(CreateFlowTaskError::Internal(e)) => return Err(e.into()),
+                }
+            }
+            None => {
+                let task_id =
+                    Self::create_legacy_task(&target_catalog, flow_controller.as_ref(), flow)
+                        .await?;
+                (task_id, None)
+            }
+        };
+
+        flow.set_relevant_start_condition(
+            schedule_time,
+            FlowStartCondition::Executor(FlowStartConditionExecutor { task_id }),
+        )
+        .int_err()?;
+
+        flow.on_task_scheduled(schedule_time, task_id, maybe_task_resource_id)
             .int_err()?;
+
+        Self::save_activated(&target_catalog, flow).await?;
+        Ok(Some(task_id))
+    }
+
+    /// A refused task would be refused again, so the flow fails for good
+    async fn fail_flow_before_task(
+        &self,
+        target_catalog: &Catalog,
+        flow: &mut Flow,
+        now: DateTime<Utc>,
+        rejection: ApplyResourceRejection,
+    ) -> Result<(), ActivateFlowError> {
+        tracing::warn!(
+            flow_id = %flow.flow_id,
+            reason = %rejection.message,
+            "Flow failed as its task was refused"
+        );
+        let error = TaskError::general(
+            format!("The task of the flow was refused: {}", rejection.message),
+            false,
+        );
+        flow.fail_before_task(now, error).int_err()?;
+        Self::save_activated(target_catalog, flow).await?;
+        self.completion_metrics.on_flow_finished(flow);
+        Ok(())
+    }
+
+    async fn save_activated(
+        target_catalog: &Catalog,
+        flow: &mut Flow,
+    ) -> Result<(), ActivateFlowError> {
+        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
+        flow.save(flow_event_store.as_ref())
+            .await
+            .map_err(|e| match e {
+                SaveError::ConcurrentModification(_) => ActivateFlowError::ConcurrentModification,
+                e @ SaveError::Internal(_) => ActivateFlowError::Internal(e.int_err()),
+            })
+    }
+
+    async fn create_legacy_task(
+        target_catalog: &Catalog,
+        flow_controller: &dyn FlowController,
+        flow: &FlowState,
+    ) -> Result<TaskID, InternalError> {
+        let logical_plan = flow_controller.build_task_logical_plan(flow).await?;
 
         let task_scheduler = target_catalog.get_one::<dyn TaskScheduler>().unwrap();
         let task = task_scheduler
@@ -457,26 +544,6 @@ impl FlowAgentImpl {
             )
             .await
             .int_err()?;
-
-        flow.set_relevant_start_condition(
-            schedule_time,
-            FlowStartCondition::Executor(FlowStartConditionExecutor {
-                task_id: task.task_id,
-            }),
-        )
-        .int_err()?;
-
-        flow.on_task_scheduled(schedule_time, task.task_id)
-            .int_err()?;
-
-        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
-        flow.save(flow_event_store.as_ref())
-            .await
-            .map_err(|e| match e {
-                SaveError::ConcurrentModification(_) => ActivateFlowError::ConcurrentModification,
-                e @ SaveError::Internal(_) => ActivateFlowError::Internal(e.int_err()),
-            })?;
-
         Ok(task.task_id)
     }
 
@@ -588,19 +655,16 @@ impl FlowAgentTestDriver for FlowAgentImpl {
         target_catalog: &Catalog,
         flow_id: FlowID,
         schedule_time: DateTime<Utc>,
-    ) -> Result<TaskID, InternalError> {
+    ) -> Result<Option<TaskID>, InternalError> {
         let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
 
         let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
             .await
             .int_err()?;
 
-        let task_id = self
-            .schedule_flow_task(target_catalog.clone(), &mut flow, schedule_time)
+        self.schedule_flow_task(target_catalog.clone(), &mut flow, schedule_time)
             .await
-            .int_err()?;
-
-        Ok(task_id)
+            .int_err()
     }
 }
 
@@ -620,97 +684,40 @@ impl MessageConsumerT<TaskProgressMessage> for FlowAgentImpl {
     ) -> Result<(), InternalError> {
         tracing::debug!(received_message = ?message, "Received task progress message");
 
-        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
+        let task_metadata = match message {
+            TaskProgressMessage::Running(message) => &message.task_metadata,
+            TaskProgressMessage::Finished(message) => &message.task_metadata,
+        };
+        // Not every task belongs to a flow
+        let Some(flow_id) = Self::flow_id_from_task_metadata(task_metadata)? else {
+            return Ok(());
+        };
 
+        let flow_event_store = target_catalog.get_one::<dyn FlowEventStore>().unwrap();
+        let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
+            .await
+            .int_err()?;
+
+        let flow_task_progress_service =
+            target_catalog.get_one::<FlowTaskProgressService>().unwrap();
         match message {
             TaskProgressMessage::Running(message) => {
-                // Is this a task associated with flows?
-                let maybe_flow_id = Self::flow_id_from_task_metadata(&message.task_metadata)?;
-                if let Some(flow_id) = maybe_flow_id {
-                    let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
-                        .await
-                        .int_err()?;
-                    if flow.status() != FlowStatus::Finished {
-                        flow.on_task_running(message.event_time, message.task_id)
-                            .int_err()?;
-                        flow.save(flow_event_store.as_ref()).await.int_err()?;
-                    } else {
-                        tracing::info!(
-                            flow_id = %flow.flow_id,
-                            flow_status = %flow.status(),
-                            task_id = %message.task_id,
-                            "Flow ignores notification about running task as no longer relevant"
-                        );
-                    }
-                }
+                flow_task_progress_service
+                    .on_task_running(&mut flow, message.task_id, message.event_time)
+                    .await
             }
             TaskProgressMessage::Finished(message) => {
-                // Is this a task associated with flows?
-                let maybe_flow_id = Self::flow_id_from_task_metadata(&message.task_metadata)?;
-                if let Some(flow_id) = maybe_flow_id {
-                    let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
-                        .await
-                        .int_err()?;
-
-                    if flow.status() != FlowStatus::Finished {
-                        flow.on_task_finished(
-                            message.event_time,
-                            message.task_id,
-                            message.outcome.clone(),
-                        )
-                        .int_err()?;
-                        flow.save(flow_event_store.as_ref()).await.int_err()?;
-
-                        // The outcome might not be final in case of retrying flows.
-                        // If the flow is still retrying, await for the result of the next task
-                        if flow.outcome.is_some() {
-                            // Handle flow failure if it reached a terminal state
-                            if message.outcome.is_failure() {
-                                let recoverable = message.outcome.is_recoverable_failure();
-                                if recoverable {
-                                    tracing::warn!(
-                                        flow_id = %flow.flow_id,
-                                        "Flow has reached a failed state after exhausting all retries"
-                                    );
-                                } else {
-                                    tracing::warn!(
-                                        flow_id = %flow.flow_id,
-                                        "Flow has reached a failed state after unrecoverable failure"
-                                    );
-                                }
-                            }
-
-                            // In case of success: propagate success and dispatch sensitive events
-                            if let Some(task_result) = flow.try_task_result_as_ref()
-                                && !task_result.is_empty()
-                            {
-                                let flow_controller = get_flow_controller_from_catalog(
-                                    target_catalog,
-                                    &flow.flow_binding.flow_type,
-                                )?;
-
-                                flow_controller
-                                    .propagate_success(&flow, task_result, message.event_time)
-                                    .await
-                                    .int_err()?;
-                            }
-
-                            // Last, as a failure above rolls the completion back
-                            self.completion_metrics.on_flow_finished(&flow);
-                        }
-                    } else {
-                        tracing::info!(
-                            flow_id = %flow.flow_id,
-                            flow_status = %flow.status(),
-                            task_id = %message.task_id,
-                            "Flow ignores notification about finished task as no longer relevant"
-                        );
-                    }
-                }
+                flow_task_progress_service
+                    .on_task_finished(
+                        &mut flow,
+                        message.task_id,
+                        message.event_time,
+                        &message.outcome,
+                    )
+                    .await
             }
         }
-
-        Ok(())
+        .int_err()
     }
 }
 

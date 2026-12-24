@@ -1,0 +1,22 @@
+{
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/TaskSpec",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "ODF's TaskSpec with Kamu's task kinds added, named by URI. Every spec valid against ODF's schema is valid here.",
+  "oneOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpec"
+    },
+    {
+      "$ref": "https://kamu.dev/schemas/tasks/v1alpha1/PollingIngest"
+    },
+    {
+      "$ref": "https://kamu.dev/schemas/tasks/v1alpha1/Probe"
+    },
+    {
+      "$ref": "https://kamu.dev/schemas/tasks/v1alpha1/ResetToMetadata"
+    },
+    {
+      "$ref": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery"
+    }
+  ]
+}

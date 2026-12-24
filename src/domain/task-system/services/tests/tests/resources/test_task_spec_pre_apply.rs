@@ -14,8 +14,8 @@ use kamu_resources::{
     ApplyResourceRejectionCategory,
     DeclarativeResourceState,
 };
-use kamu_task_system::TaskResourceSpec;
-use kamu_task_system_services::testing::BaseTaskServiceHarness;
+use kamu_task_system::{ProbeTaskKind, TypedTaskKind};
+use kamu_task_system_services::testing::{BaseTaskServiceHarness, FakeDatasetTaskKind};
 use pretty_assertions::{assert_eq, assert_matches};
 use serde_json::json;
 
@@ -37,7 +37,10 @@ async fn test_target_is_resolved_from_every_reference_form() {
 
     for reference in references {
         let state = harness
-            .apply_task_as_admin(json!({"kind": "Transform", "target": reference}))
+            .apply_task_as_admin(BaseTaskServiceHarness::fake_dataset_spec(
+                reference.clone(),
+                json!({}),
+            ))
             .await;
 
         assert_eq!(state.spec().target(), Some(&dataset), "{reference}");
@@ -56,7 +59,7 @@ async fn test_missing_target_dataset_is_rejected() {
             ADMIN,
             None,
             None,
-            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         )
         .await
         .unwrap();
@@ -78,16 +81,34 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
 
     let cases = [
         (
-            json!({"kind": "Transform"}),
-            "a task of kind 'Transform' needs a target",
+            json!({"kind": FakeDatasetTaskKind::KIND}),
+            format!(
+                "a task of kind '{}' needs a target",
+                FakeDatasetTaskKind::KIND
+            ),
         ),
         (
-            json!({"kind": "Transform", "target": "Dataset:alice/foo", "serviceAccount": "User:bot"}),
-            "serviceAccount is not supported yet",
+            BaseTaskServiceHarness::fake_dataset_spec(
+                "Dataset:alice/foo",
+                json!({"serviceAccount": "User:bot"}),
+            ),
+            "serviceAccount is not supported yet".to_string(),
         ),
         (
-            json!({"kind": "SyncFrom", "target": "Dataset:alice/foo", "source": {"url": "odf+https://a/b"}}),
-            "task kind 'SyncFrom' is not supported yet",
+            json!({"kind": "Teleport"}),
+            "task kind 'Teleport' is not supported yet".to_string(),
+        ),
+        (
+            json!({"kind": "Ingest", "target": "Dataset:alice/foo"}),
+            "task kind 'Ingest' is not supported yet".to_string(),
+        ),
+        (
+            BaseTaskServiceHarness::probe_spec(json!({"target": "Dataset:alice/foo"})),
+            "unknown field `target`".to_string(),
+        ),
+        (
+            BaseTaskServiceHarness::probe_spec(json!({"speed": 1})),
+            "unknown field `speed`".to_string(),
         ),
     ];
 
@@ -99,7 +120,11 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
             rejection.category,
             ApplyResourceRejectionCategory::BusinessValidationFailed
         );
-        assert_eq!(rejection.message, expected_message);
+        assert!(
+            rejection.message.starts_with(&expected_message),
+            "{}",
+            rejection.message
+        );
     }
 }
 
@@ -109,21 +134,35 @@ async fn test_specs_the_node_cannot_run_are_rejected() {
 async fn test_identical_reapply_changes_nothing() {
     let harness = BaseTaskServiceHarness::new().await;
     harness.add_dataset("alice", "foo").await;
-    let spec = json!({"kind": "Transform", "target": "Dataset:alice/foo"});
 
-    let first = harness
-        .apply_task(ADMIN, None, Some("t1"), spec.clone())
-        .await
-        .unwrap()
-        .expect_applied();
-    let second = harness
-        .apply_task(ADMIN, None, Some("t1"), spec)
-        .await
-        .unwrap()
-        .expect_applied();
+    for (name, spec) in [
+        (
+            "t1",
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
+        ),
+        (
+            "t2",
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({"value": 1})),
+        ),
+        (
+            "t3",
+            BaseTaskServiceHarness::probe_spec(json!({"duration": "1s"})),
+        ),
+    ] {
+        let first = harness
+            .apply_task(ADMIN, None, Some(name), spec.clone())
+            .await
+            .unwrap()
+            .expect_applied();
+        let second = harness
+            .apply_task(ADMIN, None, Some(name), spec)
+            .await
+            .unwrap()
+            .expect_applied();
 
-    assert_eq!(second.outcome, ApplyResourceOutcome::Untouched);
-    assert_eq!(second.id, first.id);
+        assert_eq!(second.outcome, ApplyResourceOutcome::Untouched, "{name}");
+        assert_eq!(second.id, first.id, "{name}");
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -137,12 +176,13 @@ async fn test_changed_spec_is_rejected_in_plan_and_apply() {
             ADMIN,
             None,
             Some("t1"),
-            json!({"kind": "Transform", "target": "Dataset:alice/foo"}),
+            BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({})),
         )
         .await
         .unwrap()
         .expect_applied();
-    let changed = json!({"kind": "Compaction", "target": "Dataset:alice/foo"});
+    let changed =
+        BaseTaskServiceHarness::fake_dataset_spec("Dataset:alice/foo", json!({"value": 1}));
 
     assert_matches!(
         harness.plan_task(ADMIN, None, Some("t1"), changed.clone()).await.unwrap(),
@@ -171,7 +211,7 @@ async fn test_reference_by_identity_keeps_matching_after_rename() {
     let cases = references.iter().enumerate().flat_map(|(i, reference)| {
         [None, Some("alice")].map(|account| {
             let name = format!("t{i}-{}", account.unwrap_or("default"));
-            let spec = json!({"kind": "Transform", "target": reference});
+            let spec = BaseTaskServiceHarness::fake_dataset_spec(reference.clone(), json!({}));
             (name, account, spec)
         })
     });
@@ -207,11 +247,9 @@ async fn test_defaults_are_stored() {
 
     let state = harness.apply_probe_as_admin().await;
 
-    assert_matches!(
-        state.spec(),
-        TaskResourceSpec::Probe(probe)
-            if probe.params.outcome.is_some() && probe.common.on_failure.is_some()
-    );
+    let probe = ProbeTaskKind::read(state.spec()).unwrap();
+    assert!(probe.params.outcome.is_some());
+    assert!(probe.common.on_failure.is_some());
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

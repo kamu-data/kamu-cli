@@ -41,7 +41,6 @@ impl MockTransformPlanner {
                         block_ref: odf::BlockRef::Head,
                         head: odf::Multihash::from_digest_sha3_256(b"elaborated-head"),
                         transform: Self::mock_transform(),
-                        transform_block: odf::Multihash::from_digest_sha3_256(b"set-transform"),
                         system_time: Utc::now(),
                         schema: None,
                         prev_offset: None,
@@ -62,7 +61,7 @@ impl MockTransformPlanner {
         self.expect_elaborate_transform()
             .withf(move |target| target.get_alias() == target_alias)
             .times(1)
-            .returning(|_| Ok(TransformElaboration::UpToDate));
+            .returning(|_| Ok(TransformElaboration::UpToDate { inputs: Vec::new() }));
         self
     }
 
@@ -118,7 +117,7 @@ impl MockTransformPlanner {
             dataset_handle: handle.clone(),
             alias: handle.name.to_string(),
             vocab: odf::metadata::DatasetVocabulary::default(),
-            prev_block_hash: None,
+            prev_block_hash: Some(odf::Multihash::from_digest_sha3_256(b"input-head")),
             new_block_hash: None,
             prev_offset: None,
             new_offset: None,

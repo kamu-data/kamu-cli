@@ -9,9 +9,16 @@
 
 use std::sync::Arc;
 
-use internal_error::InternalError;
-use kamu_core::{CompactionError, CompactionJob, CompactionOptions, CompactionResult};
+use internal_error::{ErrorIntoInternal, InternalError};
+use kamu_core::{
+    CompactionError,
+    CompactionJob,
+    CompactionJobAttempt,
+    CompactionOptions,
+    CompactionResult,
+};
 use kamu_task_system::*;
+use kamu_task_system_services::TaskSpanOutcome;
 
 use super::task_failure_outcomes::{
     dataset_deleted_outcome,
@@ -19,7 +26,6 @@ use super::task_failure_outcomes::{
     operation_not_allowed_outcome,
     ref_cas_failed_outcome,
 };
-use super::task_span_outcome::TaskSpanOutcome;
 use crate::{
     TaskDefinitionDatasetHardCompact,
     TaskDefinitionDatasetResetToMetadata,
@@ -52,11 +58,15 @@ impl CompactionDatasetTaskRunner {
         options: CompactionOptions,
         into_task_result: fn(CompactionResult) -> TaskResult,
     ) -> Result<TaskOutcome, InternalError> {
-        let outcome = match self.compaction_job.run(&target, options, None).await {
+        let outcome = match self
+            .compaction_job
+            .run(&target, options, None, CompactionJobAttempt::untracked())
+            .await
+        {
             Ok(result) => Ok(TaskOutcome::Success(into_task_result(result))),
             Err(e) => Self::failed_outcome(&target, e),
         };
-        TaskSpanOutcome::record(&outcome);
+        TaskSpanOutcome::from(&outcome).record();
         outcome
     }
 
@@ -74,6 +84,7 @@ impl CompactionDatasetTaskRunner {
                 "Compaction planning failed",
             )),
             CompactionError::Execution(e) => Ok(failed_outcome(&e, true, "Compaction failed")),
+            CompactionError::Hook(e) => Err(e.int_err()),
             CompactionError::Internal(e) => Err(e),
         }
     }

@@ -15,20 +15,18 @@ use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_accounts::Principal;
 use kamu_resources::{
-    CreationOrigin,
     CreationProvenance,
     DeclarativeResourceState,
     MESSAGE_PRODUCER_KAMU_RESOURCE_SERVICE,
     ManagedResource,
+    NODE_RESOURCE_OWNER,
     ResourceController,
     ResourceID,
     ResourceLifecycleMessage,
-    ResourceLifecycleMessageConditionChange,
     ResourceLifecycleMessageStatusUpdated,
     ResourceLifecycleService,
     ResourceSchemaProvider,
     ResourceVersion,
-    TypeUri,
 };
 use kamu_resources_services::{ConflictRetry, ResourceProcessingError, UnsettledResourcesScan};
 use kamu_task_system::{
@@ -46,10 +44,9 @@ use messaging_outbox::{
     MessageConsumerT,
     MessageConsumptionMode,
 };
-use odf::metadata::resources::ResourceExtensionType as _;
 use time_source::SystemTimeSource;
 
-use crate::{TaskQueueError, TaskQueueService, TaskWorkerRegistry};
+use crate::{TaskKindRegistry, TaskQueueError, TaskQueueService, TaskWorkerRegistry};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -140,17 +137,7 @@ impl TaskController {
     fn finishes_task(updated: &ResourceLifecycleMessageStatusUpdated) -> bool {
         use odf::metadata::tasks::TaskStatus as S;
 
-        let key = TypeUri::new_unchecked(S::type_uri_str());
-        match updated.changed_conditions.get(&key) {
-            Some(ResourceLifecycleMessageConditionChange::Set { value }) => {
-                S::from_json(value.clone()).ok() == Some(S::Finished)
-            }
-            Some(
-                ResourceLifecycleMessageConditionChange::SetEmpty
-                | ResourceLifecycleMessageConditionChange::Removed,
-            )
-            | None => false,
-        }
+        matches!(updated.changed_condition::<S>(), Some(Ok(S::Finished)))
     }
 
     async fn process_step(&self, id: ResourceID) -> Result<(), ResourceProcessingError> {
@@ -254,7 +241,8 @@ impl TaskController {
         let now = self.time_source.now();
         transaction!(
             |lifecycle_service: Arc<dyn ResourceLifecycleService<TaskResource>>,
-             task_queue_service: Arc<TaskQueueService>|
+             task_queue_service: Arc<TaskQueueService>,
+             task_kind_registry: Arc<TaskKindRegistry>|
              -> Result<_, TaskQueueError> {
                 match decision {
                     AdmissionDecision::AlreadyAdmitted => {
@@ -263,7 +251,12 @@ impl TaskController {
                             .await?;
                     }
                     AdmissionDecision::Admit(identity) => {
-                        let queued = task_queue_service.enqueue(&started, identity, now).await?;
+                        let concurrency_key = task_kind_registry
+                            .get(started.spec().kind())
+                            .and_then(|kind| kind.concurrency_key(started.spec()));
+                        let queued = task_queue_service
+                            .enqueue(&started, identity, concurrency_key, now)
+                            .await?;
                         lifecycle_service
                             .complete_reconciliation(&id, ResourceVersion::from(queued.headers()))
                             .await?;
@@ -294,14 +287,26 @@ impl TaskController {
             .ok_or_else(|| {
                 InternalError::new(format!("Task {} has no creation provenance", task.id()))
             })?;
-        let principal = match provenance.origin {
-            // Work of the node runs as the node
-            CreationOrigin::Internal { .. } => Principal::Node.handle().int_err()?,
-            CreationOrigin::Api { .. } | CreationOrigin::Cli => provenance.principal,
+        let principal = if provenance.is_internal() {
+            Self::owner_principal(&task.headers().account)
+                .handle()
+                .int_err()?
+        } else {
+            provenance.principal
         };
         Ok(AdmissionDecision::Admit(TaskExecutionIdentity {
             principal,
         }))
+    }
+
+    /// The node creates tasks for others, such as those of a flow: each runs as
+    /// the account it was created in, and only the node's own as the node
+    fn owner_principal(owner: &odf::ResourceOwnerHandle) -> Principal {
+        if owner.did == NODE_RESOURCE_OWNER.did {
+            Principal::Node
+        } else {
+            Principal::User(owner.clone())
+        }
     }
 }
 

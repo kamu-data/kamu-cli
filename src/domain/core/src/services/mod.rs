@@ -45,7 +45,9 @@ pub mod resource_loader;
 pub mod schema_service;
 pub mod search_service_remote;
 pub mod server_url_config;
+mod sync_from_plan_payload;
 pub mod sync_service;
+mod sync_to_plan_payload;
 pub mod upload_service;
 pub mod verification_service;
 
@@ -72,6 +74,8 @@ pub use resource_loader::*;
 pub use schema_service::*;
 pub use search_service_remote::*;
 pub use server_url_config::*;
+pub use sync_from_plan_payload::*;
 pub use sync_service::*;
+pub use sync_to_plan_payload::*;
 pub use upload_service::*;
 pub use verification_service::*;

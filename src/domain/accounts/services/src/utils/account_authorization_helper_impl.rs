@@ -115,18 +115,12 @@ impl AccountAuthorizationHelperImpl {
 #[async_trait::async_trait]
 impl AccountAuthorizationHelper for AccountAuthorizationHelperImpl {
     async fn is_admin(&self, principal: &Principal) -> Result<bool, InternalError> {
-        match principal {
-            Principal::Node => Ok(true),
-            Principal::Anonymous => Ok(false),
-            Principal::User(account_handle) => {
-                use kamu_auth_rebac::RebacServiceExt;
+        use kamu_auth_rebac::RebacServiceExt;
 
-                self.rebac_service
-                    .is_account_admin(&account_handle.did)
-                    .await
-                    .int_err()
-            }
-        }
+        self.rebac_service
+            .is_principal_admin(principal)
+            .await
+            .int_err()
     }
 
     async fn can_modify_account(

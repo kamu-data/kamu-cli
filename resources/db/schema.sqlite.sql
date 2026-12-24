@@ -141,6 +141,8 @@ CREATE INDEX idx_flows_ready_by_time
   WHERE scheduled_for_activation_at IS NOT NULL
     AND flow_status IN ('waiting','retrying');
 
+CREATE UNIQUE INDEX idx_flows_resource_id ON flows (resource_id);
+
 CREATE INDEX idx_flows_scope_dataset
   ON flows (json_extract(scope_data,'$.dataset_id'));
 
@@ -552,7 +554,7 @@ CREATE TABLE flows
     initiator VARCHAR(100) NOT NULL,  /* No referential integrity with account_id, as it can system initiator value */
     last_event_id INTEGER
    REFERENCES flow_events(event_id), scheduled_for_activation_at TIMESTAMPTZ, flow_type TEXT NOT NULL, scope_data JSONB NOT NULL, flow_status VARCHAR(10) NOT NULL DEFAULT 'waiting'
-    CHECK(flow_status IN ('waiting', 'running', 'finished', 'retrying')));
+    CHECK(flow_status IN ('waiting', 'running', 'finished', 'retrying')), resource_id CHAR(36));
 
 CREATE TABLE oauth_device_codes
 (

@@ -12,8 +12,6 @@ use kamu_resources::{
     ResourceConditionSchemaMeta,
     ResourceExtensionApplicationMeta,
     ResourceExtensionKind,
-    ResourceExtensionScopeMeta,
-    ResourceSchemaProvider,
 };
 use kamu_resources_services::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
 use kamu_task_system::{
@@ -35,15 +33,6 @@ const TASK_CONDITION_OUTCOME_SCHEMA_URI: &str =
 const TASK_CONDITION_PLAN_SCHEMA_URI: &str =
     "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskPlan";
 
-const TASK_CONDITION_APPLICATIONS: &[ResourceExtensionApplicationMeta] =
-    &[ResourceExtensionApplicationMeta {
-        scope: ResourceExtensionScopeMeta::ResourceType {
-            schema: TaskResource::SCHEMA_STR,
-        },
-        preferred_name: None,
-        aliases: &[],
-    }];
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskStatusConditionSchema;
@@ -54,7 +43,8 @@ impl ResourceExtensionSchemaSpec for TaskStatusConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_STATUS_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: Some(1024),
@@ -72,7 +62,8 @@ impl ResourceExtensionSchemaSpec for TaskOutcomeConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_OUTCOME_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: None,
@@ -91,7 +82,8 @@ impl ResourceExtensionSchemaSpec for TaskPlanConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_PLAN_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: false,
         max_serialized_size: Some(64 * 1024),
@@ -108,7 +100,8 @@ impl ResourceExtensionSchemaSpec for TaskTimingConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_TIMING_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = Some(TASK_CONDITION_TIMING_SCHEMA_DOC);
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: Some(1024),
@@ -125,7 +118,8 @@ impl ResourceExtensionSchemaSpec for TaskExecutionIdentityConditionSchema {
     const SCHEMA_ID: &'static str = TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_URI;
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = Some(TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC);
-    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TASK_CONDITION_APPLICATIONS;
+    const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] =
+        TaskResource::CONDITION_APPLICATIONS;
     const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
         carried: true,
         max_serialized_size: Some(4 * 1024),

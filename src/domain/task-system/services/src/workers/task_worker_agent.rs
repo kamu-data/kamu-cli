@@ -157,21 +157,27 @@ impl<W: TaskWorker> TaskWorkerAgent<W> {
         skipped: &[i64],
     ) -> Result<Option<TaskExecution>, ClaimNextError> {
         let now = self.time_source.now();
-        let claimed = transaction!(
+        transaction!(
             |task_queue_service: Arc<TaskQueueService>| -> Result<_, ClaimNextError> {
-                task_queue_service
+                let Some((entry, state)) = task_queue_service
                     .claim_next(&self.task_kind, worker_id, skipped, now)
-                    .await
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let sequence = entry.entry().sequence;
+                let execution = TaskExecution::start(
+                    self.catalog.upgrade(),
+                    self.time_source.clone(),
+                    entry,
+                    state,
+                    self.config.execution_identity,
+                    self.metrics.clone(),
+                )
+                .map_err(|error| ClaimNextError::StartFailed { sequence, error })?;
+                Ok(Some(execution))
             }
-        )?;
-        Ok(claimed.map(|(entry, state)| {
-            TaskExecution::new(
-                self.catalog.upgrade(),
-                self.time_source.clone(),
-                entry,
-                state,
-            )
-        }))
+        )
     }
 
     fn start(&self, slots: &mut TaskExecutionSlots<'_>, slot: usize, mut execution: TaskExecution) {

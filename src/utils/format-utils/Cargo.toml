@@ -22,6 +22,9 @@ doctest = false
 
 
 [dependencies]
+serde_json = { version = "1", default-features = false, features = [
+    "std",
+] }
 
 
 [dev-dependencies]

@@ -26,6 +26,7 @@ use kamu_cli_e2e_common::{
     GetDatasetVisibilityError,
     KamuApiServerClient,
     KamuApiServerClientExt,
+    KamuConfigBuilder,
     QueryError,
     QueryExecutionError,
     RequestBody,
@@ -82,6 +83,19 @@ pub const PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG: &str = indoc::indoc!(
               email: maintainer@example.com
     "#
 );
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// [`PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG`] with flows that finish within
+/// seconds, running as `Task` resources whose workers have the given
+/// `executionIdentity`
+pub fn private_datasets_config_with_new_task_system(execution_identity: &str) -> String {
+    KamuConfigBuilder::new(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+        .with_fast_flows(1)
+        .with_new_task_system()
+        .with_task_workers_execution_identity(execution_identity)
+        .build()
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1284,7 +1298,7 @@ pub async fn test_a_public_derivative_dataset_that_has_a_private_dependency_can_
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub async fn test_a_dataset_that_has_a_private_dependency_can_only_be_pulled_in_workspace_by_the_owner_or_admin(
+pub async fn test_a_dataset_that_has_a_private_dependency_can_only_be_added_in_workspace_by_the_owner_or_admin(
     mut kamu: KamuCliPuppet,
 ) {
     // 3 actors:
@@ -1375,37 +1389,29 @@ pub async fn test_a_dataset_that_has_a_private_dependency_can_only_be_pulled_in_
 
     kamu.set_account(Some(bob));
 
-    kamu.add_dataset(
-        MetadataFactory::dataset_snapshot()
-            .name(bob_public_derivative_dataset_alias.dataset_name.as_str())
-            .kind(odf::DatasetKind::Derivative)
-            .push_event(
-                MetadataFactory::set_transform()
-                    .inputs_from_refs(vec![
-                        alice_public_root_dataset_alias.clone(),
-                        alice_private_root_dataset_alias.clone(),
-                    ])
-                    .build(),
-            )
-            .build(),
-        AddDatasetOptions::builder()
-            .visibility(odf::DatasetVisibility::Public)
-            .build(),
+    // The same answer as for an input that does not exist
+    let snapshot = MetadataFactory::dataset_snapshot()
+        .name(bob_public_derivative_dataset_alias.dataset_name.as_str())
+        .kind(odf::DatasetKind::Derivative)
+        .push_event(
+            MetadataFactory::set_transform()
+                .inputs_from_refs(vec![
+                    alice_public_root_dataset_alias.clone(),
+                    alice_private_root_dataset_alias.clone(),
+                ])
+                .build(),
+        )
+        .build();
+    let manifest = odf::serde::yaml::YamlDatasetSnapshotSerializer
+        .write_manifest_str(&snapshot)
+        .unwrap();
+    kamu.assert_failure_command_execution_with_input(
+        ["add", "--stdin", "--visibility", "public"],
+        manifest,
+        None,
+        Some(["referencing non-existing inputs: alice/private-root-dataset"]),
     )
     .await;
-
-    kamu.assert_failure_command_execution(
-        [
-            "pull",
-            bob_public_derivative_dataset_alias.dataset_name.as_str(),
-        ],
-        None,
-        Some([
-            r#"Failed to update 1 dataset\(s\)"#,
-            r#"Failed to pull bob/public-derivative-dataset-2: Dataset not found: alice/private-root-dataset"#
-        ]),
-    )
-        .await;
 
     // Admin
 

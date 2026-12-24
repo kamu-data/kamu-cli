@@ -10,27 +10,31 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
+use kamu_accounts::Principal;
 use kamu_auth_rebac::RebacService;
-use kamu_datasets::{DatasetPermission, DatasetPermissionChecker};
+use kamu_datasets::{DatasetPermission, DatasetPermissionChecker, DatasetPermissionError};
 use kamu_resources::{
     DeclarativeResourceState,
     ResourceAccountAccess,
     ResourceAccountOperation,
     ResourceIDNotFoundError,
+    ResourceListTargets,
     ResourceOperation,
     ResourceOperationError,
     ResourceOperationGuard,
     ResourceOperationRequest,
 };
 use kamu_resources_services::DefaultResourceOperationGuard;
-use kamu_task_system::{TaskResource, TaskResourceState};
+use kamu_task_system::{TaskKindSpec, TaskResource, TaskResourceState};
 
-use crate::{TaskTargetAccessHelper, TaskTargetCheck};
+use crate::{TaskKindRegistry, TaskTargetAccessHelper, TaskTargetCheck};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskResourceOperationGuard {
     default_guard: Arc<DefaultResourceOperationGuard>,
+    dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+    task_kind_registry: Arc<TaskKindRegistry>,
     target_access_helper: TaskTargetAccessHelper,
 }
 
@@ -40,14 +44,17 @@ impl TaskResourceOperationGuard {
     pub fn new(
         default_guard: Arc<DefaultResourceOperationGuard>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
+        task_kind_registry: Arc<TaskKindRegistry>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
             default_guard,
+            task_kind_registry,
             target_access_helper: TaskTargetAccessHelper::new(
-                dataset_permission_checker,
+                dataset_permission_checker.clone(),
                 rebac_service,
             ),
+            dataset_permission_checker,
         }
     }
 
@@ -71,18 +78,16 @@ impl TaskResourceOperationGuard {
     }
 
     /// Checks `permission` on the task's target. A principal who cannot read
-    /// the target does not see the task at all.
+    /// the target does not see the task at all, nor a sync whose target they
+    /// do not maintain.
     async fn check_target(
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
         resource: &TaskResourceState,
         permission: DatasetPermission,
     ) -> Result<(), ResourceOperationError> {
-        let hidden =
-            || ResourceOperationError::NotFound(ResourceIDNotFoundError(resource.headers().id));
-
         let Some(target) = resource.spec().target() else {
-            return Err(hidden());
+            return Err(Self::hidden(resource));
         };
         match self
             .target_access_helper
@@ -90,21 +95,87 @@ impl TaskResourceOperationGuard {
             .await?
         {
             TaskTargetCheck::Allowed => Ok(()),
-            TaskTargetCheck::Hidden => Err(hidden()),
-            TaskTargetCheck::MissingPermission => Err(odf::AccessError::Unauthorized(
-                format!(
-                    "{permission} permission on dataset '{}' is required",
-                    target.name
-                )
-                .into(),
-            )
-            .into()),
+            TaskTargetCheck::Hidden => Err(Self::hidden(resource)),
+            TaskTargetCheck::MissingPermission => {
+                if self.permission_to_read(resource) == DatasetPermission::Read {
+                    Err(Self::permission_missing(target, permission))
+                } else {
+                    Err(Self::hidden(resource))
+                }
+            }
         }
     }
 
-    fn creation_denied() -> ResourceOperationError {
-        odf::AccessError::Unauthorized("Only administrators can create tasks directly".into())
-            .into()
+    /// What reading the task takes on its target: `Maintain` for a kind whose
+    /// spec names what only maintainers may see, or whose plug-in this node
+    /// lacks, else `Read`
+    fn permission_to_read(&self, resource: &TaskResourceState) -> DatasetPermission {
+        if self
+            .task_kind_registry
+            .get(resource.spec().kind())
+            .is_none_or(TaskKindSpec::read_needs_maintain)
+        {
+            DatasetPermission::Maintain
+        } else {
+            DatasetPermission::Read
+        }
+    }
+
+    /// Whether the principal maintains every target of a search. The search
+    /// may return syncs, which only maintainers read
+    async fn maintains_all_targets(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        targets: &ResourceListTargets,
+    ) -> Result<bool, InternalError> {
+        if !targets.all_readable {
+            return Ok(false);
+        }
+        let Ok(principal) = Principal::try_from(principal) else {
+            return Ok(false);
+        };
+        for dataset_id in &targets.dataset_ids {
+            match self
+                .dataset_permission_checker
+                .check_permission(&principal, dataset_id, DatasetPermission::Maintain)
+                .await
+            {
+                Ok(()) => {}
+                Err(DatasetPermissionError::Internal(err)) => return Err(err),
+                Err(DatasetPermissionError::NotFound(_) | DatasetPermissionError::Access(_)) => {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn hidden(resource: &TaskResourceState) -> ResourceOperationError {
+        ResourceOperationError::NotFound(ResourceIDNotFoundError(resource.headers().id))
+    }
+
+    /// The target whose maintainers may apply the task. Only administrators
+    /// apply one without a target
+    fn target_to_maintain(
+        maybe_target: Option<&odf::DatasetHandle>,
+    ) -> Result<&odf::DatasetHandle, ResourceOperationError> {
+        maybe_target.ok_or_else(|| {
+            Self::unauthorized("Only administrators can apply tasks without a target dataset")
+        })
+    }
+
+    fn permission_missing(
+        target: &odf::DatasetHandle,
+        permission: DatasetPermission,
+    ) -> ResourceOperationError {
+        Self::unauthorized(format!(
+            "{permission} permission on dataset '{}' is required",
+            target.name
+        ))
+    }
+
+    fn unauthorized(message: impl Into<String>) -> ResourceOperationError {
+        odf::AccessError::Unauthorized(message.into().into()).into()
     }
 }
 
@@ -138,15 +209,33 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
         }
 
         match &request.operation {
-            ResourceOperation::Create { .. } | ResourceOperation::Update { .. } => {
-                Err(Self::creation_denied())
+            ResourceOperation::Create { spec } => {
+                let target = Self::target_to_maintain(spec.resolved_target())?;
+                let permission = DatasetPermission::Maintain;
+                match self
+                    .target_access_helper
+                    .check(principal, target, permission)
+                    .await?
+                {
+                    TaskTargetCheck::Allowed => Ok(()),
+                    // Pre-apply already refused a target the principal cannot read
+                    TaskTargetCheck::Hidden | TaskTargetCheck::MissingPermission => {
+                        Err(Self::permission_missing(target, permission))
+                    }
+                }
+            }
+            // The spec cannot change, so the task keeps its target
+            ResourceOperation::Update { current, .. } => {
+                Self::target_to_maintain(current.spec().target())?;
+                self.check_target(principal, current, DatasetPermission::Maintain)
+                    .await
             }
             ResourceOperation::Read { resource } => {
                 match self.uses_account(principal, request.account).await? {
                     Ok(()) => Ok(()),
                     Err(_) => {
-                        self.check_target(principal, resource, DatasetPermission::Read)
-                            .await
+                        let permission = self.permission_to_read(resource);
+                        self.check_target(principal, resource, permission).await
                     }
                 }
             }
@@ -161,8 +250,10 @@ impl ResourceOperationGuard<TaskResource> for TaskResourceOperationGuard {
             }
             ResourceOperation::List { targets } => {
                 // Every task listed has one of the targets, so a principal who
-                // reads the targets may read the tasks
-                if targets.is_some_and(|targets| targets.all_readable) {
+                // maintains the targets may read the tasks
+                if let Some(targets) = targets
+                    && self.maintains_all_targets(principal, targets).await?
+                {
                     Ok(())
                 } else {
                     self.uses_account(principal, request.account).await?

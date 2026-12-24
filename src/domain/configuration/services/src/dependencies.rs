@@ -38,6 +38,8 @@ pub fn register_dependencies(catalog_builder: &mut CatalogBuilder) {
     catalog_builder.add::<DatasetEnvVarResolverImpl>();
     catalog_builder.add::<DatasetEnvVarSpecResolverImpl>();
     catalog_builder.add::<DatasetEnvVarMutationAdapterImpl>();
+
+    catalog_builder.add::<ConfigValueResolverImpl>();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

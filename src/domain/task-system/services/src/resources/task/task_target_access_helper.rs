@@ -40,13 +40,10 @@ impl TaskTargetAccessHelper {
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
     ) -> Result<bool, InternalError> {
-        if principal.is_node() {
-            return Ok(true);
-        }
-        let Some(did) = principal.user_account_did() else {
-            return Ok(false);
-        };
-        self.rebac_service.is_account_admin(&did).await.int_err()
+        self.rebac_service
+            .is_principal_handle_admin(principal)
+            .await
+            .int_err()
     }
 
     /// Whether an administrator, or a principal with `Read` on the dataset

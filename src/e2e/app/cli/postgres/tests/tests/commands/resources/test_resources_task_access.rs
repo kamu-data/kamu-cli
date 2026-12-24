@@ -8,7 +8,10 @@
 // by the Apache License, Version 2.0.
 
 use kamu_cli_e2e_common::prelude::*;
-use kamu_cli_e2e_repo_tests::private_datasets::PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG;
+use kamu_cli_e2e_repo_tests::private_datasets::{
+    PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG,
+    private_datasets_config_with_new_task_system,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -19,6 +22,40 @@ kamu_cli_run_api_server_e2e_test!(
     options = Options::default()
         .with_multi_tenant()
         .with_kamu_config(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_task_is_cancelled_by_maintainers_of_its_target,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_task_runs_with_permissions_of_its_creator,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(PRIVATE_DATESET_WORKSPACE_KAMU_CONFIG)
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = postgres,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_transform_flow_stops_reading_a_lost_input,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(&private_datasets_config_with_new_task_system("Enforce")),
+    extra_test_groups = "containerized, engine, transform, datafusion"
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

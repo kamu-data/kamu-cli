@@ -69,6 +69,12 @@ impl FetchService {
         }
     }
 
+    /// The requested number of records after which a source stops, or the
+    /// configured one
+    pub(crate) fn target_records_per_slice(&self, maybe_requested: Option<u64>) -> u64 {
+        maybe_requested.unwrap_or(self.source_config.target_records_per_slice)
+    }
+
     // Because of the conditional compilation,
     // we find easier to allow this rule here.
     #[allow(
@@ -80,6 +86,7 @@ impl FetchService {
         dataset_handle: &odf::DatasetHandle,
         operation_id: &str,
         fetch_step: &FetchStep,
+        maybe_target_records_per_slice: Option<u64>,
         prev_source_state: Option<&PollingSourceState>,
         target_path: &Path,
         system_time: &DateTime<Utc>,
@@ -87,6 +94,8 @@ impl FetchService {
         maybe_listener: Option<Arc<dyn FetchProgressListener>>,
     ) -> Result<FetchResult, PollingIngestError> {
         let listener = maybe_listener.unwrap_or_else(|| Arc::new(NullFetchProgressListener));
+        let target_records_per_slice =
+            self.target_records_per_slice(maybe_target_records_per_slice);
 
         match fetch_step {
             FetchStep::Url(furl) => {
@@ -137,6 +146,7 @@ impl FetchService {
                 self.fetch_container(
                     operation_id,
                     fetch,
+                    target_records_per_slice,
                     prev_source_state,
                     target_path,
                     dataset_env_vars,
@@ -157,6 +167,7 @@ impl FetchService {
                     self.fetch_mqtt(
                         dataset_handle,
                         fetch,
+                        target_records_per_slice,
                         target_path,
                         dataset_env_vars,
                         &listener,
@@ -174,6 +185,7 @@ impl FetchService {
                         if #[cfg(feature = "ingest-evm")] {
                         self.fetch_ethereum_logs(
                             fetch,
+                            target_records_per_slice,
                             prev_source_state,
                             target_path,
                             dataset_env_vars,

@@ -18,6 +18,7 @@ use kamu_datasets::*;
 use kamu_datasets_services::testing::{
     DatasetReferenceRace,
     FailingDatasetChangeListener,
+    MetadataBatchAppendRace,
     RacingAppendDatasetMetadataBatchUseCase,
     RacingDatasetLfsBuilderDatabaseBacked,
 };
@@ -61,6 +62,7 @@ impl ServerSideLocalFsHarness {
                 ))
                 .add_value(DatasetReferenceRace::default())
                 .add::<RacingDatasetLfsBuilderDatabaseBacked>()
+                .add_value(MetadataBatchAppendRace::default())
                 .add::<RacingAppendDatasetMetadataBatchUseCase>()
                 .add::<InMemoryAccountQuotaEventStore>()
                 .add::<AccountQuotaServiceImpl>()
@@ -98,7 +100,7 @@ impl ServerSideLocalFsHarness {
     /// to `concurrent_head`, before the commit decides which head it expects
     pub fn move_head_before_next_append(&self, concurrent_head: odf::Multihash) {
         self.base_catalog()
-            .get_one::<RacingAppendDatasetMetadataBatchUseCase>()
+            .get_one::<MetadataBatchAppendRace>()
             .unwrap()
             .move_head_before_next_append(&self.cli_catalog(), concurrent_head);
     }

@@ -16,7 +16,8 @@ use kamu::utils::docker_images;
 use kamu_accounts::*;
 use kamu_adapter_http::smart_protocol::SmartTransferProtocolServerConfig;
 use kamu_datasets::{SecretsEncryptionConfig, VersionedFilesConfig};
-use kamu_task_system::{TaskKind, TaskWorkersConfig};
+use kamu_flow_system::FlowTaskSystem;
+use kamu_task_system::{TaskExecutionIdentityMode, TaskKind, TaskWorkersConfig};
 use setty::types::DurationString;
 use url::Url;
 
@@ -982,6 +983,11 @@ pub struct BackgroundAgentsTaskWorkersConfig {
     /// its first crash. A graceful shutdown does not count
     #[config(default = TaskWorkersConfig::DEFAULT_MAX_RESCHEDULE_ATTEMPTS)]
     pub max_reschedule_attempts: u32,
+
+    /// Whose permissions a task that the node creates runs with, such as one of
+    /// a flow
+    #[config(default = TaskExecutionIdentityConfig::Enforce)]
+    pub execution_identity: TaskExecutionIdentityConfig,
 }
 
 impl BackgroundAgentsTaskWorkersConfig {
@@ -1007,7 +1013,27 @@ impl BackgroundAgentsTaskWorkersConfig {
             default_concurrency: NonZeroUsize::new(self.concurrency).unwrap_or(NonZeroUsize::MIN),
             concurrency_by_kind,
             max_reschedule_attempts: self.max_reschedule_attempts,
+            execution_identity: self.execution_identity.into(),
         })
+    }
+}
+
+/// `Enforce` runs a task of a flow as the account that owns the flow, with the
+/// permissions of that account. `LogOnly` runs it as the node, which may do
+/// everything, and logs and counts what the account would be denied. A task
+/// that someone creates directly always runs as its creator
+#[derive(setty::Config, Copy)]
+pub enum TaskExecutionIdentityConfig {
+    Enforce,
+    LogOnly,
+}
+
+impl From<TaskExecutionIdentityConfig> for TaskExecutionIdentityMode {
+    fn from(value: TaskExecutionIdentityConfig) -> Self {
+        match value {
+            TaskExecutionIdentityConfig::Enforce => Self::Enforce,
+            TaskExecutionIdentityConfig::LogOnly => Self::LogOnly,
+        }
     }
 }
 
@@ -1144,6 +1170,10 @@ pub struct FlowSystemConfig {
     /// Retry policies applied by default, by flow type
     #[config(default, combine(merge))]
     pub default_retry_policies: BTreeMap<String, RetryPolicyConfig>,
+
+    /// Which task system runs the tasks of flows
+    #[config(default = FlowTaskSystemConfig::Legacy)]
+    pub task_system: FlowTaskSystemConfig,
 }
 
 impl FlowSystemConfig {
@@ -1156,6 +1186,25 @@ impl FlowSystemConfig {
                 .iter()
                 .map(|(t, policy)| (t.clone(), policy.into_system()))
                 .collect(),
+            task_system: self.task_system.into(),
+        }
+    }
+}
+
+/// `Legacy` runs every flow task in the legacy task system. `New` runs the
+/// kinds that support it as `Task` resources, and the others in the legacy
+/// task system
+#[derive(setty::Config, Copy)]
+pub enum FlowTaskSystemConfig {
+    Legacy,
+    New,
+}
+
+impl From<FlowTaskSystemConfig> for FlowTaskSystem {
+    fn from(value: FlowTaskSystemConfig) -> Self {
+        match value {
+            FlowTaskSystemConfig::Legacy => Self::Legacy,
+            FlowTaskSystemConfig::New => Self::New,
         }
     }
 }
@@ -1315,6 +1364,43 @@ mod tests {
         };
 
         assert!(config.into_system().is_err());
+    }
+
+    #[test]
+    fn test_tasks_run_as_their_identity_unless_configured() {
+        let default_config = BackgroundAgentsTaskWorkersConfig::default();
+        let log_only_config = BackgroundAgentsTaskWorkersConfig {
+            execution_identity: TaskExecutionIdentityConfig::LogOnly,
+            ..BackgroundAgentsTaskWorkersConfig::default()
+        };
+
+        let identity_of = |config: &BackgroundAgentsTaskWorkersConfig| {
+            config.into_system().unwrap().execution_identity
+        };
+        assert_eq!(
+            (identity_of(&default_config), identity_of(&log_only_config)),
+            (
+                TaskExecutionIdentityMode::Enforce,
+                TaskExecutionIdentityMode::LogOnly
+            )
+        );
+    }
+
+    #[test]
+    fn test_flow_tasks_run_in_the_legacy_task_system_unless_configured() {
+        let default_config = FlowSystemConfig::default();
+        let new_config = FlowSystemConfig {
+            task_system: FlowTaskSystemConfig::New,
+            ..FlowSystemConfig::default()
+        };
+
+        assert_eq!(
+            (
+                default_config.into_system().task_system,
+                new_config.into_system().task_system
+            ),
+            (FlowTaskSystem::Legacy, FlowTaskSystem::New)
+        );
     }
 
     #[test]

@@ -384,7 +384,7 @@ impl FlowProcessState {
                 }
             }
             FlowOutcome::Aborted => {
-                // Unexpected, we don't track aborted flows in this projection
+                // Unexpected, aborted flows are applied by `on_aborted`
                 unreachable!()
             }
         }
@@ -468,6 +468,22 @@ impl FlowProcessState {
         self.updated_at = current_time;
 
         Ok(())
+    }
+
+    /// An aborted flow neither succeeded nor failed: it only stops running.
+    /// Returns whether it was running.
+    ///
+    /// Ordered by time rather than by event ID, so that an abort delivered out
+    /// of order with other events is not an error
+    pub fn on_aborted(&mut self, current_time: DateTime<Utc>, aborted_at: DateTime<Utc>) -> bool {
+        let was_running = self
+            .running_since
+            .is_some_and(|running_since| running_since <= aborted_at);
+        if was_running {
+            self.running_since = None;
+            self.updated_at = current_time;
+        }
+        was_running
     }
 
     fn actualize_effective_state_with_auto_stop_check(&mut self, event_time: DateTime<Utc>) {

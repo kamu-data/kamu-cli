@@ -13,3 +13,4 @@ mod test_dataset_operation_guard_impl;
 mod test_dependency_graph_service_impl;
 mod test_metadata_chain_db_backed_set_ref;
 mod test_metadata_chain_ref_repo_db_backed_impl;
+mod test_transform_inputs_access_checker_impl;

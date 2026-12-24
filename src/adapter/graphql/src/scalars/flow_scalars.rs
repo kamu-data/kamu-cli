@@ -11,9 +11,11 @@ use chrono::{DateTime, Utc};
 use kamu_adapter_flow_dataset::{
     FLOW_TYPE_DATASET_COMPACT,
     FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_PUSH,
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
+    FLOW_TYPE_DATASET_VERIFY,
 };
 use kamu_flow_system::{self as fs};
 
@@ -87,6 +89,10 @@ pub enum DatasetFlowType {
     Reset,
     /// Drops the dataset's data while keeping its metadata
     ResetToMetadata,
+    /// Checks the integrity of a dataset
+    Verify,
+    /// Pushes the dataset to a remote one
+    Push,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -105,6 +111,8 @@ pub(crate) fn encode_dataset_flow_type(dataset_flow_type: DatasetFlowType) -> &'
         DatasetFlowType::HardCompaction => FLOW_TYPE_DATASET_COMPACT,
         DatasetFlowType::Reset => FLOW_TYPE_DATASET_RESET,
         DatasetFlowType::ResetToMetadata => FLOW_TYPE_DATASET_RESET_TO_METADATA,
+        DatasetFlowType::Verify => FLOW_TYPE_DATASET_VERIFY,
+        DatasetFlowType::Push => FLOW_TYPE_DATASET_PUSH,
     }
 }
 
@@ -115,6 +123,8 @@ pub(crate) fn unpack_all_dataset_flow_types() -> Vec<String> {
         FLOW_TYPE_DATASET_COMPACT.to_string(),
         FLOW_TYPE_DATASET_RESET.to_string(),
         FLOW_TYPE_DATASET_RESET_TO_METADATA.to_string(),
+        FLOW_TYPE_DATASET_VERIFY.to_string(),
+        FLOW_TYPE_DATASET_PUSH.to_string(),
     ]
 }
 
@@ -125,6 +135,8 @@ pub(crate) fn decode_dataset_flow_type(flow_type: &str) -> DatasetFlowType {
         FLOW_TYPE_DATASET_COMPACT => DatasetFlowType::HardCompaction,
         FLOW_TYPE_DATASET_RESET => DatasetFlowType::Reset,
         FLOW_TYPE_DATASET_RESET_TO_METADATA => DatasetFlowType::ResetToMetadata,
+        FLOW_TYPE_DATASET_VERIFY => DatasetFlowType::Verify,
+        FLOW_TYPE_DATASET_PUSH => DatasetFlowType::Push,
 
         _ => panic!("Unexpected flow type [{flow_type}] for dataset flow"),
     }

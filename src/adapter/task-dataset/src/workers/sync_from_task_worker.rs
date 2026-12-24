@@ -1,0 +1,121 @@
+// Copyright Kamu Data, Inc. and contributors. All rights reserved.
+//
+// Use of this software is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date specified in that file, in accordance with
+// the Business Source License, use of this software will be governed
+// by the Apache License, Version 2.0.
+
+use background_agent_host::CancellationToken;
+use internal_error::{InternalError, ResultIntoInternal};
+use kamu_core::{
+    PullLocalTarget,
+    SyncFromJob,
+    SyncFromJobAttempt,
+    SyncFromJobError,
+    SyncOptions,
+    SyncResult,
+};
+use kamu_resources::DeclarativeResourceState;
+use kamu_task_system::TypedTaskKind;
+use kamu_task_system_services::{
+    JobTaskWorker,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskJobHooks,
+    TaskWorker,
+};
+
+use crate::{
+    JobTaskOutcome,
+    SyncDirection,
+    SyncFromTaskKind,
+    SyncResultPayload,
+    SyncTaskEndpoint,
+    SyncTaskError,
+};
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Pulls a remote dataset into an existing local one through [`SyncFromJob`],
+/// which commits it together with the success of the task
+#[dill::component(pub)]
+pub struct SyncFromTaskWorker {}
+
+#[common_macros::method_names_consts]
+#[async_trait::async_trait]
+impl TaskWorker for SyncFromTaskWorker {
+    const KIND: &'static str = "SyncFrom";
+    const AGENT_NAME: &'static str = "dev.kamu.adapter.task-dataset.TaskWorkerAgent.SyncFrom";
+
+    #[tracing::instrument(level = "info", name = SyncFromTaskWorker_execute, skip_all, fields(target, outcome))]
+    async fn execute(
+        &self,
+        execution: &mut TaskExecution,
+        shutdown: CancellationToken,
+    ) -> Result<TaskExecutionEnd, TaskExecutionError> {
+        self.execute_job(execution, shutdown).await
+    }
+}
+
+#[async_trait::async_trait]
+impl JobTaskWorker for SyncFromTaskWorker {
+    type JobResult = SyncResult;
+    type JobError = SyncFromTaskError;
+
+    async fn run_job(
+        &self,
+        execution: &TaskExecution,
+        target: &odf::DatasetHandle,
+        operation_id: String,
+    ) -> Result<SyncResult, SyncFromTaskError> {
+        let spec = SyncFromTaskKind::read(execution.state().spec())?;
+        let endpoint =
+            SyncTaskEndpoint::resolve(execution, &spec.source, SyncDirection::Pull).await?;
+
+        let sync_from_job = execution.catalog().get_one::<dyn SyncFromJob>().int_err()?;
+        let hooks = TaskJobHooks::<SyncResultPayload>::new(execution);
+        let attempt = SyncFromJobAttempt {
+            operation_id,
+            maybe_stored_plan: None,
+            hooks: &hooks,
+        };
+        let options = SyncOptions {
+            create_if_not_exists: false,
+            force: spec.force.unwrap_or_default(),
+            ..SyncOptions::default()
+        };
+        sync_from_job
+            .run(
+                &PullLocalTarget::existing(target.clone()),
+                &endpoint.remote_ref,
+                &endpoint.access,
+                options,
+                None,
+                attempt,
+            )
+            .await
+            .map_err(SyncTaskError::Job)
+    }
+
+    fn outcome_of(
+        target: &odf::DatasetHandle,
+        result: Result<SyncResult, SyncFromTaskError>,
+    ) -> Result<Option<odf::metadata::tasks::TaskOutcome>, InternalError> {
+        let error = match result {
+            Ok(SyncResult::Updated { .. }) => return Ok(None),
+            Ok(SyncResult::UpToDate) => return Ok(Some(JobTaskOutcome::no_op())),
+            Err(e) => e,
+        };
+
+        error.into_outcome(target).map(Some)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+type SyncFromTaskError = SyncTaskError<SyncFromJobError>;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

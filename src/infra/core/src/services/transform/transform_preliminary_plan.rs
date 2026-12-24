@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::SchemaRef;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_core::{
     TransformElaborateError,
     TransformInputsChangedError,
@@ -39,8 +39,6 @@ pub(crate) struct TransformPreliminaryRequestExt {
     pub head: odf::Multihash,
     /// Transformation that will be applied to produce new data
     pub transform: odf::metadata::Transform,
-    /// Hash of the `SetTransform` block that defines the transformation
-    pub transform_block: odf::Multihash,
     /// Expected data schema (if already defined)
     pub schema: Option<SchemaRef>,
     /// Preceding record offset, if any
@@ -102,7 +100,7 @@ pub(crate) async fn build_preliminary_request_ext(
             .int_err()?;
 
         (
-            set_transform_visitor.into_inner().into_hashed_block(),
+            set_transform_visitor.into_inner().into_event(),
             set_data_schema_visitor
                 .into_event()
                 .as_ref()
@@ -115,7 +113,7 @@ pub(crate) async fn build_preliminary_request_ext(
         )
     };
 
-    let Some((transform_block, source)) = source.map(|(hash, block)| (hash, block.event)) else {
+    let Some(source) = source else {
         return Err(TransformNotDefinedError {}.into());
     };
     tracing::debug!(?source, "Transforming using source");
@@ -149,7 +147,6 @@ pub(crate) async fn build_preliminary_request_ext(
         block_ref,
         head,
         transform: source.transform,
-        transform_block,
         schema,
         prev_offset: prev_query
             .as_ref()
@@ -177,11 +174,22 @@ pub(crate) enum BuildPreliminaryTransformRequestError {
         TransformInputsChangedError,
     ),
     #[error(transparent)]
+    InputNotFound(#[from] odf::DatasetNotFoundError),
+    #[error(transparent)]
     Internal(
         #[from]
         #[backtrace]
         InternalError,
     ),
+}
+
+impl From<odf::DatasetRefUnresolvedError> for BuildPreliminaryTransformRequestError {
+    fn from(value: odf::DatasetRefUnresolvedError) -> Self {
+        match value {
+            odf::DatasetRefUnresolvedError::NotFound(e) => Self::InputNotFound(e),
+            odf::DatasetRefUnresolvedError::Internal(e) => Self::Internal(e),
+        }
+    }
 }
 
 impl From<BuildPreliminaryTransformRequestError> for TransformElaborateError {
@@ -191,6 +199,7 @@ impl From<BuildPreliminaryTransformRequestError> for TransformElaborateError {
                 Self::TransformNotDefined(e)
             }
             BuildPreliminaryTransformRequestError::InputsChanged(e) => Self::InputsChanged(e),
+            BuildPreliminaryTransformRequestError::InputNotFound(e) => Self::InputNotFound(e),
             BuildPreliminaryTransformRequestError::Internal(e) => Self::Internal(e),
         }
     }
@@ -203,6 +212,7 @@ impl From<BuildPreliminaryTransformRequestError> for TransformStatusError {
                 Self::TransformNotDefined(e)
             }
             BuildPreliminaryTransformRequestError::InputsChanged(e) => Self::InputsChanged(e),
+            BuildPreliminaryTransformRequestError::InputNotFound(e) => Self::Internal(e.int_err()),
             BuildPreliminaryTransformRequestError::Internal(e) => Self::Internal(e),
         }
     }

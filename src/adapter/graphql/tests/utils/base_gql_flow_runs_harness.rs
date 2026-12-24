@@ -10,13 +10,29 @@
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 
-use async_graphql::value;
+use async_graphql::indexmap::IndexMap;
+use async_graphql::{Name, Value, Variables, value};
 use chrono::{DateTime, Duration, DurationRound, Utc};
-use indoc::indoc;
-use kamu::TransformPlannerImpl;
+use indoc::formatdoc;
+use kamu::{PollingIngestPlannerImpl, TransformPlannerImpl};
+use kamu_accounts::{CurrentAccountSubject, DEFAULT_ACCOUNT_NAME_STR};
 use kamu_adapter_flow_dataset::*;
 use kamu_adapter_flow_webhook::webhook_deliver_binding;
-use kamu_core::TenancyConfig;
+use kamu_adapter_task_dataset::{SyncAddressConfig, SyncEndpointResolverImpl};
+use kamu_configuration::{
+    ConfigValueNotFoundError,
+    ConfigValueResolver,
+    GetConfigValueError,
+    ResolveValueHandleError,
+    SecretSetResource,
+};
+use kamu_core::{
+    DatasetUpdateKindResolver,
+    MockDatasetUpdateKindResolver,
+    MockRemoteDatasetUrlResolver,
+    RemoteDatasetUrlResolver,
+    TenancyConfig,
+};
 use kamu_datasets::{
     DatasetIncrementQueryService,
     DeleteDatasetUseCase,
@@ -25,6 +41,7 @@ use kamu_datasets::{
 use kamu_datasets_services::DeleteDatasetUseCaseImpl;
 use kamu_datasets_services::testing::FakeDependencyGraphIndexer;
 use kamu_flow_system::*;
+use kamu_resources::ResourceSchemaProvider;
 use kamu_task_system::*;
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_task_system_services::TaskSchedulerImpl;
@@ -34,6 +51,7 @@ use kamu_webhooks_inmem::{
     InMemoryWebhookWatermarkRepository,
 };
 use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt};
+use secrecy::SecretString;
 use time_source::{SystemTimeSource, SystemTimeSourceProvider, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerConfig;
 
@@ -59,7 +77,7 @@ pub enum ResetFlowMode<'a> {
 }
 
 impl ResetFlowMode<'_> {
-    fn to_input_value(self) -> async_graphql::Value {
+    fn to_input_value(self) -> Value {
         match self {
             Self::Custom { new_head_hash } => value!({
                 "custom": { "newHeadHash": new_head_hash.to_string() }
@@ -120,10 +138,15 @@ impl BaseGQLFlowRunsHarness {
 
         b.add_value(dataset_changes_mock)
             .bind::<dyn DatasetIncrementQueryService, MockDatasetIncrementQueryService>()
+            .add_value(MockDatasetUpdateKindResolver::new())
+            .bind::<dyn DatasetUpdateKindResolver, MockDatasetUpdateKindResolver>()
+            .add_value(MockRemoteDatasetUrlResolver::new())
+            .bind::<dyn RemoteDatasetUrlResolver, MockRemoteDatasetUrlResolver>()
             .add_value(FlowAgentConfig {
                 awaiting_step: Duration::seconds(1),
                 mandatory_throttling_period: Duration::minutes(1),
                 default_retry_policy_by_flow_type: HashMap::new(),
+                task_system: FlowTaskSystem::Legacy,
             })
             .add_value(FlowAgentActivationConfig {
                 batch_size: NonZeroUsize::new(20).unwrap(),
@@ -133,9 +156,13 @@ impl BaseGQLFlowRunsHarness {
             .add::<TaskSchedulerImpl>()
             .add::<InMemoryTaskEventStore>()
             .add::<InMemoryTaskQueueWakeupSource>()
+            .add::<PollingIngestPlannerImpl>()
             .add::<TransformPlannerImpl>()
             .add::<FakeDependencyGraphIndexer>()
-            .add::<DeleteDatasetUseCaseImpl>();
+            .add::<DeleteDatasetUseCaseImpl>()
+            .add::<OwnersSecretSets>()
+            .add::<SyncEndpointResolverImpl>()
+            .add_value(SyncAddressConfig::default());
 
         b.add::<InMemoryWebhookSubscriptionEventStore>()
             .add::<InMemoryWebhookWatermarkRepository>()
@@ -150,6 +177,7 @@ impl BaseGQLFlowRunsHarness {
         b.add::<MessageDispatcherT<TaskProgressMessage>>();
         b.add::<MessageDispatcherT<FlowConfigurationUpdatedMessage>>();
         b.add::<MessageDispatcherT<FlowTriggerUpdatedMessage>>();
+        b.add::<MessageDispatcherT<FlowProcessLifecycleMessage>>();
         b.add::<MessageDispatcherT<WebhookSubscriptionLifecycleMessage>>();
         b.add::<MessageDispatcherT<WebhookSubscriptionEventChangesMessage>>();
 
@@ -171,111 +199,11 @@ impl BaseGQLFlowRunsHarness {
     }
 
     pub fn trigger_ingest_flow_mutation(&self, id: &odf::DatasetID) -> GraphQLQueryRequest {
-        let mutation_code = indoc!(
-            r#"
-            mutation($datasetId: DatasetID!) {
-                datasets {
-                    byId (datasetId: $datasetId) {
-                        flows {
-                            runs {
-                                triggerIngestFlow {
-                                    __typename,
-                                    message
-                                    ... on TriggerFlowSuccess {
-                                        flow {
-                                            __typename
-                                            flowId
-                                            status
-                                            outcome {
-                                                ...on FlowSuccessResult {
-                                                    message
-                                                }
-                                                ...on FlowAbortedResult {
-                                                    message
-                                                }
-                                                ...on FlowFailedError {
-                                                    reason {
-                                                        ...on TaskFailureReasonGeneral {
-                                                            message
-                                                            recoverable
-                                                        }
-                                                    }
-                                               }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "#
-        );
-
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(value!({
-                "datasetId": id.to_string()
-            })),
-        )
+        self.trigger_flow_mutation(id, "triggerIngestFlow", None)
     }
 
     pub fn trigger_transform_flow_mutation(&self, id: &odf::DatasetID) -> GraphQLQueryRequest {
-        let mutation_code = indoc!(
-            r#"
-            mutation($datasetId: DatasetID!) {
-                datasets {
-                    byId (datasetId: $datasetId) {
-                        flows {
-                            runs {
-                                triggerTransformFlow {
-                                    __typename,
-                                    message
-                                    ... on TriggerFlowSuccess {
-                                        flow {
-                                            __typename
-                                            flowId
-                                            status
-                                            outcome {
-                                                ...on FlowSuccessResult {
-                                                    message
-                                                }
-                                                ...on FlowAbortedResult {
-                                                    message
-                                                }
-                                                ...on FlowFailedError {
-                                                    reason {
-                                                        ...on TaskFailureReasonGeneral {
-                                                            message
-                                                            recoverable
-                                                        }
-                                                        ...on TaskFailureReasonInputDatasetCompacted {
-                                                            message
-                                                            inputDataset {
-                                                                id
-                                                            }
-                                                        }
-                                                    }
-                                               }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "#
-        );
-
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(value!({
-                "datasetId": id.to_string()
-            })),
-        )
+        self.trigger_flow_mutation(id, "triggerTransformFlow", None)
     }
 
     pub fn trigger_reset_flow_mutation(
@@ -284,118 +212,34 @@ impl BaseGQLFlowRunsHarness {
         mode: ResetFlowMode<'_>,
         old_head_hash: &odf::Multihash,
     ) -> GraphQLQueryRequest {
-        let mutation_code = indoc!(
-            r#"
-            mutation($datasetId: DatasetID!, $mode: FlowConfigInputResetPropagationMode!, $oldHeadHash: String!) {
-                datasets {
-                    byId (datasetId: $datasetId) {
-                        flows {
-                            runs {
-                                triggerResetFlow (
-                                    resetConfigInput: {
-                                        mode: $mode,
-                                        oldHeadHash: $oldHeadHash,
-                                    }
-                                ) {
-                                    __typename,
-                                    message
-                                    ... on TriggerFlowSuccess {
-                                        flow {
-                                            __typename
-                                            flowId
-                                            status
-                                            outcome {
-                                                ...on FlowSuccessResult {
-                                                    message
-                                                }
-                                                ...on FlowAbortedResult {
-                                                    message
-                                                }
-                                                ...on FlowFailedError {
-                                                    reason {
-                                                        ...on TaskFailureReasonGeneral {
-                                                            message
-                                                            recoverable
-                                                        }
-                                                        ...on TaskFailureReasonInputDatasetCompacted {
-                                                            message
-                                                            inputDataset {
-                                                                id
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "#
-        );
-
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(value!({
-                "datasetId": id.to_string(),
+        self.trigger_reset_flow_mutation_with_input(
+            id,
+            &value!({
                 "mode": mode.to_input_value(),
                 "oldHeadHash": old_head_hash.to_string()
-            })),
+            }),
+        )
+    }
+
+    /// Resets to the seed block when the input is null
+    pub fn trigger_reset_flow_mutation_with_input(
+        &self,
+        id: &odf::DatasetID,
+        reset_config_input: &Value,
+    ) -> GraphQLQueryRequest {
+        self.trigger_flow_mutation(
+            id,
+            "triggerResetFlow",
+            Some((
+                "resetConfigInput",
+                "FlowConfigResetInput",
+                reset_config_input.clone(),
+            )),
         )
     }
 
     pub fn trigger_compaction_flow_mutation(&self, id: &odf::DatasetID) -> GraphQLQueryRequest {
-        let mutation_code = indoc!(
-            r#"
-            mutation($datasetId: DatasetID!) {
-                datasets {
-                    byId (datasetId: $datasetId) {
-                        flows {
-                            runs {
-                                triggerCompactionFlow {
-                                    __typename,
-                                    message
-                                    ... on TriggerFlowSuccess {
-                                        flow {
-                                            __typename
-                                            flowId
-                                            status
-                                            outcome {
-                                                ...on FlowSuccessResult {
-                                                    message
-                                                }
-                                                ...on FlowAbortedResult {
-                                                    message
-                                                }
-                                                ...on FlowFailedError {
-                                                    reason {
-                                                        ...on TaskFailureReasonGeneral {
-                                                            message
-                                                            recoverable
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "#
-        );
-
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(value!({
-                "datasetId": id.to_string()
-            })),
-        )
+        self.trigger_flow_mutation(id, "triggerCompactionFlow", None)
     }
 
     pub fn trigger_compaction_flow_mutation_with_config(
@@ -404,60 +248,43 @@ impl BaseGQLFlowRunsHarness {
         max_slice_records: u64,
         max_slice_size: u64,
     ) -> GraphQLQueryRequest {
-        let mutation_code = indoc!(
-            r#"
-            mutation($datasetId: DatasetID!, $maxSliceRecords: Int!, $maxSliceSize: Int!) {
-                datasets {
-                    byId (datasetId: $datasetId) {
-                        flows {
-                            runs {
-                                triggerCompactionFlow (
-                                    compactionConfigInput: {
-                                        maxSliceRecords: $maxSliceRecords,
-                                        maxSliceSize: $maxSliceSize,
-                                    }
-                                ) {
-                                    __typename,
-                                    message
-                                    ... on TriggerFlowSuccess {
-                                        flow {
-                                            __typename
-                                            flowId
-                                            status
-                                            outcome {
-                                                ...on FlowSuccessResult {
-                                                    message
-                                                }
-                                                ...on FlowAbortedResult {
-                                                    message
-                                                }
-                                                ...on FlowFailedError {
-                                                    reason {
-                                                        ...on TaskFailureReasonGeneral {
-                                                            message
-                                                            recoverable
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "#
-        );
+        self.trigger_flow_mutation(
+            id,
+            "triggerCompactionFlow",
+            Some((
+                "compactionConfigInput",
+                "FlowConfigCompactionInput",
+                value!({
+                    "maxSliceRecords": max_slice_records,
+                    "maxSliceSize": max_slice_size
+                }),
+            )),
+        )
+    }
 
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(value!({
-                "datasetId": id.to_string(),
-                "maxSliceRecords": max_slice_records,
-                "maxSliceSize": max_slice_size
-            })),
+    /// `input` is the settings of the flow
+    pub fn trigger_push_flow_mutation(
+        &self,
+        id: &odf::DatasetID,
+        input: &Value,
+    ) -> GraphQLQueryRequest {
+        self.trigger_flow_mutation(
+            id,
+            "triggerPushFlow",
+            Some(("pushConfigInput", "FlowConfigPushInput!", input.clone())),
+        )
+    }
+
+    /// `input` is `null` or the settings of the flow
+    pub fn trigger_verify_flow_mutation(
+        &self,
+        id: &odf::DatasetID,
+        input: &Value,
+    ) -> GraphQLQueryRequest {
+        self.trigger_flow_mutation(
+            id,
+            "triggerVerifyFlow",
+            Some(("verifyConfigInput", "FlowConfigVerifyInput", input.clone())),
         )
     }
 
@@ -465,54 +292,82 @@ impl BaseGQLFlowRunsHarness {
         &self,
         id: &odf::DatasetID,
     ) -> GraphQLQueryRequest {
-        let mutation_code = indoc!(
+        self.trigger_flow_mutation(id, "triggerResetToMetadataFlow", None)
+    }
+
+    /// Mutation calling the trigger `field_name` of the dataset's flow runs,
+    /// with the argument `(name, GraphQL type, value)` when given
+    pub fn trigger_flow_mutation(
+        &self,
+        id: &odf::DatasetID,
+        field_name: &str,
+        argument: Option<(&str, &str, Value)>,
+    ) -> GraphQLQueryRequest {
+        let mut variables = IndexMap::new();
+        variables.insert(Name::new("datasetId"), Value::String(id.to_string()));
+        let (variable_declaration, field_arguments) = match argument {
+            Some((argument_name, argument_type, input)) => {
+                variables.insert(Name::new("input"), input);
+                (
+                    format!(", $input: {argument_type}"),
+                    format!("({argument_name}: $input)"),
+                )
+            }
+            None => (String::new(), String::new()),
+        };
+        let variables = Value::Object(variables);
+
+        let mutation_code = formatdoc!(
             r#"
-            mutation($datasetId: DatasetID!) {
-                datasets {
-                    byId (datasetId: $datasetId) {
-                        flows {
-                            runs {
-                                triggerResetToMetadataFlow {
+            mutation($datasetId: DatasetID!{variable_declaration}) {{
+                datasets {{
+                    byId (datasetId: $datasetId) {{
+                        flows {{
+                            runs {{
+                                {field_name}{field_arguments} {{
                                     __typename,
                                     message
-                                    ... on TriggerFlowSuccess {
-                                        flow {
+                                    ... on TriggerFlowSuccess {{
+                                        flow {{
                                             __typename
                                             flowId
                                             status
-                                            outcome {
-                                                ...on FlowSuccessResult {
+                                            outcome {{
+                                                ...on FlowSuccessResult {{
                                                     message
-                                                }
-                                                ...on FlowAbortedResult {
+                                                }}
+                                                ...on FlowAbortedResult {{
                                                     message
-                                                }
-                                                ...on FlowFailedError {
-                                                    reason {
-                                                        ...on TaskFailureReasonGeneral {
+                                                }}
+                                                ...on FlowFailedError {{
+                                                    reason {{
+                                                        ...on TaskFailureReasonGeneral {{
                                                             message
                                                             recoverable
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                                                        }}
+                                                        ...on TaskFailureReasonInputDatasetCompacted {{
+                                                            message
+                                                            inputDataset {{
+                                                                __typename
+                                                                ...on DatasetAccessResultAccessible {{ dataset {{ id }} }}
+                                                                ...on DatasetAccessResultNotAccessible {{ id }}
+                                                            }}
+                                                        }}
+                                                    }}
+                                                }}
+                                            }}
+                                        }}
+                                    }}
+                                }}
+                            }}
+                        }}
+                    }}
+                }}
+            }}
             "#
         );
 
-        GraphQLQueryRequest::new(
-            mutation_code,
-            async_graphql::Variables::from_value(value!({
-                "datasetId": id.to_string()
-            })),
-        )
+        GraphQLQueryRequest::new(mutation_code, Variables::from_value(variables))
     }
 
     pub async fn create_webhook_for_dataset_updates(
@@ -764,6 +619,7 @@ impl BaseGQLFlowRunsHarness {
             .mimic_flow_scheduled(&self.catalog_authorized, flow_id, schedule_time)
             .await
             .unwrap()
+            .unwrap()
     }
 
     pub async fn mimic_flow_secondary_activation_cause(
@@ -841,6 +697,50 @@ impl BaseGQLFlowRunsHarness {
             )
             .await
             .unwrap();
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Secret sets that exist in the account of the default user, which owns the
+/// test's datasets, and that only this user may use
+#[dill::component]
+#[dill::interface(dyn ConfigValueResolver)]
+pub struct OwnersSecretSets {}
+
+#[async_trait::async_trait]
+impl ConfigValueResolver for OwnersSecretSets {
+    async fn resolve_value_handle(
+        &self,
+        principal: &odf::metadata::auth::PrincipalHandle,
+        value_ref: &odf::metadata::config::ValueRef,
+        default_account_id: &odf::AccountID,
+    ) -> Result<odf::metadata::config::ValueHandle, ResolveValueHandleError> {
+        let name = value_ref.name.clone().unwrap();
+        let is_owners_account =
+            default_account_id == CurrentAccountSubject::new_test().account_id();
+        if !is_owners_account || principal.name.as_str() != DEFAULT_ACCOUNT_NAME_STR {
+            return Err(ConfigValueNotFoundError {
+                description: format!("SecretSet '{name}'"),
+            }
+            .into());
+        }
+        let owner = odf::ResourceOwnerHandle::new_user_seeded(DEFAULT_ACCOUNT_NAME_STR);
+        Ok(odf::metadata::config::ValueHandle {
+            r#type: SecretSetResource::type_uri().clone(),
+            id: owner.id,
+            account: owner,
+            name,
+            path: value_ref.path.clone(),
+        })
+    }
+
+    async fn get_value(
+        &self,
+        _principal: &odf::metadata::auth::PrincipalHandle,
+        _value_handle: &odf::metadata::config::ValueHandle,
+    ) -> Result<SecretString, GetConfigValueError> {
+        unreachable!("A flow mutation reads no value")
     }
 }
 

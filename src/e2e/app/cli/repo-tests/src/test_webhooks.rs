@@ -27,6 +27,7 @@ use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use crate::resources::ResourceCtx;
 use crate::webhook_receiver::{
     VerifiedWebhookSignature,
     WebhookReceiver,
@@ -295,6 +296,68 @@ pub async fn test_webhook_subscription_unreachable_until_reactivated(
     let flows = scenario.wait_for_finished_flows(&subscription, 4).await;
     pretty_assertions::assert_eq!(flows[0], WebhookScenario::succeeded_flow(1));
     assert_eq!(scenario.received_requests().await.len(), 2);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the receiver gets the same request
+pub async fn test_webhook_delivered_signed_as_task_resource(client: KamuApiServerClient) {
+    test_webhook_delivered_signed(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Success"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the flow reports the same failure
+pub async fn test_webhook_delivery_failed_on_unsuccessful_response_as_task_resource(
+    client: KamuApiServerClient,
+) {
+    test_webhook_delivery_failed_on_unsuccessful_response(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Failed"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: the flow retries with another task
+pub async fn test_webhook_delivery_retried_until_success_as_task_resource(
+    client: KamuApiServerClient,
+) {
+    test_webhook_delivery_retried_until_success(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Failed", "Success"],
+    )
+    .await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// With `flowSystem.taskSystem: New`: failed tasks count towards the limit
+pub async fn test_webhook_subscription_unreachable_until_reactivated_as_task_resource(
+    client: KamuApiServerClient,
+) {
+    test_webhook_subscription_unreachable_until_reactivated(client.clone()).await;
+    ResourceCtx::assert_admin_sees_dataset_tasks(
+        &client,
+        "player-scores",
+        "WebhookDelivery",
+        &["Failed", "Failed", "Success", "Success"],
+    )
+    .await;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

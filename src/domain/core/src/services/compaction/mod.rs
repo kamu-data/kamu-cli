@@ -9,8 +9,10 @@
 
 mod compaction_executor;
 mod compaction_listener;
+mod compaction_plan_payload;
 mod compaction_planner;
 
 pub use compaction_executor::*;
 pub use compaction_listener::*;
+pub use compaction_plan_payload::*;
 pub use compaction_planner::*;

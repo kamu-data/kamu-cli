@@ -14,10 +14,12 @@ use crate::{
     CreationProvenance,
     DeclarativeResource,
     EventSourcedResource,
+    ResourceHeadersInput,
     ResourceHeadersValidationError,
     ResourceID,
     ResourceIDNotFoundError,
     ResourceLoadError,
+    ResourceName,
     ResourceSnapshot,
     ResourceTypeMismatchError,
     ResourceWarning,
@@ -74,13 +76,37 @@ pub struct ApplyResourceParams<R: DeclarativeResource> {
     /// [`ApplyResourceUseCase`]. `headers.name` may be omitted to keep the
     /// name of an existing resource, or for a new one of a type that
     /// [generates names](DeclarativeResource::GENERATES_NAMES).
-    pub headers: crate::ResourceHeadersInput,
+    pub headers: ResourceHeadersInput,
     pub account_source: ApplyResourceAccountSource,
     pub access_check: ApplyResourceAccessCheck,
     pub spec: R::SpecInput,
     /// Recorded when the apply creates the resource; ignored by an update.
     /// Its principal is the one whose access the apply is checked for
     pub provenance: CreationProvenance,
+    /// An owner that is not a resource, added to the owner references of the
+    /// headers. Trusted: nothing looks it up, so never from a manifest. Once
+    /// added, it stays, also when a later apply omits it
+    pub non_resource_owner: Option<NonResourceOwner>,
+}
+
+impl<R: DeclarativeResource> ApplyResourceParams<R> {
+    /// Applies to the resource of that name in the account of the headers, if
+    /// the guard of the type allows it
+    pub fn new(
+        headers: ResourceHeadersInput,
+        spec: R::SpecInput,
+        provenance: CreationProvenance,
+    ) -> Self {
+        Self {
+            id: None,
+            headers,
+            account_source: ApplyResourceAccountSource::Manifest,
+            access_check: ApplyResourceAccessCheck::ByGuard,
+            spec,
+            provenance,
+            non_resource_owner: None,
+        }
+    }
 }
 
 impl<R: DeclarativeResource> Clone for ApplyResourceParams<R>
@@ -95,8 +121,21 @@ where
             access_check: self.access_check,
             spec: self.spec.clone(),
             provenance: self.provenance.clone(),
+            non_resource_owner: self.non_resource_owner.clone(),
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An entity with a permanent resource ID that is not stored as a resource,
+/// such as a flow. It belongs to no account: a reference to it takes the
+/// account of the resource it owns
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NonResourceOwner {
+    pub r#type: TypeUri,
+    pub id: ResourceID,
+    pub name: ResourceName,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

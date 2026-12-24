@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery",
+  "title": "Webhook delivery task",
+  "description": "Delivers one event to one webhook subscription. Kamu's webhook subscriptions, which ODF does not model: ODF's `WebhookCall` sends a payload to a `WebhookEndpoint` as a step of a flow. This kind stays until flows and webhooks move to resources.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpec#/$defs/Transform"
+    }
+  ],
+  "required": [
+    "kind",
+    "subscription",
+    "eventType",
+    "payload"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDelivery"
+    },
+    "target": {
+      "$ref": "https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetHandle",
+      "description": "Dataset the subscription belongs to",
+      "unevaluatedProperties": false
+    },
+    "subscription": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Webhook subscription ID"
+    },
+    "eventType": {
+      "type": "string",
+      "examples": [
+        "DATASET.REF.UPDATED"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    },
+    "watermark": {
+      "description": "The subscription cursor this delivery reaches, opaque per event type, e.g. {\"head\": \"<block hash>\"} for DATASET.REF.UPDATED. Recorded only for a delivery that the node created"
+    },
+    "retryPolicy": {
+      "$ref": "https://opendatafabric.org/schemas/flows/v1alpha1/RetryPolicy",
+      "description": "At most 10 attempts, and at most 60 seconds between them in total",
+      "unevaluatedProperties": false
+    }
+  },
+  "unevaluatedProperties": false
+}

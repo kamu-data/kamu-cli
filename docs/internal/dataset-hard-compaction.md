@@ -51,7 +51,7 @@ Out of scope, each with its own owner:
 | --- | --- |
 | Reset to metadata: the same services with `keep_metadata_only`, what it keeps and who triggers it | [dataset-reset.md](dataset-reset.md#6-reset-to-metadata) |
 | What a rewritten `HEAD` does to block indexes, statistics, search and the dependency graph | [dataset-reset.md](dataset-reset.md#7-after-a-history-rewrite) |
-| How the hard compaction task is planned and run, and its outcomes | [task-system.md](task-system.md#72-hard-compaction-and-reset-to-metadata) |
+| How the hard compaction task runs, and its outcomes | [task-resources.md](task-resources.md#compaction-and-resettometadata) for a `Task` resource, [task-system.md](task-system.md#72-hard-compaction-and-reset-to-metadata) for a legacy task |
 | The compaction flow type, its configuration rule and schedules | [flow-system.md](flow-system.md#10-flow-types), [flow-system.md](flow-system.md#12-graphql-api) |
 | Breaking-change propagation to downstream flows | [flow-system.md](flow-system.md#8-sensors-and-propagation) |
 | How a derivative detects a compacted input and recovers | [derived-dataset-transform.md](derived-dataset-transform.md#7-diverged-inputs) |
@@ -84,7 +84,7 @@ history and treats the metadata chain as append-only. The pieces compaction work
 | Services | `kamu` — [`src/infra/core/src/services/compaction/`](../../src/infra/core/src/services/compaction) | `CompactionPlannerImpl`, `CompactionExecutorImpl` |
 | DataFusion session config | `kamu` — [`engine_config_embedded.rs`](../../src/infra/core/src/engine/engine_config_embedded.rs) | `EngineConfigDatafusionEmbeddedCompaction` |
 | CLI | `kamu-cli` — [`compact_command.rs`](../../src/app/cli/src/commands/compact_command.rs) | `kamu system compact` |
-| Task adapter | `kamu-adapter-task-dataset` | `CompactionDatasetTaskPlanner`, `CompactionDatasetTaskRunner` (both shared with reset to metadata) |
+| Task adapter | `kamu-adapter-task-dataset` | `CompactionTaskWorker` for `Task` resources; `CompactionDatasetTaskPlanner`, `CompactionDatasetTaskRunner` for legacy tasks (both shared with reset to metadata) |
 | Flow adapter | `kamu-adapter-flow-dataset` | `FlowControllerCompact`, `FlowConfigRuleCompact` |
 
 ---
@@ -94,7 +94,8 @@ history and treats the metadata chain as append-only. The pieces compaction work
 | Entry point | Path | Authorization | Moves `HEAD` |
 | --- | --- | --- | --- |
 | `kamu system compact --hard <pattern>…` | `CompactCommand` → `CompactionJob`, per dataset | Maintain, per dataset, in the job | the job, CAS on the planned head |
-| Compaction flow, manual or scheduled | GraphQL `runs.triggerCompactionFlow` or a schedule set with `triggers.setTrigger` → `FlowControllerCompact` → hard compaction task | Maintain, checked by the GraphQL mutations ([flow-system.md](flow-system.md#12-graphql-api)); the task runs as `Principal::Node` ([identity.md](identity.md#background-work-runs-as-the-node)) | `CompactionJob`, run by the task runner, CAS on the planned head |
+| Compaction flow, manual or scheduled | GraphQL `runs.triggerCompactionFlow` or a schedule set with `triggers.setTrigger` → `FlowControllerCompact` → hard compaction task | Maintain, checked by the GraphQL mutations ([flow-system.md](flow-system.md#12-graphql-api)); [whom the task runs as](dataset-operations.md#5-who-runs-it) depends on the task system | `CompactionJob`, run by the task's worker or runner, CAS on the planned head |
+| `Compaction` task, applied directly | `CompactionTaskWorker` → `CompactionJob` | Maintain, [at apply](task-resources.md#2-task-resource) for the creator, and in the job for [the task's identity](task-resources.md#whom-a-task-runs-as) | the job, CAS on the planned head |
 | Metadata-only, from `kamu pull` or a reset-to-metadata flow | see [dataset-reset.md](dataset-reset.md#6-reset-to-metadata) | | |
 
 **CLI.** `kamu system compact` requires `--hard`; without it the command fails with "Soft
@@ -117,11 +118,13 @@ during the merge. Specific to compaction:
   [`DatasetOperationGuard`](../../src/domain/datasets/domain/src/services/dataset_operation_guard.rs);
   both need Maintain;
 - it commits only on `Success`; a `NothingToDo` result opens no second transaction;
+- it calls the [hooks](dataset-operations.md#1-components) of its caller in both transactions, with a
+  `CompactionPlanPayload` and the result;
 - a `HEAD` moved by another writer during the merge fails the commit ([§6](#6-execution)).
 
 **Flow.** The flow's preconditions, configuration and logical plan are owned by
-[flow-system.md](flow-system.md#10-flow-types); how the task plans, runs and moves `HEAD`, by
-[task-system.md](task-system.md#72-hard-compaction-and-reset-to-metadata).
+[flow-system.md](flow-system.md#10-flow-types), and so is [which task system](flow-system.md#activation)
+runs its task.
 
 ---
 
@@ -200,8 +203,9 @@ is its own batch, so nothing would merge or be dropped. Otherwise:
 `CompactionJob` moves `HEAD` with a compare-and-swap against `old_head`. A write that moved `HEAD`
 after planning (an ingest, a push, another compaction) makes the swap fail, and the new blocks and
 merged files stay unreferenced. The job returns `CompactionError::RefCASFailed` with the
-expected and actual heads; the task fails with the recoverable `TaskErrorDatasetCommit::RefMoved`
-([task-system.md](task-system.md#72-hard-compaction-and-reset-to-metadata)).
+expected and actual heads, and the task fails recoverably: a `Task` resource with
+[`HeadMoved`](task-resources.md#dataset-operations), a legacy task with
+[`TaskErrorDatasetCommit::RefMoved`](task-system.md#72-hard-compaction-and-reset-to-metadata).
 
 `CompactionListener` hears `begin`, the plan, the start and end of the `GatherChainInfo`,
 `MergeDataslices` and `CommitNewBlocks` phases, and then either `success`, once the job has set
@@ -217,7 +221,7 @@ listener.
 | --- | --- |
 | Old blocks, data files, checkpoints | kept, and nothing deletes them. From the new `HEAD` only the `Seed`, the data files and checkpoints of blocks re-committed unchanged (`SingleBlock`), and the newest checkpoint of each merged batch stay reachable; the other old blocks and the original data files of merged batches do not |
 | Merged files | moved into the dataset's data store on commit |
-| `compaction-*` run directories | removed when the executor returns, after a failure too |
+| `compaction-*` run directories | removed when the executor returns, after a failure too. What a killed process left goes at the next start, which clears `.kamu/run` |
 | Blocks and files from an attempt that lost the `HEAD` swap | kept, unreferenced |
 
 `kamu system gc` only purges the workspace cache; it does not collect unreferenced objects.
@@ -243,8 +247,9 @@ unchanged, the Smart protocol accepts a forced push of the compacted chain.
 | What | Where |
 | --- | --- |
 | Planner and executor: batching, limits, watermark-only blocks, offsets, schema changes, S3, metadata-only | [`test_compaction_services_impl.rs`](../../src/infra/core/tests/tests/test_compaction_services_impl.rs) |
-| Job: authorization, a missing dataset, commit, a `HEAD` moved meanwhile | [`test_compaction_job.rs`](../../src/infra/core/tests/tests/dataset_jobs/test_compaction_job.rs) |
+| Job: authorization, a missing dataset, commit, a `HEAD` moved meanwhile, hooks | [`test_compaction_job.rs`](../../src/infra/core/tests/tests/dataset_jobs/test_compaction_job.rs) |
 | Derivatives after compaction | `test_transform_services_impl.rs` (`test_transform_fails_on_diverged_input`, `test_transform_status_input_hard_compacted`), `test_pull_dataset_use_case.rs` (`test_pull_transform_diverged_input_resets_and_retransforms`) |
+| Workers of `Task` resources (scripted merge): results, a crash or a lost claim during the merge, cancellation, failures | [`test_compaction_task_workers.rs`](../../src/adapter/task-dataset/tests/tests/test_compaction_task_workers.rs) |
 | Flow controller and flow agent | `test_flow_controller_compact.rs`, `test_flow_agent/test_manual_triggers.rs` |
 | GraphQL configs and runs | `test_gql_dataset_flow_configs.rs`, `test_gql_dataset_flow_runs.rs` |
 | CLI end to end; push after compaction | `src/e2e/app/cli/repo-tests/src/commands/test_compact_command.rs`, `test_smart_transfer_protocol.rs` |
@@ -270,5 +275,6 @@ unchanged, the Smart protocol accepts a forced push of the compacted chain.
 | Executor | [`compaction_executor_impl.rs`](../../src/infra/core/src/services/compaction/compaction_executor_impl.rs) |
 | Job | [`compaction_job_impl.rs`](../../src/infra/core/src/dataset_jobs/compaction_job_impl.rs) |
 | CLI command, arguments, progress | [`compact_command.rs`](../../src/app/cli/src/commands/compact_command.rs), `SystemCompact` in [`cli.rs`](../../src/app/cli/src/cli.rs), [`compact_progress.rs`](../../src/app/cli/src/output/compact_progress.rs) |
-| Task planner and runner | [`compaction_dataset_task_planner.rs`](../../src/adapter/task-dataset/src/planners/compaction_dataset_task_planner.rs), [`compaction_dataset_task_runner.rs`](../../src/adapter/task-dataset/src/runners/compaction_dataset_task_runner.rs) |
+| Workers of `Task` resources | [`compaction_task_worker.rs`](../../src/adapter/task-dataset/src/workers/compaction_task_worker.rs), [`compaction_task_helper.rs`](../../src/adapter/task-dataset/src/workers/compaction_task_helper.rs) |
+| Legacy task planner and runner | [`compaction_dataset_task_planner.rs`](../../src/adapter/task-dataset/src/planners/compaction_dataset_task_planner.rs), [`compaction_dataset_task_runner.rs`](../../src/adapter/task-dataset/src/runners/compaction_dataset_task_runner.rs) |
 | Flow controller and rule | [`flow_controller_compact.rs`](../../src/adapter/flow-dataset/src/flow_controllers/flow_controller_compact.rs), [`flow_config_rule_compact.rs`](../../src/adapter/flow-dataset/src/entities/flow_config_rules/flow_config_rule_compact.rs) |

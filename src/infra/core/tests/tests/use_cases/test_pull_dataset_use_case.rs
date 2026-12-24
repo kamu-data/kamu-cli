@@ -2396,16 +2396,6 @@ impl PollingIngestPlanner for CountingPollingIngestPlanner {
         self.planned.fetch_add(1, Ordering::SeqCst);
         PollingIngestPlannerImpl {}.plan_ingest(target).await
     }
-
-    async fn rebuild_ingest(
-        &self,
-        target: ResolvedDataset,
-        stored: &PollingIngestPlanPayload,
-    ) -> Result<PollingIngestPlan, PollingIngestRebuildError> {
-        PollingIngestPlannerImpl {}
-            .rebuild_ingest(target, stored)
-            .await
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

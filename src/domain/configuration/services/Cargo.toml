@@ -66,6 +66,9 @@ uuid = { version = "1", default-features = false, features = [
 event-sourcing = { workspace = true }
 init-on-startup = { workspace = true }
 kamu-accounts-services = { workspace = true }
+kamu-auth-rebac = { workspace = true }
+kamu-auth-rebac-inmem = { workspace = true }
+kamu-auth-rebac-services = { workspace = true }
 kamu-configuration-services = { workspace = true, features = [
     "testing",
 ] }

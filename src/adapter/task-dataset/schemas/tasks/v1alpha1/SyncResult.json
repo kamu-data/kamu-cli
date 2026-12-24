@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/SyncResult",
+  "title": "Sync result",
+  "description": "The result of a successful sync task: what it committed to the destination dataset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "newBlockHash",
+    "numBlocks",
+    "numRecords"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "SyncResult"
+    },
+    "oldBlockHash": {
+      "type": "string",
+      "description": "Head of the destination before the sync. Left out for a destination without one"
+    },
+    "newBlockHash": {
+      "type": "string",
+      "description": "Head of the destination after the sync"
+    },
+    "numBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Metadata blocks the sync transferred"
+    },
+    "numRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records between the old and the new head; all records of the new history when it does not extend the old one"
+    },
+    "newWatermark": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Watermark of the dataset, when the sync changed it"
+    }
+  }
+}

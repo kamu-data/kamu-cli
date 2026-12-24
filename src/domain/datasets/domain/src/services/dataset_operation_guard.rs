@@ -73,7 +73,7 @@ impl DatasetOperationRequest {
 
 /// An operation on a target dataset. An operation that also reads other
 /// datasets carries their handles.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, strum::IntoStaticStr)]
 pub enum DatasetOperation {
     Transform {
         inputs: Vec<odf::DatasetHandle>,

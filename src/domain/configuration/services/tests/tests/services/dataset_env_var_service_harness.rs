@@ -16,14 +16,7 @@ use event_sourcing::Aggregate;
 use internal_error::InternalError;
 use kamu_accounts::{ApiKind, Principal, RequestOrigin};
 use kamu_accounts_services::AccountServiceImpl;
-use kamu_configuration::{
-    Secret,
-    SecretSetResource,
-    SecretSetSpecInput,
-    Variable,
-    VariableSetResource,
-    VariableSetSpecInput,
-};
+use kamu_configuration::{SecretSetResource, Variable, VariableSetResource, VariableSetSpecInput};
 use kamu_configuration_services::DatasetEnvVarMutationAdapterImpl;
 pub use kamu_configuration_services::testing::BaseConfigurationServiceHarness;
 use kamu_datasets::{
@@ -189,22 +182,7 @@ impl DatasetEnvVarServiceHarness {
         dataset_id: &odf::DatasetID,
         secrets: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
     ) {
-        let spec = SecretSetSpecInput::new(odf::metadata::config::SecretSetSpecInput {
-            secrets: odf::metadata::config::Secrets {
-                entries: secrets
-                    .into_iter()
-                    .map(|(key, value)| {
-                        (
-                            key.into(),
-                            Secret {
-                                value: value.into(),
-                                content_encoding: None,
-                            },
-                        )
-                    })
-                    .collect(),
-            },
-        });
+        let spec = BaseConfigurationServiceHarness::secret_set_spec(secrets);
 
         self.create_unvalidated::<SecretSetResource>(
             account,

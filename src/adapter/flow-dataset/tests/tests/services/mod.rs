@@ -9,4 +9,5 @@
 
 mod test_dataset_resource_upstream_flow_extractor;
 mod test_flow_datasets_event_bridge;
+mod test_ingest_flow_evaluator;
 mod test_transform_flow_evaluator;

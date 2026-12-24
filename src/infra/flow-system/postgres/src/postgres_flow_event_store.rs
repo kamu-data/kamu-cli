@@ -13,6 +13,7 @@ use dill::*;
 use futures::TryStreamExt;
 use kamu_flow_system::*;
 use sqlx::{AssertSqlSafe, FromRow, Postgres, QueryBuilder};
+use uuid::Uuid;
 
 use crate::helpers::*;
 
@@ -84,15 +85,17 @@ impl PostgresFlowEventStore {
             .map_or_else(|| SYSTEM_INITIATOR.to_string(), ToString::to_string);
 
         let flow_id: i64 = e.flow_id.try_into().unwrap();
+        let resource_id = Uuid::new_v4();
 
         let scope_data_json = serde_json::to_value(&e.flow_binding.scope).int_err()?;
 
         sqlx::query!(
             r#"
-            INSERT INTO flows (flow_id, flow_type, scope_data, initiator, flow_status, last_event_id)
-                VALUES ($1, $2, $3, $4, 'waiting'::flow_status_type, NULL)
+            INSERT INTO flows (flow_id, resource_id, flow_type, scope_data, initiator, flow_status, last_event_id)
+                VALUES ($1, $2, $3, $4, $5, 'waiting'::flow_status_type, NULL)
             "#,
             flow_id,
+            resource_id,
             e.flow_binding.flow_type,
             scope_data_json,
             initiator,
@@ -134,7 +137,7 @@ impl PostgresFlowEventStore {
                         maybe_scheduled_for_activation_at = Some(next_activation_time);
                     }
                 }
-                FlowEvent::Aborted(_) | FlowEvent::TaskScheduled(_) => {
+                FlowEvent::Aborted(_) | FlowEvent::TaskScheduled(_) | FlowEvent::Completed(_) => {
                     maybe_scheduled_for_activation_at = None;
                     reset_scheduled_for_activation_at = true;
                 }
@@ -143,8 +146,7 @@ impl PostgresFlowEventStore {
                 | FlowEvent::ConfigSnapshotModified(_)
                 | FlowEvent::RetryPolicyModified(_)
                 | FlowEvent::ActivationCauseAdded(_)
-                | FlowEvent::TaskRunning(_)
-                | FlowEvent::Completed(_) => {
+                | FlowEvent::TaskRunning(_) => {
                     reset_scheduled_for_activation_at = false;
                 }
             }
@@ -436,6 +438,52 @@ impl FlowEventStore for PostgresFlowEventStore {
 
         let flow_id = result.new_flow_id.unwrap();
         Ok(FlowID::try_from(flow_id).unwrap())
+    }
+
+    #[tracing::instrument(level = "debug", skip_all, fields(%flow_id))]
+    async fn find_resource_id_of_flow(
+        &self,
+        flow_id: FlowID,
+    ) -> Result<Option<odf::ResourceID>, InternalError> {
+        let flow_id: i64 = flow_id.try_into().unwrap();
+
+        let mut tr = self.transaction.lock().await;
+        let connection_mut = tr.connection_mut().await?;
+
+        let maybe_resource_id = sqlx::query_scalar!(
+            r#"
+            SELECT resource_id FROM flows WHERE flow_id = $1
+            "#,
+            flow_id,
+        )
+        .fetch_optional(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(maybe_resource_id.map(odf::ResourceID::new))
+    }
+
+    #[tracing::instrument(level = "debug", skip_all, fields(%resource_id))]
+    async fn find_flow_by_resource_id(
+        &self,
+        resource_id: &odf::ResourceID,
+    ) -> Result<Option<FlowID>, InternalError> {
+        let resource_id = resource_id.as_ref();
+
+        let mut tr = self.transaction.lock().await;
+        let connection_mut = tr.connection_mut().await?;
+
+        let maybe_flow_id = sqlx::query_scalar!(
+            r#"
+            SELECT flow_id FROM flows WHERE resource_id = $1
+            "#,
+            resource_id,
+        )
+        .fetch_optional(connection_mut)
+        .await
+        .int_err()?;
+
+        Ok(maybe_flow_id.map(|flow_id| FlowID::try_from(flow_id).unwrap()))
     }
 
     #[tracing::instrument(level = "debug", skip_all)]

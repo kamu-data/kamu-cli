@@ -86,10 +86,6 @@ impl DataWriterDataFusion {
         self.meta.clone()
     }
 
-    pub fn prev_offset(&self) -> Option<u64> {
-        self.meta.prev_offset
-    }
-
     pub fn prev_source_state(&self) -> Option<&odf::metadata::SourceState> {
         self.meta.prev_source_state.as_ref()
     }

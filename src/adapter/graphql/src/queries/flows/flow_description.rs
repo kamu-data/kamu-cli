@@ -16,9 +16,11 @@ use kamu_adapter_flow_dataset::{
     FLOW_SCOPE_TYPE_DATASET,
     FLOW_TYPE_DATASET_COMPACT,
     FLOW_TYPE_DATASET_INGEST,
+    FLOW_TYPE_DATASET_PUSH,
     FLOW_TYPE_DATASET_RESET,
     FLOW_TYPE_DATASET_RESET_TO_METADATA,
     FLOW_TYPE_DATASET_TRANSFORM,
+    FLOW_TYPE_DATASET_VERIFY,
     FlowScopeDataset,
 };
 use kamu_adapter_flow_webhook::{
@@ -28,9 +30,11 @@ use kamu_adapter_flow_webhook::{
 };
 use kamu_adapter_task_dataset::{
     TaskResultDatasetHardCompact,
+    TaskResultDatasetPush,
     TaskResultDatasetReset,
     TaskResultDatasetResetToMetadata,
     TaskResultDatasetUpdate,
+    TaskResultDatasetVerify,
 };
 use kamu_core::{CompactionResult, PullResultUpToDate};
 use kamu_flow_system as fs;
@@ -90,6 +94,8 @@ pub(crate) enum FlowDescriptionDataset {
     HardCompaction(FlowDescriptionDatasetHardCompaction),
     Reset(FlowDescriptionDatasetReset),
     ResetToMetadata(FlowDescriptionDatasetResetToMetadata),
+    Verify(FlowDescriptionDatasetVerify),
+    Push(FlowDescriptionDatasetPush),
 }
 
 /// Dataset flow whose details could not be determined
@@ -150,6 +156,20 @@ pub(crate) struct FlowDescriptionDatasetResetToMetadata {
     reset_to_metadata_result: Option<FlowDescriptionDatasetReorganizationResult>,
 }
 
+/// Flow that checks the integrity of a dataset
+#[derive(SimpleObject)]
+pub(crate) struct FlowDescriptionDatasetVerify {
+    /// Result of the verification, null until the flow succeeds
+    verify_result: Option<FlowDescriptionVerifyResult>,
+}
+
+/// Flow that pushes a dataset to a remote one
+#[derive(SimpleObject)]
+pub(crate) struct FlowDescriptionDatasetPush {
+    /// Result of the push, null until the flow succeeds
+    push_result: Option<FlowDescriptionPushResult>,
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Result of a flow that updates a dataset
@@ -181,54 +201,38 @@ pub(crate) struct FlowDescriptionUpdateResultSuccess {
 
 impl FlowDescriptionUpdateResult {
     fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
-        if let Some(outcome) = maybe_outcome {
-            match outcome {
-                fs::FlowOutcome::Success(result) => match result.result_type.as_str() {
-                    ts::TaskResult::TASK_RESULT_EMPTY
-                    | TaskResultDatasetHardCompact::TYPE_ID
-                    | TaskResultDatasetResetToMetadata::TYPE_ID
-                    | TaskResultDatasetReset::TYPE_ID => Ok(None),
+        let Some(result) = success_result(maybe_outcome) else {
+            return Ok(None);
+        };
+        match result.result_type.as_str() {
+            ts::TaskResult::TASK_RESULT_EMPTY => Ok(None),
 
-                    TaskResultDatasetUpdate::TYPE_ID => {
-                        match TaskResultDatasetUpdate::from_task_result(result)? {
-                            TaskResultDatasetUpdate::Updated {
-                                has_more,
-                                increment,
-                                ..
-                            } => Ok(Some(Self::Success(FlowDescriptionUpdateResultSuccess {
-                                num_blocks: increment.num_blocks,
-                                num_records: increment.num_records,
-                                updated_watermark: increment.updated_watermark,
-                                has_more,
-                            }))),
-                            TaskResultDatasetUpdate::UpToDate(up_to_date) => {
-                                let uncacheable = match up_to_date {
-                                    PullResultUpToDate::PollingIngest(pi) => pi.uncacheable,
-                                    PullResultUpToDate::PushIngest(pi) => pi.uncacheable,
-                                    PullResultUpToDate::Sync | PullResultUpToDate::Transform => {
-                                        false
-                                    }
-                                };
-                                Ok(Some(Self::UpToDate(FlowDescriptionUpdateResultUpToDate {
-                                    uncacheable,
-                                })))
-                            }
-                        }
+            TaskResultDatasetUpdate::TYPE_ID => {
+                match TaskResultDatasetUpdate::from_task_result(result)? {
+                    TaskResultDatasetUpdate::Updated {
+                        has_more,
+                        increment,
+                        ..
+                    } => Ok(Some(Self::Success(FlowDescriptionUpdateResultSuccess {
+                        num_blocks: increment.num_blocks,
+                        num_records: increment.num_records,
+                        updated_watermark: increment.updated_watermark,
+                        has_more,
+                    }))),
+                    TaskResultDatasetUpdate::UpToDate(up_to_date) => {
+                        let uncacheable = match up_to_date {
+                            PullResultUpToDate::PollingIngest(pi) => pi.uncacheable,
+                            PullResultUpToDate::PushIngest(pi) => pi.uncacheable,
+                            PullResultUpToDate::Sync | PullResultUpToDate::Transform => false,
+                        };
+                        Ok(Some(Self::UpToDate(FlowDescriptionUpdateResultUpToDate {
+                            uncacheable,
+                        })))
                     }
-
-                    _ => {
-                        tracing::error!(
-                            "Unexpected task result type: {} for flow outcome: {:?}",
-                            result.result_type,
-                            outcome
-                        );
-                        Ok(None)
-                    }
-                },
-                fs::FlowOutcome::Failed(_) | fs::FlowOutcome::Aborted => Ok(None),
+                }
             }
-        } else {
-            Ok(None)
+
+            _ => Ok(unexpected_result_type(result, "update")),
         }
     }
 }
@@ -271,67 +275,45 @@ impl FlowDescriptionReorganizationNothingToDo {
 
 impl FlowDescriptionDatasetReorganizationResult {
     fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
-        if let Some(outcome) = maybe_outcome {
-            match outcome {
-                fs::FlowOutcome::Success(result) => match result.result_type.as_str() {
-                    TaskResultDatasetReset::TYPE_ID | TaskResultDatasetUpdate::TYPE_ID => Ok(None),
+        let Some(result) = success_result(maybe_outcome) else {
+            return Ok(None);
+        };
+        match result.result_type.as_str() {
+            ts::TaskResult::TASK_RESULT_EMPTY => Ok(Some(Self::NothingToDo(
+                FlowDescriptionReorganizationNothingToDo::default(),
+            ))),
 
-                    ts::TaskResult::TASK_RESULT_EMPTY => Ok(Some(Self::NothingToDo(
-                        FlowDescriptionReorganizationNothingToDo::default(),
-                    ))),
-
-                    TaskResultDatasetHardCompact::TYPE_ID => {
-                        let r = TaskResultDatasetHardCompact::from_task_result(result)?;
-                        match r.compaction_result {
-                            CompactionResult::NothingToDo => Ok(Some(Self::NothingToDo(
-                                FlowDescriptionReorganizationNothingToDo::default(),
-                            ))),
-                            CompactionResult::Success {
-                                old_head: _,
-                                ref new_head,
-                                old_num_blocks,
-                                new_num_blocks,
-                            } => Ok(Some(Self::Success(FlowDescriptionReorganizationSuccess {
-                                original_blocks_count: u64::try_from(old_num_blocks).unwrap(),
-                                resulting_blocks_count: u64::try_from(new_num_blocks).unwrap(),
-                                new_head: new_head.clone().into(),
-                            }))),
-                        }
-                    }
-
-                    TaskResultDatasetResetToMetadata::TYPE_ID => {
-                        let r = TaskResultDatasetResetToMetadata::from_task_result(result)?;
-                        match r.compaction_metadata_only_result {
-                            CompactionResult::NothingToDo => Ok(Some(Self::NothingToDo(
-                                FlowDescriptionReorganizationNothingToDo::default(),
-                            ))),
-                            CompactionResult::Success {
-                                old_head: _,
-                                ref new_head,
-                                old_num_blocks,
-                                new_num_blocks,
-                            } => Ok(Some(Self::Success(FlowDescriptionReorganizationSuccess {
-                                original_blocks_count: u64::try_from(old_num_blocks).unwrap(),
-                                resulting_blocks_count: u64::try_from(new_num_blocks).unwrap(),
-                                new_head: new_head.clone().into(),
-                            }))),
-                        }
-                    }
-
-                    _ => {
-                        tracing::error!(
-                            "Unexpected task result type: {} for flow outcome: {:?}",
-                            result.result_type,
-                            outcome
-                        );
-                        Ok(None)
-                    }
-                },
-
-                fs::FlowOutcome::Failed(_) | fs::FlowOutcome::Aborted => Ok(None),
+            TaskResultDatasetHardCompact::TYPE_ID => {
+                let r = TaskResultDatasetHardCompact::from_task_result(result)?;
+                Ok(Some(Self::from_compaction_result(&r.compaction_result)))
             }
-        } else {
-            Ok(None)
+
+            TaskResultDatasetResetToMetadata::TYPE_ID => {
+                let r = TaskResultDatasetResetToMetadata::from_task_result(result)?;
+                Ok(Some(Self::from_compaction_result(
+                    &r.compaction_metadata_only_result,
+                )))
+            }
+
+            _ => Ok(unexpected_result_type(result, "reorganization")),
+        }
+    }
+
+    fn from_compaction_result(compaction_result: &CompactionResult) -> Self {
+        match compaction_result {
+            CompactionResult::NothingToDo => {
+                Self::NothingToDo(FlowDescriptionReorganizationNothingToDo::default())
+            }
+            CompactionResult::Success {
+                old_head: _,
+                new_head,
+                old_num_blocks,
+                new_num_blocks,
+            } => Self::Success(FlowDescriptionReorganizationSuccess {
+                original_blocks_count: u64::try_from(*old_num_blocks).unwrap(),
+                resulting_blocks_count: u64::try_from(*new_num_blocks).unwrap(),
+                new_head: new_head.clone().into(),
+            }),
         }
     }
 }
@@ -347,36 +329,136 @@ struct FlowDescriptionResetResult {
 
 impl FlowDescriptionResetResult {
     fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
-        if let Some(outcome) = maybe_outcome {
-            match outcome {
-                fs::FlowOutcome::Success(result) => match result.result_type.as_str() {
-                    ts::TaskResult::TASK_RESULT_EMPTY
-                    | TaskResultDatasetHardCompact::TYPE_ID
-                    | TaskResultDatasetResetToMetadata::TYPE_ID
-                    | TaskResultDatasetUpdate::TYPE_ID => Ok(None),
+        let Some(result) = success_result(maybe_outcome) else {
+            return Ok(None);
+        };
+        match result.result_type.as_str() {
+            ts::TaskResult::TASK_RESULT_EMPTY => Ok(None),
 
-                    TaskResultDatasetReset::TYPE_ID => {
-                        let r = TaskResultDatasetReset::from_task_result(result)?;
-                        Ok(Some(Self {
-                            new_head: r.reset_result.new_head.clone().into(),
-                        }))
-                    }
-
-                    _ => {
-                        tracing::error!(
-                            "Unexpected task result type: {} for flow outcome: {:?}",
-                            result.result_type,
-                            outcome
-                        );
-                        Ok(None)
-                    }
-                },
-                fs::FlowOutcome::Failed(_) | fs::FlowOutcome::Aborted => Ok(None),
+            TaskResultDatasetReset::TYPE_ID => {
+                let r = TaskResultDatasetReset::from_task_result(result)?;
+                Ok(Some(Self {
+                    new_head: r.reset_result.new_head.clone().into(),
+                }))
             }
-        } else {
-            Ok(None)
+
+            _ => Ok(unexpected_result_type(result, "reset")),
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Dataset was verified and found consistent
+#[derive(SimpleObject)]
+struct FlowDescriptionVerifyResult {
+    /// Hash of the head block when the verification started: every block up to
+    /// it was verified
+    verified_head: Multihash<'static>,
+    /// Whether transformations were replayed: not for a root dataset, nor for a
+    /// derivative one whose transformation never ran
+    replayed_transform: bool,
+}
+
+impl FlowDescriptionVerifyResult {
+    fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
+        let Some(result) = success_result(maybe_outcome) else {
+            return Ok(None);
+        };
+        match result.result_type.as_str() {
+            TaskResultDatasetVerify::TYPE_ID => {
+                let verify_result =
+                    TaskResultDatasetVerify::from_task_result(result)?.verify_result;
+                Ok(Some(Self {
+                    verified_head: verify_result.verified_head.into(),
+                    replayed_transform: verify_result.replayed_transform,
+                }))
+            }
+            _ => Ok(unexpected_result_type(result, "verify")),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Result of a push flow
+#[derive(Union)]
+enum FlowDescriptionPushResult {
+    UpToDate(FlowDescriptionPushResultUpToDate),
+    Success(FlowDescriptionPushResultSuccess),
+}
+
+/// The remote dataset already had every block, so nothing was pushed
+#[derive(SimpleObject)]
+struct FlowDescriptionPushResultUpToDate {
+    /// Fixed status text
+    message: String,
+}
+
+impl Default for FlowDescriptionPushResultUpToDate {
+    fn default() -> Self {
+        Self {
+            message: "The remote dataset is up to date".to_string(),
+        }
+    }
+}
+
+/// Dataset was pushed to the remote one
+#[derive(SimpleObject)]
+struct FlowDescriptionPushResultSuccess {
+    /// Head of the remote dataset before the push, null for a remote without
+    /// the dataset
+    old_head: Option<Multihash<'static>>,
+    /// Head of the remote dataset after the push
+    new_head: Multihash<'static>,
+    /// Number of metadata blocks pushed
+    num_blocks: u64,
+    /// Number of data records pushed
+    num_records: u64,
+}
+
+impl FlowDescriptionPushResult {
+    fn from_maybe_flow_outcome(maybe_outcome: Option<&fs::FlowOutcome>) -> Result<Option<Self>> {
+        let Some(result) = success_result(maybe_outcome) else {
+            return Ok(None);
+        };
+        match result.result_type.as_str() {
+            TaskResultDatasetPush::TYPE_ID => Ok(Some(
+                match TaskResultDatasetPush::from_task_result(result)?.sync_result {
+                    Some(sync_result) => Self::Success(FlowDescriptionPushResultSuccess {
+                        old_head: sync_result.old_block_hash.map(Into::into),
+                        new_head: sync_result.new_block_hash.into(),
+                        num_blocks: sync_result.num_blocks,
+                        num_records: sync_result.num_records,
+                    }),
+                    None => Self::UpToDate(FlowDescriptionPushResultUpToDate::default()),
+                },
+            )),
+            _ => Ok(unexpected_result_type(result, "push")),
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Task result of a successful flow outcome; none for a failed, aborted or
+/// missing one
+fn success_result(maybe_outcome: Option<&fs::FlowOutcome>) -> Option<&ts::TaskResult> {
+    match maybe_outcome? {
+        fs::FlowOutcome::Success(result) => Some(result),
+        fs::FlowOutcome::Failed(_) | fs::FlowOutcome::Aborted => None,
+    }
+}
+
+/// Logs a task result of a type the flow cannot produce and describes no
+/// result for it
+fn unexpected_result_type<T>(result: &ts::TaskResult, flow_kind: &str) -> Option<T> {
+    tracing::error!(
+        result_type = %result.result_type,
+        flow_kind,
+        "Unexpected task result type of a flow"
+    );
+    None
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -723,6 +805,20 @@ impl FlowDescriptionBuilder {
                         )?,
                 })
             }
+
+            FLOW_TYPE_DATASET_VERIFY => {
+                FlowDescriptionDataset::Verify(FlowDescriptionDatasetVerify {
+                    verify_result: FlowDescriptionVerifyResult::from_maybe_flow_outcome(
+                        flow_state.outcome.as_ref(),
+                    )?,
+                })
+            }
+
+            FLOW_TYPE_DATASET_PUSH => FlowDescriptionDataset::Push(FlowDescriptionDatasetPush {
+                push_result: FlowDescriptionPushResult::from_maybe_flow_outcome(
+                    flow_state.outcome.as_ref(),
+                )?,
+            }),
 
             _ => {
                 tracing::error!("Unexpected flow type: {flow_type} for flow state: {flow_state:?}",);

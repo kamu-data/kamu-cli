@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use dill::{Singleton, component, interface, scope};
-use kamu_task_system::{TaskKind, TaskKindQueueStats};
+use kamu_task_system::{TaskExecutionIdentityMode, TaskKind, TaskKindQueueStats};
 use observability::metrics::MetricsProvider;
 use strum::IntoEnumIterator as _;
 
@@ -24,6 +24,7 @@ pub struct TaskWorkerMetrics {
     pub queue_entries: prometheus::IntGaugeVec,
     pub queue_oldest_wait_seconds: prometheus::GaugeVec,
     pub loop_errors_total: prometheus::IntCounterVec,
+    pub denials_total: prometheus::IntCounterVec,
 }
 
 #[component(pub)]
@@ -85,6 +86,15 @@ impl TaskWorkerMetrics {
                 &["kind"],
             )
             .unwrap(),
+            denials_total: IntCounterVec::new(
+                Opts::new(
+                    "task_worker_denials_total",
+                    "Operations denied to the identity of a task while it ran, by task kind and \
+                     mode: whether the denial was enforced or only logged",
+                ),
+                &["kind", "mode"],
+            )
+            .unwrap(),
         }
     }
 
@@ -103,6 +113,9 @@ impl TaskWorkerMetrics {
             self.queue_entries.with_label_values(&[kind, state]);
         }
         self.queue_oldest_wait_seconds.with_label_values(&[kind]);
+        for mode in TaskExecutionIdentityMode::iter() {
+            self.denials_total.with_label_values(&[kind, mode.into()]);
+        }
     }
 
     pub(crate) fn set_running(&self, task_kind: &TaskKind, running: usize) {
@@ -127,6 +140,12 @@ impl TaskWorkerMetrics {
         let outcome: &'static str = TaskExecutionResultKind::from(result).into();
         self.executions_ended_total
             .with_label_values(&[task_kind.as_ref(), outcome])
+            .inc();
+    }
+
+    pub(crate) fn on_denied(&self, task_kind: &TaskKind, mode: TaskExecutionIdentityMode) {
+        self.denials_total
+            .with_label_values(&[task_kind.as_ref(), mode.into()])
             .inc();
     }
 
@@ -163,6 +182,7 @@ impl MetricsProvider for TaskWorkerMetrics {
         reg.register(Box::new(self.queue_entries.clone()))?;
         reg.register(Box::new(self.queue_oldest_wait_seconds.clone()))?;
         reg.register(Box::new(self.loop_errors_total.clone()))?;
+        reg.register(Box::new(self.denials_total.clone()))?;
         Ok(())
     }
 }

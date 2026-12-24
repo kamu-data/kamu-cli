@@ -7,7 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use async_graphql::value;
+use std::sync::Arc;
+
+use async_graphql::{Name, Value, Variables, value};
 use chrono::{DateTime, Duration, Utc};
 use futures::TryStreamExt;
 use indoc::indoc;
@@ -17,7 +19,9 @@ use kamu_adapter_flow_dataset::{
     DatasetResourceUpdateDetails,
     DatasetUpdateSource,
     FLOW_TYPE_DATASET_INGEST,
+    FlowConfigRulePush,
 };
+use kamu_adapter_graphql::schema_quiet;
 use kamu_adapter_task_dataset::*;
 use kamu_core::{
     CompactionResult,
@@ -25,12 +29,20 @@ use kamu_core::{
     PullResultUpToDate,
     PushIngestResultUpToDate,
     ResetResult,
+    TenancyConfig,
 };
-use kamu_datasets::{CreateDatasetResult, DatasetReferenceRepository};
+use kamu_datasets::{
+    CreateDatasetResult,
+    DatasetReferenceRepository,
+    DatasetRegistry,
+    DatasetRegistryExt,
+};
 use kamu_flow_system::*;
 use kamu_task_system::{self as ts, TaskError};
 use odf::dataset::MetadataChainIncrementInterval;
+use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::utils::{
     BaseGQLFlowRunsHarness,
@@ -49,7 +61,7 @@ async fn test_trigger_ingest_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -400,7 +412,7 @@ async fn test_trigger_reset_root_dataset_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
@@ -555,7 +567,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias).await;
@@ -583,7 +595,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
                         "runs": {
                             "triggerResetFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'New head hash not found'"
+                                "message": "Flow didn't meet preconditions: 'New head hash not found'"
                             }
                         }
                     }
@@ -620,7 +632,7 @@ async fn test_trigger_reset_root_dataset_flow_with_invalid_head() {
                         "runs": {
                             "triggerResetFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'Provided head hash is already a head block'"
+                                "message": "Flow didn't meet preconditions: 'Provided head hash is already a head block'"
                             }
                         }
                     }
@@ -639,7 +651,7 @@ async fn test_trigger_execute_transform_derived_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
@@ -870,7 +882,7 @@ async fn test_trigger_compaction_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -1199,7 +1211,7 @@ async fn test_trigger_reset_to_metadata_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -1528,7 +1540,7 @@ async fn test_list_flows_with_filters_and_pagination() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -1570,7 +1582,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1630,7 +1642,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1695,7 +1707,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1756,7 +1768,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1820,7 +1832,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string(),
                 "accountIds": [harness.logged_account_id().to_string()],
             })),
@@ -1883,7 +1895,7 @@ async fn test_list_flows_with_filters_and_pagination() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -1919,7 +1931,7 @@ async fn test_list_flows_with_ordering() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2065,7 +2077,7 @@ async fn test_list_flows_with_webhooks() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2117,7 +2129,7 @@ async fn test_list_flows_with_webhooks() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -2188,7 +2200,7 @@ async fn test_list_flows_with_webhooks() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -2258,7 +2270,7 @@ async fn test_list_flows_with_webhooks() {
     // Alpha first
     let response = GraphQLQueryRequest::new(
         request_code,
-        async_graphql::Variables::from_json(serde_json::json!({
+        Variables::from_json(json!({
             "datasetId": create_result.handle.did.to_string(),
             "subscriptionId": subscription_alpha_id.to_string(),
         })),
@@ -2294,7 +2306,7 @@ async fn test_list_flows_with_webhooks() {
     // Beta second - same query, different variable
     let response = GraphQLQueryRequest::new(
         request_code,
-        async_graphql::Variables::from_json(serde_json::json!({
+        Variables::from_json(json!({
             "datasetId": create_result.handle.did.to_string(),
             "subscriptionId": subscription_beta_id.to_string(),
         })),
@@ -2337,7 +2349,7 @@ async fn test_list_flow_initiators() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2379,7 +2391,7 @@ async fn test_list_flow_initiators() {
                 }
                 "#
             ),
-            async_graphql::Variables::from_json(serde_json::json!({
+            Variables::from_json(json!({
                 "datasetId": create_result.handle.did.to_string()
             })),
         )
@@ -2419,7 +2431,7 @@ async fn test_conditions_not_met_for_flows() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset_no_source(foo_alias).await;
@@ -2443,7 +2455,7 @@ async fn test_conditions_not_met_for_flows() {
                         "runs": {
                             "triggerIngestFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetPollingSource event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetPollingSource event defined'",
                             }
                         }
                     }
@@ -2468,7 +2480,7 @@ async fn test_conditions_not_met_for_flows() {
                         "runs": {
                             "triggerTransformFlow": {
                                 "__typename": "FlowPreconditionsNotMet",
-                                "message": "Flow didn't met preconditions: 'No SetTransform event defined'",
+                                "message": "Flow didn't meet preconditions: 'No SetTransform event defined'",
                             }
                         }
                     }
@@ -2487,7 +2499,7 @@ async fn test_incorrect_dataset_kinds_for_flow_type() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -2582,7 +2594,7 @@ async fn test_cancel_ingest_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2644,7 +2656,7 @@ async fn test_cancel_running_transform_derived_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
@@ -2712,7 +2724,7 @@ async fn test_cancel_hard_compaction_root_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2775,7 +2787,7 @@ async fn test_cancel_wrong_flow_id_fails() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2813,7 +2825,7 @@ async fn test_cancel_foreign_flow_fails() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -2867,7 +2879,7 @@ async fn test_cancel_waiting_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2928,7 +2940,7 @@ async fn test_cancel_already_aborted_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -2999,7 +3011,7 @@ async fn test_cancel_already_succeeded_flow() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -3069,7 +3081,7 @@ async fn test_history_of_completed_ingest_flow() {
         dataset_changes_mock: None,
     })
     .await;
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -3196,13 +3208,123 @@ async fn test_history_of_completed_ingest_flow() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_history_shows_details_of_a_finished_legacy_task() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_metadata = ts::TaskMetadata::from(vec![(METADATA_TASK_FLOW_ID, flow_id.to_string())]);
+    let task_id = harness
+        .mimic_flow_scheduled(&flow_id.to_string(), times.created_at)
+        .await;
+    harness
+        .mimic_task_running(task_id, task_metadata.clone(), times.ran_at)
+        .await;
+    harness
+        .mimic_task_completed(
+            task_id,
+            task_metadata,
+            times.finished_at,
+            ts::TaskOutcome::Success(ts::TaskResult::empty()),
+        )
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.succeeded_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_details_of_a_finished_task_resource() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, task_id| {
+            let outcome = ts::TaskOutcome::Success(ts::TaskResult::empty());
+            flow.on_task_finished(times.finished_at, task_id, outcome)
+                .unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.succeeded_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_the_message_of_a_failed_task_resource() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, task_id| {
+            let error = ts::TaskError::general("Connection refused", false);
+            flow.on_task_finished(times.finished_at, task_id, ts::TaskOutcome::Failed(error))
+                .unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.failed_task(task_id, "Connection refused", false)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_details_of_a_cancelled_task_resource() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, task_id| {
+            flow.on_task_finished(times.finished_at, task_id, ts::TaskOutcome::Cancelled)
+                .unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.cancelled_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_the_task_resource_of_an_aborted_flow_as_cancelled() {
+    let (harness, foo_id, flow_id) = FlowRunsHarness::with_ingest_flow().await;
+    let times = TaskTimes::starting_at(harness.now());
+
+    let task_id = harness
+        .mimic_task_resource(flow_id, &times, |flow, _| {
+            flow.abort(times.finished_at).unwrap();
+        })
+        .await;
+
+    assert_eq!(
+        harness.last_task_in_history(&foo_id, flow_id).await,
+        times.cancelled_task(task_id)
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_history_of_completed_transform_flow() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides {
         dataset_changes_mock: None,
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let foo_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -3403,7 +3525,7 @@ async fn test_history_with_activation_cause_of_missing_dataset() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     harness.create_root_dataset(foo_alias.clone()).await;
@@ -3512,7 +3634,7 @@ async fn test_execute_transform_flow_error_after_compaction() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -3745,7 +3867,10 @@ async fn test_execute_transform_flow_error_after_compaction() {
                                             "reason": {
                                                 "message": "Input dataset was compacted",
                                                 "inputDataset": {
-                                                    "id": create_root_result.handle.did.to_string()
+                                                    "__typename": "DatasetAccessResultAccessible",
+                                                    "dataset": {
+                                                        "id": create_root_result.handle.did.to_string()
+                                                    }
                                                 }
                                             }
                                         },
@@ -3797,7 +3922,7 @@ async fn test_anonymous_operation_fails() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_root_result = harness.create_root_dataset(foo_alias.clone()).await;
@@ -3832,7 +3957,7 @@ async fn test_config_snapshot_returned_correctly() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -3943,7 +4068,7 @@ async fn test_trigger_ingest_root_dataset_with_retry_policy() {
     })
     .await;
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let foo_alias: odf::DatasetAlias = "foo".parse().unwrap();
     let create_result = harness.create_root_dataset(foo_alias).await;
@@ -4415,7 +4540,7 @@ async fn test_trigger_flow_automatically_via_schedule() {
 
     let schedule_time = harness.now();
 
-    let schema = kamu_adapter_graphql::schema_quiet();
+    let schema = schema_quiet();
 
     let response = harness
         .set_time_delta_trigger(&create_result.handle.did, "INGEST", (1, "DAYS"), None)
@@ -4537,7 +4662,7 @@ async fn test_flows_failed_with_ref_moved_are_recoverable() {
 
     assert_eq!(
         harness.get_flow(foo_id, &flow_id).await["outcome"],
-        serde_json::json!({
+        json!({
             "reason": {
                 "message": "Dataset reference was moved by a concurrent update",
                 "recoverable": true,
@@ -4587,7 +4712,7 @@ async fn test_reset_flows_failed_with_reset_errors_are_not_recoverable() {
 
         assert_eq!(
             harness.get_flow(foo_id, &flow_id).await["outcome"],
-            serde_json::json!({
+            json!({
                 "reason": {
                     "message": expected_message,
                     "recoverable": false,
@@ -4639,7 +4764,7 @@ async fn test_ingest_up_to_date_uncacheable_per_pull_result() {
 
         assert_eq!(
             harness.get_flow(foo_id, &flow_id).await["description"],
-            serde_json::json!({
+            json!({
                 "__typename": "FlowDescriptionDatasetPollingIngest",
                 "ingestResult": {
                     "__typename": "FlowDescriptionUpdateResultUpToDate",
@@ -4665,16 +4790,16 @@ async fn test_trigger_reset_to_seed_flow_checks_old_head() {
         .await;
     assert_eq!(
         response,
-        serde_json::json!({
+        json!({
             "__typename": "FlowPreconditionsNotMet",
-            "message": "Flow didn't met preconditions: 'Expected old head hash is not the current head'",
+            "message": "Flow didn't meet preconditions: 'Expected old head hash is not the current head'",
         })
     );
 
     let response = harness.trigger_reset_to_seed_flow(foo_id, &foo.head).await;
     assert_eq!(
         response,
-        serde_json::json!({
+        json!({
             "__typename": "TriggerFlowSuccess",
             "message": "Success",
             "flow": {
@@ -4697,12 +4822,540 @@ async fn test_trigger_reset_flow_of_dataset_without_head() {
 
     harness.remove_head_reference(foo_id).await;
 
-    let response = harness.trigger_reset_to_seed_flow(foo_id, &foo.head).await;
+    for response in [
+        harness.trigger_reset_to_seed_flow(foo_id, &foo.head).await,
+        harness.trigger_reset_flow_without_input(foo_id).await,
+    ] {
+        assert_eq!(
+            response,
+            json!({
+                "__typename": "FlowPreconditionsNotMet",
+                "message": "Flow didn't meet preconditions: 'Dataset does not contain any blocks'",
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_what_a_verify_flow_was_asked_for_and_found() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let verified_head = odf::Multihash::from_digest_sha3_256(b"head");
+
+    for (input, replay_transform) in [
+        (value!(null), false),
+        (value!({ "replayTransform": false }), false),
+        (value!({ "replayTransform": true }), true),
+    ] {
+        let flow_id = harness
+            .run_triggered_flow(
+                harness.trigger_verify_flow_mutation(&bar_id, &input),
+                "triggerVerifyFlow",
+                ts::TaskOutcome::Success(
+                    TaskResultDatasetVerify {
+                        verify_result: VerifyResultPayload {
+                            verified_head: verified_head.clone(),
+                            replayed_transform: replay_transform,
+                        },
+                    }
+                    .into_task_result(),
+                ),
+            )
+            .await;
+
+        let flow = harness.get_flow(&bar_id, &flow_id).await;
+        assert_eq!(
+            flow["configSnapshot"],
+            json!({ "replayTransform": replay_transform })
+        );
+        assert_eq!(
+            flow["description"],
+            json!({
+                "__typename": "FlowDescriptionDatasetVerify",
+                "verifyResult": {
+                    "verifiedHead": verified_head.to_string(),
+                    "replayedTransform": replay_transform,
+                }
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_of_inconsistent_dataset_shows_the_problem() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let block_hash = odf::Multihash::from_digest_sha3_256(b"block");
+
+    let flow_id = harness
+        .run_triggered_flow(
+            harness.trigger_verify_flow_mutation(&foo_id, &value!(null)),
+            "triggerVerifyFlow",
+            ts::TaskOutcome::Failed(
+                TaskErrorDatasetVerify::Inconsistent(DatasetInconsistency {
+                    message: "A data file is missing".to_string(),
+                    details: VerificationFailed {
+                        problem: VerificationProblem::DataDoesNotMatchMetadata,
+                        block_hash: block_hash.clone(),
+                    },
+                })
+                .into_task_error(),
+            ),
+        )
+        .await;
+
+    let flow = harness.get_flow(&foo_id, &flow_id).await;
     assert_eq!(
-        response,
-        serde_json::json!({
+        flow["outcome"],
+        json!({
+            "reason": {
+                "problem": "DATA_DOES_NOT_MATCH_METADATA",
+                "blockHash": block_hash.to_string(),
+                "message": "A data file is missing",
+            }
+        })
+    );
+    assert_eq!(
+        flow["description"],
+        json!({
+            "__typename": "FlowDescriptionDatasetVerify",
+            "verifyResult": null,
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let bar_id = harness.create_transform_of_foo().await;
+    let foo = harness.dataset_handle("foo").await;
+
+    // A maintainer of the transform who may not read its input
+    let maintainer_catalog = harness.maintainer_catalog(&bar_id).await;
+    let replay = value!({ "replayTransform": true });
+
+    // The transform never ran, so a replay reads nothing
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &replay),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
+        .await;
+    assert_eq!(response["__typename"], "TriggerFlowSuccess");
+
+    harness
+        .append_event(
+            &bar_id,
+            MetadataFactory::execute_transform()
+                .empty_query_inputs_from_particular_ids([foo.did.clone()])
+                .build(),
+        )
+        .await;
+    // A replay still reads the input after another transform replaced the one that ran
+    harness
+        .append_event(
+            &bar_id,
+            MetadataFactory::set_transform()
+                .inputs_from_refs([bar_id.as_local_ref()])
+                .build(),
+        )
+        .await;
+
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &replay),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
+        .await;
+    let unreadable = json!({
+        "__typename": "FlowPreconditionsNotMet",
+        "message": format!(
+            "Flow didn't meet preconditions: 'Some input dataset(s) are inaccessible: '{}''",
+            foo.did
+        ),
+    });
+    assert_eq!(response, unreadable);
+
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &value!(null)),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
+        .await;
+    assert_eq!(response["__typename"], "TriggerFlowSuccess");
+
+    // A missing input is not told apart from an unreadable one
+    harness.delete_dataset(&foo).await;
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&bar_id, &replay),
+            "triggerVerifyFlow",
+            &maintainer_catalog,
+        )
+        .await;
+    assert_eq!(response, unreadable);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_verify_flow_of_a_root_accepts_a_replay() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_verify_flow_mutation(&foo_id, &value!({ "replayTransform": true })),
+            "triggerVerifyFlow",
+            &harness.catalog_authorized,
+        )
+        .await;
+
+    assert_eq!(response["__typename"], "TriggerFlowSuccess");
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_history_shows_where_a_push_flow_pushed_and_what() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let new_head = odf::Multihash::from_digest_sha3_256(b"head");
+    let input = value!({
+        "destination": { "url": FlowRunsHarness::PUSH_URL },
+        "force": true,
+    });
+
+    for (sync_result, push_result) in [
+        (
+            Some(SyncResultPayload {
+                old_block_hash: None,
+                new_block_hash: new_head.clone(),
+                num_blocks: 2,
+                num_records: 5,
+                new_watermark: None,
+            }),
+            json!({
+                "__typename": "FlowDescriptionPushResultSuccess",
+                "oldHead": null,
+                "newHead": new_head.to_string(),
+                "numBlocks": 2,
+                "numRecords": 5,
+            }),
+        ),
+        (
+            None,
+            json!({ "__typename": "FlowDescriptionPushResultUpToDate" }),
+        ),
+    ] {
+        let flow_id = harness
+            .run_triggered_flow(
+                harness.trigger_push_flow_mutation(&foo_id, &input),
+                "triggerPushFlow",
+                ts::TaskOutcome::Success(TaskResultDatasetPush { sync_result }.into_task_result()),
+            )
+            .await;
+
+        let flow = harness.get_flow(&foo_id, &flow_id).await;
+        assert_eq!(
+            flow["configSnapshot"],
+            json!({
+                "destinationUrl": FlowRunsHarness::PUSH_URL,
+                "force": true,
+                "createIfNotExists": true,
+            })
+        );
+        assert_eq!(
+            flow["description"],
+            json!({
+                "__typename": "FlowDescriptionDatasetPush",
+                "pushResult": push_result,
+            })
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The flow runs for the dataset's owner, so whoever starts it may push to
+/// network addresses only, and only to public ones unless an administrator
+#[test_log::test(tokio::test)]
+async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let too_long_url = format!("odf+https://example.com/{}/", "a".repeat(1024));
+
+    for (url, expected_message) in [
+        (
+            "file:///var/lib/kamu/foo/",
+            "a 'file' URL may reach what only the node may use",
+        ),
+        (
+            too_long_url.as_str(),
+            "the destination URL of a push must be at most 1024 bytes",
+        ),
+        (
+            "odf+http://10.0.0.5/foo",
+            "10.0.0.5 is not a public address",
+        ),
+    ] {
+        let response = harness
+            .execute_flow_trigger(
+                harness.trigger_push_flow_mutation(
+                    &foo_id,
+                    &value!({ "destination": { "url": url } }),
+                ),
+                "triggerPushFlow",
+                &harness.catalog_authorized,
+            )
+            .await;
+
+        assert_eq!(response["__typename"], "FlowPreconditionsNotMet");
+        assert!(
+            response["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected_message),
+            "{response:#}"
+        );
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// An administrator may push to any network address, and the flow records
+/// who started it so that its task may too
+#[test_log::test(tokio::test)]
+async fn test_push_flow_started_by_administrator_may_reach_a_private_address() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let admin_catalog = harness.admin_catalog().await;
+
+    let response = harness
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(
+                &foo_id,
+                &value!({ "destination": { "url": "odf+http://10.0.0.5/foo" } }),
+            ),
+            "triggerPushFlow",
+            &admin_catalog,
+        )
+        .await;
+
+    assert_eq!(response["__typename"], "TriggerFlowSuccess", "{response:#}");
+    let push_rule = harness
+        .push_rule_of_flow(response["flow"]["flowId"].as_str().unwrap())
+        .await;
+    assert!(push_rule.started_by_administrator);
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The pending flow would take the second trigger in without its destination
+#[test_log::test(tokio::test)]
+async fn test_push_flow_is_refused_while_another_push_is_pending() {
+    let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let input = value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } });
+
+    let first = harness
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &harness.catalog_authorized,
+        )
+        .await;
+    let second = harness
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &harness.catalog_authorized,
+        )
+        .await;
+
+    assert_eq!(first["__typename"], "TriggerFlowSuccess");
+    assert_eq!(
+        second,
+        json!({
             "__typename": "FlowPreconditionsNotMet",
-            "message": "Flow didn't met preconditions: 'Dataset does not contain any blocks'",
+            "message": "Flow didn't meet preconditions: 'a push of this dataset is already pending or running'",
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A push flow shows where the dataset is pushed, which only maintainers see
+#[test_log::test(tokio::test)]
+async fn test_push_flows_are_hidden_from_readers() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let flow_id = harness
+        .run_triggered_flow(
+            harness.trigger_push_flow_mutation(
+                &foo_id,
+                &value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } }),
+            ),
+            "triggerPushFlow",
+            ts::TaskOutcome::Success(
+                TaskResultDatasetPush { sync_result: None }.into_task_result(),
+            ),
+        )
+        .await;
+    let reader_catalog = harness.reader_catalog(&foo_id).await;
+    let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
+
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &reader_catalog)
+            .await,
+        json!({ "flowIds": [], "totalCount": 0, "getFlow": "FlowNotFound" })
+    );
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &maintainer_catalog)
+            .await,
+        json!({ "flowIds": [flow_id], "totalCount": 1, "getFlow": "GetFlowSuccess" })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A webhook delivery shows its target URL, which only maintainers see
+#[test_log::test(tokio::test)]
+async fn test_webhook_flows_are_hidden_from_readers() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let subscription_id = harness
+        .create_webhook_for_dataset_updates(&foo_id, "alpha")
+        .await;
+    let flow_id = harness
+        .trigger_webhook_flow(&foo_id, subscription_id)
+        .await
+        .to_string();
+    let reader_catalog = harness.reader_catalog(&foo_id).await;
+    let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
+
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &reader_catalog)
+            .await,
+        json!({ "flowIds": [], "totalCount": 0, "getFlow": "FlowNotFound" })
+    );
+    assert_eq!(
+        harness
+            .flows_seen_by(&foo_id, &flow_id, &maintainer_catalog)
+            .await,
+        json!({ "flowIds": [flow_id], "totalCount": 1, "getFlow": "GetFlowSuccess" })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A reader of the transform who cannot read its compacted input sees the
+/// input by ID only
+#[test_log::test(tokio::test)]
+async fn test_input_dataset_compacted_follows_caller_access() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let (foo_id, bar_id) = harness.create_foo_and_derived_bar().await;
+    let flow_id = harness
+        .run_transform_failed_on_compacted_input(&bar_id, &foo_id)
+        .await;
+    let reader_catalog = harness.reader_catalog(&bar_id).await;
+
+    assert_eq!(
+        harness
+            .compacted_input_seen_by(&bar_id, &flow_id, &harness.catalog_authorized)
+            .await,
+        json!({
+            "__typename": "DatasetAccessResultAccessible",
+            "dataset": { "id": foo_id.to_string(), "name": "foo" },
+        })
+    );
+    assert_eq!(
+        harness
+            .compacted_input_seen_by(&bar_id, &flow_id, &reader_catalog)
+            .await,
+        json!({
+            "__typename": "DatasetAccessResultNotAccessible",
+            "id": foo_id.to_string(),
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_input_dataset_compacted_names_a_missing_input_by_id() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let (_, bar_id) = harness.create_foo_and_derived_bar().await;
+    let missing_dataset_id = odf::DatasetID::new_seeded_ed25519(b"missing");
+    let flow_id = harness
+        .run_transform_failed_on_compacted_input(&bar_id, &missing_dataset_id)
+        .await;
+
+    assert_eq!(
+        harness
+            .compacted_input_seen_by(&bar_id, &flow_id, &harness.catalog_authorized)
+            .await,
+        json!({
+            "__typename": "DatasetAccessResultNotAccessible",
+            "id": missing_dataset_id.to_string(),
+        })
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A set is looked up in the account of the dataset's owner, and only who may
+/// use it may name it: a maintainer may not send the owner's token anywhere
+#[test_log::test(tokio::test)]
+async fn test_push_flow_names_a_set_of_the_owner_that_the_caller_may_use() {
+    let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
+    let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
+    let input = value!({
+        "destination": {
+            "url": FlowRunsHarness::PUSH_URL,
+            "auth": {
+                "bearer": {
+                    "token": { "type": "SECRET_SET", "name": "remotes", "path": "TOKEN" }
+                }
+            },
+        },
+    });
+
+    // The maintainer first, as the owner's flow would stay pending
+    let by_maintainer = harness
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &maintainer_catalog,
+        )
+        .await;
+    let by_owner = harness
+        .execute_flow_trigger(
+            harness.trigger_push_flow_mutation(&foo_id, &input),
+            "triggerPushFlow",
+            &harness.catalog_authorized,
+        )
+        .await;
+
+    assert_eq!(by_owner["__typename"], "TriggerFlowSuccess", "{by_owner:#}");
+    assert_eq!(
+        by_maintainer,
+        json!({
+            "__typename": "FlowPreconditionsNotMet",
+            "message": "Flow didn't meet preconditions: 'SecretSet 'remotes' not found'",
         })
     );
 }
@@ -4717,6 +5370,17 @@ struct FlowRunsHarness {
 impl FlowRunsHarness {
     async fn with_overrides(overrides: FlowRunsHarnessOverrides) -> Self {
         let base_gql_flow_runs_harness = BaseGQLFlowRunsHarness::with_overrides(overrides).await;
+        Self {
+            base_gql_flow_runs_harness,
+        }
+    }
+
+    async fn with_tenancy(tenancy_config: TenancyConfig) -> Self {
+        let base_gql_flow_runs_harness = BaseGQLFlowRunsHarness::with_tenancy(
+            tenancy_config,
+            FlowRunsHarnessOverrides::default(),
+        )
+        .await;
         Self {
             base_gql_flow_runs_harness,
         }
@@ -4769,7 +5433,7 @@ impl FlowRunsHarness {
         trigger_method: &'static str,
         task_outcome: ts::TaskOutcome,
     ) -> String {
-        let schema = kamu_adapter_graphql::schema_quiet();
+        let schema = schema_quiet();
         let response_json = trigger
             .execute(&schema, &self.catalog_authorized)
             .await
@@ -4792,19 +5456,233 @@ impl FlowRunsHarness {
         dataset_id: &odf::DatasetID,
         old_head_hash: &odf::Multihash,
     ) -> serde_json::Value {
-        let schema = kamu_adapter_graphql::schema_quiet();
-        let response_json = self
-            .trigger_reset_flow_mutation(dataset_id, ResetFlowMode::ToSeed, old_head_hash)
-            .execute(&schema, &self.catalog_authorized)
+        self.execute_flow_trigger(
+            self.trigger_reset_flow_mutation(dataset_id, ResetFlowMode::ToSeed, old_head_hash),
+            "triggerResetFlow",
+            &self.catalog_authorized,
+        )
+        .await
+    }
+
+    /// Returns the `triggerResetFlow` result of a reset with no settings
+    async fn trigger_reset_flow_without_input(
+        &self,
+        dataset_id: &odf::DatasetID,
+    ) -> serde_json::Value {
+        self.execute_flow_trigger(
+            self.trigger_reset_flow_mutation_with_input(dataset_id, &Value::Null),
+            "triggerResetFlow",
+            &self.catalog_authorized,
+        )
+        .await
+    }
+
+    async fn dataset_handle(&self, name: &str) -> odf::DatasetHandle {
+        let alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name));
+        self.dataset_registry()
+            .resolve_dataset_handle_by_ref(&alias.as_local_ref())
+            .await
+            .unwrap()
+    }
+
+    /// Appends a block that is not validated, as if the operation it records
+    /// had run
+    async fn append_event(
+        &self,
+        dataset_id: &odf::DatasetID,
+        event: impl Into<odf::MetadataEvent>,
+    ) {
+        let dataset = self
+            .dataset_registry()
+            .get_dataset_by_id(dataset_id)
+            .await
+            .unwrap();
+        let chain = dataset.as_metadata_chain();
+        let head = chain.resolve_ref(&odf::BlockRef::Head).await.unwrap();
+        let head_block = chain.get_block(&head).await.unwrap();
+        chain
+            .append(
+                MetadataFactory::metadata_block(event)
+                    .prev(&head, head_block.sequence_number)
+                    .build(),
+                odf::dataset::AppendOpts {
+                    validation: odf::dataset::AppendValidation::None,
+                    ..odf::dataset::AppendOpts::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    fn dataset_registry(&self) -> Arc<dyn DatasetRegistry> {
+        self.catalog_authorized.get_one().unwrap()
+    }
+
+    const PUSH_URL: &str = "odf+https://remote.example/foo";
+
+    /// Returns the result of the trigger, run with `catalog`
+    async fn execute_flow_trigger(
+        &self,
+        trigger: GraphQLQueryRequest,
+        trigger_method: &'static str,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        let schema = schema_quiet();
+        let response_json = trigger
+            .execute(&schema, catalog)
             .await
             .data
             .into_json()
             .unwrap();
 
-        response_json["datasets"]["byId"]["flows"]["runs"]["triggerResetFlow"].clone()
+        response_json["datasets"]["byId"]["flows"]["runs"][trigger_method].clone()
     }
 
-    /// Returns the flow's `description` and `outcome`
+    /// Creates root `foo` and `bar` derived from it, and returns their IDs
+    async fn create_foo_and_derived_bar(&self) -> (odf::DatasetID, odf::DatasetID) {
+        let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
+        let foo_id = self.create_root_dataset(foo_alias.clone()).await.handle.did;
+        let bar_id = self
+            .create_derived_dataset(
+                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
+                &[foo_alias],
+            )
+            .await
+            .handle
+            .did;
+        (foo_id, bar_id)
+    }
+
+    /// Runs a transform of `dataset_id` that fails because `input_dataset_id`
+    /// was compacted, and returns the flow ID
+    async fn run_transform_failed_on_compacted_input(
+        &self,
+        dataset_id: &odf::DatasetID,
+        input_dataset_id: &odf::DatasetID,
+    ) -> String {
+        self.run_triggered_flow(
+            self.trigger_transform_flow_mutation(dataset_id),
+            "triggerTransformFlow",
+            ts::TaskOutcome::Failed(
+                TaskErrorDatasetUpdate::InputDatasetCompacted(InputDatasetCompactedError {
+                    dataset_id: input_dataset_id.clone(),
+                })
+                .into_task_error(),
+            ),
+        )
+        .await
+    }
+
+    /// The compacted input of the failed flow, as `catalog` sees it
+    async fn compacted_input_seen_by(
+        &self,
+        dataset_id: &odf::DatasetID,
+        flow_id: &str,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        let query_code = indoc!(
+            r#"
+            query($datasetId: DatasetID!, $flowId: String!) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                getFlow(flowId: $flowId) {
+                                    ... on GetFlowSuccess {
+                                        flow {
+                                            outcome {
+                                                ... on FlowFailedError {
+                                                    reason {
+                                                        ... on TaskFailureReasonInputDatasetCompacted {
+                                                            inputDataset {
+                                                                __typename
+                                                                ... on DatasetAccessResultAccessible {
+                                                                    dataset { id name }
+                                                                }
+                                                                ... on DatasetAccessResultNotAccessible {
+                                                                    id
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+        let response = GraphQLQueryRequest::new(
+            query_code,
+            Variables::from_value(value!({
+                "datasetId": dataset_id.to_string(),
+                "flowId": flow_id,
+            })),
+        )
+        .execute(&schema_quiet(), catalog)
+        .await;
+        assert!(response.is_ok(), "{:?}", response.errors);
+        response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["runs"]["getFlow"]["flow"]
+            ["outcome"]["reason"]["inputDataset"]
+            .clone()
+    }
+
+    /// The flows of the dataset that `catalog` lists, and how it gets `flow_id`
+    async fn flows_seen_by(
+        &self,
+        dataset_id: &odf::DatasetID,
+        flow_id: &str,
+        catalog: &dill::Catalog,
+    ) -> serde_json::Value {
+        let query_code = indoc!(
+            r#"
+            query($datasetId: DatasetID!, $flowId: String!) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                listFlows {
+                                    nodes { flowId }
+                                    totalCount
+                                }
+                                getFlow(flowId: $flowId) { __typename }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+        let response = GraphQLQueryRequest::new(
+            query_code,
+            Variables::from_value(value!({
+                "datasetId": dataset_id.to_string(),
+                "flowId": flow_id,
+            })),
+        )
+        .execute(&schema_quiet(), catalog)
+        .await;
+        assert!(response.is_ok(), "{:?}", response.errors);
+        let runs = &response.data.into_json().unwrap()["datasets"]["byId"]["flows"]["runs"];
+        let flow_ids: Vec<_> = runs["listFlows"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["flowId"].clone())
+            .collect();
+        json!({
+            "flowIds": flow_ids,
+            "totalCount": runs["listFlows"]["totalCount"],
+            "getFlow": runs["getFlow"]["__typename"],
+        })
+    }
+
+    /// Returns the flow's `description`, `configSnapshot` and `outcome`
     async fn get_flow(&self, dataset_id: &odf::DatasetID, flow_id: &str) -> serde_json::Value {
         let query_code = indoc!(
             r#"
@@ -4826,6 +5704,33 @@ impl FlowRunsHarness {
                                                         }
                                                     }
                                                 }
+                                                ... on FlowDescriptionDatasetVerify {
+                                                    verifyResult {
+                                                        verifiedHead
+                                                        replayedTransform
+                                                    }
+                                                }
+                                                ... on FlowDescriptionDatasetPush {
+                                                    pushResult {
+                                                        __typename
+                                                        ... on FlowDescriptionPushResultSuccess {
+                                                            oldHead
+                                                            newHead
+                                                            numBlocks
+                                                            numRecords
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            configSnapshot {
+                                                ... on FlowConfigRuleVerify {
+                                                    replayTransform
+                                                }
+                                                ... on FlowConfigRulePush {
+                                                    destinationUrl
+                                                    force
+                                                    createIfNotExists
+                                                }
                                             }
                                             outcome {
                                                 ... on FlowFailedError {
@@ -4833,6 +5738,11 @@ impl FlowRunsHarness {
                                                         ... on TaskFailureReasonGeneral {
                                                             message
                                                             recoverable
+                                                        }
+                                                        ... on TaskFailureReasonVerificationFailed {
+                                                            problem
+                                                            blockHash
+                                                            message
                                                         }
                                                     }
                                                 }
@@ -4848,10 +5758,10 @@ impl FlowRunsHarness {
             "#
         );
 
-        let schema = kamu_adapter_graphql::schema_quiet();
+        let schema = schema_quiet();
         let response_json = GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": dataset_id.to_string(),
                 "flowId": flow_id,
             })),
@@ -4863,6 +5773,18 @@ impl FlowRunsHarness {
         .unwrap();
 
         response_json["datasets"]["byId"]["flows"]["runs"]["getFlow"]["flow"].clone()
+    }
+
+    /// The push rule in the snapshot of the flow
+    async fn push_rule_of_flow(&self, flow_id: &str) -> FlowConfigRulePush {
+        let flow_state = self
+            .catalog_authorized
+            .get_one::<dyn FlowQueryService>()
+            .unwrap()
+            .get_flow(FlowID::new(flow_id.parse::<u64>().unwrap()))
+            .await
+            .unwrap();
+        FlowConfigRulePush::of_flow(&flow_state).unwrap().unwrap()
     }
 
     fn extract_flow_id_from_trigger_response<'a>(
@@ -5020,7 +5942,9 @@ impl FlowRunsHarness {
                                                     ...on TaskFailureReasonInputDatasetCompacted {
                                                         message
                                                         inputDataset {
-                                                            id
+                                                            __typename
+                                                            ...on DatasetAccessResultAccessible { dataset { id } }
+                                                            ...on DatasetAccessResultNotAccessible { id }
                                                         }
                                                     }
                                                 }
@@ -5125,7 +6049,7 @@ impl FlowRunsHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string()
             })),
         )
@@ -5134,7 +6058,7 @@ impl FlowRunsHarness {
     fn list_flows_ordered_query(
         &self,
         id: &odf::DatasetID,
-        order: Option<async_graphql::Value>,
+        order: Option<Value>,
     ) -> GraphQLQueryRequest {
         let query_code = indoc!(
             r#"
@@ -5159,15 +6083,135 @@ impl FlowRunsHarness {
             "#
         );
 
-        let mut vars = async_graphql::Variables::from_value(value!({
+        let mut vars = Variables::from_value(value!({
             "datasetId": id.to_string()
         }));
 
         if let Some(order) = order {
-            vars.insert(async_graphql::Name::new("order"), order);
+            vars.insert(Name::new("order"), order);
         }
 
         GraphQLQueryRequest::new(query_code, vars)
+    }
+
+    /// With an ingest flow of dataset `foo` waiting to run
+    async fn with_ingest_flow() -> (Self, odf::DatasetID, FlowID) {
+        let harness = Self::with_overrides(FlowRunsHarnessOverrides::default()).await;
+        let foo_id = harness.create_foo_dataset().await.handle.did;
+        let flow_id = harness.trigger_ingest_flow(&foo_id).await;
+        (harness, foo_id, flow_id)
+    }
+
+    async fn trigger_ingest_flow(&self, dataset_id: &odf::DatasetID) -> FlowID {
+        let response = self
+            .trigger_ingest_flow_mutation(dataset_id)
+            .execute(&schema_quiet(), &self.catalog_authorized)
+            .await;
+        let response_json = response.data.into_json().unwrap();
+        let flow_id =
+            self.extract_flow_id_from_trigger_response(&response_json, "triggerIngestFlow");
+        FlowID::new(flow_id.parse().unwrap())
+    }
+
+    /// The flow runs a task the legacy task system does not know, until `end`
+    async fn mimic_task_resource(
+        &self,
+        flow_id: FlowID,
+        times: &TaskTimes,
+        end: impl FnOnce(&mut Flow, ts::TaskID),
+    ) -> ts::TaskID {
+        let flow_event_store = self
+            .catalog_authorized
+            .get_one::<dyn FlowEventStore>()
+            .unwrap();
+        let mut flow = Flow::load(flow_id, flow_event_store.as_ref())
+            .await
+            .unwrap();
+
+        let task_id = ts::TaskID::new(100);
+        let task_resource_id = odf::ResourceID::new(uuid::Uuid::new_v4());
+        let waiting = FlowStartCondition::Executor(FlowStartConditionExecutor { task_id });
+        flow.set_relevant_start_condition(times.created_at, waiting)
+            .unwrap();
+        flow.on_task_scheduled(times.created_at, task_id, Some(task_resource_id))
+            .unwrap();
+        flow.on_task_running(times.ran_at, task_id).unwrap();
+        end(&mut flow, task_id);
+
+        flow.save(flow_event_store.as_ref()).await.unwrap();
+        task_id
+    }
+
+    /// The task named by the latest task event of the flow, with all its fields
+    async fn last_task_in_history(
+        &self,
+        dataset_id: &odf::DatasetID,
+        flow_id: FlowID,
+    ) -> serde_json::Value {
+        let query_code = indoc!(
+            r#"
+            query($datasetId: DatasetID!, $flowId: String!) {
+                datasets {
+                    byId (datasetId: $datasetId) {
+                        flows {
+                            runs {
+                                getFlow(flowId: $flowId) {
+                                    ... on GetFlowSuccess {
+                                        flow {
+                                            history {
+                                                ... on FlowEventTaskChanged {
+                                                    task {
+                                                        taskId
+                                                        status
+                                                        cancellationRequested
+                                                        outcome {
+                                                            __typename
+                                                            ... on TaskOutcomeFailed {
+                                                                reason {
+                                                                    ... on TaskFailureReasonGeneral {
+                                                                        message
+                                                                        recoverable
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        createdAt
+                                                        ranAt
+                                                        cancellationRequestedAt
+                                                        finishedAt
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "#
+        );
+        let response = GraphQLQueryRequest::new(
+            query_code,
+            Variables::from_value(value!({
+                "datasetId": dataset_id.to_string(),
+                "flowId": flow_id.to_string(),
+            })),
+        )
+        .execute(&schema_quiet(), &self.catalog_authorized)
+        .await;
+        assert!(response.is_ok(), "{response:?}");
+
+        let response_json = response.data.into_json().unwrap();
+        response_json["datasets"]["byId"]["flows"]["runs"]["getFlow"]["flow"]["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|event| event.get("task"))
+            .cloned()
+            .unwrap()
     }
 
     fn flow_history_query(&self, id: &odf::DatasetID, flow_id: &str) -> GraphQLQueryRequest {
@@ -5237,7 +6281,7 @@ impl FlowRunsHarness {
 
         GraphQLQueryRequest::new(
             query_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string(),
                 "flowId": flow_id
             })),
@@ -5282,7 +6326,9 @@ impl FlowRunsHarness {
                                                         ...on TaskFailureReasonInputDatasetCompacted {
                                                             message
                                                             inputDataset {
-                                                                id
+                                                                __typename
+                                                                ...on DatasetAccessResultAccessible { dataset { id } }
+                                                                ...on DatasetAccessResultNotAccessible { id }
                                                             }
                                                         }
                                                     }
@@ -5301,11 +6347,69 @@ impl FlowRunsHarness {
 
         GraphQLQueryRequest::new(
             mutation_code,
-            async_graphql::Variables::from_value(value!({
+            Variables::from_value(value!({
                 "datasetId": id.to_string(),
                 "flowId": flow_id
             })),
         )
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// When a task of a test went through its states
+struct TaskTimes {
+    created_at: DateTime<Utc>,
+    ran_at: DateTime<Utc>,
+    finished_at: DateTime<Utc>,
+}
+
+impl TaskTimes {
+    fn starting_at(created_at: DateTime<Utc>) -> Self {
+        Self {
+            created_at,
+            ran_at: created_at + Duration::seconds(1),
+            finished_at: created_at + Duration::seconds(2),
+        }
+    }
+
+    fn succeeded_task(&self, task_id: ts::TaskID) -> serde_json::Value {
+        self.finished_task(task_id, "TaskOutcomeSuccess", None)
+    }
+
+    /// Its cancellation was requested at the moment it finished
+    fn cancelled_task(&self, task_id: ts::TaskID) -> serde_json::Value {
+        self.finished_task(task_id, "TaskOutcomeCancelled", Some(self.finished_at))
+    }
+
+    fn failed_task(
+        &self,
+        task_id: ts::TaskID,
+        message: &str,
+        recoverable: bool,
+    ) -> serde_json::Value {
+        let mut task = self.finished_task(task_id, "TaskOutcomeFailed", None);
+        task["outcome"]["reason"] = json!({ "message": message, "recoverable": recoverable });
+        task
+    }
+
+    /// The fields [`FlowRunsHarness::last_task_in_history`] reads
+    fn finished_task(
+        &self,
+        task_id: ts::TaskID,
+        outcome: &str,
+        cancellation_requested_at: Option<DateTime<Utc>>,
+    ) -> serde_json::Value {
+        json!({
+            "taskId": task_id.to_string(),
+            "status": "FINISHED",
+            "cancellationRequested": cancellation_requested_at.is_some(),
+            "outcome": { "__typename": outcome },
+            "createdAt": self.created_at.to_rfc3339(),
+            "ranAt": self.ran_at.to_rfc3339(),
+            "cancellationRequestedAt": cancellation_requested_at.map(|at| at.to_rfc3339()),
+            "finishedAt": self.finished_at.to_rfc3339(),
+        })
     }
 }
 

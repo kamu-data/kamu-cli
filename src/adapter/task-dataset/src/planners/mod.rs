@@ -8,10 +8,15 @@
 // by the Apache License, Version 2.0.
 
 mod compaction_dataset_task_planner;
+mod push_dataset_task_planner;
 mod reset_dataset_task_planner;
 mod task_planning;
 mod update_dataset_task_planner;
+mod verify_dataset_task_planner;
 
 pub use compaction_dataset_task_planner::*;
+pub use push_dataset_task_planner::*;
 pub use reset_dataset_task_planner::*;
+pub(crate) use task_planning::*;
 pub use update_dataset_task_planner::*;
+pub use verify_dataset_task_planner::*;

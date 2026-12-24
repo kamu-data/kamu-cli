@@ -43,6 +43,10 @@ impl ScriptedPushServer {
         Self::new(PushScript::NameCollision(dataset_alias)).await
     }
 
+    pub async fn uploads_to(uploads_base_url: Url) -> Self {
+        Self::new(PushScript::UploadsTo(uploads_base_url)).await
+    }
+
     async fn new(script: PushScript) -> Self {
         Self {
             listener: ScriptedServerListener::bind().await,
@@ -55,6 +59,11 @@ impl ScriptedPushServer {
         self.listener.dataset_url(dataset_name)
     }
 
+    /// The dataset's endpoint as the smart protocol client takes it
+    pub fn http_dataset_url(&self, dataset_name: &str) -> Url {
+        self.listener.http_url(&format!("{dataset_name}/"))
+    }
+
     /// Taken before `run`, which consumes the server
     pub fn progress_reports(&self) -> ProgressReports {
         ProgressReports {
@@ -63,10 +72,17 @@ impl ScriptedPushServer {
     }
 
     pub async fn run(self) -> Result<(), std::io::Error> {
+        let uploads_base_url = match &self.script {
+            PushScript::UploadsTo(uploads_base_url) => uploads_base_url.clone(),
+            PushScript::StaleProgressRequest
+            | PushScript::ProgressDuringUpload
+            | PushScript::UnreadableMessageDuringUpload
+            | PushScript::NameCollision(_) => self.listener.http_url("uploads/"),
+        };
         let session = ScriptedPushSession {
             script: self.script,
             state: self.state.clone(),
-            uploads_base_url: self.listener.http_url("uploads/"),
+            uploads_base_url,
         };
         let uploads_released = self.state.uploads_released.subscribe();
 
@@ -117,6 +133,10 @@ enum PushScript {
     /// Rejects the objects request: the alias was taken after the session
     /// started
     NameCollision(odf::DatasetAlias),
+
+    /// Takes every object by HTTP upload under the given URL, on another
+    /// server, then reads until the client goes away
+    UploadsTo(Url),
 }
 
 #[derive(Default)]
@@ -216,6 +236,10 @@ impl ScriptedPushSession {
                         ),
                     ))
                     .await;
+            }
+            PushScript::UploadsTo(_) => {
+                self.accept_uploads(&mut socket, objects_request).await;
+                socket.drain_until_closed().await;
             }
         }
     }

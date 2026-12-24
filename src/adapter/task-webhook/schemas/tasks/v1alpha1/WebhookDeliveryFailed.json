@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/WebhookDeliveryFailed",
+  "title": "Webhook delivery failed",
+  "description": "A TaskError: the receiver did not accept the event. Tells why the last attempt failed. Recoverable.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "reason"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "WebhookDeliveryFailed"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "FailedToConnect",
+        "ConnectionTimeout",
+        "UnsuccessfulResponse"
+      ]
+    },
+    "responseStatus": {
+      "type": "integer",
+      "description": "HTTP status the receiver answered with, for `UnsuccessfulResponse`"
+    }
+  }
+}

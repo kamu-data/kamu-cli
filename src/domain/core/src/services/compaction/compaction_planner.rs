@@ -65,6 +65,14 @@ pub struct CompactionPlan {
     pub data_slice_batches: Vec<CompactionDataSliceBatch>,
 }
 
+impl CompactionPlan {
+    /// Blocks in the chain once the plan is carried out: one per batch, after
+    /// the `Seed`
+    pub fn new_num_blocks(&self) -> usize {
+        self.data_slice_batches.len() + 1
+    }
+}
+
 #[derive(Debug)]
 pub enum CompactionDataSliceBatch {
     CompactedBatch(CompactionDataSliceBatchInfo),

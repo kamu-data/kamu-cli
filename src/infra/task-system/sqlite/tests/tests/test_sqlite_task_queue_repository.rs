@@ -163,6 +163,21 @@ database_concurrent_transactions_test!(
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_group::group(sqlite)]
+#[test_log::test(sqlx::test(migrations = "../../../../migrations/sqlite"))]
+async fn test_verify_claim_after_a_concurrent_write(pool: SqlitePool) {
+    // As in a workspace: a reader does not block writers
+    sqlx::query("PRAGMA journal_mode = WAL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let harness = SqliteTaskQueueRepositoryHarness::new(pool);
+
+    kamu_task_system_repo_tests::test_verify_claim_after_a_concurrent_write(&harness.catalog).await;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 struct SqliteTaskQueueRepositoryHarness {
     catalog: Catalog,
 }

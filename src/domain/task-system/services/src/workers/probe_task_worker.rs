@@ -12,12 +12,19 @@ use std::sync::Arc;
 
 use background_agent_host::CancellationToken;
 use chrono::TimeDelta;
-use internal_error::{InternalError, ResultIntoInternal};
+use internal_error::ResultIntoInternal;
 use kamu_resources::DeclarativeResourceState;
-use kamu_task_system::{ProbeOutcome, ProbeParams, TaskResourceSpec};
+use kamu_task_system::{ProbeOutcome, ProbeParams, ProbeTaskKind, TypedTaskKind};
 use time_source::SystemTimeSource;
 
-use crate::{OnCancellation, TaskExecution, TaskExecutionEnd, TaskExecutionError, TaskWorker};
+use crate::{
+    OnCancellation,
+    RunUntilStopped,
+    TaskExecution,
+    TaskExecutionEnd,
+    TaskExecutionError,
+    TaskWorker,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -38,24 +45,20 @@ impl TaskWorker for ProbeTaskWorker {
         execution: &mut TaskExecution,
         shutdown: CancellationToken,
     ) -> Result<TaskExecutionEnd, TaskExecutionError> {
-        let TaskResourceSpec::Probe(spec) = execution.state().spec() else {
-            return Err(InternalError::new("The task claimed as a probe is not one").into());
-        };
+        let spec = ProbeTaskKind::read(execution.state().spec())?;
         let duration = match spec.params.duration {
             Some(duration) => TimeDelta::from_std(*duration).int_err()?,
             None => TimeDelta::zero(),
         };
 
-        tokio::select! {
-            biased;
-
-            () = shutdown.cancelled() => return Ok(TaskExecutionEnd::ShutDown),
-            () = execution.cancellation_requested() => execution.cancel().await?,
-            () = self.time_source.sleep(duration) => {
-                let outcome = Self::outcome(&spec.params);
-                execution.finish(outcome, OnCancellation::Cancel, |_| async { Ok(()) }).await?;
-            }
+        let waited = execution
+            .run_until_stopped(&shutdown, self.time_source.sleep(duration))
+            .await?;
+        if let RunUntilStopped::Stopped(end) = waited {
+            return Ok(end);
         }
+        let outcome = Self::outcome(&spec.params);
+        execution.finish(outcome, OnCancellation::Cancel).await?;
         Ok(TaskExecutionEnd::Finished)
     }
 }

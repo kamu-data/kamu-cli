@@ -311,11 +311,6 @@ impl State {
 
 #[async_trait::async_trait]
 impl FlowProcessStateQuery for InMemoryFlowProcessState {
-    async fn has_any_process_states(&self) -> Result<bool, InternalError> {
-        let state = self.state.read().unwrap();
-        Ok(!state.process_state_by_binding.is_empty())
-    }
-
     async fn try_get_process_state(
         &self,
         flow_binding: &FlowBinding,
@@ -465,6 +460,19 @@ impl FlowProcessStateRepository for InMemoryFlowProcessState {
         let result = process_state.clone();
         process_state.take_pending_events();
         Ok(result)
+    }
+
+    async fn on_flow_aborted(
+        &self,
+        flow_binding: &FlowBinding,
+        aborted_at: DateTime<Utc>,
+    ) -> Result<(), FlowProcessFlowEventError> {
+        let mut state = self.state.write().unwrap();
+
+        if let Some(process_state) = state.process_state_by_binding.get_mut(flow_binding) {
+            process_state.on_aborted(self.time_source.now(), aborted_at);
+        }
+        Ok(())
     }
 
     async fn delete_process_states_by_scope(

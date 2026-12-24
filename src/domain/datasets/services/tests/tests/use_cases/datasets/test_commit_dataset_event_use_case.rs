@@ -140,11 +140,17 @@ async fn test_commit_event_with_same_dependencies() {
     let (_, dataset_id_bar) = odf::DatasetID::new_generated_ed25519();
 
     let mock_permission_checker = MockDatasetPermissionChecker::new()
+        .expect_check_read_a_dataset(1, true)
         .expect_check_write_dataset(&dataset_id_bar, 1, true)
         .make_expect_classify_datasets_by_allowance(
             DatasetPermission::Read,
             1,
             HashSet::from([alias_foo.clone()]),
+        )
+        .make_expect_classify_datasets_by_allowance(
+            DatasetPermission::Write,
+            1,
+            HashSet::from([alias_bar.clone()]),
         );
 
     let harness = CommitDatasetEventUseCaseHarness::new(
@@ -323,11 +329,17 @@ async fn test_commit_event_with_inaccessible_input_is_rejected() {
     let (_, dataset_id_baz) = odf::DatasetID::new_generated_ed25519();
 
     let mock_permission_checker = MockDatasetPermissionChecker::new()
+        .expect_check_read_a_dataset(1, true)
         .expect_check_write_dataset(&dataset_id_baz, 1, true)
         .make_expect_classify_datasets_by_allowance(
             DatasetPermission::Read,
             1,
             HashSet::from([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
+        )
+        .make_expect_classify_datasets_by_allowance(
+            DatasetPermission::Write,
+            1,
+            HashSet::from([alias_baz.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
         );
 
     let harness = CommitDatasetEventUseCaseHarness::new(

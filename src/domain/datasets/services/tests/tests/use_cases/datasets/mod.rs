@@ -9,6 +9,8 @@
 
 pub mod dataset_base_use_case_harness;
 
+pub use dataset_base_use_case_harness::*;
+
 mod test_append_dataset_metadata_batch_use_case;
 mod test_commit_dataset_event_use_case;
 mod test_create_dataset_from_snapshot_use_case;

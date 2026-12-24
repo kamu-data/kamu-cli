@@ -18,8 +18,6 @@ use event_sourcing::EventStore;
 use kamu_accounts::{Account, AccountRepository, AccountType, Principal, RequestOrigin};
 use kamu_accounts_inmem::InMemoryAccountRepository;
 use kamu_resources::{
-    ApplyResourceAccessCheck,
-    ApplyResourceAccountSource,
     ApplyResourceParams,
     CreationProvenance,
     DeclarativeResource,
@@ -341,14 +339,7 @@ impl BaseResourceServiceHarness {
         headers: ResourceHeadersInput,
         spec: R::SpecInput,
     ) -> ApplyResourceParams<R> {
-        ApplyResourceParams {
-            id: None,
-            headers,
-            account_source: ApplyResourceAccountSource::Manifest,
-            access_check: ApplyResourceAccessCheck::ByGuard,
-            spec,
-            provenance: Self::make_provenance(),
-        }
+        ApplyResourceParams::new(headers, spec, Self::make_provenance())
     }
 
     pub async fn get_snapshot_by_id(&self, id: &ResourceID) -> Option<ResourceSnapshot> {

@@ -385,6 +385,8 @@ impl BaseServerSideHarness {
             .add::<CreateDatasetUseCaseImpl>()
             .add::<CreateDatasetFromSnapshotUseCaseImpl>()
             .add::<CommitDatasetEventUseCaseImpl>()
+            .add::<DatasetOperationGuardImpl>()
+            .add::<TransformInputsAccessCheckerImpl>()
             .add::<CreateDatasetUseCaseHelper>()
             .add::<DatasetEntryServiceImpl>()
             .add::<DatasetReferenceServiceImpl>()

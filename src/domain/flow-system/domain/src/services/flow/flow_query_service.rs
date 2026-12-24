@@ -14,6 +14,7 @@ use tokio_stream::Stream;
 
 use crate::{
     FlowActivationLink,
+    FlowBinding,
     FlowFilters,
     FlowID,
     FlowOrder,
@@ -27,14 +28,6 @@ use crate::{
 #[cfg_attr(feature = "testing", mockall::automock)]
 #[async_trait::async_trait]
 pub trait FlowQueryService: Sync + Send {
-    /// Returns state of all flows, regardless of the scope,
-    /// ordered by creation time from newest to oldest
-    async fn list_all_flows<'a>(
-        &'a self,
-        order: FlowOrder,
-        pagination: PaginationOpts,
-    ) -> Result<FlowStateListing<'a>, InternalError>;
-
     /// Returns states of flows matching scope and other filters
     /// ordered by creation time from newest to oldest.
     /// Applies specified filters/pagination
@@ -60,6 +53,12 @@ pub trait FlowQueryService: Sync + Send {
 
     /// Returns current state of a given flow
     async fn get_flow(&self, flow_id: FlowID) -> Result<FlowState, GetFlowError>;
+
+    /// The flow of the binding that has not finished yet, if any
+    async fn find_pending_flow(
+        &self,
+        flow_binding: &FlowBinding,
+    ) -> Result<Option<FlowID>, InternalError>;
 
     /// Returns current states of the given flows that exist, in input order
     async fn get_flows(&self, flow_ids: &[FlowID]) -> Result<Vec<FlowState>, InternalError>;

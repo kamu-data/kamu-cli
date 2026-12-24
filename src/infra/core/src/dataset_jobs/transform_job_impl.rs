@@ -11,15 +11,20 @@ use std::sync::Arc;
 
 use database_common::transaction;
 use dill::{component, interface};
+use internal_error::InternalError;
 use kamu_accounts::Principal;
 use kamu_core::{
     TransformElaborateError,
     TransformElaboration,
+    TransformExecutionPlan,
     TransformExecutor,
     TransformJob,
+    TransformJobAttempt,
     TransformJobError,
     TransformListener,
+    TransformPlanPayload,
     TransformPlanner,
+    TransformRebuildError,
     TransformResult,
 };
 use kamu_datasets::{
@@ -28,9 +33,8 @@ use kamu_datasets::{
     DatasetOperationRequest,
     DatasetRegistry,
 };
-use random_strings::get_random_name;
 
-use super::job_target::{commit_job_head, resolve_job_target};
+use super::{JobTarget, retry_interrupted_commit};
 use crate::utils::span_outcome::SpanOutcome;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -48,21 +52,32 @@ impl TransformJobImpl {
         &self,
         target_handle: &odf::DatasetHandle,
         maybe_listener: Option<Arc<dyn TransformListener>>,
+        attempt: TransformJobAttempt<'_>,
     ) -> Result<TransformResult, TransformJobError> {
         // 1: Authorize and elaborate
         let elaborated =
-            transaction!(|dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
+            transaction!(|transaction_catalog,
+                          dataset_operation_guard: Arc<dyn DatasetOperationGuard>,
                           dataset_registry: Arc<dyn DatasetRegistry>,
                           planner: Arc<dyn TransformPlanner>| {
-                let target = resolve_job_target::<TransformJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                )
-                .await?;
+                let target = JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .resolve::<TransformJobError>()
+                    .await?;
+
+                // A plan stored by an earlier attempt fixes the heads to process
+                let maybe_rebuilt_plan = match &attempt.maybe_stored_plan {
+                    Some(stored_plan) => Self::usable_rebuilt_plan(
+                        planner.rebuild_transform(target.clone(), stored_plan).await,
+                    )?,
+                    None => None,
+                };
+                let elaboration = match maybe_rebuilt_plan {
+                    Some(plan) => Ok(TransformElaboration::Elaborated(plan)),
+                    None => planner.elaborate_transform(target.clone()).await,
+                };
 
                 // Access covers exactly what the elaboration read, or the input its error
                 // names, and is checked before any of its results is used
-                let elaboration = planner.elaborate_transform(target.clone()).await;
                 let inputs = match &elaboration {
                     Ok(TransformElaboration::Elaborated(plan)) => plan
                         .request
@@ -70,7 +85,7 @@ impl TransformJobImpl {
                         .iter()
                         .map(|input| input.dataset_handle.clone())
                         .collect(),
-                    Ok(TransformElaboration::UpToDate) => Vec::new(),
+                    Ok(TransformElaboration::UpToDate { inputs }) => inputs.clone(),
                     Err(e) => e.named_input().cloned().into_iter().collect(),
                 };
                 dataset_operation_guard
@@ -88,9 +103,14 @@ impl TransformJobImpl {
                 match elaboration {
                     TransformElaboration::Elaborated(plan) => {
                         plan.datasets_map.detach_from_transaction();
+                        let payload = TransformPlanPayload::from_request(&plan.request);
+                        attempt
+                            .hooks
+                            .on_planned(&transaction_catalog, &payload)
+                            .await?;
                         Some((target, plan))
                     }
-                    TransformElaboration::UpToDate => None,
+                    TransformElaboration::UpToDate { .. } => None,
                 }
             });
 
@@ -101,27 +121,59 @@ impl TransformJobImpl {
         // 2: Run the engine, with no transaction open
         let (_, result) = self
             .transform_executor
-            .execute_transform(target, plan, &get_random_name(None, 10), maybe_listener)
+            .execute_transform(target, plan, &attempt.operation_id, maybe_listener)
             .await;
         let result = result?;
 
-        // 3: Commit, if the engine appended blocks
-        if let TransformResult::Updated {
+        let TransformResult::Updated {
             old_head, new_head, ..
         } = &result
-        {
-            transaction!(|dataset_registry: Arc<dyn DatasetRegistry>| {
-                commit_job_head::<TransformJobError>(
-                    dataset_registry.as_ref(),
-                    target_handle,
-                    Some(old_head),
-                    new_head,
-                )
-                .await?;
-            });
-        }
+        else {
+            return Ok(result);
+        };
+
+        // 3: Commit the appended blocks. An interrupted commit is redone alone, without
+        // another run of the engine
+        let attempt = &attempt;
+        let committing = &result;
+        retry_interrupted_commit(move || async move {
+            transaction!(|transaction_catalog,
+                          dataset_registry: Arc<dyn DatasetRegistry>|
+             -> Result<_, TransformJobError> {
+                attempt
+                    .hooks
+                    .on_commit(&transaction_catalog, committing)
+                    .await?;
+                JobTarget::new(dataset_registry.as_ref(), target_handle)
+                    .commit_head::<TransformJobError>(Some(old_head), new_head)
+                    .await
+            })
+        })
+        .await?;
 
         Ok(result)
+    }
+
+    /// `None` when the stored plan no longer holds and a fresh one is needed
+    fn usable_rebuilt_plan(
+        rebuilt: Result<TransformExecutionPlan, TransformRebuildError>,
+    ) -> Result<Option<TransformExecutionPlan>, InternalError> {
+        match rebuilt {
+            Ok(plan) => Ok(Some(plan)),
+            Err(TransformRebuildError::HeadMoved(e)) => {
+                tracing::info!(error_msg = %e, "Stored transform plan is outdated, planning afresh");
+                Ok(None)
+            }
+            Err(TransformRebuildError::Mismatch(e)) => {
+                tracing::error!(
+                    error = ?e,
+                    error_msg = %e,
+                    "Stored transform plan could not be rebuilt, planning afresh"
+                );
+                Ok(None)
+            }
+            Err(TransformRebuildError::Internal(e)) => Err(e),
+        }
     }
 
     fn span_outcome(result: &Result<TransformResult, TransformJobError>) -> SpanOutcome {
@@ -131,6 +183,7 @@ impl TransformJobImpl {
             Err(TransformJobError::NotFound(_)) => SpanOutcome::DatasetDeleted,
             Err(TransformJobError::RefCASFailed(_)) => SpanOutcome::RefMoved,
             Err(TransformJobError::Access(_)) => SpanOutcome::NotAllowed,
+            Err(TransformJobError::Hook(e)) => SpanOutcome::from(e),
             // An input without new data leaves nothing to transform; a flow treats it as up to
             // date, while `kamu pull` reports it
             Err(TransformJobError::Elaborate(TransformElaborateError::InputNotPulled(_))) => {
@@ -140,6 +193,7 @@ impl TransformJobImpl {
                 TransformJobError::Elaborate(
                     TransformElaborateError::TransformNotDefined(_)
                     | TransformElaborateError::InputsChanged(_)
+                    | TransformElaborateError::InputNotFound(_)
                     | TransformElaborateError::InvalidInputInterval(_)
                     | TransformElaborateError::Internal(_),
                 )
@@ -158,9 +212,10 @@ impl TransformJob for TransformJobImpl {
         &self,
         target: &odf::DatasetHandle,
         maybe_listener: Option<Arc<dyn TransformListener>>,
+        attempt: TransformJobAttempt<'_>,
     ) -> Result<TransformResult, TransformJobError> {
         let result = self
-            .elaborate_execute_and_commit(target, maybe_listener)
+            .elaborate_execute_and_commit(target, maybe_listener, attempt)
             .await;
         Self::span_outcome(&result).record();
         result

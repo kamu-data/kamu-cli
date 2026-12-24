@@ -7,21 +7,24 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use std::sync::Arc;
-
 use chrono::Utc;
-use kamu_accounts::TEST_ACCOUNT_ID;
 use kamu_adapter_flow_dataset::*;
-use kamu_adapter_task_dataset::{LogicalPlanDatasetReset, TaskResultDatasetReset};
+use kamu_adapter_task_dataset::{
+    DatasetResetOldHeadMismatch,
+    HeadMoved,
+    LogicalPlanDatasetReset,
+    ResetHeadNotFound,
+    ResetResultPayload,
+    ResetTaskKind,
+    TaskErrorDatasetReset,
+    TaskResultDatasetReset,
+};
 use kamu_core::ResetResult;
-use kamu_datasets_services::testing::FakeDatasetEntryService;
 use kamu_flow_system::*;
-use kamu_flow_system_inmem::*;
-use kamu_task_system::LogicalPlan;
-use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
+use kamu_task_system::{LogicalPlan, TaskErrorPayload, TaskOutcome, TaskPayload};
 use serde_json::json;
-use time_source::SystemTimeSourceDefault;
-use wakeup_listener::WakeupListenerMetrics;
+
+use crate::tests::flow_controllers::DatasetUpdateFlowControllerHarness;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -161,9 +164,152 @@ async fn test_reset_propagate_success_compacted_notifies_dispatcher() {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#[test_log::test(tokio::test)]
+async fn test_reset_task_resource_has_the_heads_of_the_rule() {
+    let harness = FlowControllerResetHarness::new();
+    let dataset_id = harness.add_dataset("alice", "foo", odf::DatasetKind::Root);
+    let new_head = odf::Multihash::from_digest_sha3_256(b"new_head");
+    let old_head = odf::Multihash::from_digest_sha3_256(b"old_head");
+    let flow = harness
+        .make_reset_flow(
+            FlowID::new(1),
+            &dataset_id,
+            Some(
+                FlowConfigRuleReset {
+                    new_head_hash: Some(new_head.clone()),
+                    old_head_hash: Some(old_head.clone()),
+                }
+                .into_flow_config(),
+            ),
+        )
+        .await;
+
+    let task = harness.build_task_request(&flow).await.unwrap();
+
+    pretty_assertions::assert_eq!(
+        task.account,
+        odf::ResourceOwnerHandle::new_user_seeded("alice")
+    );
+    let spec = DatasetUpdateFlowControllerHarness::read_spec::<ResetTaskKind>(&task.spec);
+    assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
+    assert_eq!(spec.new_block_hash, Some(new_head));
+    assert_eq!(spec.old_block_hash, Some(old_head));
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_reset_flow_of_a_deleted_dataset_stays_in_the_legacy_task_system() {
+    let harness = FlowControllerResetHarness::new();
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"deleted");
+    let flow = harness
+        .make_reset_flow(FlowID::new(1), &dataset_id, None)
+        .await;
+
+    assert!(harness.build_task_request(&flow).await.is_none());
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_reset_task_outcomes_are_recorded_as_those_of_legacy_tasks() {
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+    let old_head = odf::Multihash::from_digest_sha3_256(b"old");
+    let new_head = odf::Multihash::from_digest_sha3_256(b"new");
+    let head_moved = HeadMoved {
+        expected_head: Some(old_head.clone()),
+        actual_head: Some(new_head.clone()),
+    };
+    let head_not_found = ResetHeadNotFound {
+        new_block_hash: new_head.clone(),
+    };
+
+    let cases = [
+        (
+            TaskPayload::to_success(&ResetResultPayload {
+                old_block_hash: old_head.clone(),
+                new_block_hash: new_head.clone(),
+            })
+            .unwrap(),
+            FlowControllerResetHarness::succeeded(&old_head, &new_head),
+        ),
+        (
+            DatasetUpdateFlowControllerHarness::failed(
+                false,
+                Some(head_moved.to_task_error().unwrap()),
+            ),
+            TaskOutcome::Failed(
+                TaskErrorDatasetReset::OldHeadMismatch(DatasetResetOldHeadMismatch {
+                    expected_head: old_head.clone(),
+                    actual_head: new_head.clone(),
+                })
+                .into_task_error(),
+            ),
+        ),
+        (
+            DatasetUpdateFlowControllerHarness::failed(
+                false,
+                Some(head_not_found.to_task_error().unwrap()),
+            ),
+            TaskOutcome::Failed(TaskErrorDatasetReset::ResetHeadNotFound.into_task_error()),
+        ),
+    ];
+
+    let harness = FlowControllerResetHarness::new();
+    let flow = harness
+        .make_reset_flow(FlowID::new(1), &dataset_id, None)
+        .await;
+    for (outcome, expected) in
+        cases
+            .into_iter()
+            .chain(DatasetUpdateFlowControllerHarness::common_outcomes(
+                &dataset_id,
+            ))
+    {
+        pretty_assertions::assert_eq!(harness.map_task_outcome(&flow, outcome).await, expected);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_reset_task_that_moved_nothing_has_the_head_of_the_rule() {
+    let dataset_id = odf::DatasetID::new_seeded_ed25519(b"foo");
+    let head = odf::Multihash::from_digest_sha3_256(b"head");
+    let harness = FlowControllerResetHarness::new();
+
+    // To a given block, and to the `Seed`
+    for (flow_id, new_head_hash) in [(1, Some(head.clone())), (2, None)] {
+        let flow = harness
+            .make_reset_flow(
+                FlowID::new(flow_id),
+                &dataset_id,
+                Some(
+                    FlowConfigRuleReset {
+                        new_head_hash,
+                        old_head_hash: Some(head.clone()),
+                    }
+                    .into_flow_config(),
+                ),
+            )
+            .await;
+
+        let outcome = harness
+            .map_task_outcome(
+                &flow,
+                odf::metadata::tasks::TaskOutcome::NoOp(odf::metadata::tasks::TaskOutcomeNoOp {}),
+            )
+            .await;
+
+        pretty_assertions::assert_eq!(outcome, FlowControllerResetHarness::succeeded(&head, &head));
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[oop::extend(DatasetUpdateFlowControllerHarness, base)]
 struct FlowControllerResetHarness {
-    controller: Arc<FlowControllerReset>,
-    flow_event_store: Arc<dyn FlowEventStore>,
+    base: DatasetUpdateFlowControllerHarness,
 }
 
 impl FlowControllerResetHarness {
@@ -172,21 +318,10 @@ impl FlowControllerResetHarness {
     }
 
     fn with_overrides(mock_flow_sensor_dispatcher: MockFlowSensorDispatcher) -> Self {
-        let mut b = dill::CatalogBuilder::new();
-        b.add::<FlowControllerReset>()
-            .add::<InMemoryFlowEventStore>()
-            .add::<InMemoryFlowSystemEventBridge>()
-            .add::<InMemoryWakeupHub>()
-            .add::<WakeupListenerMetrics>()
-            .add_value(mock_flow_sensor_dispatcher)
-            .bind::<dyn FlowSensorDispatcher, MockFlowSensorDispatcher>()
-            .add::<FakeDatasetEntryService>()
-            .add::<SystemTimeSourceDefault>();
-
-        let catalog = b.build();
         Self {
-            controller: catalog.get_one().unwrap(),
-            flow_event_store: catalog.get_one().unwrap(),
+            base: DatasetUpdateFlowControllerHarness::new(mock_flow_sensor_dispatcher, None, |b| {
+                b.add::<FlowControllerReset>();
+            }),
         }
     }
 
@@ -196,35 +331,29 @@ impl FlowControllerResetHarness {
         dataset_id: &odf::DatasetID,
         maybe_config_snapshot: Option<FlowConfigurationRule>,
     ) -> FlowState {
-        let mut flow = Flow::new(
-            Utc::now(),
+        self.make_flow(
             flow_id,
             reset_dataset_binding(dataset_id),
-            FlowActivationCause::Manual(FlowActivationCauseManual {
-                activation_time: Utc::now(),
-                initiator_account_id: TEST_ACCOUNT_ID.clone(),
-            }),
             maybe_config_snapshot,
-            None,
-        );
-        flow.save(self.flow_event_store.as_ref()).await.unwrap();
-        flow.into()
-    }
-
-    async fn build_task_logical_plan(&self, flow_state: &FlowState) -> LogicalPlan {
-        self.controller
-            .build_task_logical_plan(flow_state)
-            .await
-            .unwrap()
+        )
+        .await
     }
 
     async fn propagate_success(&self, flow_state: &FlowState, reset_result: ResetResult) {
         let task_result = TaskResultDatasetReset { reset_result }.into_task_result();
+        self.base.propagate_success(flow_state, task_result).await;
+    }
 
-        self.controller
-            .propagate_success(flow_state, &task_result, Utc::now())
-            .await
-            .unwrap();
+    fn succeeded(old_head: &odf::Multihash, new_head: &odf::Multihash) -> TaskOutcome {
+        TaskOutcome::Success(
+            TaskResultDatasetReset {
+                reset_result: ResetResult {
+                    old_head: Some(old_head.clone()),
+                    new_head: new_head.clone(),
+                },
+            }
+            .into_task_result(),
+        )
     }
 }
 

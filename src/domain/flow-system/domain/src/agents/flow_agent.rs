@@ -34,6 +34,8 @@ pub struct FlowAgentConfig {
     pub mandatory_throttling_period: Duration,
     /// Default retry policy for specific flow types
     pub default_retry_policy_by_flow_type: HashMap<String, RetryPolicy>,
+    /// Which task system runs the tasks of flows
+    pub task_system: FlowTaskSystem,
 }
 
 impl FlowAgentConfig {
@@ -41,6 +43,19 @@ impl FlowAgentConfig {
         let rounded_time = time.duration_round(self.awaiting_step).int_err()?;
         Ok(rounded_time)
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// The task system that runs the tasks of flows
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowTaskSystem {
+    /// Every task runs in the legacy task system
+    Legacy,
+    /// A task runs as a `Task` resource if the controller of its flow
+    /// [builds one](crate::FlowController::build_task_request), otherwise in
+    /// the legacy task system
+    New,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

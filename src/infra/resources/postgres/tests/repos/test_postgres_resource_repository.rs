@@ -355,6 +355,14 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = postgres,
+    fixture = resource_repo_suite::test_resources_of_the_node_are_read_with_its_identity,
+    harness = PostgresResourceRepositoryHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_transactional_test!(
+    storage = postgres,
     fixture = resource_repo_suite::test_search_resource_handles_partially_vacuous_scope,
     harness = PostgresResourceRepositoryHarness
 );

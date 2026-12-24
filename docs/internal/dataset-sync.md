@@ -99,12 +99,43 @@ the repository model and both protocols. This page does not restate them; read t
 
 ## 4. Sync requests
 
+### Credentials and addresses
+
 A dataset behind a URL is a `SyncRefRemote`: opened through `DatasetFactory` as an `odf::Dataset`
-over the URL's storage (file, S3, HTTP, IPFS gateway).
+over the URL's storage (file, S3, HTTP, IPFS gateway), with the credentials its `RemoteAccess` names
+(`RemoteCredentials`):
+
+| `RemoteCredentials` | HTTP and the Smart protocol | S3 | `file://`, IPFS |
+| --- | --- | --- | --- |
+| `Node` (`get_dataset`) | the node's token for the server (`OdfServerAccessTokenResolver`) | the node's AWS credentials chain | opened |
+| `Anonymous` | no `Authorization` | unsigned requests | refused |
+| `HttpHeaders` | these headers, also for a `Bearer` token | refused | refused |
+| `S3` | refused | its keys, or unsigned without; its endpoint and region | refused |
+
+A credential that does not fit the URL is `UnsupportedProtocol`. `kamu pull`, `kamu push` and the
+update task pass `Node`. A `SyncFrom` or `SyncTo` task passes what [its rules](task-resources.md#syncfrom) allow, and
+the push task of the legacy task system only what it names ([task-system.md](task-system.md#77-push)). Header values are marked sensitive and S3 keys are `SecretString`s, so
+neither shows in `Debug` output or traces. A redirect to another server, or from `https` to `http`, is
+refused for requests with any header (`http_client_for`): `reqwest` drops only `Authorization`, and only
+when the host or the port changes. One that stays on the server and only upgrades `http` to `https` is
+followed.
+
+A `RemoteAccess` also names the addresses it may reach (`odf::storage::RemoteAddresses`: `Any`, `Public`,
+`Loopback`). Only sync tasks and push flows restrict them (`SyncTaskEndpoint`), to the public addresses that
+`SyncAddressConfig` gives, or to loopback ones in E2E tests, when [their rules](task-resources.md#syncfrom) do not allow
+any address; `kamu pull`, `kamu push` and the update task reach any address. A restricted HTTP client
+(`http_client_for`) resolves host names through a resolver that drops refused addresses, and refuses a redirect to a
+refused IP literal. Each caller checks the IP literal of the URL it requests (`RemoteAddresses::check_ip_host`): the
+dataset factory for the dataset's base URL, and the Smart protocol client for every upload and download URL the server
+chooses. The WebSocket host and an S3-compatible store's host are checked once before the client connects, which a DNS
+change between the check and the connection can evade. A refusal is `UnsupportedProtocol`. A proxy set in the
+environment resolves names itself, so the filter does not apply behind one.
+
+### Request types
 
 | Request | Source | Destination | Run by |
 | --- | --- | --- | --- |
-| `SyncToRequest` (push) | `ResolvedDataset`: a dataset of this node | `SyncRefRemote`: a dataset behind a URL | `SyncToJob`: `SyncService::sync_to`, which also moves the destination's `HEAD` |
+| `SyncToRequest` (push) | `ResolvedDataset`: a dataset of this node, and the head to push | `SyncRefRemote`: a dataset behind a URL, and the head it is expected at | `SyncToJob`: `SyncService::sync_to`, which also moves the destination's `HEAD` |
 | `SyncFromRequest` (pull) | `DatasetRefRemote`: the transfer resolves and opens it | `SyncFromTarget`: `Existing { dataset, expected_head }`, or `New(DatasetAlias)` for a dataset the commit creates | `SyncFromJob`: `SyncService::sync_from`, then its commit |
 
 A pull's destination is read from the database and its source from the network, so the two are
@@ -123,9 +154,11 @@ the reference carries an alias.
   `DatasetRefRemote`, which `RemoteDatasetUrlResolver` resolves to a URL
   ([§9](#9-remote-repositories-and-aliases)). The source must have a `HEAD`. `SyncToJob` calls
   its two halves apart: `resolve_sync_source` in its transaction, and `resolve_sync_destination`,
-  which may call the remote, after it.
+  which may call the remote, after it. Each also reads the head of its side.
 
-**Pull into a local dataset** (`SyncFromJob`) reads the target, transfers, then commits:
+### Pull into a local dataset
+
+`SyncFromJob` reads the target, transfers, then commits:
 
 | Step | Transaction | Does |
 | --- | --- | --- |
@@ -142,9 +175,45 @@ writes nothing to the database: database-backed storage only needs one to build 
 is detached before the transaction ends. Storage takes over a unit left without `HEAD` by an
 earlier failed pull, so the next pull continues into it.
 
-`kamu pull` ([dataset-pull.md](dataset-pull.md#62-per-job-runners)) and the update task
-([task-system.md](task-system.md#71-update-dataset)) both run `SyncFromJob`. Listeners follow the
+### Push to a remote
+
+`SyncToJob` reads both heads before the transfer and passes them on, so an
+attempt sends exactly that snapshot, however the source moves during it. The destination commits, in
+no transaction of this node. Every attempt first authorizes `SyncTo` on the source. A caller that
+stored the plan of an earlier attempt (`SyncToPlanPayload`) gets the push of that plan, decided by
+where the remote is now:
+
+| Remote head | The job |
+| --- | --- |
+| The planned source head | reports the push as done: an earlier attempt completed it |
+| The planned expected head, none included | transfers the planned snapshot |
+| The source's `Seed`, where the plan expected none | saves the plan again with the `Seed` as the expected head, and transfers on top of it |
+| Any other | fails with `RefMoved`, also with `force` |
+
+The `Seed` case is a first push that stopped early: the Smart protocol server creates the dataset from its `Seed` in a
+transaction of its own ([§7.2](#72-push-flow)).
+
+Unless the remote is at the planned head already, a later attempt follows the plan only while the
+planned head is still under the source's `HEAD`: it is that `HEAD` or one of its ancestors. After a
+reset away from it, the attempt fails with `RefMoved` and the next one plans again.
+
+A push to IPNS publishes the dataset directory as it is stored and compares the heads itself
+([§6.3](#63-ipfs)), so the heads of its request are not used.
+
+### Runners and errors
+
+`kamu push` and the `SyncTo` task ([task-resources.md](task-resources.md#syncto)) run `SyncToJob`. It reports a
+source that the principal may not read, or that does not exist, as `SyncToJobError::SourceNotFound`, another local
+refusal as `SyncToJobError::Access`, and the remote's missing dataset and refusal as `SyncError`s.
+
+`kamu pull` ([dataset-pull.md](dataset-pull.md#62-per-job-runners)), the update task
+([task-system.md](task-system.md#71-update-dataset)) and the `SyncFrom` task
+([task-resources.md](task-resources.md#syncfrom)) all run `SyncFromJob`. The job reports a local refusal, of the
+target or of an input that the pulled blocks activate, as `SyncFromJobError::Access`, and a refusal by the remote as
+`SyncError::Access`. Listeners follow the
 rule in [dataset-pull.md](dataset-pull.md#63-listeners).
+
+### Options and results
 
 `SyncOptions`:
 
@@ -207,8 +276,10 @@ sequenceDiagram
     participant C as SimpleTransferProtocol
     participant S as Source dataset
     participant D as Destination dataset
-    C->>S: resolve refs/head
-    Note over C,D: destination head: expected_head of a local target,<br/>refs/head of a remote one
+    opt pull
+        C->>S: resolve refs/head
+    end
+    Note over C,D: destination head: expected_head of a local target<br/>a push gets both heads with its request
     C->>S: walk blocks/{hash} via prevBlockHash
     C->>D: walk blocks for comparison
     Note over C: compare_chains: Equal → UpToDate<br/>Behind / Diverged → error unless force
@@ -221,7 +292,7 @@ sequenceDiagram
     end
     C->>D: append blocks oldest first
     opt remote destination
-        C->>D: set HEAD with CAS on the head read above
+        C->>D: set HEAD with CAS on the destination head
     end
 ```
 
@@ -290,8 +361,10 @@ and the increment.
 The client is `WsSmartTransferProtocolClient`; the server is `AxumServerPullProtocolInstance` /
 `AxumServerPushProtocolInstance`, started by `GET {dataset}/pull` and `GET {dataset}/push` WebSocket
 upgrades. The client sends `x-odf-smtp-version` on the upgrade request, and the server rejects a
-missing or incompatible version before upgrading. The client sends `Authorization: Bearer` with a
-token found by `OdfServerAccessTokenResolver` for the server URL (from `kamu login`). Messages are
+missing or incompatible version before upgrading. The client authenticates with the headers of the
+sync's `RemoteAccess` ([§4](#4-sync-requests)), which it carries with the allowed addresses
+(`RemoteRequestAccess`): for `Node`, `Authorization: Bearer` with the token
+`OdfServerAccessTokenResolver` finds for the server URL (from `kamu login`). Messages are
 JSON; a response that can fail is a `Result` of the success type and a typed error. Field names are
 the Rust ones (snake_case), not the camelCase of the ODF AsyncAPI specification.
 
@@ -340,7 +413,7 @@ sequenceDiagram
     participant C as Client (pushing)
     participant S as Server
     participant O as Object storage
-    Note over C: read remote head through the Simple protocol
+    Note over C: remote head, read through the Simple protocol by SyncToJob
     C->>S: GET /push (WebSocket upgrade, logged in, Write checked if the dataset exists)
     C->>S: DatasetPushRequest { current_head, transfer_plan, force_update_if_diverged, visibility_for_created_dataset }
     S-->>C: Accepted, or InvalidHead if current_head is not the server's head
@@ -366,9 +439,10 @@ sequenceDiagram
 
 `DatasetPushCompleteResponse` is `Ok(DatasetPushCompleteConfirmed)`, or an error sent as the reason
 of a close with code 1013 ("try again later"): `Internal`, `UpdatedConcurrently` when the CAS on
-`HEAD` fails, or `ObjectsNotUploaded` when the client did not upload every file the blocks
-reference. The errors carry no heads or hashes, since a close frame reason holds at most 123 bytes;
-the server logs them. Progress requests carry `progress_requested: true`, so one still in flight is
+`HEAD` fails, `ObjectsNotUploaded` when the client did not upload every file the blocks
+reference, or `InaccessibleTransformInputs` when the blocks activate a transform whose inputs the
+pusher may not read ([§10](#activated-transforms)). The errors carry no heads or hashes, since a
+close frame reason holds at most 123 bytes; the server logs them. Progress requests carry `progress_requested: true`, so one still in flight is
 skipped rather than taken for the confirmation. Peers without these messages still interoperate:
 
 | Peer | Behaviour |
@@ -468,7 +542,8 @@ calls it with no transaction held:
 | Pull URL of an ID | not supported |
 
 When a reference to an `odf+` repository names no account and the server is multi-tenant, the
-account is asked from the server's `info` and `accounts/me` endpoints.
+account is asked from the server's `info` and `accounts/me` endpoints. `resolve_dataset_url_without_calls`
+asks no server, for callers inside a transaction: it answers `None` for such a reference.
 
 A push target is chosen in this order:
 
@@ -509,14 +584,52 @@ How `kamu pull` uses pull aliases to decide that a dataset is synced belongs to
 | --- | --- |
 | Server, every `{dataset}/…` route | `DatasetAuthorizationLayer`: **Write** for `/push` and every unsafe method (anything but `GET`, `HEAD`, `OPTIONS` and `TRACE`), **Read** otherwise |
 | Server push to a new dataset | logged-in caller; the account in the path must be the caller's |
+| Server push that activates a transform | Read on its inputs, for the pusher ([below](#activated-transforms)) |
 | `kamu pull` sync jobs | `SyncFrom`: Write on an existing destination, for the whole plan and again in `SyncFromJob` on the destination it finds ([dataset-pull.md](dataset-pull.md#7-authorization)) |
+| Pull that activates a transform | Read on its inputs, for the principal of the job ([below](#activated-transforms)) |
 | `kamu push` | `SyncTo`: Read on each pushed dataset, for the whole push before planning and again in `SyncToJob`; the remote server decides about the destination |
 | Update task sync jobs | `SyncFrom` in `SyncFromJob`, which always passes for `Principal::Node`, as which the task runs ([dataset-pull.md](dataset-pull.md#8-server-use)) |
+| `SyncFrom` tasks | `SyncFrom` in `SyncFromJob`, for the [identity of the task](task-resources.md#whom-a-task-runs-as) |
+| `SyncTo` tasks | `SyncTo` in `SyncToJob`, for the identity of the task |
+| Push flow | `triggerPushFlow` needs Maintain, and checks the destination and its credentials for the caller ([flow-system.md](flow-system.md#mutations)); then as a `SyncTo` task, or in the legacy task system as the node |
 
 On the server, `DatasetResolverLayer` resolves the dataset from the path first (optional only for
 `/push`), and with `allowAnonymous=false` `AuthPolicyLayer` rejects anonymous callers before
 either. `SyncService` and `SyncRequestBuilder` resolve local datasets through the plain registry and check
 nothing themselves; the sync jobs own authorization.
+
+### Activated transforms
+
+Who may write to a derivative may not be allowed to read every dataset of the node, and later transforms run with
+other rights than those of the person who wrote the query. So whoever makes a `SetTransform` the active one must be
+allowed to run it: `TransformInputsAccessChecker::check_activated_transform` checks `Read` on each input for the
+principal that moves `HEAD`, in the transaction of the move. The caller has authorized `Write` on the target before, so
+a refusal of the target there is an internal error.
+
+| Case | Result |
+| --- | --- |
+| The active transform stays the same, whatever blocks are added or dropped | not checked |
+| An input the principal may not read | refused, and `HEAD` stays |
+| An input the node does not have | allowed: datasets that are pushed or pulled may be derived from datasets of other nodes |
+
+- **The refusal says that a dataset with a known ID exists on the node.** That is accepted: refusing missing inputs as well
+  would break ordinary pushes and pulls.
+- **Not covered:** a transform that a node without this check made active, and an input that arrives on the node later.
+- **A refused first push** leaves the new dataset with its `Seed`, as any push that fails after the dataset is created.
+- **Hints are followed only from the current `HEAD`:** they know only the blocks under it, so the new blocks of an
+  append are read one by one. A move back to an earlier block reads only the blocks it drops; when none is a
+  `SetTransform`, nothing more is read.
+
+| Way to activate a transform | Where it is checked | A missing input |
+| --- | --- | --- |
+| Push | `AppendDatasetMetadataBatchUseCase` | allowed |
+| Pull | `SyncFromJob`, in the transaction that moves `HEAD` or creates the dataset | allowed |
+| [Reset to a block](dataset-reset.md#5-reset-to-a-block) | `ResetJob`, before its commit hook | allowed |
+| Block committed through the API | `CommitDatasetEventUseCase` | refused |
+| Creation from a snapshot | `CreateDatasetFromSnapshotUseCase`, before it writes anything | refused |
+
+A snapshot's unreadable inputs are reported with its missing ones, as `MissingInputs`, under the references that the
+snapshot gives them. A compaction keeps the active transform, so it checks none.
 
 ---
 
@@ -524,7 +637,7 @@ nothing themselves; the sync jobs own authorization.
 
 | Writer | Validation of incoming blocks | `HEAD` update |
 | --- | --- | --- |
-| Simple protocol, local source (push) | none, hashes not recomputed, unless `trust_source` is off | CAS on the remote head read at the start |
+| Simple protocol, local source (push) | none, hashes not recomputed, unless `trust_source` is off | CAS on the remote head `SyncToJob` read before the transfer |
 | Simple protocol, remote source (pull) | full, hashes recomputed | CAS on `expected_head`, read just before the transfer |
 | Smart pull client | full | CAS on `expected_head`, read just before the transfer, with or without `force` |
 | Smart push server | full | CAS on the first new block's `prevBlockHash`; with `force`, on the request's `current_head` (the `Seed` for a dataset the push created) |
@@ -576,8 +689,13 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   commit split, first pull, forced pull, and a `HEAD` moved, a dataset deleted or a concurrent
   first pull during the transfer, on local FS and S3: `test_sync_service_local_commit.rs`; a
   remote head moved during a push: `test_sync_service_remote_ref_moved.rs`; IPNS:
-  `test_sync_service_ipns_push.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
+  `test_sync_service_ipns_push.rs`. The credentials each `RemoteAccess` sends, over HTTP, the Smart
+  protocol and S3, the refused redirects and the restricted addresses:
+  `src/adapter/http/tests/tests/test_remote_access.rs`; the loopback switch of E2E tests:
+  `src/app/cli/tests/tests/test_sync_address_config.rs`. `LocalSyncHelper` in `src/infra/core/tests/utils/` pulls
   through `SyncFromJob`; the races run from a `SyncListener` while the transfer is in progress.
+- Hooks and stored plans of the jobs: `test_sync_from_job.rs` and `test_sync_to_job.rs` in
+  `src/infra/core/tests/tests/dataset_jobs/`.
 - Smart protocol tests, client against an in-process server, single- and multi-tenant, local and
   S3 storage: `src/adapter/http/tests/tests/test_protocol_dataset_helpers.rs` and the
   `tests_pull` / `tests_push` scenario directories under `src/adapter/http/tests/tests/`. The
@@ -586,7 +704,11 @@ attempt finds it. The update task runner turns the flag into the recoverability 
   `kamu_datasets_services::testing` move `HEAD` in a transaction of their own, as a concurrent
   writer does.
 - CLI and node end-to-end scenarios: `src/e2e/app/cli/repo-tests/src/test_smart_transfer_protocol.rs`,
-  `commands/test_pull_command.rs`, `commands/test_repo_command.rs`.
+  `commands/test_pull_command.rs`, `commands/test_repo_command.rs`. `SyncFrom` and `SyncTo` tasks
+  against a second node, applied with a secret, run for an ingest flow, and run for a push flow in both task
+  systems; and, on a node with a stored token for the remote, applied without `auth` by an
+  administrator, who sends that token, and by a maintainer, who sends none:
+  `commands/resources/test_resources_sync_tasks.rs`.
 
 ### Behaviour by design
 

@@ -7,8 +7,12 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use chrono::{DateTime, Utc};
+use internal_error::{InternalError, ResultIntoInternal};
 use kamu_flow_system as fs;
 use serde::{Deserialize, Serialize};
+
+use crate::FlowScopeDataset;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -25,6 +29,35 @@ pub struct DatasetResourceUpdateDetails {
 }
 
 impl DatasetResourceUpdateDetails {
+    /// The cause with which a successful flow of a dataset activates the flows
+    /// downstream of that dataset
+    pub fn upstream_flow_cause(
+        flow: &fs::FlowState,
+        changes: fs::ResourceChanges,
+        old_head_maybe: Option<odf::Multihash>,
+        new_head: odf::Multihash,
+        finish_time: DateTime<Utc>,
+    ) -> Result<fs::FlowActivationCause, InternalError> {
+        let details = Self {
+            dataset_id: FlowScopeDataset::new(&flow.flow_binding.scope).dataset_id(),
+            source: DatasetUpdateSource::UpstreamFlow {
+                flow_type: flow.flow_binding.flow_type.clone(),
+                flow_id: flow.flow_id,
+                maybe_flow_config_snapshot: flow.config_snapshot.clone(),
+            },
+            old_head_maybe,
+            new_head,
+        };
+        Ok(fs::FlowActivationCause::ResourceUpdate(
+            fs::FlowActivationCauseResourceUpdate {
+                activation_time: finish_time,
+                changes,
+                resource_type: DATASET_RESOURCE_TYPE.to_string(),
+                details: serde_json::to_value(details).int_err()?,
+            },
+        ))
+    }
+
     pub fn push_source_name(&self) -> Option<String> {
         match &self.source {
             DatasetUpdateSource::UpstreamFlow { .. }

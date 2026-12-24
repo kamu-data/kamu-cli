@@ -33,3 +33,37 @@ kamu_cli_run_api_server_e2e_test!(
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = sqlite,
+    fixture =
+        kamu_cli_e2e_repo_tests::commands::test_resources_polling_ingest_task_commits_new_data,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER),
+    extra_test_groups = "engine, ingest, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = sqlite,
+    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_compaction_tasks_rewrite_the_chain,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER),
+    extra_test_groups = "engine, ingest, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = sqlite,
+    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_reset_tasks_move_the_head,
+    options = Options::default()
+        .with_multi_tenant()
+        .with_kamu_config(MULTITENANT_KAMU_CONFIG_WITH_DEFAULT_USER),
+    extra_test_groups = "engine, ingest, datafusion"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

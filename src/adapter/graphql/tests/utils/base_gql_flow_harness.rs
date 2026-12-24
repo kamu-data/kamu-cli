@@ -10,7 +10,14 @@
 use async_graphql::value;
 use kamu::MetadataQueryServiceImpl;
 use kamu_accounts::CurrentAccountSubject;
+use kamu_auth_rebac::{
+    AccountPropertyName,
+    AccountToDatasetRelation,
+    RebacService,
+    boolean_property_value,
+};
 use kamu_datasets::*;
+use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 use kamu_flow_system_inmem::*;
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
 use odf::metadata::testing::MetadataFactory;
@@ -56,6 +63,8 @@ impl BaseGQLFlowHarness {
         let mut b = dill::CatalogBuilder::new_chained(base_catalog);
 
         b.add::<MetadataQueryServiceImpl>()
+            .add::<DatasetOperationGuardImpl>()
+            .add::<TransformInputsAccessCheckerImpl>()
             .add::<InMemoryFlowEventStore>()
             .add::<InMemoryFlowTriggerEventStore>()
             .add::<InMemoryFlowConfigurationEventStore>()
@@ -67,6 +76,68 @@ impl BaseGQLFlowHarness {
             .add::<InMemoryFlowActivationLinkRepository>();
 
         b.build()
+    }
+
+    /// Why a flow that would read `foo` is refused to the maintainer of `bar`
+    pub const UNREADABLE_FOO: &str =
+        "Flow didn't meet preconditions: 'Some input dataset(s) are inaccessible: 'foo''";
+
+    /// Root `foo` and `bar` transforming it, both private; returns the ID of `bar`
+    pub async fn create_transform_of_foo(&self) -> odf::DatasetID {
+        let alias = |name| odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name));
+        self.create_root_dataset(alias("foo")).await;
+        self.create_derived_dataset(alias("bar"), &[alias("foo")])
+            .await
+            .handle
+            .did
+    }
+
+    /// Catalog of another account, a maintainer of the given dataset only
+    pub async fn maintainer_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
+        self.catalog_with_role(
+            "maintainer",
+            AccountToDatasetRelation::Maintainer,
+            dataset_id,
+        )
+        .await
+    }
+
+    /// Catalog of another account, a reader of the given dataset only
+    pub async fn reader_catalog(&self, dataset_id: &odf::DatasetID) -> dill::Catalog {
+        self.catalog_with_role("reader", AccountToDatasetRelation::Reader, dataset_id)
+            .await
+    }
+
+    /// Catalog of another account, an administrator
+    pub async fn admin_catalog(&self) -> dill::Catalog {
+        let subject = CurrentAccountSubject::new_test_with(&"admin");
+        self.catalog_authorized
+            .get_one::<dyn RebacService>()
+            .unwrap()
+            .set_account_property(
+                subject.account_id(),
+                AccountPropertyName::IsAdmin,
+                &boolean_property_value(true),
+            )
+            .await
+            .unwrap();
+        self.catalog_for_subject(subject)
+    }
+
+    async fn catalog_with_role(
+        &self,
+        account_name: &str,
+        relation: AccountToDatasetRelation,
+        dataset_id: &odf::DatasetID,
+    ) -> dill::Catalog {
+        let subject = CurrentAccountSubject::new_test_with(&account_name);
+        self.catalog_authorized
+            .get_one::<dyn RebacService>()
+            .unwrap()
+            .set_account_dataset_relation(subject.account_id(), relation, dataset_id)
+            .await
+            .unwrap();
+        self.catalog_for_subject(subject)
     }
 
     pub fn logged_account_id(&self) -> odf::AccountID {

@@ -44,6 +44,10 @@ http = { version = "1" }
 thiserror = { version = "2", default-features = false, features = [
     "std",
 ] }
+tokio = { version = "1", default-features = false, features = [
+    "net",
+] }
+tracing = { version = "0.1", default-features = false }
 url = { version = "2", default-features = false }
 
 futures = { optional = true, version = "0.3", default-features = false, features = [

@@ -13,14 +13,16 @@ use database_common::transaction;
 use kamu::SyncFromJobImpl;
 use kamu_core::*;
 use kamu_datasets::{AlwaysHappyDatasetPermissionChecker, DatasetRegistry, DatasetRegistryExt};
-use kamu_datasets_services::DatasetOperationGuardImpl;
+use kamu_datasets_services::{DatasetOperationGuardImpl, TransformInputsAccessCheckerImpl};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Pulls into a local dataset with `SyncFromJob`, allowing the catalog's
-/// acting principal every dataset operation
+/// acting principal every dataset operation. The source is opened with the
+/// node's access unless given another
 pub struct LocalSyncHelper {
     catalog: dill::Catalog,
+    src_access: odf::dataset::RemoteAccess,
 }
 
 impl LocalSyncHelper {
@@ -29,9 +31,15 @@ impl LocalSyncHelper {
             catalog: dill::CatalogBuilder::new_chained(catalog)
                 .add::<SyncFromJobImpl>()
                 .add::<DatasetOperationGuardImpl>()
+                .add::<TransformInputsAccessCheckerImpl>()
                 .add::<AlwaysHappyDatasetPermissionChecker>()
                 .build(),
+            src_access: odf::dataset::RemoteAccess::node(),
         }
+    }
+
+    pub fn with_src_access(self, src_access: odf::dataset::RemoteAccess) -> Self {
+        Self { src_access, ..self }
     }
 
     /// Pulls into a destination that must not be deleted before the commit
@@ -59,9 +67,11 @@ impl LocalSyncHelper {
         {
             Ok(sync_result) => Ok(sync_result),
             Err(SyncFromJobError::Sync(e)) => Err(e),
+            Err(SyncFromJobError::Access(e)) => Err(SyncError::Access(e)),
             Err(SyncFromJobError::TargetDeleted(e)) => {
                 panic!("The sync target must not be deleted: {e}")
             }
+            Err(SyncFromJobError::Hook(e)) => panic!("The job has no hooks: {e}"),
         }
     }
 
@@ -78,7 +88,14 @@ impl LocalSyncHelper {
         self.catalog
             .get_one::<dyn SyncFromJob>()
             .unwrap()
-            .run(&target, &src_ref, options, maybe_listener)
+            .run(
+                &target,
+                &src_ref,
+                &self.src_access,
+                options,
+                maybe_listener,
+                SyncFromJobAttempt::untracked(),
+            )
             .await
     }
 
@@ -102,7 +119,11 @@ impl LocalSyncHelper {
             dst
         });
 
-        Ok(SyncFromRequest { src: src_ref, dst })
+        Ok(SyncFromRequest {
+            src: src_ref,
+            src_access: self.src_access.clone(),
+            dst,
+        })
     }
 
     /// Resolves `dst_ref` to a pull target the way the pull planner does

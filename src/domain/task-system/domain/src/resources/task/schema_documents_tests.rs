@@ -11,30 +11,28 @@
 //! write the same JSON
 
 use std::collections::BTreeSet;
-use std::iter;
 
 use chrono::DateTime;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use strum::IntoEnumIterator;
-use uuid::Uuid;
 
+use crate::testing::{assert_error_document_matches, assert_kind_documents_match};
 use crate::{
     ExecutionAttemptsExhausted,
-    KamuTaskKind,
+    ExecutionDenied,
     ProbeOutcome,
+    ProbeTaskKind,
     TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
     TASK_CONDITION_TIMING_SCHEMA_DOC,
-    TaskErrorPayload,
-    TaskResourceSpecInput,
     TaskTiming,
+    TypedTaskKind,
     UnsupportedTaskKind,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const KAMU: &str = "https://kamu.dev/schemas/tasks/v1alpha1/";
-const ODF: &str = "https://opendatafabric.org/schemas/tasks/v1alpha1/";
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -42,55 +40,18 @@ const ODF: &str = "https://opendatafabric.org/schemas/tasks/v1alpha1/";
 struct SchemaDocument(Value);
 
 impl SchemaDocument {
-    /// Fields of ODF's `Transform`, which every Kamu kind document inherits
-    const INHERITED_FIELDS: [&str; 5] = ["name", "target", "serviceAccount", "onNoOp", "onFailure"];
-
     fn load(name: &str) -> Self {
         let text = match name {
             "Task" => include_str!("../../../../schemas/tasks/v1alpha1/Task.json"),
-            "TaskSpec" => include_str!("../../../../schemas/tasks/v1alpha1/TaskSpec.json"),
-            "TaskSpecInput" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/TaskSpecInput.json")
-            }
-            "PollingIngest" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/PollingIngest.json")
-            }
-            "PollingIngestInput" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/PollingIngestInput.json")
-            }
-            "ResetToMetadata" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/ResetToMetadata.json")
-            }
-            "ResetToMetadataInput" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/ResetToMetadataInput.json")
-            }
-            "WebhookDelivery" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/WebhookDelivery.json")
-            }
-            "WebhookDeliveryInput" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/WebhookDeliveryInput.json")
-            }
-            "Probe" => include_str!("../../../../schemas/tasks/v1alpha1/Probe.json"),
-            "ProbeInput" => include_str!("../../../../schemas/tasks/v1alpha1/ProbeInput.json"),
+            "Probe" => ProbeTaskKind::DOCUMENTS.unwrap().stored,
+            "ProbeInput" => ProbeTaskKind::DOCUMENTS.unwrap().input,
             "TaskTiming" => TASK_CONDITION_TIMING_SCHEMA_DOC,
             "TaskExecutionIdentity" => TASK_CONDITION_EXECUTION_IDENTITY_SCHEMA_DOC,
-            "UnsupportedTaskKind" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/UnsupportedTaskKind.json")
-            }
-            "ExecutionAttemptsExhausted" => {
-                include_str!("../../../../schemas/tasks/v1alpha1/ExecutionAttemptsExhausted.json")
-            }
             _ => panic!("no schema document '{name}'"),
         };
         let document: Value = serde_json::from_str(text).unwrap();
         assert_eq!(document["$id"], json!(format!("{KAMU}{name}")), "{name}");
         Self(document)
-    }
-
-    /// The document of a kind and that of its input
-    fn load_of_kind(kind: KamuTaskKind) -> [Self; 2] {
-        let name = kind_name(kind);
-        [Self::load(name), Self::load(&format!("{name}Input"))]
     }
 
     fn property(&self, name: &str) -> &Value {
@@ -99,17 +60,6 @@ impl SchemaDocument {
 
     fn properties(&self) -> BTreeSet<String> {
         keys(&self.0["properties"])
-    }
-
-    /// The fields a kind document allows: its own, plus those it inherits and
-    /// does not forbid
-    fn allowed_fields(&self) -> BTreeSet<String> {
-        Self::INHERITED_FIELDS
-            .iter()
-            .map(ToString::to_string)
-            .chain(self.properties())
-            .filter(|field| self.property(field) != &json!(false))
-            .collect()
     }
 
     fn required_fields(&self) -> BTreeSet<String> {
@@ -124,51 +74,6 @@ impl SchemaDocument {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn kind_name(kind: KamuTaskKind) -> &'static str {
-    kind.uri().strip_prefix(KAMU).unwrap()
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A manifest of the kind that gives every field it accepts
-fn full_manifest(kind: KamuTaskKind) -> Value {
-    let mut manifest = json!({
-        "kind": kind.uri(),
-        "name": "n",
-        "serviceAccount": "User:bot",
-        "onNoOp": "Break",
-        "onFailure": "Continue",
-    });
-    let fields = match kind {
-        KamuTaskKind::PollingIngest => json!({
-            "target": "Dataset:alice/foo",
-            "fetchUncacheable": true,
-            "targetRecordsPerSlice": 10,
-        }),
-        KamuTaskKind::ResetToMetadata => json!({"target": "Dataset:alice/foo"}),
-        KamuTaskKind::WebhookDelivery => json!({
-            "subscription": Uuid::from_u128(1),
-            "eventType": "DATASET.REF.UPDATED",
-            "payload": {},
-            "watermark": {"head": "f1"},
-            "retryPolicy": {"maxAttempts": 3},
-        }),
-        KamuTaskKind::Probe => json!({
-            "duration": "1s",
-            "outcome": "Failed",
-            "recoverable": true,
-            "concurrencyKey": "k",
-        }),
-    };
-    manifest
-        .as_object_mut()
-        .unwrap()
-        .extend(fields.as_object().unwrap().clone());
-    manifest
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 fn keys(object: &Value) -> BTreeSet<String> {
     object.as_object().unwrap().keys().cloned().collect()
 }
@@ -176,63 +81,27 @@ fn keys(object: &Value) -> BTreeSet<String> {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
-fn test_kind_documents_allow_what_the_specs_read() {
-    for kind in KamuTaskKind::iter() {
-        let name = kind_name(kind);
-        let manifest = full_manifest(kind);
-        let input = serde_json::from_value::<TaskResourceSpecInput>(manifest.clone()).unwrap();
-
-        for document in SchemaDocument::load_of_kind(kind) {
-            assert_eq!(document.property("kind")["const"], json!(kind.uri()));
-            assert_eq!(document.allowed_fields(), keys(&manifest), "{name}");
-        }
-        assert_eq!(
-            SchemaDocument::load(&format!("{name}Input")).0["canonicalType"],
-            json!(kind.uri())
-        );
-        assert_eq!(
-            keys(&serde_json::to_value(&input).unwrap()),
-            keys(&manifest),
-            "{name}"
-        );
-    }
+fn test_probe_documents_match_its_spec() {
+    assert_kind_documents_match::<ProbeTaskKind>(
+        &json!({
+            "kind": ProbeTaskKind::KIND,
+            "name": "n",
+            "serviceAccount": "User:bot",
+            "onNoOp": "Break",
+            "onFailure": "Continue",
+            "duration": "1s",
+            "outcome": "Failed",
+            "recoverable": true,
+            "concurrencyKey": "k",
+        }),
+        &[],
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
-fn test_kind_documents_require_what_the_specs_require() {
-    for kind in KamuTaskKind::iter() {
-        let name = kind_name(kind);
-        let manifest = full_manifest(kind);
-        let required_by_code: BTreeSet<String> = keys(&manifest)
-            .into_iter()
-            .filter(|field| {
-                let mut without = manifest.clone();
-                without.as_object_mut().unwrap().remove(field);
-                serde_json::from_value::<TaskResourceSpecInput>(without).is_err()
-            })
-            .collect();
-
-        for document in SchemaDocument::load_of_kind(kind) {
-            assert_eq!(document.required_fields(), required_by_code, "{name}");
-        }
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[test]
-fn test_spec_documents_add_every_kamu_kind_to_odfs() {
-    for (name, suffix) in [("TaskSpec", ""), ("TaskSpecInput", "Input")] {
-        let refs: Vec<Value> = iter::once(json!({"$ref": format!("{ODF}{name}")}))
-            .chain(
-                KamuTaskKind::iter()
-                    .map(|kind| json!({"$ref": format!("{KAMU}{}{suffix}", kind_name(kind))})),
-            )
-            .collect();
-        assert_eq!(SchemaDocument::load(name).0["oneOf"], json!(refs));
-    }
+fn test_a_task_takes_the_spec_input_of_every_kind() {
     assert_eq!(
         SchemaDocument::load("Task").property("spec")["$ref"],
         json!(format!("{KAMU}TaskSpecInput"))
@@ -282,24 +151,26 @@ fn test_condition_documents_match() {
 
 #[test]
 fn test_error_payload_documents_match() {
-    fn check<P: TaskErrorPayload>(payload: &P) {
-        let document = SchemaDocument::load(P::KIND);
-        let error = payload.to_task_error().unwrap();
-        let fields: BTreeSet<String> = error.entries.keys().cloned().collect();
-
-        assert_eq!(document.property("kind")["const"], json!(P::KIND));
-        assert_eq!(document.properties(), fields);
-        assert_eq!(document.required_fields(), fields);
-        assert!(P::from_task_error(&error).unwrap().is_ok());
-    }
-
-    check(&UnsupportedTaskKind {
-        task_kind: "Ingest".to_string(),
-    });
-    check(&ExecutionAttemptsExhausted {
-        attempts: 3,
-        last_error: "panicked".to_string(),
-    });
+    assert_error_document_matches(
+        &UnsupportedTaskKind {
+            task_kind: "Ingest".to_string(),
+        },
+        include_str!("../../../../schemas/tasks/v1alpha1/UnsupportedTaskKind.json"),
+        &[],
+    );
+    assert_error_document_matches(
+        &ExecutionAttemptsExhausted {
+            attempts: 3,
+            last_error: "panicked".to_string(),
+        },
+        include_str!("../../../../schemas/tasks/v1alpha1/ExecutionAttemptsExhausted.json"),
+        &[],
+    );
+    assert_error_document_matches(
+        &ExecutionDenied::new(odf::DatasetID::new_seeded_ed25519(b"foo")),
+        include_str!("../../../../schemas/tasks/v1alpha1/ExecutionDenied.json"),
+        &[],
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

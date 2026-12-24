@@ -24,3 +24,18 @@ pub use planners::*;
 
 mod runners;
 pub use runners::*;
+
+mod resource_extension_schemas;
+pub use resource_extension_schemas::*;
+
+mod task_conditions;
+pub use task_conditions::*;
+
+mod task_kinds;
+pub use task_kinds::*;
+
+mod task_payloads;
+pub use task_payloads::*;
+
+mod workers;
+pub use workers::*;

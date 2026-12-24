@@ -774,6 +774,7 @@ pub struct S3ContextBuilder {
     bucket: Option<String>,
     key_prefix: Option<String>,
     credentials: Option<aws_sdk_s3::config::Credentials>,
+    without_credentials: bool,
     metrics: Option<Arc<S3Metrics>>,
 }
 
@@ -884,6 +885,15 @@ impl S3ContextBuilder {
         self.with_credentials(credentials)
     }
 
+    /// Sends unsigned requests, instead of looking credentials up in the
+    /// environment
+    pub fn without_credentials(self) -> Self {
+        Self {
+            without_credentials: true,
+            ..self
+        }
+    }
+
     pub fn with_metrics(mut self, metrics: Arc<S3Metrics>) -> Self {
         self.metrics = Some(metrics);
         self
@@ -895,6 +905,8 @@ impl S3ContextBuilder {
         let config_loader = aws_config::defaults(BehaviorVersion::latest());
         let config_loader = if let Some(credentials) = self.credentials {
             config_loader.credentials_provider(credentials)
+        } else if self.without_credentials {
+            config_loader.no_credentials()
         } else {
             // Let config loader use default lookups
             config_loader

@@ -9,6 +9,7 @@
 
 use chrono::{DateTime, Utc};
 use dill::*;
+use kamu_task_system::TaskID;
 use observability::metrics::{MetricsProvider, seconds_between};
 use strum::IntoEnumIterator as _;
 
@@ -24,6 +25,8 @@ const ACTIVATION_DELAY_BUCKETS_SECONDS: &[f64] =
 #[strum(serialize_all = "snake_case")]
 enum ActivationOutcome {
     Activated,
+    /// Apply refused the flow's task, so the flow failed for good
+    Refused,
     /// The flow changed concurrently, re-read next pass
     Skipped,
     /// Retried later
@@ -49,7 +52,8 @@ impl FlowAgentMetrics {
                 Opts::new(
                     "flow_agent_activations_total",
                     "Number of flow activation attempts by flow type and outcome: activated, \
-                     skipped (the flow changed concurrently) or failed (retried later)",
+                     refused (its task was refused, so the flow failed), skipped (the flow \
+                     changed concurrently) or failed (retried later)",
                 ),
                 &["flow_type", "outcome"],
             )
@@ -79,16 +83,17 @@ impl FlowAgentMetrics {
     pub(crate) fn on_activation(
         &self,
         flow_type: &str,
-        result: &Result<(), ActivateFlowError>,
+        result: &Result<Option<TaskID>, ActivateFlowError>,
         activation_time: DateTime<Utc>,
         now: DateTime<Utc>,
     ) {
         let outcome = match result {
-            Ok(()) => {
+            Ok(Some(_)) => {
                 self.activation_delay_seconds
                     .observe(seconds_between(activation_time, now));
                 ActivationOutcome::Activated
             }
+            Ok(None) => ActivationOutcome::Refused,
             Err(ActivateFlowError::ConcurrentModification) => ActivationOutcome::Skipped,
             Err(ActivateFlowError::Internal(_)) => ActivationOutcome::Failed,
         };
@@ -104,6 +109,34 @@ impl MetricsProvider for FlowAgentMetrics {
         reg.register(Box::new(self.activations_total.clone()))?;
         reg.register(Box::new(self.activation_delay_seconds.clone()))?;
         Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use kamu_task_system::TaskID;
+
+    use super::FlowAgentMetrics;
+
+    #[test]
+    fn test_a_refused_flow_is_no_activation() {
+        let metrics = FlowAgentMetrics::new();
+        let now = Utc::now();
+
+        metrics.on_activation("push", &Ok(Some(TaskID::new(1))), now, now);
+        metrics.on_activation("push", &Ok(None), now, now);
+
+        let count = |outcome| {
+            metrics
+                .activations_total
+                .with_label_values(&["push", outcome])
+                .get()
+        };
+        assert_eq!((count("activated"), count("refused")), (1, 1));
+        assert_eq!(metrics.activation_delay_seconds.get_sample_count(), 1);
     }
 }
 

@@ -11,13 +11,13 @@ use kamu_adapter_task_dataset::{
     TaskErrorDatasetCommit,
     TaskErrorDatasetReset,
     TaskErrorDatasetUpdate,
+    TaskErrorDatasetVerify,
 };
 use kamu_adapter_task_webhook::TaskErrorWebhookDelivery;
-use kamu_datasets::DatasetRegistry;
 use kamu_task_system as ts;
 
 use crate::prelude::*;
-use crate::queries::{Account, Dataset};
+use crate::queries::{Dataset, DatasetAccessResult};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -36,7 +36,7 @@ impl TaskOutcome {
     pub async fn from_task_outcome(
         ctx: &Context<'_>,
         task_outcome: &ts::TaskOutcome,
-    ) -> Result<Self, InternalError> {
+    ) -> Result<Self> {
         let result = match task_outcome {
             ts::TaskOutcome::Success(_) => Self::Success(TaskOutcomeSuccess {
                 message: "SUCCESS".to_owned(),
@@ -85,6 +85,7 @@ pub enum TaskFailureReason {
     General(TaskFailureReasonGeneral),
     InputDatasetCompacted(TaskFailureReasonInputDatasetCompacted),
     WebhookDeliveryProblem(TaskFailureReasonWebhookDeliveryProblem),
+    VerificationFailed(TaskFailureReasonVerificationFailed),
 }
 
 /// Task failed for a reason without a dedicated type
@@ -99,8 +100,9 @@ pub struct TaskFailureReasonGeneral {
 /// Transform failed because an input dataset was compacted
 #[derive(SimpleObject, Debug)]
 pub struct TaskFailureReasonInputDatasetCompacted {
-    /// Input dataset that was compacted
-    input_dataset: Dataset,
+    /// Input dataset that was compacted, shown by ID only when it is gone or
+    /// not readable by the caller
+    input_dataset: DatasetAccessResult<'static>,
     /// Human-readable description of the failure
     message: String,
 }
@@ -114,11 +116,37 @@ pub struct TaskFailureReasonWebhookDeliveryProblem {
     message: String,
 }
 
+/// Dataset was verified and found inconsistent
+#[derive(SimpleObject, Debug)]
+pub struct TaskFailureReasonVerificationFailed {
+    /// What is wrong with the dataset
+    problem: VerificationProblem,
+    /// Hash of the block that has the problem
+    block_hash: Multihash<'static>,
+    /// Human-readable description of the failure
+    message: String,
+}
+
+/// What a verification found to be wrong with a dataset
+#[derive(Enum, Debug, Copy, Clone, Eq, PartialEq)]
+#[graphql(remote = "kamu_adapter_task_dataset::VerificationProblem")]
+pub enum VerificationProblem {
+    /// Dataset does not store the block
+    BlockNotFound,
+    /// Block has a version that the node does not support
+    BlockVersion,
+    /// Block cannot be read, or may not follow the one before it
+    BlockMalformed,
+    /// Data file of the block is missing, or is not the one it describes
+    DataDoesNotMatchMetadata,
+    /// Checkpoint of the block is missing, or is not the one it describes
+    CheckpointDoesNotMatchMetadata,
+    /// Replaying the transformation gives another result than the block records
+    TransformNotReproducible,
+}
+
 impl TaskFailureReason {
-    pub async fn from_task_error(
-        ctx: &Context<'_>,
-        e: &ts::TaskError,
-    ) -> Result<Self, InternalError> {
+    pub async fn from_task_error(ctx: &Context<'_>, e: &ts::TaskError) -> Result<Self> {
         Ok(match e.error_type.as_str() {
             ts::TaskError::TASK_ERROR_EMPTY => {
                 TaskFailureReason::General(TaskFailureReasonGeneral {
@@ -127,23 +155,26 @@ impl TaskFailureReason {
                 })
             }
 
+            ts::TaskError::TASK_ERROR_GENERAL => {
+                TaskFailureReason::General(TaskFailureReasonGeneral {
+                    message: e.general_message().unwrap_or("FAILED").to_owned(),
+                    recoverable: e.recoverable,
+                })
+            }
+
             TaskErrorDatasetUpdate::TYPE_ID => {
                 let update_error = TaskErrorDatasetUpdate::from_task_error(e)?;
                 match update_error {
                     TaskErrorDatasetUpdate::InputDatasetCompacted(e) => {
-                        let dataset_registry = from_catalog_n!(ctx, dyn DatasetRegistry);
-                        let hdl = dataset_registry
-                            .resolve_dataset_handle_by_ref(&e.dataset_id.as_local_ref())
-                            .await
-                            .int_err()?;
-
-                        let account = Account::from_handle(hdl.account.clone());
-
-                        let dataset = Dataset::new_access_checked(account, hdl);
+                        let input_dataset =
+                            match Dataset::try_from_ref(ctx, &e.dataset_id.as_local_ref()).await? {
+                                Some(dataset) => DatasetAccessResult::accessible(dataset),
+                                None => DatasetAccessResult::not_accessible(e.dataset_id),
+                            };
                         TaskFailureReason::InputDatasetCompacted(
                             TaskFailureReasonInputDatasetCompacted {
                                 message: "Input dataset was compacted".to_owned(),
-                                input_dataset: dataset,
+                                input_dataset,
                             },
                         )
                     }
@@ -179,6 +210,16 @@ impl TaskFailureReason {
                         })
                     }
                 }
+            }
+
+            TaskErrorDatasetVerify::TYPE_ID => {
+                let TaskErrorDatasetVerify::Inconsistent(inconsistency) =
+                    TaskErrorDatasetVerify::from_task_error(e)?;
+                TaskFailureReason::VerificationFailed(TaskFailureReasonVerificationFailed {
+                    problem: inconsistency.details.problem.into(),
+                    block_hash: inconsistency.details.block_hash.into(),
+                    message: inconsistency.message,
+                })
             }
 
             TaskErrorWebhookDelivery::TYPE_ID => {

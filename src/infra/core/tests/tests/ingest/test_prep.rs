@@ -102,6 +102,36 @@ fn test_prep_pipe_command_fails() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test]
+fn test_prep_pipes_log_separately() {
+    let tempdir = tempfile::tempdir().unwrap();
+
+    let src_path = tempdir.path().join("data.csv");
+    let target_path = tempdir.path().join("prepared.bin");
+    std::fs::write(&src_path, "city,population\nA,1000\n").unwrap();
+
+    let prep_steps = ["first", "second"].map(|message| {
+        odf::metadata::PrepStep::Pipe(odf::metadata::PrepStepPipe {
+            command: ["sh", "-c", &format!("echo {message} >&2; cat")]
+                .map(ToString::to_string)
+                .to_vec(),
+        })
+    });
+    PrepService::new()
+        .prepare(&prep_steps, &src_path, &target_path, tempdir.path())
+        .unwrap();
+
+    for (log, message) in [
+        ("prepare-0.err.txt", "first\n"),
+        ("prepare-1.err.txt", "second\n"),
+    ] {
+        let log_path = tempdir.path().join(log);
+        assert_eq!(std::fs::read_to_string(log_path).unwrap(), message);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
 fn test_prep_decompress_zip_single_file() {
     let tempdir = tempfile::tempdir().unwrap();
 

@@ -10,7 +10,6 @@
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
-use internal_error::InternalError;
 use kamu_flow_system::*;
 use kamu_flow_system_services::FlowSensorDispatcherImpl;
 
@@ -139,7 +138,7 @@ impl FlowSensor for RecordingSensor {
         &self,
         _catalog: &dill::Catalog,
         _activation_time: DateTime<Utc>,
-    ) -> Result<(), InternalError> {
+    ) -> Result<(), SaveError> {
         Ok(())
     }
 
