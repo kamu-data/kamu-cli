@@ -451,7 +451,7 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
   what it has visited.
 
 `resource_owners_projection` indexes the owners for
-[searches by owner](#10-facade-kamu-resources-facade). `ResourcePersistenceServiceHelper` writes it
+[searches by owner](#10-facade-kamu-resources-facade). `ResourcePersistenceService` writes it
 when the owners change. The owned resource must exist; the owner may be gone.
 
 ### Events
@@ -1052,8 +1052,9 @@ would be the wrong one there. It calls the static
 `*_in` methods of
 [`ResourceDispatcherFactory`](/src/domain/resources/services/src/crud_dispatchers/resource_dispatcher_factory.rs).
 
-**Message handlers** (outbox consumers — see [§13](#13-data-flow-walkthroughs)):
-`ResourceLifecycleMessageConsumer` and `AccountLifecycleMessageConsumer`.
+**Outbox consumers** (see [§13](#13-data-flow-walkthroughs)): `AccountLifecycleMessageConsumer`, and
+the [resource controller](#resource-controllers) of each type, which consumes that type's lifecycle
+messages.
 
 **DI registration** — [`dependencies.rs`](/src/domain/resources/services/src/dependencies.rs) is the
 single place where this crate's `dill` catalog components (base query services, the cross-type use
@@ -1063,10 +1064,9 @@ registered separately by the type's own crate (see [§14](#14-concrete-resource-
 **Extension-schema registry.** Each label/annotation/condition schema is a marker type implementing
 `ResourceExtensionSchemaSpec` (its value type, schema ID, kind, document, applications and condition
 metadata), registered as `ResourceExtensionSchemaDispatcherImpl<S>`, a `ResourceExtensionSchemaDispatcher`
-found through the same dill metadata pattern as CRUD dispatchers. During catalog assembly,
-`kamu_resources_services::build_catalog_with_resource_extension_schema_registry` builds a preview
-catalog, constructs `ResourceExtensionSchemaRegistry` from every registered dispatcher, attaches the
-immutable registry value, and returns the final catalog. The registry parses const-friendly metadata
+found through the same dill metadata pattern as CRUD dispatchers. `ResourceExtensionSchemaRegistry` is
+a singleton component that collects every registered dispatcher from the catalog when it is first
+resolved. The registry parses const-friendly metadata
 into runtime records, checks duplicate schema IDs and short-name conflicts, requires condition
 metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
 exactly the condition schemas, and precomputes lookup

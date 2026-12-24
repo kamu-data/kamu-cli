@@ -46,6 +46,8 @@ Recommendation: for ease of reading, use the following format:
 - A resource manifest with an `id` and without a name updates that resource and keeps its name. A
   manifest without either is refused as `InvalidHeaders` with the code `MISSING_NAME`, instead of
   as a parse error
+- Dataset names may be up to 128 characters long, like resource names. Creating a dataset with a
+  longer name, or renaming one to it, is refused with an error that states the limit
 - While a resource is being reconciled, its previous `ReconciliationError` is no longer shown; a
   new failure shows it again
 ### Fixed

@@ -179,9 +179,11 @@ The behaviorally-significant consequences of adopting these shapes:
 - **Datasets have resource ids too, without being resources.** `odf::DatasetHandle::id` is a random
   UUID created with the dataset entry (`DatasetEntry::generate_resource_id`) and stored on
   `dataset_entries.resource_id` (unique). Renames and owner renames keep it; it is the id datasets
-  keep when they become resources, because immutable specs refer to it.
+  keep when they become resources, because immutable specs refer to it. A dataset's name is a
+  `ResourceName` too, stored under the same column name and length limit (`ResourceName::MAX_LEN`)
+  as a resource's.
   `DatasetEntryService::resolve_dataset_handle` turns an ODF `datasets::DatasetRef` into the
-  `datasets::DatasetHandle` such specs store. It reads no caller identity (a bare name is looked up
+  `odf::DatasetHandle` such specs store. It reads no caller identity (a bare name is looked up
   in an account the caller passes), checks no access, and returns `None` when no dataset matches.
 - **Account is a precondition, not resolved, at the use-case boundary.**
   `ResourceHeadersInput.account` is an `Option<auth::ResourceOwnerRef>` selector — `{type, id, did,
