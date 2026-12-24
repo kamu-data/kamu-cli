@@ -169,12 +169,13 @@ where
             return Ok(None);
         };
 
+        let account = params.headers.resolved_account_handle();
         let outcome = pre_apply
             .pre_apply(
                 params.spec.clone(),
                 ResourceSpecPreApplyContext {
                     principal: &params.provenance.principal,
-                    account_id: params.headers.resolved_account_id(),
+                    account: &account,
                     maybe_current_spec: maybe_existing.map(R::spec),
                 },
             )

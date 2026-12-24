@@ -353,7 +353,7 @@ impl SecretSetPreApplyHarness {
                 new_spec,
                 ResourceSpecPreApplyContext {
                     principal: &provenance.principal,
-                    account_id: &self.account.did,
+                    account: &self.account,
                     maybe_current_spec: Some(&current_spec),
                 },
             )

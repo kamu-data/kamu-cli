@@ -31,11 +31,11 @@ impl DeleteResourceTarget {
             .next()
             .is_some_and(is_resource_id);
         Self {
-            account_to_confirm: is_named_by_id.then(|| target.account.name.to_string()),
+            account_to_confirm: is_named_by_id.then(|| target.handle.account.name.to_string()),
             canonical_selector: target.canonical_selector,
-            schema: target.schema,
-            id: target.id,
-            name: target.name.to_string(),
+            schema: target.handle.r#type,
+            id: target.handle.id,
+            name: target.handle.name.to_string(),
         }
     }
 

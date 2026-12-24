@@ -53,7 +53,7 @@ impl TaskTargetAccessHelper {
     pub(crate) async fn may_read(
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
-        target: &odf::metadata::datasets::DatasetHandle,
+        target: &odf::DatasetHandle,
     ) -> Result<bool, InternalError> {
         if self.is_administrator(principal).await? {
             return Ok(true);
@@ -69,7 +69,7 @@ impl TaskTargetAccessHelper {
     pub(crate) async fn check(
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
-        target: &odf::metadata::datasets::DatasetHandle,
+        target: &odf::DatasetHandle,
         permission: DatasetPermission,
     ) -> Result<TaskTargetCheck, InternalError> {
         let Ok(principal) = Principal::try_from(principal) else {

@@ -62,7 +62,9 @@ impl ReadableDatasetsLookup {
         }
 
         let mut ids = HashSet::new();
-        found.handles.retain(|handle| ids.insert(handle.id.clone()));
+        found
+            .handles
+            .retain(|handle| ids.insert(handle.did.clone()));
         Ok(found)
     }
 
@@ -96,7 +98,7 @@ impl ReadableDatasetsLookup {
                 Box::pin(stream::iter(candidates)),
                 DatasetPermission::Read,
             )
-            .map_ok(|handle| (handle.id.clone(), handle))
+            .map_ok(|handle| (handle.did.clone(), handle))
             .try_collect()
             .await
     }
@@ -132,11 +134,7 @@ impl ReadableDatasetsLookup {
                 filter_dataset_handle_stream(
                     self.dataset_registry
                         .all_dataset_handles_by_owner_name(account_name),
-                    |handle| {
-                        pattern
-                            .dataset_name_pattern
-                            .matches(&handle.alias.dataset_name)
-                    },
+                    |handle| pattern.dataset_name_pattern.matches(&handle.name),
                 )
             }
         };

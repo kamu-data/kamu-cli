@@ -1199,9 +1199,8 @@ impl LocalResourceFacadeImpl {
         let mut accounts = targets
             .readable
             .iter()
-            .map(|handle| {
-                handle
-                    .alias
+            .map(|target| {
+                target
                     .account_name
                     .clone()
                     .filter(|name| name != own_account_name)

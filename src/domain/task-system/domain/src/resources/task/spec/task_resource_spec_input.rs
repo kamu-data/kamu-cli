@@ -163,7 +163,7 @@ mod tests {
     use super::*;
     use crate::ProbeParams;
 
-    fn target() -> odf::metadata::datasets::DatasetHandle {
+    fn target() -> odf::DatasetHandle {
         use odf::metadata::auth::{AccountDid, AccountName, ResourceOwnerHandle, User};
         use odf::metadata::datasets::{DatasetDid, DatasetHandle, DatasetKind};
         use odf::metadata::resources::{ResourceID, ResourceName};

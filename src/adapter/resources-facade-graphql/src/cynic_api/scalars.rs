@@ -90,7 +90,7 @@ impl From<&odf::DatasetRefPattern> for DatasetRefPattern {
     fn from(value: &odf::DatasetRefPattern) -> Self {
         Self(match value {
             // A handle has no form of its own on the wire
-            odf::DatasetRefPattern::Ref(odf::DatasetRef::Handle(handle)) => handle.id.to_string(),
+            odf::DatasetRefPattern::Ref(odf::DatasetRef::Handle(handle)) => handle.did.to_string(),
             odf::DatasetRefPattern::Ref(_) | odf::DatasetRefPattern::Pattern(_) => {
                 value.to_string()
             }

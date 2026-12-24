@@ -32,7 +32,7 @@ pub type TaskSpecInputPollingIngest = KamuTaskSpec<TaskSpecCommonInput, PollingI
 pub struct PollingIngestParams {
     #[serde_as(as = "Option<odf::metadata::serde::yaml::datasets::DatasetHandle>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<odf::metadata::datasets::DatasetHandle>,
+    pub target: Option<odf::DatasetHandle>,
     /// Fetch even when the source gives no caching information
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetch_uncacheable: Option<bool>,

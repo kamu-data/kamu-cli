@@ -266,7 +266,7 @@ async fn exact_any_type_finds_across_every_supported_type() {
 
     assert_eq!(result.targets.len(), 1);
     assert_eq!(result.targets[0].canonical_selector.as_str(), STORAGES_NAME);
-    assert_eq!(result.targets[0].id, id);
+    assert_eq!(result.targets[0].handle.id, id);
 
     // The ref API finds an ID in any account, unlike a search
     let requests = harness.get_handles_refs();
@@ -635,7 +635,7 @@ async fn deduplicates_overlapping_name_patterns_before_counting_max_results() {
         .unwrap();
 
     assert_eq!(result.targets.len(), 1);
-    assert_eq!(result.targets[0].id, shared_id);
+    assert_eq!(result.targets[0].handle.id, shared_id);
     assert_eq!(result.targets[0].selector_input, NAME_APP_PATTERN);
 
     let requests = harness.search_requests();
@@ -808,7 +808,7 @@ async fn narrows_exact_selectors_by_the_label_filter() {
         .unwrap();
 
     assert_eq!(result.targets.len(), 1);
-    assert_eq!(result.targets[0].id, matching_id);
+    assert_eq!(result.targets[0].handle.id, matching_id);
     assert_eq!(result.ignored_selectors.len(), 1);
 
     // A label filter must reach the facade. The ref API carries none, so exact
@@ -921,7 +921,7 @@ async fn resolves_exact_name_to_every_resource_the_lookup_finds() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         handles.iter().map(|handle| handle.id).collect::<Vec<_>>()
     );
@@ -1020,7 +1020,7 @@ async fn labelled_exact_name_lists_resources_in_name_lookup_order() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         vec![live.id, oldest_deleting.id, newest_deleting.id, deleted.id]
     );
@@ -1066,7 +1066,7 @@ async fn any_type_exact_name_selects_live_resource_over_those_being_deleted() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         vec![live.id]
     );
@@ -1105,7 +1105,7 @@ async fn any_type_exact_name_covered_by_earlier_selector_is_found() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         vec![live.id]
     );

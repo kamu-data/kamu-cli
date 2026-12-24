@@ -446,7 +446,7 @@ async fn find_search_targets(
     datasets.unreadable.ensure_found()?;
 
     Ok(Some(ResourceSearchTargets {
-        readable: datasets.handles,
+        readable: datasets.handles.into_iter().map(Into::into).collect(),
         unreadable_ids: datasets.unreadable.ids,
     }))
 }

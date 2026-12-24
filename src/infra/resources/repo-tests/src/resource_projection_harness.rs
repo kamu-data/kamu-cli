@@ -36,7 +36,7 @@ impl<'a> ResourceProjectionHarness<'a> {
     /// The resource of a projection entry, which a foreign key requires to
     /// exist. What the entry points to, such as an owner or a dataset, need not
     pub async fn create_resource(&self, name: &str) -> ResourceID {
-        let account = odf::ResourceOwnerHandle::new_test("test-account");
+        let account = odf::ResourceOwnerHandle::new_user_seeded("test-account");
         let snapshot = ResourceRepositoryHarness::snapshot_of(&account, &TEST_KIND, name);
 
         self.repo::<dyn ResourceRepository>()

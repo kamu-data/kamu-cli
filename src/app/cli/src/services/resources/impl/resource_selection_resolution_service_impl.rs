@@ -227,7 +227,7 @@ impl ResourceSelectionResolutionServiceImpl {
     }
 
     fn target_key(target: &ResourceTarget) -> ResourceTargetKey {
-        (target.schema.clone(), target.id)
+        (target.handle.r#type.clone(), target.handle.id)
     }
 
     fn append_new_targets(
@@ -1270,10 +1270,7 @@ impl ResourceSelectionResolutionServiceImpl {
     ) -> ResourceTarget {
         ResourceTarget {
             canonical_selector,
-            schema: handle.r#type,
-            id: handle.id,
-            name: handle.name,
-            account: handle.account,
+            handle,
             selector_input,
         }
     }

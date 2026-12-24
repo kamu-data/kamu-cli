@@ -33,7 +33,7 @@ pub type TaskSpecInputResetToMetadata =
 pub struct ResetToMetadataParams {
     #[serde_as(as = "Option<odf::metadata::serde::yaml::datasets::DatasetHandle>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<odf::metadata::datasets::DatasetHandle>,
+    pub target: Option<odf::DatasetHandle>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

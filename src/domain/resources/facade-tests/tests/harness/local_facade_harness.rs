@@ -280,7 +280,7 @@ impl LocalFacadeHarness {
         .unwrap();
 
         for (account, subject) in subjects {
-            TestTargetDatasets::create(&catalog, *account, subject.account_id()).await;
+            TestTargetDatasets::create(&catalog, *account, subject.account_handle()).await;
         }
 
         catalog

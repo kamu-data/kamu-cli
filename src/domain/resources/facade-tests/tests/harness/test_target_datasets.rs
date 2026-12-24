@@ -9,7 +9,7 @@
 
 use chrono::Utc;
 use kamu::ReadableDatasetsLookup;
-use kamu_accounts::Principal;
+use kamu_accounts::{AccountHandle, Principal};
 use kamu_core::TenancyConfig;
 use kamu_datasets::{
     DatasetEntry,
@@ -41,8 +41,7 @@ impl TestTargetDatasets {
                     unreachable!("only accounts search by target")
                 };
                 handles.retain(|handle| {
-                    handle.alias.dataset_name == Self::PUBLIC
-                        || handle.alias.account_name.as_ref() == Some(&reader.name)
+                    handle.name == Self::PUBLIC || handle.account.name == reader.name
                 });
                 Ok(handles)
             });
@@ -57,18 +56,19 @@ impl TestTargetDatasets {
             .bind::<dyn DatasetPermissionChecker, MockDatasetPermissionChecker>();
     }
 
-    pub async fn create(catalog: &dill::Catalog, owner: TestAccount, owner_id: &odf::AccountID) {
+    pub async fn create(catalog: &dill::Catalog, owner: TestAccount, handle: &AccountHandle) {
         let dataset_entry_repo = catalog.get_one::<dyn DatasetEntryRepository>().unwrap();
         for name in [Self::PUBLIC, Self::PRIVATE] {
             dataset_entry_repo
                 .save_dataset_entry(&DatasetEntry::new(
-                    Self::dataset_id(owner, name),
-                    DatasetEntry::generate_resource_id(),
-                    owner_id.clone(),
-                    odf::AccountName::new_unchecked(owner.name()),
-                    odf::DatasetName::new_unchecked(name),
+                    odf::DatasetHandle::new(
+                        handle.clone(),
+                        DatasetEntry::generate_resource_id(),
+                        Self::dataset_id(owner, name),
+                        odf::DatasetName::new_unchecked(name),
+                        odf::DatasetKind::Root,
+                    ),
                     Utc::now(),
-                    odf::DatasetKind::Root,
                 ))
                 .await
                 .unwrap();
@@ -88,7 +88,7 @@ impl TestTargetDatasets {
             .await?;
         datasets.unreadable.ensure_found()?;
         Ok(ResourceSearchTargets {
-            readable: datasets.handles,
+            readable: datasets.handles.into_iter().map(Into::into).collect(),
             unreadable_ids: datasets.unreadable.ids,
         })
     }

@@ -26,6 +26,7 @@ use kamu_resources_facade::{
     ResourceFacade,
     ResourceLookupProblem,
     ResourceManifestFormat,
+    ResourceSearchTarget,
     ResourceSearchTargets,
     ResourcesSummaryError,
     ResourcesSummaryRequest,
@@ -77,11 +78,11 @@ impl RemoteGraphqlResourceFacadeImpl {
         } else {
             self.find_datasets_by_ids(ids.clone()).await?
         };
-        ids.retain(|id| readable.iter().all(|handle| handle.id != *id));
+        ids.retain(|id| readable.iter().all(|target| target.dataset_id != *id));
 
         for pattern in names_and_patterns {
-            let handles = self.find_datasets_by_pattern(pattern).await?;
-            if handles.is_empty()
+            let targets = self.find_datasets_by_pattern(pattern).await?;
+            if targets.is_empty()
                 && let Some(dataset_ref) = pattern.as_dataset_ref()
             {
                 return Err(odf::DatasetNotFoundError {
@@ -89,11 +90,11 @@ impl RemoteGraphqlResourceFacadeImpl {
                 }
                 .into());
             }
-            readable.extend(handles);
+            readable.extend(targets);
         }
 
         let mut seen_ids = HashSet::new();
-        readable.retain(|handle| seen_ids.insert(handle.id.clone()));
+        readable.retain(|target| seen_ids.insert(target.dataset_id.clone()));
         Ok(ResourceSearchTargets {
             readable,
             unreadable_ids: ids,
@@ -103,7 +104,7 @@ impl RemoteGraphqlResourceFacadeImpl {
     async fn find_datasets_by_ids(
         &self,
         ids: Vec<odf::DatasetID>,
-    ) -> Result<Vec<odf::DatasetHandle>, GraphqlHttpRequestError> {
+    ) -> Result<Vec<ResourceSearchTarget>, GraphqlHttpRequestError> {
         use cynic_api::operations::datasets_by_ids as Operation;
 
         let response: Operation::DatasetsByIdsQuery = self
@@ -124,7 +125,7 @@ impl RemoteGraphqlResourceFacadeImpl {
     async fn find_datasets_by_pattern(
         &self,
         pattern: &odf::DatasetRefPattern,
-    ) -> Result<Vec<odf::DatasetHandle>, GraphqlHttpRequestError> {
+    ) -> Result<Vec<ResourceSearchTarget>, GraphqlHttpRequestError> {
         use cynic_api::operations::datasets_by_ref_pattern as Operation;
 
         let variables = Operation::DatasetsByRefPatternVariables {

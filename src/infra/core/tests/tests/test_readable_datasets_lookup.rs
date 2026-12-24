@@ -109,8 +109,8 @@ async fn test_readable_datasets_lookup_hides_unreadable_ones() {
     let hidden = harness
         .create_root_dataset(&"bob/private.foo".parse().unwrap())
         .await
-        .dataset_handle
-        .id;
+        .handle
+        .did;
     let missing = odf::DatasetID::new_seeded_ed25519(b"missing");
     let alice = ReadableDatasetsLookupHarness::user("alice");
 
@@ -162,9 +162,9 @@ impl ReadableDatasetsLookupHarness {
             .expect_filter_datasets_allowing()
             .returning(|principal, mut handles, _| {
                 handles.retain(|handle| {
-                    handle.alias.dataset_name.starts_with("public.")
+                    handle.name.starts_with("public.")
                         || matches!(principal, Principal::User(user)
-                            if handle.alias.account_name.as_ref() == Some(&user.name))
+                            if handle.account.name == user.name)
                 });
                 Ok(handles)
             });
@@ -190,12 +190,13 @@ impl ReadableDatasetsLookupHarness {
         principal: &Principal,
         patterns: &[&str],
     ) -> Result<Vec<String>, InternalError> {
+        let tenancy_config = self.catalog().get_one::<TenancyConfig>().unwrap();
         let mut aliases = self
             .find(principal, patterns)
             .await?
             .handles
             .into_iter()
-            .map(|handle| handle.alias.to_string())
+            .map(|handle| tenancy_config.display_alias(&handle).to_string())
             .collect::<Vec<_>>();
         aliases.sort();
         Ok(aliases)

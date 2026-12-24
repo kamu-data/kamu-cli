@@ -218,7 +218,11 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use kamu_resources::ResourcePhase;
-    use kamu_resources_facade::{MockResourceFacade, SearchResourcesResponse};
+    use kamu_resources_facade::{
+        MockResourceFacade,
+        ResourceSearchTarget,
+        SearchResourcesResponse,
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -455,12 +459,9 @@ mod tests {
             ResourceSearchTargets {
                 readable: readable
                     .iter()
-                    .map(|name| {
-                        odf::DatasetHandle::new(
-                            Self::dataset_id(name),
-                            odf::DatasetAlias::new(None, name.parse().unwrap()),
-                            odf::DatasetKind::Root,
-                        )
+                    .map(|name| ResourceSearchTarget {
+                        dataset_id: Self::dataset_id(name),
+                        account_name: None,
                     })
                     .collect(),
                 unreadable_ids: unreadable

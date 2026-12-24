@@ -54,7 +54,7 @@ pub struct ResourceSpecPreApplyContext<'a, R: DeclarativeResource> {
     /// what it reveals about objects the spec refers to, it reveals to them.
     pub principal: &'a odf::metadata::auth::PrincipalHandle,
     /// The account the resource is applied in
-    pub account_id: &'a odf::AccountID,
+    pub account: &'a odf::ResourceOwnerHandle,
     /// `None` for a resource to create
     pub maybe_current_spec: Option<&'a R::Spec>,
 }

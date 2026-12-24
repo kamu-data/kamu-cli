@@ -39,7 +39,7 @@ impl ResourceTargetLookupService {
                 let datasets = self.readable_datasets_lookup.find(patterns).await?;
                 datasets.unreadable.ensure_found()?;
                 Ok(ResourceSearchTargets {
-                    readable: datasets.handles,
+                    readable: datasets.handles.into_iter().map(Into::into).collect(),
                     unreadable_ids: datasets.unreadable.ids,
                 })
             }

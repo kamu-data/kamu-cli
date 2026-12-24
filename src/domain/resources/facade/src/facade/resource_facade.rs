@@ -309,7 +309,7 @@ impl SearchResourcesRequest {
 /// `readable` ones, and the principal's own for the `unreadable_ids`.
 #[derive(Debug, Clone, Default)]
 pub struct ResourceSearchTargets {
-    pub readable: Vec<odf::DatasetHandle>,
+    pub readable: Vec<ResourceSearchTarget>,
     /// Datasets the principal named by ID and may not read. Each may be a
     /// deleted one of their own
     pub unreadable_ids: Vec<odf::DatasetID>,
@@ -323,8 +323,27 @@ impl ResourceSearchTargets {
     pub fn dataset_ids(&self) -> impl Iterator<Item = &odf::DatasetID> {
         self.readable
             .iter()
-            .map(|handle| &handle.id)
+            .map(|target| &target.dataset_id)
             .chain(&self.unreadable_ids)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceSearchTarget {
+    pub dataset_id: odf::DatasetID,
+    /// Account of the dataset's owner, or the principal's own if `None`: a
+    /// single-tenant node does not name the account
+    pub account_name: Option<odf::AccountName>,
+}
+
+impl From<odf::DatasetHandle> for ResourceSearchTarget {
+    fn from(handle: odf::DatasetHandle) -> Self {
+        Self {
+            dataset_id: handle.did,
+            account_name: Some(handle.account.name),
+        }
     }
 }
 

@@ -60,7 +60,7 @@ impl<'a> ResourceRepositoryHarness<'a> {
         Self {
             catalog,
             repo: catalog.get_one().unwrap(),
-            account: odf::ResourceOwnerHandle::new_test(account_name),
+            account: odf::ResourceOwnerHandle::new_user_seeded(account_name),
             projections: ResourceProjectionHarness::new(catalog),
         }
     }
@@ -259,7 +259,7 @@ impl<'a> ResourceRepositoryHarness<'a> {
 
     /// Resources of two types and two accounts for the tests of searches
     pub async fn create_searched(&self) -> SearchedIds {
-        let other_account_handle = odf::ResourceOwnerHandle::new_test("other-account");
+        let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
 
         let mut ids = HashMap::new();
         // Results are ordered `updated_at DESC, resource_id DESC`. Seeding with a
@@ -606,7 +606,7 @@ impl<'a> ResourceRepositoryHarness<'a> {
     pub async fn race_purgers(
         catalog: &Catalog,
     ) -> (RacingTransactionOutcome<InternalError>, Vec<ResourceID>) {
-        let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+        let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
         let now = Utc::now();
         let snapshots =
             ["first", "second"].map(|name| Self::snapshot_of(&account_handle, &TEST_KIND, name));

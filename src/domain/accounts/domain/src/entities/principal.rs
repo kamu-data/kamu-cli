@@ -110,11 +110,11 @@ impl TryFrom<&odf::metadata::auth::PrincipalHandle> for Principal {
                 principal_type: handle.r#type.to_string(),
             });
         };
-        Ok(Self::User(AccountHandle {
-            id: handle.id,
+        Ok(Self::User(AccountHandle::new_user(
+            handle.id,
             did,
-            name: odf::AccountName::new_unchecked(handle.name.as_str()),
-        }))
+            odf::AccountName::new_unchecked(handle.name.as_str()),
+        )))
     }
 }
 

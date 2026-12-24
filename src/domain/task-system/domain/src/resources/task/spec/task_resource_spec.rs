@@ -88,7 +88,7 @@ impl TaskResourceSpec {
     }
 
     /// The dataset the task works on, for kinds that have one
-    pub fn target(&self) -> Option<&odf::metadata::datasets::DatasetHandle> {
+    pub fn target(&self) -> Option<&odf::DatasetHandle> {
         use odf::metadata::tasks::TaskSpec as Odf;
 
         match self {
@@ -132,7 +132,7 @@ impl TaskResourceSpec {
     /// resolve yet are refused.
     pub fn canonicalized(
         self,
-        target: Option<odf::metadata::datasets::DatasetHandle>,
+        target: Option<odf::DatasetHandle>,
     ) -> Result<Self, TaskSpecCanonicalizationError> {
         use TaskSpecCanonicalizationError as E;
         use odf::metadata::tasks::TaskSpec as Odf;

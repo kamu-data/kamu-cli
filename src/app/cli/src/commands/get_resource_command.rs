@@ -146,7 +146,7 @@ impl GetResourceCommand {
 
     fn print_name(&self, target: &ResourceTarget) -> Result<(), CLIError> {
         let mut out = stdout();
-        writeln!(out, "{}/{}", target.canonical_selector, target.name).int_err()?;
+        writeln!(out, "{}/{}", target.canonical_selector, target.handle.name).int_err()?;
         Ok(())
     }
 
@@ -288,8 +288,8 @@ impl GetResourceCommand {
             .iter()
             .map(|(_, target)| kamu_resources::ResourceRef {
                 account: None,
-                r#type: Some(target.schema.clone().into()),
-                id: Some(target.id),
+                r#type: Some(target.handle.r#type.clone().into()),
+                id: Some(target.handle.id),
                 did: None,
                 name: None,
             })
@@ -302,7 +302,7 @@ impl GetResourceCommand {
         let mut groups = BTreeMap::new();
         for (index, target) in targets.iter().enumerate() {
             groups
-                .entry(target.schema.clone())
+                .entry(target.handle.r#type.clone())
                 .or_insert_with(Vec::new)
                 .push((index, target));
         }
@@ -554,7 +554,7 @@ impl Watched for WatchedResources {
                     self.resources.push((target, resource));
                 }
                 Err(problem) => {
-                    let name = format!("{}/{}", target.canonical_selector, target.name);
+                    let name = format!("{}/{}", target.canonical_selector, target.handle.name);
                     eprintln!(
                         "{}: {name}: {problem}",
                         console::style("Not followed any more").yellow().bold()
@@ -640,6 +640,7 @@ mod tests {
     use chrono::Utc;
     use kamu_resources::{
         ResourceAnnotations,
+        ResourceHandle,
         ResourceHeaders,
         ResourceID,
         ResourceIDNotFoundError,
@@ -665,7 +666,7 @@ mod tests {
             lost: Vec::new(),
         };
 
-        let not_found = ResourceIDNotFoundError(lost.0.id).into();
+        let not_found = ResourceIDNotFoundError(lost.0.handle.id).into();
         assert_matches!(
             watched.observe(vec![Ok(deleted.1.clone()), Err(not_found)]),
             Ok(ControlFlow::Continue(()))
@@ -692,10 +693,13 @@ mod tests {
         let now = Utc::now();
         let target = ResourceTarget {
             canonical_selector: ResourceSelectorName::new_unchecked_static("VariableSet"),
-            schema: schema.clone(),
-            id,
-            name: name.parse().unwrap(),
-            account: account.clone(),
+            handle: ResourceHandle {
+                account: account.clone(),
+                r#type: schema.clone(),
+                id,
+                did: None,
+                name: name.parse().unwrap(),
+            },
             selector_input: format!("vs/{name}"),
         };
         let resource = Resource {

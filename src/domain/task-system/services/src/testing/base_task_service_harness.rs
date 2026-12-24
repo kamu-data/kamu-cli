@@ -73,7 +73,6 @@ use kamu_task_system_inmem::{
     InMemoryTaskQueueState,
     InMemoryTaskWorkerWakeupSource,
 };
-use uuid::Uuid;
 
 use crate::testing::FakeTaskWorkerDescriptor;
 use crate::{
@@ -225,12 +224,7 @@ impl BaseTaskServiceHarness {
     }
 
     fn account_handle(account_name: &str) -> AccountHandle {
-        let handle = odf::ResourceOwnerHandle::new_test(account_name);
-        AccountHandle {
-            id: handle.id,
-            did: handle.did,
-            name: handle.name,
-        }
+        AccountHandle::new_user_seeded(account_name)
     }
 
     pub fn principal(account_name: &str) -> odf::metadata::auth::PrincipalHandle {
@@ -251,11 +245,7 @@ impl BaseTaskServiceHarness {
     }
 
     /// A root dataset of `owner`, who holds every permission on it
-    pub async fn add_dataset(
-        &self,
-        owner: &str,
-        name: &str,
-    ) -> odf::metadata::datasets::DatasetHandle {
+    pub async fn add_dataset(&self, owner: &str, name: &str) -> odf::DatasetHandle {
         self.ensure_test_account(owner).await;
         let owner_handle = Self::account_handle(owner);
         let id = odf::DatasetID::new_seeded_ed25519(format!("{owner}/{name}").as_bytes());
@@ -269,9 +259,9 @@ impl BaseTaskServiceHarness {
 
     pub async fn rename_dataset(
         &self,
-        dataset: &odf::metadata::datasets::DatasetHandle,
+        dataset: &odf::DatasetHandle,
         new_name: &str,
-    ) -> odf::metadata::datasets::DatasetHandle {
+    ) -> odf::DatasetHandle {
         let owner = Self::account_handle(dataset.account.name.as_str());
         self.put_dataset_entry(&dataset.did, &owner, new_name);
         self.dataset_handle(&dataset.did).await
@@ -282,20 +272,17 @@ impl BaseTaskServiceHarness {
             .get_one::<FakeDatasetEntryService>()
             .unwrap()
             .add_entry(DatasetEntry::new(
-                id.clone(),
-                odf::ResourceID::new(Uuid::new_v5(
-                    &Uuid::NAMESPACE_OID,
-                    id.to_string().as_bytes(),
-                )),
-                owner.did.clone(),
-                owner.name.clone(),
-                odf::DatasetName::new_unchecked(name),
+                odf::DatasetHandle::new_with_seeded_id(
+                    owner.clone(),
+                    id.clone(),
+                    odf::DatasetName::new_unchecked(name),
+                    odf::DatasetKind::Root,
+                ),
                 Utc::now(),
-                odf::DatasetKind::Root,
             ));
     }
 
-    async fn dataset_handle(&self, id: &odf::DatasetID) -> odf::metadata::datasets::DatasetHandle {
+    async fn dataset_handle(&self, id: &odf::DatasetID) -> odf::DatasetHandle {
         let dataset_ref = odf::metadata::datasets::DatasetRef {
             did: Some(id.clone()),
             ..Default::default()
@@ -312,7 +299,7 @@ impl BaseTaskServiceHarness {
     pub fn grant(
         &self,
         account_name: &str,
-        dataset: &odf::metadata::datasets::DatasetHandle,
+        dataset: &odf::DatasetHandle,
         permission: DatasetPermission,
     ) {
         self.grants.lock().unwrap().insert(

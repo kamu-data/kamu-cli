@@ -201,17 +201,12 @@ impl Datasets {
             .find_by_pattern(&dataset_ref_pattern.into())
             .await?;
 
-        // A pattern covers a single account
-        let Some(first) = handles.first() else {
-            return Ok(Vec::new());
-        };
-        let owner = Account::from_dataset_alias(ctx, &first.alias)
-            .await?
-            .expect("Account must exist");
-
         Ok(handles
             .into_iter()
-            .map(|handle| Dataset::new_access_checked(owner.clone(), handle))
+            .map(|handle| {
+                let owner = Account::from_handle(handle.account.clone());
+                Dataset::new_access_checked(owner, handle)
+            })
             .collect())
     }
 

@@ -8,6 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
+use kamu_resources_facade::ResourceSearchTarget;
 
 use crate::cynic_api::operations::search::SearchHandlesVariablesFields;
 use crate::cynic_api::operations::search_summaries::SearchVariablesFields;
@@ -411,28 +412,13 @@ pub(crate) struct BatchResourceProblem {
 pub(crate) struct Dataset {
     pub id: odf::DatasetID,
     pub alias: odf::DatasetAlias,
-    pub kind: DatasetKind,
 }
 
-impl From<Dataset> for odf::DatasetHandle {
+impl From<Dataset> for ResourceSearchTarget {
     fn from(value: Dataset) -> Self {
-        Self::new(value.id, value.alias, value.kind.into())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(cynic::Enum, Debug, Clone, Copy)]
-pub(crate) enum DatasetKind {
-    Root,
-    Derivative,
-}
-
-impl From<DatasetKind> for odf::DatasetKind {
-    fn from(value: DatasetKind) -> Self {
-        match value {
-            DatasetKind::Root => Self::Root,
-            DatasetKind::Derivative => Self::Derivative,
+        Self {
+            dataset_id: value.id,
+            account_name: value.alias.account_name,
         }
     }
 }

@@ -9,8 +9,7 @@
 
 use std::sync::Arc;
 
-use internal_error::{InternalError, ResultIntoInternal};
-use kamu_accounts::AccountService;
+use internal_error::InternalError;
 use kamu_auth_rebac::RebacService;
 use kamu_datasets::{DatasetEntryService, DatasetPermissionChecker, ResolveDatasetHandleError};
 use kamu_resources::{
@@ -27,7 +26,6 @@ use crate::TaskTargetAccessHelper;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub struct TaskSpecPreApply {
-    account_service: Arc<dyn AccountService>,
     dataset_entry_service: Arc<dyn DatasetEntryService>,
     target_access_helper: TaskTargetAccessHelper,
 }
@@ -36,13 +34,11 @@ pub struct TaskSpecPreApply {
 #[dill::interface(dyn ResourceSpecPreApply<TaskResource>)]
 impl TaskSpecPreApply {
     pub fn new(
-        account_service: Arc<dyn AccountService>,
         dataset_entry_service: Arc<dyn DatasetEntryService>,
         dataset_permission_checker: Arc<dyn DatasetPermissionChecker>,
         rebac_service: Arc<dyn RebacService>,
     ) -> Self {
         Self {
-            account_service,
             dataset_entry_service,
             target_access_helper: TaskTargetAccessHelper::new(
                 dataset_permission_checker,
@@ -67,16 +63,9 @@ impl TaskSpecPreApply {
         &self,
         target_ref: &odf::metadata::datasets::DatasetRef,
         context: &ResourceSpecPreApplyContext<'_, TaskResource>,
-    ) -> Result<Result<odf::metadata::datasets::DatasetHandle, ApplyResourceRejection>, InternalError>
-    {
-        let account = self
-            .account_service
-            .get_account_by_id(context.account_id)
-            .await
-            .int_err()?;
-
+    ) -> Result<Result<odf::DatasetHandle, ApplyResourceRejection>, InternalError> {
         let maybe_handle = match self
-            .find_target(target_ref, context, &account.account_name)
+            .find_target(target_ref, context, &context.account.name)
             .await?
         {
             Ok(maybe_handle) => maybe_handle,
@@ -95,7 +84,7 @@ impl TaskSpecPreApply {
             category: ApplyResourceRejectionCategory::ReferencedObjectMissing,
             message: format!(
                 "target dataset {} not found",
-                Self::describe(target_ref, &account.account_name)
+                Self::describe(target_ref, &context.account.name)
             ),
         }))
     }
@@ -109,10 +98,7 @@ impl TaskSpecPreApply {
         target_ref: &odf::metadata::datasets::DatasetRef,
         context: &ResourceSpecPreApplyContext<'_, TaskResource>,
         bare_name_account: &odf::AccountName,
-    ) -> Result<
-        Result<Option<odf::metadata::datasets::DatasetHandle>, ApplyResourceRejection>,
-        InternalError,
-    > {
+    ) -> Result<Result<Option<odf::DatasetHandle>, ApplyResourceRejection>, InternalError> {
         let by_identity = target_ref.id.is_some() || target_ref.did.is_some();
         let lookup_ref = if by_identity {
             odf::metadata::datasets::DatasetRef {
