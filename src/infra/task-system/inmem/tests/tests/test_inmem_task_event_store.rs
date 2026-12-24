@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use database_common_macros::database_transactional_test;
+use database_common_macros::{database_concurrent_transactions_test, database_transactional_test};
 use dill::{Catalog, CatalogBuilder};
 use kamu_task_system_inmem::{InMemoryTaskEventStore, InMemoryTaskQueueWakeupSource};
 use kamu_wakeup_listener_inmem::InMemoryWakeupHub;
@@ -107,6 +107,23 @@ database_transactional_test!(
     storage = inmem,
     fixture =
         kamu_task_system_repo_tests::test_event_store_save_events_multi_concurrent_modification,
+    harness = InMemoryTaskSystemEventStoreHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_concurrent_transactions_test!(
+    storage = inmem,
+    fixture =
+        kamu_task_system_repo_tests::test_event_store_save_events_multi_in_concurrent_transactions,
+    harness = InMemoryTaskSystemEventStoreHarness
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+database_concurrent_transactions_test!(
+    storage = inmem,
+    fixture = kamu_task_system_repo_tests::test_wakes_up_only_when_task_is_queued,
     harness = InMemoryTaskSystemEventStoreHarness
 );
 

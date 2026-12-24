@@ -8,7 +8,10 @@
 // by the Apache License, Version 2.0.
 
 use chrono::{DateTime, Utc};
+use kamu_resources_facade::ResourceSearchTarget;
 
+use crate::cynic_api::operations::search::SearchHandlesVariablesFields;
+use crate::cynic_api::operations::search_summaries::SearchVariablesFields;
 use crate::cynic_api::scalars::{
     AccountName,
     ResourceAnnotations,
@@ -98,22 +101,27 @@ pub(crate) struct ResourceListColumnValueView {
     pub string_value: Option<String>,
     pub uint64_value: Option<Uint64>,
     pub bool_value: Option<bool>,
+    pub date_time_value: Option<DateTime<Utc>>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::QueryFragment, Debug, Clone)]
+#[cynic(variables = "SearchVariables")]
 pub(crate) struct ResourceConnection {
     pub nodes: Vec<ResourceSummary>,
-    pub total_count: i32,
+    #[directives(include(if: $with_total_count))]
+    pub total_count: Option<i32>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[derive(cynic::QueryFragment, Debug, Clone)]
+#[cynic(variables = "SearchHandlesVariables")]
 pub(crate) struct ResourceHandleConnection {
     pub nodes: Vec<ResourceHandle>,
-    pub total_count: i32,
+    #[directives(include(if: $with_total_count))]
+    pub total_count: Option<i32>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -207,6 +215,13 @@ pub(crate) enum ResourceLookupProblem {
 #[derive(cynic::QueryFragment, Debug, Clone)]
 pub(crate) struct ResourceOwnerLookupProblem {
     pub problem: ResourceLookupProblem,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(cynic::QueryFragment, Debug, Clone)]
+pub(crate) struct ResourceTargetLookupProblem {
+    pub dataset_ref: odf::DatasetRef,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -389,6 +404,23 @@ impl From<ResourceManifestFormat> for kamu_resources_facade::ResourceManifestFor
 pub(crate) struct BatchResourceProblem {
     pub request_index: i32,
     pub problem: ResourceLookupProblem,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(cynic::QueryFragment, Debug, Clone)]
+pub(crate) struct Dataset {
+    pub id: odf::DatasetID,
+    pub alias: odf::DatasetAlias,
+}
+
+impl From<Dataset> for ResourceSearchTarget {
+    fn from(value: Dataset) -> Self {
+        Self {
+            dataset_id: value.id,
+            account_name: value.alias.account_name,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

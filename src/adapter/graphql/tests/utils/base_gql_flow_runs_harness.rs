@@ -34,7 +34,7 @@ use kamu_webhooks_inmem::{
     InMemoryWebhookWatermarkRepository,
 };
 use messaging_outbox::{MessageDispatcherT, Outbox, OutboxExt};
-use time_source::SystemTimeSource;
+use time_source::{SystemTimeSource, SystemTimeSourceProvider, SystemTimeSourceStub};
 use wakeup_listener::WakeupListenerConfig;
 
 use crate::utils::{BaseGQLDatasetHarness, BaseGQLFlowHarness, GraphQLQueryRequest};
@@ -88,8 +88,14 @@ impl BaseGQLFlowRunsHarness {
         tenancy_config: TenancyConfig,
         overrides: FlowRunsHarnessOverrides,
     ) -> Self {
+        // A fixed whole second: flow times are rounded to `awaiting_step`
+        let fixed_time = Utc::now().duration_trunc(Duration::seconds(1)).unwrap();
+
         let base_gql_harness = BaseGQLDatasetHarness::builder()
             .tenancy_config(tenancy_config)
+            .system_time_source_provider(SystemTimeSourceProvider::Stub(
+                SystemTimeSourceStub::new_set(fixed_time),
+            ))
             .outbox_provider(messaging_outbox::OutboxProvider::Immediate {
                 force_immediate: true,
             })
@@ -711,7 +717,7 @@ impl BaseGQLFlowRunsHarness {
 
     /// Current time from the catalog's clock, so stubbed-time harnesses stay
     /// deterministic
-    fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> DateTime<Utc> {
         self.catalog_authorized
             .get_one::<dyn SystemTimeSource>()
             .unwrap()

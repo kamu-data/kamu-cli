@@ -15,6 +15,7 @@ use crate::{
     ResourceID,
     ResourceName,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceSummaryRow,
     ResourceTypeMismatchError,
@@ -42,10 +43,11 @@ pub trait GenericResourceQueryService: Send + Sync {
         name: &ResourceName,
     ) -> Result<Option<ResourceID>, InternalError>;
 
-    /// Returns resources in any state.
+    /// Returns resources in any state, of any account when none is given. See
+    /// [`crate::ResourceRepository::find_resource_handles_by_ids`]
     async fn find_resource_handles_by_ids(
         &self,
-        account_id: &odf::AccountID,
+        account_id: Option<&odf::AccountID>,
         ids: &[ResourceID],
     ) -> Result<Vec<ResourceHandleRow>, InternalError>;
 
@@ -71,7 +73,7 @@ pub trait GenericResourceQueryService: Send + Sync {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceHandleRow>, InternalError>;
 
@@ -80,7 +82,7 @@ pub trait GenericResourceQueryService: Send + Sync {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
     ) -> Result<usize, InternalError>;
 
     /// A deleted resource is not found.
@@ -117,7 +119,7 @@ pub trait GenericResourceQueryService: Send + Sync {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceSnapshot>, InternalError>;
 

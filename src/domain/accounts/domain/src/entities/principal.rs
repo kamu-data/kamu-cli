@@ -96,6 +96,36 @@ pub struct AnonymousPrincipalError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The inverse of [`Principal::handle`]: a stored handle back to the principal
+/// it names
+impl TryFrom<&odf::metadata::auth::PrincipalHandle> for Principal {
+    type Error = UnsupportedPrincipalError;
+
+    fn try_from(handle: &odf::metadata::auth::PrincipalHandle) -> Result<Self, Self::Error> {
+        if handle.is_node() {
+            return Ok(Self::Node);
+        }
+        let Some(did) = handle.user_account_did() else {
+            return Err(UnsupportedPrincipalError {
+                principal_type: handle.r#type.to_string(),
+            });
+        };
+        Ok(Self::User(AccountHandle::new_user(
+            handle.id,
+            did,
+            odf::AccountName::new_unchecked(handle.name.as_str()),
+        )))
+    }
+}
+
+#[derive(thiserror::Error, Debug)]
+#[error("Principals of type '{principal_type}' are not supported")]
+pub struct UnsupportedPrincipalError {
+    pub principal_type: String,
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::{assert_eq, assert_matches};
@@ -137,6 +167,27 @@ mod tests {
         assert_eq!(node.name.as_str(), "node");
 
         assert_matches!(Principal::Anonymous.handle(), Err(AnonymousPrincipalError));
+    }
+
+    #[test]
+    fn test_principal_from_handle_round_trips() {
+        let user = Principal::from(&CurrentAccountSubject::new_test_with(&"alice"));
+
+        for principal in [user, Principal::Node] {
+            let handle = principal.handle().unwrap();
+            assert_eq!(Principal::try_from(&handle).unwrap(), principal);
+        }
+    }
+
+    #[test]
+    fn test_principal_from_handle_of_another_type_fails() {
+        let mut handle = Principal::Node.handle().unwrap();
+        handle.r#type = odf::metadata::auth::ServiceAccount::type_uri().clone();
+
+        assert_matches!(
+            Principal::try_from(&handle),
+            Err(UnsupportedPrincipalError { .. })
+        );
     }
 }
 

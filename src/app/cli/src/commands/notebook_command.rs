@@ -16,8 +16,8 @@ use container_runtime::ContainerRuntime;
 use internal_error::*;
 use kamu_accounts::AuthConfig;
 
-use super::common::PullImageProgress;
 use super::{CLIError, Command, SqlShellEngine};
+use crate::PullImageProgress;
 use crate::explore::{FlightSqlServiceFactory, NotebookServerFactory, SparkLivyServerFactory};
 use crate::output::OutputConfig;
 

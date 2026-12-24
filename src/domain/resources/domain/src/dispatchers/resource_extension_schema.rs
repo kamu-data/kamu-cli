@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::ResourceSchemaId;
+use crate::{ResourceSchemaId, TypeUri};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -49,6 +49,11 @@ pub struct ResourceExtensionSchemaMeta {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// The limit of a condition whose schema declares none
+pub const RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE: usize = 16 * 1024;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// How a condition may be written and reported. Kamu declares it at
 /// registration, so it also covers conditions whose schema ODF publishes
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -56,6 +61,46 @@ pub struct ResourceConditionSchemaMeta {
     /// Whether a `StatusUpdated` lifecycle message carries the condition's new
     /// value. Otherwise the message names only its key
     pub carried: bool,
+    /// The most bytes the condition's value may take as compact JSON. Every
+    /// status event stores the whole status, so each write is checked against
+    /// it; loading never is. `None` means
+    /// [`RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE`]
+    pub max_serialized_size: Option<usize>,
+}
+
+impl ResourceConditionSchemaMeta {
+    pub fn max_serialized_size(&self) -> usize {
+        self.max_serialized_size
+            .unwrap_or(RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE)
+    }
+
+    /// Checks the value written under `key` against the condition's limit
+    pub fn check_serialized_size(
+        &self,
+        key: &TypeUri,
+        value: &serde_json::Value,
+    ) -> Result<(), ResourceConditionTooLargeError> {
+        let size = value.to_string().len();
+        let limit = self.max_serialized_size();
+        if size > limit {
+            return Err(ResourceConditionTooLargeError {
+                key: key.clone(),
+                size,
+                limit,
+            });
+        }
+        Ok(())
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+#[error("condition '{key}' takes {size} bytes, more than its limit of {limit}")]
+pub struct ResourceConditionTooLargeError {
+    pub key: TypeUri,
+    pub size: usize,
+    pub limit: usize,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

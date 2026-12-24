@@ -18,6 +18,7 @@ use kamu_datasets_services::*;
 use messaging_outbox::OutboxProvider;
 use odf::metadata::testing::MetadataFactory;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::utils::{
     BaseGQLDatasetHarness,
@@ -394,6 +395,28 @@ async fn test_private_dataset_listings_check_request_principal() {
 
     assert_eq!(harness.datasets_by_account_id(Caller::Owner).await, ["foo"]);
     assert_eq!(harness.account_owned_datasets(Caller::Owner).await, ["foo"]);
+    for (caller, expected) in [
+        (Caller::Anonymous, &[][..]),
+        (Caller::Stranger, &[]),
+        (Caller::Owner, &["foo"]),
+    ] {
+        for pattern in ["kamu/foo", "kamu/f%", &foo_id.to_string()] {
+            assert_eq!(
+                harness.datasets_by_ref_pattern(caller, pattern).await,
+                expected,
+                "{pattern}"
+            );
+        }
+    }
+    for (pattern, expected) in [("%oo", &["foo"][..]), ("x%", &[]), ("kamu/missing", &[])] {
+        assert_eq!(
+            harness
+                .datasets_by_ref_pattern(Caller::Owner, pattern)
+                .await,
+            expected,
+            "{pattern}"
+        );
+    }
     assert_eq!(
         harness.datasets_by_ids(Caller::Owner, foo_id).await,
         ["foo"]
@@ -402,6 +425,36 @@ async fn test_private_dataset_listings_check_request_principal() {
         harness.datasets_mut_by_ids(Caller::Owner, foo_id).await,
         ["foo"]
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_datasets_by_ref_pattern_have_their_own_owner() {
+    let harness = GraphQLDatasetsHarness::builder()
+        .tenancy_config(TenancyConfig::MultiTenant)
+        .build()
+        .await;
+    harness
+        .create_root_dataset(
+            None,
+            odf::DatasetName::new_unchecked("foo"),
+            odf::DatasetVisibility::Public,
+        )
+        .await;
+
+    for pattern in ["kamu/foo", "kamu/f%"] {
+        assert_eq!(
+            harness
+                .aliases_and_owners_by_ref_pattern(Caller::Stranger, pattern)
+                .await,
+            json!([{
+                "alias": "kamu/foo",
+                "owner": {"id": *TEST_ACCOUNT_ID, "accountName": "kamu"},
+            }]),
+            "{pattern}"
+        );
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1306,6 +1359,28 @@ impl GraphQLDatasetsHarness {
             &["accounts", "byName", "ownedDatasets", "nodes"],
         )
         .await
+    }
+
+    pub async fn datasets_by_ref_pattern(&self, caller: Caller, pattern: &str) -> Vec<String> {
+        let query = r#"{ datasets { byRefPattern(datasetRefPattern: "<pattern>") { name } } }"#
+            .replace("<pattern>", pattern);
+        self.dataset_names(caller, query, &["datasets", "byRefPattern"])
+            .await
+    }
+
+    pub async fn aliases_and_owners_by_ref_pattern(
+        &self,
+        caller: Caller,
+        pattern: &str,
+    ) -> serde_json::Value {
+        let query = r#"{
+            datasets {
+                byRefPattern(datasetRefPattern: "<pattern>") { alias owner { id accountName } }
+            }
+        }"#
+        .replace("<pattern>", pattern);
+        self.query_json(caller, query, &["datasets", "byRefPattern"])
+            .await
     }
 
     pub async fn datasets_by_ids(&self, caller: Caller, id: &odf::DatasetID) -> Vec<String> {

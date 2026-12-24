@@ -233,7 +233,7 @@ async fn errors_on_unmatched_name_patterns_by_default() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn exact_any_type_searches_across_every_supported_type() {
+async fn exact_any_type_finds_across_every_supported_type() {
     let mut harness = ResourceSelectionResolutionHarness::new();
     let id = ResourceID::new(uuid::Uuid::new_v4());
     harness.expect_list_supported_resource_types(vec![
@@ -242,7 +242,7 @@ async fn exact_any_type_searches_across_every_supported_type() {
         harness.storage_type_descriptor(),
     ]);
 
-    harness.expect_search_handles(
+    harness.expect_get_handles(
         1,
         vec![ResourceHandle {
             r#type: STORAGE_TYPE_URI.clone(),
@@ -266,21 +266,24 @@ async fn exact_any_type_searches_across_every_supported_type() {
 
     assert_eq!(result.targets.len(), 1);
     assert_eq!(result.targets[0].canonical_selector.as_str(), STORAGES_NAME);
-    assert_eq!(result.targets[0].id, id);
+    assert_eq!(result.targets[0].handle.id, id);
 
-    let requests = harness.search_requests();
+    // The ref API finds an ID in any account, unlike a search
+    let requests = harness.get_handles_refs();
     assert_eq!(requests.len(), 1);
-    assert_any_type(&requests[0].selectors);
-    assert_eq!(selector_ids(&requests[0].selectors), vec![id]);
+    assert_eq!(requests[0].len(), 1);
+    assert_eq!(requests[0][0].id, Some(id));
+    assert_eq!(requests[0][0].r#type, None);
+    assert_eq!(requests[0][0].account, None);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
-async fn ids_are_searched_with_their_own_visibility() {
+async fn ids_are_looked_up_with_their_own_visibility() {
     let mut harness = ResourceSelectionResolutionHarness::new();
     let id = ResourceID::new(uuid::Uuid::new_v4());
-    harness.expect_search_handles(
+    harness.expect_get_handles(
         1,
         vec![ResourceHandle {
             r#type: variableset_type_uri(),
@@ -306,7 +309,7 @@ async fn ids_are_searched_with_their_own_visibility() {
         .unwrap();
 
     assert_eq!(
-        harness.search_visibilities(),
+        harness.get_handles_visibilities(),
         vec![ResourceVisibility::IncludeDeleted]
     );
 }
@@ -319,7 +322,7 @@ async fn exact_any_type_not_found_errors_by_default() {
     let id = ResourceID::new(uuid::Uuid::new_v4());
     harness.expect_list_supported_resource_types(vec![harness.variableset_type_descriptor()]);
 
-    harness.expect_search_handles(1, Vec::new());
+    harness.expect_get_handles(1, Vec::new());
 
     let result = harness
         .resolve(
@@ -632,7 +635,7 @@ async fn deduplicates_overlapping_name_patterns_before_counting_max_results() {
         .unwrap();
 
     assert_eq!(result.targets.len(), 1);
-    assert_eq!(result.targets[0].id, shared_id);
+    assert_eq!(result.targets[0].handle.id, shared_id);
     assert_eq!(result.targets[0].selector_input, NAME_APP_PATTERN);
 
     let requests = harness.search_requests();
@@ -805,7 +808,7 @@ async fn narrows_exact_selectors_by_the_label_filter() {
         .unwrap();
 
     assert_eq!(result.targets.len(), 1);
-    assert_eq!(result.targets[0].id, matching_id);
+    assert_eq!(result.targets[0].handle.id, matching_id);
     assert_eq!(result.ignored_selectors.len(), 1);
 
     // A label filter must reach the facade. The ref API carries none, so exact
@@ -818,6 +821,39 @@ async fn narrows_exact_selectors_by_the_label_filter() {
         selectors_name_pattern_each(&requests[0].selectors),
         vec!["vars-a", "vars-b"]
     );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn filters_ids_by_labels() {
+    let mut harness = ResourceSelectionResolutionHarness::new();
+    let handle = harness.variableset_handle("vars-a");
+    harness.expect_search_handles(1, vec![handle.clone()]);
+
+    let result = harness
+        .resolve(
+            vec![ResourceSelectionItem::Exact(
+                resources::ResourceExactSelector {
+                    type_descriptor: harness.variableset_type_descriptor(),
+                    selector_input: format!("{VARIABLESETS_SHORT_NAME}/{}", handle.id),
+                    resource_ref: ExactResourceRef::ById(handle.id),
+                },
+            )],
+            ResourceSelectionResolutionOptions {
+                label_filter: Some(environment_label_filter()),
+                ..ResourceSelectionResolutionHarness::default_options()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(result.targets.len(), 1);
+
+    let requests = harness.search_requests();
+    assert_eq!(requests.len(), 1);
+    assert_every_selector_has_labels(&requests[0].selectors, &environment_label_filter());
+    assert_eq!(selector_ids(&requests[0].selectors), vec![handle.id]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -885,7 +921,7 @@ async fn resolves_exact_name_to_every_resource_the_lookup_finds() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         handles.iter().map(|handle| handle.id).collect::<Vec<_>>()
     );
@@ -984,7 +1020,7 @@ async fn labelled_exact_name_lists_resources_in_name_lookup_order() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         vec![live.id, oldest_deleting.id, newest_deleting.id, deleted.id]
     );
@@ -1030,7 +1066,7 @@ async fn any_type_exact_name_selects_live_resource_over_those_being_deleted() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         vec![live.id]
     );
@@ -1069,7 +1105,7 @@ async fn any_type_exact_name_covered_by_earlier_selector_is_found() {
         result
             .targets
             .iter()
-            .map(|target| target.id)
+            .map(|target| target.handle.id)
             .collect::<Vec<_>>(),
         vec![live.id]
     );
@@ -1209,16 +1245,6 @@ impl ResourceSelectionResolutionHarness {
         self.search_requests.lock().unwrap().clone()
     }
 
-    /// The visibility of every search the facade received, in order.
-    fn search_visibilities(&self) -> Vec<ResourceVisibility> {
-        self.search_requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|request| request.visibility)
-            .collect()
-    }
-
     /// The refs of every `get_handles` call the facade received, in order.
     fn get_handles_refs(&self) -> Vec<Vec<kamu_resources::ResourceRef>> {
         self.get_handles_requests
@@ -1322,7 +1348,10 @@ impl ResourceSelectionResolutionHarness {
                     .collect();
                 let total_count = matching.len();
                 requests.lock().unwrap().push(request);
-                Ok(SearchResourceHandlesResponse { total_count, items })
+                Ok(SearchResourceHandlesResponse {
+                    total_count: Some(total_count),
+                    items,
+                })
             });
     }
 
@@ -1334,7 +1363,7 @@ impl ResourceSelectionResolutionHarness {
             .returning(move |request| {
                 requests.lock().unwrap().push(request);
                 Ok(SearchResourceHandlesResponse {
-                    total_count: search_results.len(),
+                    total_count: Some(search_results.len()),
                     items: search_results.clone(),
                 })
             });

@@ -11,7 +11,7 @@ use kamu_resources as domain;
 use kamu_resources_facade::{SearchResourcesRequest, SpecViewOpts};
 
 use crate::cynic_api::fragments::ResourceManifestFormat;
-use crate::cynic_api::scalars::AccountName;
+use crate::cynic_api::scalars::{AccountName, DatasetRefPattern};
 use crate::cynic_api::schema;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -207,21 +207,25 @@ impl From<domain::ResourceVisibility> for ResourceVisibilityInput {
 pub(crate) struct SearchResourcesInput {
     pub selectors: Option<Vec<ResourceSelectorInput>>,
     pub owner: Option<ResourceRefInput>,
+    pub targets: Option<Vec<DatasetRefPattern>>,
     pub visibility: ResourceVisibilityInput,
 }
 
-impl TryFrom<&SearchResourcesRequest> for SearchResourcesInput {
-    type Error = internal_error::InternalError;
-
-    fn try_from(value: &SearchResourcesRequest) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<&SearchResourcesRequest> for SearchResourcesInput {
+    fn from(value: &SearchResourcesRequest) -> Self {
+        Self {
             // Always sent explicitly. The field is nullable so that omitting it
             // spans every type, but the facade has already resolved that to a
             // concrete selector list by this point.
             selectors: Some(resource_selector_inputs(&value.selectors)),
             owner: value.owner.as_ref().map(Into::into),
+            // Only IDs: the server decides itself which ones the caller may read
+            targets: value
+                .targets
+                .as_ref()
+                .map(|targets| targets.dataset_ids().map(Into::into).collect()),
             visibility: value.visibility.into(),
-        })
+        }
     }
 }
 

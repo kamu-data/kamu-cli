@@ -15,11 +15,17 @@ pub mod entities;
 mod jobs;
 mod messages;
 pub mod repos;
+pub mod resources;
 pub mod services;
+pub mod values;
+pub mod workers;
 
 pub use aggregates::*;
 pub use entities::*;
 pub use jobs::*;
 pub use messages::*;
 pub use repos::*;
+pub use resources::*;
 pub use services::*;
+pub use values::*;
+pub use workers::*;

@@ -15,7 +15,8 @@ use crate::CLIError;
 
 /// Steps a command defers until its transaction has committed and the outbox
 /// messages it posted have been processed. For a transactional command each
-/// step runs in a transaction of its own. Nothing runs when the command fails.
+/// step runs in a transaction of its own, unless it asks for none. Nothing
+/// runs when the command fails.
 #[derive(Default)]
 pub struct PostCommandActions {
     actions: Mutex<Vec<Box<dyn PostCommandAction>>>,
@@ -35,6 +36,12 @@ impl PostCommandActions {
 
 #[async_trait::async_trait]
 pub trait PostCommandAction: Send + Sync {
+    /// A step that outlives a transaction, such as a watch, returns `false`:
+    /// it gets a catalog without one and opens short ones of its own
+    fn needs_transaction(&self) -> bool {
+        true
+    }
+
     async fn run(self: Box<Self>, catalog: dill::Catalog) -> Result<(), CLIError>;
 }
 

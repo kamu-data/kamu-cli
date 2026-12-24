@@ -102,6 +102,21 @@ heartbeat ([housekeeping.md](housekeeping.md#3-the-agent)).
 `executor` is always `main` for now: the task agent runs one task at a time in-process. The label
 is reserved for clustered deployments running tasks on several execution nodes.
 
+### Task workers
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `task_worker_executions_running` | gauge | `kind` | Executions the kind's worker agent runs now, at most its concurrency |
+| `task_worker_claims_total` | counter | `kind` | Queue entries the agent claimed and accepted |
+| `task_worker_executions_ended_total` | counter | `kind`, `outcome` = `finished` / `errored` / `panicked` / `shut_down` / `abandoned` | Executions that ended. `finished`: the worker ended the claim itself; `abandoned`: a claim left by an earlier run, handed back when the agent started |
+| `task_queue_entries` | gauge | `kind`, `state` = `queued` / `claimed` | Entries of the kind in the task queue |
+| `task_queue_oldest_wait_seconds` | gauge | `kind` | How long the oldest unclaimed entry of the kind has waited; `0` when none waits |
+| `task_worker_loop_errors_total` | counter | `kind` | Failed claims and queue reads; the agent retries at its next wakeup instead of restarting |
+
+Recorded by `TaskWorkerAgent` ([task-resources.md](task-resources.md#5-worker-runtime)); the queue gauges
+are read when the agent starts and after each of its waits, so they lag by at most
+`maxListeningTimeout`. Label sets are pre-created when the agent is built.
+
 ### Flow agent
 
 | Metric | Type | Labels | Meaning |
@@ -255,6 +270,8 @@ Thresholds are starting points; tune them to the deployment (longest normal inge
 | Flow failure rate | `sum by (flow_type) (increase(flow_system_flow_duration_seconds_count{outcome="failed"}[30m])) / sum by (flow_type) (increase(flow_system_flow_duration_seconds_count[30m])) > 0.2` and at least a few failures | Failures after retries — what users see. A spike points at configuration or an external dependency |
 | Flow activations failing | `increase(flow_agent_activations_total{outcome="failed"}[15m]) > 0` | A failed flow is retried every `awaitingStepSecs`; a lasting increase means a flow stuck in retries |
 | Scheduler lagging | `histogram_quantile(0.95, rate(flow_agent_activation_delay_seconds_bucket[10m])) > 60`, `for: 15m` | Slow database, exhausted connection pool, or a burst of due flows |
+| Task worker failing to claim | `increase(task_worker_loop_errors_total[15m]) > 0`, `for: 15m` | The kind's agent keeps failing to claim or read the queue, usually the database: its queue does not move. It is not restarted, so "Agent restarting" stays quiet |
+| Task queue waiting | `task_queue_oldest_wait_seconds > 900`, `for: 15m` | Entries of the kind wait longer than its workers keep up with: concurrency too low, or a head blocking its concurrency key |
 | Task slot saturated | `histogram_quantile(0.95, rate(task_agent_task_queue_wait_seconds_bucket[30m])) > 900`, `for: 30m` | More work than one task slot handles — a capacity signal |
 | Outbox backlog growing | `outbox_messages_pending_total > 1000`, `for: 15m` | Consumers fall behind producers. Units are global message IDs, not messages of this producer: tune per deployment |
 | Agent restarting | `increase(background_agent_restarts_total[15m]) > 0` | The agent failed, panicked or returned and was restarted; its logs say why. `reason="completed"` is a bug in the agent |
@@ -322,6 +339,7 @@ for durations, `_timestamp_seconds` for Unix times. The gauges `outbox_messages_
 | `BackgroundAgentHostMetrics` | `src/utils/background-agent-host/src/background_agent_host_metrics.rs` (recorded in `background_agent_supervisor.rs`) |
 | `HousekeepingMetrics` | `src/utils/background-agent-host/src/housekeeping/housekeeping_metrics.rs` (recorded in `housekeeping_agent.rs`) |
 | `TaskAgentMetrics` | `src/domain/task-system/services/src/task_agent_metrics.rs` |
+| `TaskWorkerMetrics` | `src/domain/task-system/services/src/workers/task_worker_metrics.rs` (recorded in `task_worker_agent.rs`) |
 | `FlowAgentMetrics` | `src/domain/flow-system/services/src/flow/flow_agent_metrics.rs` |
 | `FlowCompletionMetrics` | `src/domain/flow-system/services/src/flow/flow_completion_metrics.rs` (recorded in `flow_agent_impl.rs`, `flow_abort_helper.rs`) |
 | `FlowSystemEventAgentMetrics` | `src/domain/flow-system/services/src/flow_system_events/flow_system_event_agent_metrics.rs` |

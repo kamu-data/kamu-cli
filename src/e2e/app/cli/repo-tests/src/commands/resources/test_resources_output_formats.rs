@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::resources::{self, ResourceCtx, fixtures};
+use crate::resources::{CliOutput, ResourceCtx, fixtures};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Scenario: resource output format sanity (QA scenario 9)
@@ -67,7 +67,7 @@ pub async fn test_resources_output_formats(ctx: ResourceCtx) {
 
     // `list all -o json`: parseable records array with a row for our resource.
     let list_json = ctx.stdout_json(["list", "%", "-o", "json"]).await;
-    resources::assert_record_row(
+    CliOutput::assert_record_row(
         &list_json,
         "list all -o json",
         resource_name,
@@ -88,7 +88,7 @@ pub async fn test_resources_output_formats(ctx: ResourceCtx) {
     // VariableSet.
     let summary_json = ctx.stdout_json(["summary", "-o", "json"]).await;
     assert_eq!(
-        resources::summary_count(
+        CliOutput::summary_count(
             &summary_json,
             "summary -o json",
             fixtures::VARIABLE_SET_SCHEMA
@@ -98,7 +98,7 @@ pub async fn test_resources_output_formats(ctx: ResourceCtx) {
 
     let summary_yaml = ctx.stdout_yaml_as_json(["summary", "-o", "yaml"]).await;
     assert_eq!(
-        resources::summary_count(
+        CliOutput::summary_count(
             &summary_yaml,
             "summary -o yaml",
             fixtures::VARIABLE_SET_SCHEMA

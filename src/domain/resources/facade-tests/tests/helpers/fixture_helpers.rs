@@ -16,21 +16,26 @@ use kamu_resources::{
     ResourceHandle,
     ResourceID,
     ResourceLabelFilterInput,
+    ResourcePresentation,
     ResourceRef,
     ResourceSchemaProvider,
     ResourceSelector,
     ResourceSummaryView,
     ResourceVisibility,
     ResourcesSummary,
+    TypeName,
+    TypeRef,
     TypeUri,
 };
 use kamu_resources_facade::{
+    ApplyManifestError,
     ApplyManifestRequest,
     ResourceFacade,
     ResourceManifestFormat,
     SearchResourcesRequest,
     SpecViewOpts,
 };
+use kamu_resources_services::testing::TestResource;
 use pretty_assertions::assert_matches;
 
 use crate::harness::{FacadeContractHarness, TestAccount};
@@ -379,6 +384,80 @@ pub fn secret_set_manifest_json(
             }}
         }}"#
     )
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub fn test_resource_type() -> TypeRef {
+    TestResource::PRESENTATION
+        .canonical_selector
+        .as_str()
+        .parse::<TypeName>()
+        .unwrap()
+        .into()
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// A manifest of `TestResource`, with `extra_headers` added to its headers
+pub fn test_resource_manifest_request(
+    account: Option<&odf::AccountName>,
+    name: &str,
+    value: &str,
+    extra_headers: serde_json::Value,
+) -> ApplyManifestRequest {
+    let mut headers = extra_headers;
+    headers["name"] = serde_json::json!(name);
+    if let Some(account) = account {
+        headers["account"] = serde_json::json!({ "name": account.as_str() });
+    }
+
+    ApplyManifestRequest {
+        format: ResourceManifestFormat::Json,
+        manifest: serde_json::json!({
+            "$schema": TestResource::SCHEMA_STR,
+            "headers": headers,
+            "spec": { "value": value },
+        })
+        .to_string(),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn apply_test_resource(
+    h: &impl FacadeContractHarness,
+    actor: TestAccount,
+    account: Option<&odf::AccountName>,
+    name: &str,
+    value: &str,
+) -> Result<ApplyManifestApplicationDecision, ApplyManifestError> {
+    h.facade_for(actor)
+        .apply_manifest(test_resource_manifest_request(
+            account,
+            name,
+            value,
+            serde_json::json!({}),
+        ))
+        .await
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+pub async fn create_test_resource(
+    h: &impl FacadeContractHarness,
+    owner: TestAccount,
+    name: &str,
+    value: &str,
+) -> ResourceID {
+    let ApplyManifestApplicationDecision::Applied(result) =
+        apply_test_resource(h, owner, None, name, value)
+            .await
+            .unwrap()
+    else {
+        panic!("expected {name} to be created");
+    };
+    result.resource.headers.id
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

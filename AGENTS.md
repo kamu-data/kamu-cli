@@ -161,7 +161,7 @@ addition to that match (a GraphQL resolver needs both `kamu-graphql-api` and `ka
 | Changelog, release, general Cargo dependency updates | `kamu-release-dependency-workflows` | `CHANGELOG.md` |
 | Comments, doc comments, and any prose in docs or skills | `kamu-prose-and-comments` | `AGENTS.md`, `CLAUDE.md`, `docs/**/*.md`, `.claude/skills/**`, `scripts/agents/README.md` |
 | dill components, interfaces, scopes, catalog building and chaining | `kamu-dill-di` | |
-| Outbox, repositories, domain/view construction, event modeling, operation-specific errors | `kamu-domain-design` | |
+| Component roles, names and folders, outbox, repositories, domain/view construction, event modeling, operation-specific errors | `kamu-domain-design` | |
 | Renaming a type, field, message, flag or any other concept across layers | `kamu-renaming-a-concept` | |
 | Branch-wide cleanup of an epic, stage or other large changeset: one question per pass, a review and a commit per step | `kamu-reviewing-a-large-changeset` | |
 | Adding a new bounded context (domain + services + repositories + wiring) | `kamu-adding-a-bounded-context` | |
@@ -182,7 +182,8 @@ change invalidates what it says.
 | Writing a background agent, its restarts and graceful shutdown, `BackgroundAgentHost`, what runs after a CLI command (`BackgroundWorkFinalizer`) | [`docs/internal/background-agents.md`](docs/internal/background-agents.md) |
 | Periodic cleanup of data nobody needs (resource retention, purges), `HousekeepingJob` | [`docs/internal/housekeeping.md`](docs/internal/housekeeping.md) |
 | Exported Prometheus metrics, recommended alerts, adding metrics | [`docs/internal/metrics.md`](docs/internal/metrics.md) |
-| Task scheduling and execution, the task agent, planners and runners, new task types | [`docs/internal/task-system.md`](docs/internal/task-system.md) |
+| Tasks of the flow system: scheduling and execution, the task agent, planners and runners, new task types | [`docs/internal/task-system.md`](docs/internal/task-system.md) |
+| The `Task` resource: its controller, queue, worker agents, adding a worker | [`docs/internal/task-resources.md`](docs/internal/task-resources.md) |
 | Flows, triggers, configurations, scheduling, sensors, flow process state, new flow types | [`docs/internal/flow-system.md`](docs/internal/flow-system.md) |
 | Database transactions: how one opens and ends, `transaction!` versus the `#[transactional_*]` macros, where a transaction belongs in an algorithm, the managers, test helpers | [`docs/internal/database-transactions.md`](docs/internal/database-transactions.md) |
 | What every dataset operation shares: plan, execute and commit steps, `HEAD` CAS commits, races, who an operation runs as | [`docs/internal/dataset-operations.md`](docs/internal/dataset-operations.md) |

@@ -16,6 +16,9 @@ use crate::cynic_api::schema;
 
 cynic::impl_scalar!(DateTime<Utc>, schema::DateTime);
 cynic::impl_scalar!(odf::metadata::auth::AccountDid, schema::AccountID);
+cynic::impl_scalar!(odf::DatasetAlias, schema::DatasetAlias);
+cynic::impl_scalar!(odf::DatasetID, schema::DatasetID);
+cynic::impl_scalar!(odf::DatasetRef, schema::DatasetRef);
 cynic::impl_scalar!(domain::ResourceID, schema::ResourceID);
 cynic::impl_scalar!(domain::ResourceName, schema::ResourceName);
 cynic::impl_scalar!(domain::ResourceSelectorName, schema::ResourceSelectorName);
@@ -68,6 +71,30 @@ impl<'de> serde::Deserialize<'de> for Uint64 {
             }
         }
         deserializer.deserialize_any(Visitor)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[derive(cynic::Scalar, Debug, Clone)]
+#[cynic(graphql_type = "DatasetRefPattern")]
+pub(crate) struct DatasetRefPattern(String);
+
+impl From<&odf::DatasetID> for DatasetRefPattern {
+    fn from(value: &odf::DatasetID) -> Self {
+        Self(value.to_string())
+    }
+}
+
+impl From<&odf::DatasetRefPattern> for DatasetRefPattern {
+    fn from(value: &odf::DatasetRefPattern) -> Self {
+        Self(match value {
+            // A handle has no form of its own on the wire
+            odf::DatasetRefPattern::Ref(odf::DatasetRef::Handle(handle)) => handle.did.to_string(),
+            odf::DatasetRefPattern::Ref(_) | odf::DatasetRefPattern::Pattern(_) => {
+                value.to_string()
+            }
+        })
     }
 }
 

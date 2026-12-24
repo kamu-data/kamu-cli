@@ -12,6 +12,7 @@ use internal_error::InternalError;
 
 use crate::{
     EventSourcedResource,
+    ResourceConditionTooLargeError,
     ResourceExtensionResolutionError,
     ResourceLoadError,
     StatusConflictOf,
@@ -66,6 +67,9 @@ pub enum ResourceConditionPatchError {
     /// Unknown, not a condition, or not applicable to the resource type
     #[error(transparent)]
     Resolution(#[from] ResourceExtensionResolutionError),
+
+    #[error(transparent)]
+    TooLarge(#[from] ResourceConditionTooLargeError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

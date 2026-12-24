@@ -313,6 +313,20 @@ pub enum BatchResourceError {
     Internal(#[from] InternalError),
 }
 
+impl BatchResourceError {
+    /// Whether the caller is unknown, or denied access to the account
+    pub fn is_access_refused(&self) -> bool {
+        match self {
+            Self::AccountAccess(_) => true,
+            Self::RemoteRequest(err) => err.is_access_refused(),
+            Self::UnsupportedSelector(_)
+            | Self::AccountResolution(_)
+            | Self::InvalidLabelFilter(_)
+            | Self::Internal(_) => false,
+        }
+    }
+}
+
 impl From<AnonymousPrincipalError> for BatchResourceError {
     fn from(err: AnonymousPrincipalError) -> Self {
         Self::AccountAccess(err.into())
@@ -345,6 +359,10 @@ pub enum ListResourcesError {
     #[error("Cannot search by owner: {0}")]
     OwnerLookup(#[source] ResourceLookupProblem),
 
+    /// The target dataset to search by is not one the caller can read
+    #[error("Cannot search by target: {0}")]
+    TargetLookup(#[from] odf::DatasetNotFoundError),
+
     /// A selector set an ODF field the facade cannot honour. Rejected rather
     /// than ignored: a dropped narrowing constraint widens the result set
     /// without the caller being able to tell.
@@ -356,6 +374,24 @@ pub enum ListResourcesError {
 
     #[error(transparent)]
     Internal(#[from] InternalError),
+}
+
+impl ListResourcesError {
+    /// Whether the caller is unknown, or denied access to the account
+    pub fn is_access_refused(&self) -> bool {
+        match self {
+            Self::AccountAccess(_) => true,
+            Self::RemoteRequest(err) => err.is_access_refused(),
+            Self::UnsupportedSelector(_)
+            | Self::AccountResolution(_)
+            | Self::InvalidLabelFilter(_)
+            | Self::UnrepresentableScope(_)
+            | Self::OwnerLookup(_)
+            | Self::TargetLookup(_)
+            | Self::UnsupportedSelectorField(_)
+            | Self::Internal(_) => false,
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

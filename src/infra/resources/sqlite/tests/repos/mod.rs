@@ -12,3 +12,4 @@ mod test_sqlite_resource_label_projection_repository;
 mod test_sqlite_resource_owner_projection_repository;
 mod test_sqlite_resource_purge_contract;
 mod test_sqlite_resource_repository;
+mod test_sqlite_resource_target_projection_repository;

@@ -9,11 +9,12 @@
 
 use std::time::Duration;
 
-use kamu_cli_e2e_common::{KamuApiServerClient, KamuApiServerClientExt};
+use kamu_cli_e2e_common::{AccessToken, KamuApiServerClient, KamuApiServerClientExt};
 use kamu_cli_puppet::KamuCliPuppet;
 use kamu_cli_puppet::extensions::KamuCliPuppetExt;
 
-use super::{assert_output_contains_all, fixtures, summary_count};
+use super::{CliOutput, fixtures};
+use crate::utils::generate_password;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -67,6 +68,16 @@ impl ResourceCtx {
     /// `run_api_server` harness.
     pub async fn remote_from_server(client: &mut KamuApiServerClient, context_name: &str) -> Self {
         let token = client.auth().login_as_e2e_user().await;
+        Self::remote_from_server_with_token(client, context_name, &token).await
+    }
+
+    /// [`Self::remote_from_server`] with the rights of `token`, obtained from
+    /// the server
+    pub async fn remote_from_server_with_token(
+        client: &KamuApiServerClient,
+        context_name: &str,
+        token: &AccessToken,
+    ) -> Self {
         let server_url = client.get_base_url().clone();
 
         let kamu = KamuCliPuppet::new_workspace_tmp_multi_tenant().await;
@@ -92,6 +103,44 @@ impl ResourceCtx {
             kamu,
             context_name: context_name.to_string(),
         }
+    }
+
+    /// [`Self::remote_from_server`] with the rights of a predefined account
+    pub async fn login(client: &KamuApiServerClient, account_name: &str) -> Self {
+        Self::login_with_password(client, account_name, &generate_password(&account_name)).await
+    }
+
+    /// [`Self::remote_from_server`] with the rights of the default account
+    pub async fn login_as_admin(client: &KamuApiServerClient) -> Self {
+        Self::login_with_password(client, "kamu", "kamu.dev").await
+    }
+
+    async fn login_with_password(
+        client: &KamuApiServerClient,
+        account_name: &str,
+        password: &str,
+    ) -> Self {
+        let mut client = client.clone();
+        let token = client
+            .auth()
+            .login_with_password(account_name, password)
+            .await;
+        Self::remote_from_server_with_token(&client, Self::DEFAULT_REMOTE_CONTEXT, &token).await
+    }
+
+    pub async fn add_root_dataset(&self, dataset: &str) {
+        let snapshot = indoc::formatdoc!(
+            r#"
+            kind: DatasetSnapshot
+            version: 1
+            content:
+              name: {dataset}
+              kind: Root
+              metadata: []
+            "#
+        );
+        self.assert_success_with_stdin(["add", "--stdin"], &snapshot, None)
+            .await;
     }
 
     /// The underlying CLI puppet (e.g. for `--account` switching or workspace
@@ -280,7 +329,7 @@ impl ResourceCtx {
         let command_name = full.join(" ");
         let output = self.stderr(full).await;
         let report = self.delete_report(deleted);
-        assert_output_contains_all(
+        CliOutput::assert_contains_all(
             &output,
             &report.iter().map(String::as_str).collect::<Vec<_>>(),
             &command_name,
@@ -671,7 +720,7 @@ impl ResourceCtx {
     /// Return the `summary -o json` total count for a resource type.
     pub async fn summary_count(&self, type_selector: &str) -> u64 {
         let doc = self.stdout_json(["summary", "-o", "json"]).await;
-        summary_count(&doc, "summary -o json", type_selector)
+        CliOutput::summary_count(&doc, "summary -o json", type_selector)
     }
 }
 

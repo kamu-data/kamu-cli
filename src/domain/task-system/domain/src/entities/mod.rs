@@ -11,8 +11,10 @@ mod logical_plan;
 mod task;
 mod task_definition;
 mod task_outcome;
+mod task_queue;
 
 pub use logical_plan::*;
 pub use task::*;
 pub use task_definition::*;
 pub use task_outcome::*;
+pub use task_queue::*;

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use kamu_adapter_resources_facade_graphql::RemoteGraphqlResourceFacadeImpl;
 use kamu_resources_facade::ResourceFacade;
+use url::Url;
 
 use crate::CLIError;
 use crate::odf_server::AccessTokenRegistryService;
@@ -40,16 +41,16 @@ impl ResourceFacadeFactory for ResourceFacadeFactoryImpl {
         {
             ResolvedResourceContext::LocalWorkspace => Ok(self.local_resource_facade.clone()),
             ResolvedResourceContext::RemoteWorkspace { backend_url, .. } => {
-                let maybe_access_token = self
-                    .access_token_registry_service
-                    .find_access_token_by_backend_url(&backend_url);
-
-                Ok(Arc::new(RemoteGraphqlResourceFacadeImpl::new(
-                    &backend_url,
-                    maybe_access_token,
-                )))
+                Ok(Arc::new(self.get_remote_resource_facade(&backend_url)))
             }
         }
+    }
+
+    fn get_remote_resource_facade(&self, backend_url: &Url) -> RemoteGraphqlResourceFacadeImpl {
+        let maybe_access_token = self
+            .access_token_registry_service
+            .find_access_token_by_backend_url(backend_url);
+        RemoteGraphqlResourceFacadeImpl::new(backend_url, maybe_access_token)
     }
 }
 

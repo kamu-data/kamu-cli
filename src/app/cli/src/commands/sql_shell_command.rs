@@ -21,11 +21,10 @@ use kamu_datafusion_cli::exec;
 use kamu_datafusion_cli::print_format::PrintFormat;
 use kamu_datafusion_cli::print_options::{MaxRows, PrintOptions};
 
-use super::common::PullImageProgress;
 use super::{CLIError, Command};
-use crate::WorkspaceLayout;
 use crate::explore::SqlShellImpl;
 use crate::output::*;
+use crate::{PullImageProgress, WorkspaceLayout};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

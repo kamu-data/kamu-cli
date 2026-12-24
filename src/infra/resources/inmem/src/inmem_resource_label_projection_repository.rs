@@ -18,7 +18,9 @@ use database_common::{
 };
 use dill::*;
 use internal_error::InternalError;
-use kamu_resources::{ResourceID, ResourceLabelProjectionRepository, ResourceRemovalListener};
+use kamu_resources::{ResourceID, ResourceLabelProjectionRepository};
+
+use crate::ResourceRemovalListener;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

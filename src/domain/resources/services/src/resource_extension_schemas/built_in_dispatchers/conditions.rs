@@ -10,6 +10,7 @@
 use dill::CatalogBuilder;
 use kamu_resources::{
     CreationProvenance,
+    RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_DOC,
     RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
@@ -42,8 +43,10 @@ impl ResourceExtensionSchemaSpec for ReconciliationErrorConditionSchema {
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = CONDITION_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> =
-        Some(ResourceConditionSchemaMeta { carried: true });
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
+        carried: true,
+        max_serialized_size: Some(RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE),
+    });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -58,8 +61,10 @@ impl ResourceExtensionSchemaSpec for CreationProvenanceConditionSchema {
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = Some(RESOURCE_CONDITION_CREATION_PROVENANCE_SCHEMA_DOC);
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = CONDITION_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> =
-        Some(ResourceConditionSchemaMeta { carried: true });
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
+        carried: true,
+        max_serialized_size: Some(4 * 1024),
+    });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

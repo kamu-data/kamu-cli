@@ -103,6 +103,14 @@ async fn test_logged_in_guard_anonymous() {
         guarded_query_response.errors[0].message,
         ANONYMOUS_ACCESS_FORBIDDEN_MESSAGE
     );
+    assert_eq!(
+        guarded_query_response.errors[0]
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("code"),
+        Some(&value!("UNAUTHENTICATED"))
+    );
 
     assert!(
         unguarded_query_response.is_ok(),
@@ -139,6 +147,14 @@ async fn test_logged_in_guard_anonymous() {
     assert_eq!(
         guarded_mutation_response.errors[0].message,
         ANONYMOUS_ACCESS_FORBIDDEN_MESSAGE
+    );
+    assert_eq!(
+        guarded_mutation_response.errors[0]
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("code"),
+        Some(&value!("UNAUTHENTICATED"))
     );
 
     assert!(

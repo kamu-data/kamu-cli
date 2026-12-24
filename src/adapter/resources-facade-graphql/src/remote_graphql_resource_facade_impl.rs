@@ -7,7 +7,9 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use graphql_http::GraphqlHttpClient;
+use std::collections::HashSet;
+
+use graphql_http::{GraphqlHttpClient, GraphqlHttpRequestError};
 use kamu_resources as domain;
 use kamu_resources::{ResourceRef, ResourceVisibility};
 use kamu_resources_facade::{
@@ -24,6 +26,8 @@ use kamu_resources_facade::{
     ResourceFacade,
     ResourceLookupProblem,
     ResourceManifestFormat,
+    ResourceSearchTarget,
+    ResourceSearchTargets,
     ResourcesSummaryError,
     ResourcesSummaryRequest,
     SearchResourceHandlesResponse,
@@ -50,6 +54,95 @@ impl RemoteGraphqlResourceFacadeImpl {
         Self {
             graphql_client: GraphqlHttpClient::from_backend_url(backend_url, maybe_access_token),
         }
+    }
+
+    /// Looks up the datasets to search by on the node. Fails if one given by
+    /// alias is missing or not readable. A local facade has no such method, as
+    /// its callers look the datasets up themselves
+    pub async fn find_search_targets(
+        &self,
+        patterns: &[odf::DatasetRefPattern],
+    ) -> Result<ResourceSearchTargets, ListResourcesError> {
+        let mut ids = Vec::new();
+        let mut names_and_patterns = Vec::new();
+        for pattern in patterns {
+            match pattern.as_dataset_ref().and_then(odf::DatasetRef::id) {
+                Some(id) => ids.push(id.clone()),
+                None => names_and_patterns.push(pattern),
+            }
+        }
+
+        // At once, as a watch looks its datasets up by ID for each reading
+        let mut readable = if ids.is_empty() {
+            Vec::new()
+        } else {
+            self.find_datasets_by_ids(ids.clone()).await?
+        };
+        ids.retain(|id| readable.iter().all(|target| target.dataset_id != *id));
+
+        for pattern in names_and_patterns {
+            let targets = self.find_datasets_by_pattern(pattern).await?;
+            if targets.is_empty()
+                && let Some(dataset_ref) = pattern.as_dataset_ref()
+            {
+                return Err(odf::DatasetNotFoundError {
+                    dataset_ref: dataset_ref.clone(),
+                }
+                .into());
+            }
+            readable.extend(targets);
+        }
+
+        let mut seen_ids = HashSet::new();
+        readable.retain(|target| seen_ids.insert(target.dataset_id.clone()));
+        Ok(ResourceSearchTargets {
+            readable,
+            unreadable_ids: ids,
+        })
+    }
+
+    async fn find_datasets_by_ids(
+        &self,
+        ids: Vec<odf::DatasetID>,
+    ) -> Result<Vec<ResourceSearchTarget>, GraphqlHttpRequestError> {
+        use cynic_api::operations::datasets_by_ids as Operation;
+
+        let response: Operation::DatasetsByIdsQuery = self
+            .graphql_client
+            .execute_operation(Operation::build_operation(
+                Operation::DatasetsByIdsVariables { ids },
+            ))
+            .await?;
+
+        Ok(response
+            .datasets
+            .by_ids
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    async fn find_datasets_by_pattern(
+        &self,
+        pattern: &odf::DatasetRefPattern,
+    ) -> Result<Vec<ResourceSearchTarget>, GraphqlHttpRequestError> {
+        use cynic_api::operations::datasets_by_ref_pattern as Operation;
+
+        let variables = Operation::DatasetsByRefPatternVariables {
+            pattern: pattern.into(),
+        };
+
+        let response: Operation::DatasetsByRefPatternQuery = self
+            .graphql_client
+            .execute_operation(Operation::build_operation(variables))
+            .await?;
+
+        Ok(response
+            .datasets
+            .by_ref_pattern
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 }
 

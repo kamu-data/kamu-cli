@@ -171,6 +171,7 @@ pub fn get_command(
                 c.force,
                 c.ignore_not_found,
                 c.dry_run,
+                c.wait.then_some(c.timeout),
                 c.label_selectors,
             )
             .cast(),
@@ -200,6 +201,7 @@ pub fn get_command(
                 c.label_selectors,
                 c.owner,
                 c.visibility.visibility(),
+                c.watch,
             )
             .cast(),
         ),
@@ -262,7 +264,9 @@ pub fn get_command(
                 c.unbounded,
                 c.label_selectors,
                 c.owner,
+                c.target_datasets,
                 c.visibility.visibility(),
+                c.watch,
             )
             .cast(),
         ),

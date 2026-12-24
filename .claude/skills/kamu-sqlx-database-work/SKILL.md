@@ -121,7 +121,7 @@ Rules that the patterns rely on:
   commit. Example: `test_update_reference_in_concurrent_transactions` in
   `src/infra/datasets/repo-tests/src/dataset_reference_repository_test_suite.rs`. Some domains
   have Postgres-only race tests, e.g.
-  `src/infra/resources/postgres/tests/repos/test_postgres_resource_repository_concurrent_updates.rs`.
+  `src/infra/flow-system/postgres/tests/tests/test_postgres_flow_binding_concurrent_writes.rs`.
 
 ## Local SQLx Setup
 

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kamu.dev/schemas/tasks/v1alpha1/ExecutionAttemptsExhausted",
+  "title": "Execution attempts exhausted",
+  "description": "A TaskError: workers crashed or abandoned the task more often than the node allows. Recoverable.",
+  "allOf": [
+    {
+      "$ref": "https://opendatafabric.org/schemas/tasks/v1alpha1/TaskError"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "attempts",
+    "lastError"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "ExecutionAttemptsExhausted"
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Executions that ended in a crash or an abandoned claim"
+    },
+    "lastError": {
+      "type": "string",
+      "description": "What ended the last of them"
+    }
+  }
+}

@@ -8,14 +8,12 @@
 // by the Apache License, Version 2.0.
 
 use kamu_resources::{
-    ResourceID,
+    ResourceHandle,
     ResourceLabelFilterInput,
-    ResourceName,
     ResourceRef,
     ResourceSelectorName,
     ResourceTypeDescriptor,
     ResourceVisibility,
-    TypeUri,
 };
 use kamu_resources_facade::ResourceFacade;
 
@@ -69,9 +67,7 @@ pub struct ResourceSelectionResolution {
 #[derive(Debug, Clone)]
 pub struct ResourceTarget {
     pub canonical_selector: ResourceSelectorName,
-    pub schema: TypeUri,
-    pub id: ResourceID,
-    pub name: ResourceName,
+    pub handle: ResourceHandle,
     pub selector_input: String,
 }
 

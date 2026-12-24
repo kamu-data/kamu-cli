@@ -24,7 +24,11 @@ use kamu_resources::{
 use odf::metadata::resources::{ResourceConditionType, ResourceExtensionType};
 
 use crate::testing::TestResource;
-use crate::{ResourceExtensionSchemaDispatcherImpl, ResourceExtensionSchemaSpec};
+use crate::{
+    RESOURCE_STATUS_EVENT_MAX_SIZE,
+    ResourceExtensionSchemaDispatcherImpl,
+    ResourceExtensionSchemaSpec,
+};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -106,8 +110,10 @@ impl ResourceExtensionSchemaSpec for TestStageConditionSchema {
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TEST_RESOURCE_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> =
-        Some(ResourceConditionSchemaMeta { carried: true });
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
+        carried: true,
+        max_serialized_size: None,
+    });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -150,8 +156,11 @@ impl ResourceExtensionSchemaSpec for TestPayloadConditionSchema {
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = TEST_RESOURCE_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> =
-        Some(ResourceConditionSchemaMeta { carried: false });
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
+        carried: false,
+        // Above the status event's limit, which a test can then reach
+        max_serialized_size: Some(2 * RESOURCE_STATUS_EVENT_MAX_SIZE),
+    });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -174,8 +183,10 @@ impl ResourceExtensionSchemaSpec for TestOtherTypeConditionSchema {
     const KIND: ResourceExtensionKind = ResourceExtensionKind::Condition;
     const DOCUMENT: Option<&'static str> = None;
     const APPLICATIONS: &'static [ResourceExtensionApplicationMeta] = OTHER_TYPE_APPLICATIONS;
-    const CONDITION: Option<ResourceConditionSchemaMeta> =
-        Some(ResourceConditionSchemaMeta { carried: true });
+    const CONDITION: Option<ResourceConditionSchemaMeta> = Some(ResourceConditionSchemaMeta {
+        carried: true,
+        max_serialized_size: None,
+    });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

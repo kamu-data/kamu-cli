@@ -7,7 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use async_graphql::{SelectionField, Value};
 use database_common::PaginationOpts;
+use kamu::ReadableDatasetsLookup;
+use kamu_resources_facade::{ListResourcesError, ResourceSearchTargets};
 
 use crate::LoggedInGuard;
 use crate::prelude::*;
@@ -24,6 +27,7 @@ use crate::queries::{
     ResourceOwnerRefInput,
     ResourceRefInput,
     ResourceSummary,
+    ResourceTargetLookupProblem,
     ResourceTypeDescriptor,
     ResourceUnsupportedSelectorProblem,
     ResourceVisibility,
@@ -183,7 +187,7 @@ impl Resources {
     async fn by_selectors(
         &self,
         ctx: &Context<'_>,
-        query: SearchResourcesInput,
+        mut query: SearchResourcesInput,
         page: Option<usize>,
         per_page: Option<usize>,
     ) -> Result<ResourceListOutcome> {
@@ -191,12 +195,21 @@ impl Resources {
         let per_page = per_page.unwrap_or(Self::DEFAULT_PER_PAGE);
         let resource_facade = from_catalog_n!(ctx, dyn kamu_resources_facade::ResourceFacade);
 
-        match resource_facade
-            .search(query.into_facade_request(PaginationOpts::from_page(page, per_page))?)
-            .await
-        {
+        let pagination = PaginationOpts::from_page(page, per_page);
+        let with_total_count = reads_total_count(ctx);
+
+        let result = match find_search_targets(ctx, query.targets.take()).await {
+            Ok(targets) => {
+                resource_facade
+                    .search(query.into_facade_request(targets, pagination, with_total_count)?)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(response) => {
-                let total_count = response.total_count;
+                // Without a count nothing that depends on it was queried
+                let total_count = response.total_count.unwrap_or_default();
                 let items = response
                     .items
                     .into_iter()
@@ -209,17 +222,20 @@ impl Resources {
                     total_count,
                 )))
             }
-            Err(kamu_resources_facade::ListResourcesError::UnsupportedSelector(error)) => Ok(
+            Err(ListResourcesError::UnsupportedSelector(error)) => Ok(
                 ResourceListOutcome::UnsupportedSelector(map_unsupported_selector_problem(error)),
             ),
-            Err(kamu_resources_facade::ListResourcesError::AccountResolution(error)) => {
+            Err(ListResourcesError::AccountResolution(error)) => {
                 Ok(ResourceListOutcome::AccountResolution(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::InvalidLabelFilter(error)) => {
+            Err(ListResourcesError::InvalidLabelFilter(error)) => {
                 Ok(ResourceListOutcome::InvalidLabelFilter(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::OwnerLookup(problem)) => {
+            Err(ListResourcesError::OwnerLookup(problem)) => {
                 Ok(ResourceListOutcome::OwnerLookup(problem.into()))
+            }
+            Err(ListResourcesError::TargetLookup(error)) => {
+                Ok(ResourceListOutcome::TargetLookup(error.into()))
             }
             Err(error) => Err(map_list_resources_error(error)),
         }
@@ -231,7 +247,7 @@ impl Resources {
     async fn handles_by_selectors(
         &self,
         ctx: &Context<'_>,
-        query: SearchResourcesInput,
+        mut query: SearchResourcesInput,
         page: Option<usize>,
         per_page: Option<usize>,
     ) -> Result<ResourceHandleListOutcome> {
@@ -239,12 +255,25 @@ impl Resources {
         let per_page = per_page.unwrap_or(Self::DEFAULT_PER_PAGE);
         let resource_facade = from_catalog_n!(ctx, dyn kamu_resources_facade::ResourceFacade);
 
-        match resource_facade
-            .search_handles(query.into_facade_request(PaginationOpts::from_page(page, per_page))?)
-            .await
-        {
+        let pagination = PaginationOpts::from_page(page, per_page);
+        let with_total_count = reads_total_count(ctx);
+
+        let result = match find_search_targets(ctx, query.targets.take()).await {
+            Ok(targets) => {
+                resource_facade
+                    .search_handles(query.into_facade_request(
+                        targets,
+                        pagination,
+                        with_total_count,
+                    )?)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(response) => {
-                let total_count = response.total_count;
+                // Without a count nothing that depends on it was queried
+                let total_count = response.total_count.unwrap_or_default();
                 let items = response
                     .items
                     .into_iter()
@@ -254,19 +283,22 @@ impl Resources {
                     ResourceHandleConnection::new(items, page, per_page, total_count),
                 ))
             }
-            Err(kamu_resources_facade::ListResourcesError::UnsupportedSelector(error)) => {
+            Err(ListResourcesError::UnsupportedSelector(error)) => {
                 Ok(ResourceHandleListOutcome::UnsupportedSelector(
                     map_unsupported_selector_problem(error),
                 ))
             }
-            Err(kamu_resources_facade::ListResourcesError::AccountResolution(error)) => {
+            Err(ListResourcesError::AccountResolution(error)) => {
                 Ok(ResourceHandleListOutcome::AccountResolution(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::InvalidLabelFilter(error)) => {
+            Err(ListResourcesError::InvalidLabelFilter(error)) => {
                 Ok(ResourceHandleListOutcome::InvalidLabelFilter(error.into()))
             }
-            Err(kamu_resources_facade::ListResourcesError::OwnerLookup(problem)) => {
+            Err(ListResourcesError::OwnerLookup(problem)) => {
                 Ok(ResourceHandleListOutcome::OwnerLookup(problem.into()))
+            }
+            Err(ListResourcesError::TargetLookup(error)) => {
+                Ok(ResourceHandleListOutcome::TargetLookup(error.into()))
             }
             Err(error) => Err(map_list_resources_error(error)),
         }
@@ -334,6 +366,7 @@ pub enum ResourceListOutcome {
     AccountResolution(ResourceAccountResolutionProblem),
     InvalidLabelFilter(ResourceInvalidLabelFilterProblem),
     OwnerLookup(ResourceOwnerLookupProblem),
+    TargetLookup(ResourceTargetLookupProblem),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -346,6 +379,7 @@ pub enum ResourceHandleListOutcome {
     AccountResolution(ResourceAccountResolutionProblem),
     InvalidLabelFilter(ResourceInvalidLabelFilterProblem),
     OwnerLookup(ResourceOwnerLookupProblem),
+    TargetLookup(ResourceTargetLookupProblem),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -365,8 +399,62 @@ fn map_batch_resource_error(error: kamu_resources_facade::BatchResourceError) ->
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn map_list_resources_error(error: kamu_resources_facade::ListResourcesError) -> GqlError {
-    use kamu_resources_facade::ListResourcesError as E;
+/// Whether the query reads what takes counting every match of a search
+fn reads_total_count(ctx: &Context<'_>) -> bool {
+    ["totalCount", "pageInfo"].into_iter().any(|name| {
+        ctx.look_ahead()
+            .field(name)
+            .selection_fields()
+            .iter()
+            .any(|field| !is_left_out(field))
+    })
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Looking ahead finds also the fields that `@include` or `@skip` leave out
+fn is_left_out(field: &SelectionField<'_>) -> bool {
+    field.directives().is_ok_and(|directives| {
+        directives.iter().any(|directive| {
+            let condition = directive
+                .get_argument("if")
+                .map(|value| value.node == Value::Boolean(true));
+            match directive.name.node.as_str() {
+                "include" => condition == Some(false),
+                "skip" => condition == Some(true),
+                _ => false,
+            }
+        })
+    })
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// Looks up the datasets a search filters by, for the principal of the request
+async fn find_search_targets(
+    ctx: &Context<'_>,
+    maybe_patterns: Option<Vec<DatasetRefPattern<'static>>>,
+) -> Result<Option<ResourceSearchTargets>, ListResourcesError> {
+    let Some(patterns) = maybe_patterns else {
+        return Ok(None);
+    };
+
+    let readable_datasets_lookup = from_catalog_n!(ctx, ReadableDatasetsLookup);
+    let datasets = readable_datasets_lookup
+        .find(&patterns.into_iter().map(Into::into).collect::<Vec<_>>())
+        .await?;
+    datasets.unreadable.ensure_found()?;
+
+    Ok(Some(ResourceSearchTargets {
+        readable: datasets.handles.into_iter().map(Into::into).collect(),
+        unreadable_ids: datasets.unreadable.ids,
+    }))
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+fn map_list_resources_error(error: ListResourcesError) -> GqlError {
+    use ListResourcesError as E;
 
     match error {
         E::UnsupportedSelector(_) => GqlError::gql("Unsupported resource type selector"),
@@ -374,7 +462,7 @@ fn map_list_resources_error(error: kamu_resources_facade::ListResourcesError) ->
         E::AccountAccess(error) => map_account_access_error(error),
         E::InvalidLabelFilter(error) => GqlError::gql(error.to_string()),
         E::UnrepresentableScope(error) => GqlError::gql(error.to_string()),
-        error @ E::OwnerLookup(_) => GqlError::gql(error.to_string()),
+        error @ (E::OwnerLookup(_) | E::TargetLookup(_)) => GqlError::gql(error.to_string()),
         E::UnsupportedSelectorField(error) => GqlError::gql(error.to_string()),
         E::RemoteRequest(error) => error.int_err().into(),
         E::Internal(error) => error.into(),
@@ -397,6 +485,82 @@ pub(crate) fn map_account_access_error(
             "Anonymous subject cannot resolve a target account".into(),
         )),
         E::Access(error) => error.into(),
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[cfg(test)]
+mod tests {
+    use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Variables};
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::*;
+
+    struct Query;
+
+    #[Object]
+    impl Query {
+        async fn search(&self, ctx: &Context<'_>) -> Page {
+            Page {
+                is_counted: reads_total_count(ctx),
+                total_count: 0,
+                page_info: 0,
+            }
+        }
+    }
+
+    #[derive(SimpleObject)]
+    struct Page {
+        is_counted: bool,
+        total_count: usize,
+        page_info: usize,
+    }
+
+    struct TotalCountHarness {
+        schema: Schema<Query, EmptyMutation, EmptySubscription>,
+    }
+
+    impl TotalCountHarness {
+        fn new() -> Self {
+            Self {
+                schema: Schema::new(Query, EmptyMutation, EmptySubscription),
+            }
+        }
+
+        /// Whether a search reading `fields` counts its matches. `$count` in
+        /// them is a variable set to `false`
+        async fn is_counted(&self, fields: &str) -> bool {
+            let variables = if fields.contains("$count") {
+                "($count: Boolean!)"
+            } else {
+                ""
+            };
+            let query = format!("query {variables} {{ search {{ isCounted {fields} }} }}");
+            let request =
+                Request::new(query).variables(Variables::from_json(json!({"count": false})));
+            let data = self.schema.execute(request).await.into_result().unwrap();
+            data.data.into_json().unwrap()["search"]["isCounted"]
+                .as_bool()
+                .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn test_counts_only_for_queries_that_read_the_count() {
+        let harness = TotalCountHarness::new();
+        for (fields, is_counted) in [
+            ("", false),
+            ("totalCount", true),
+            ("... on Page { pageInfo }", true),
+            ("totalCount @include(if: true)", true),
+            ("totalCount @include(if: $count)", false),
+            ("totalCount @skip(if: true)", false),
+            ("totalCount @skip(if: false) pageInfo @skip(if: true)", true),
+        ] {
+            assert_eq!(harness.is_counted(fields).await, is_counted, "{fields}");
+        }
     }
 }
 

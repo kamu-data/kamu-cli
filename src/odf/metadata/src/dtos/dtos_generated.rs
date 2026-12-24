@@ -287,7 +287,7 @@ pub mod auth {
     /// Policy specification. The `kind` selects the policy language.
     ///
     /// Schema: https://opendatafabric.org/schemas/auth/v1alpha1/PolicySpec
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum PolicySpec {
         Generic(auth::PolicySpecGeneric),
         Cedar(auth::PolicySpecCedar),
@@ -321,7 +321,7 @@ pub mod auth {
     /// Policy specification. The `kind` selects the policy language.
     ///
     /// Schema: https://opendatafabric.org/schemas/auth/v1alpha1/PolicySpecInput
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum PolicySpecInput {
         Generic(auth::PolicySpecInputGeneric),
         Cedar(auth::PolicySpecInputCedar),
@@ -929,7 +929,7 @@ pub mod data {
     /// of the data in chunks.
     ///
     /// Schema: https://opendatafabric.org/schemas/data/v1alpha1/DataType
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum DataType {
         Binary(data::DataTypeBinary),
         Bool(data::DataTypeBool),
@@ -1262,7 +1262,7 @@ pub mod data {
     /// Defines the unit of measurement of time
     ///
     /// Schema: https://opendatafabric.org/schemas/data/v1alpha1/TimeUnit
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum TimeUnit {
         Second,
         Millisecond,
@@ -1327,7 +1327,7 @@ pub mod datasets {
     /// Defines the source of attachment files.
     ///
     /// Schema: https://opendatafabric.org/schemas/datasets/v1alpha1/Attachments
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum Attachments {
         Embedded(datasets::AttachmentsEmbedded),
     }
@@ -1408,7 +1408,7 @@ pub mod datasets {
     /// Represents type of the dataset.
     ///
     /// Schema: https://opendatafabric.org/schemas/datasets/v1alpha1/DatasetKind
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, strum::IntoStaticStr)]
     pub enum DatasetKind {
         Root,
         Derivative,
@@ -1639,7 +1639,7 @@ pub mod datasets {
     /// Represents a transaction that occurred on a dataset.
     ///
     /// Schema: https://opendatafabric.org/schemas/datasets/v1alpha1/MetadataEvent
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum MetadataEvent {
         AddData(datasets::AddData),
         ExecuteTransform(datasets::ExecuteTransform),
@@ -1877,7 +1877,7 @@ pub mod datasets {
     /// Engine-specific processing queries that shape the resulting data.
     ///
     /// Schema: https://opendatafabric.org/schemas/datasets/v1alpha1/Transform
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum Transform {
         Sql(datasets::TransformSql),
     }
@@ -1990,7 +1990,7 @@ pub mod engines {
     /// Sent by an engine to coordinator when performing the raw query operation
     ///
     /// Schema: https://opendatafabric.org/schemas/engines/v1alpha1/RawQueryResponse
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum RawQueryResponse {
         Progress(engines::RawQueryResponseProgress),
         Success(engines::RawQueryResponseSuccess),
@@ -2103,7 +2103,7 @@ pub mod engines {
     /// Sent by an engine to coordinator when performing the data transformation
     ///
     /// Schema: https://opendatafabric.org/schemas/engines/v1alpha1/TransformResponse
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum TransformResponse {
         Progress(engines::TransformResponseProgress),
         Success(engines::TransformResponseSuccess),
@@ -2317,7 +2317,7 @@ pub mod flows {
     /// Overall execution status of the FlowRun.
     ///
     /// Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowRunStatus#/$defs/Value
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum FlowRunStatusValue {
         Waiting,
         Running,
@@ -2419,7 +2419,7 @@ pub mod flows {
     /// Overall operational status of the Flow.
     ///
     /// Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowStatus#/$defs/Value
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum FlowStatusValue {
         Active,
         Paused,
@@ -2428,7 +2428,7 @@ pub mod flows {
     /// Condition that causes a flow to be executed.
     ///
     /// Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowTrigger
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum FlowTrigger {
         Manual(flows::FlowTriggerManual),
         Schedule(flows::FlowTriggerSchedule),
@@ -2488,7 +2488,7 @@ pub mod flows {
     /// Condition that causes a flow to be executed.
     ///
     /// Schema: https://opendatafabric.org/schemas/flows/v1alpha1/FlowTriggerInput
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum FlowTriggerInput {
         Manual(flows::FlowTriggerInputManual),
         Schedule(flows::FlowTriggerInputSchedule),
@@ -2983,7 +2983,7 @@ pub mod flows {
     /// Type of the backoff scaling.
     ///
     /// Schema: https://opendatafabric.org/schemas/flows/v1alpha1/RetryBackoff
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum RetryBackoff {
         Linear,
         Exponential,
@@ -3058,7 +3058,7 @@ pub mod legacy {
     /// Defines the external source of data.
     ///
     /// Schema: https://opendatafabric.org/schemas/legacy/v0/FetchStep
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum FetchStep {
         Url(legacy::FetchStepUrl),
         FilesGlob(legacy::FetchStepFilesGlob),
@@ -3421,7 +3421,7 @@ pub mod resources {
     /// Represents the reconciliation or deletion phase of a resource.
     ///
     /// Schema: https://opendatafabric.org/schemas/resources/v1alpha1/ResourcePhase
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum ResourcePhase {
         Pending,
         Reconciling,
@@ -3542,7 +3542,7 @@ pub mod sources {
     /// Defines a compression algorithm.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/CompressionFormat
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum CompressionFormat {
         Gzip,
         Zip,
@@ -3562,7 +3562,7 @@ pub mod sources {
     /// Defines the external source of data.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/EventTimeSource
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum EventTimeSource {
         FromMetadata(sources::EventTimeSourceFromMetadata),
         FromPath(sources::EventTimeSourceFromPath),
@@ -3604,7 +3604,7 @@ pub mod sources {
     /// Defines the point where data enters the system.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/Ingress
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum Ingress {
         Url(sources::IngressUrl),
         FilesGlob(sources::IngressFilesGlob),
@@ -3625,7 +3625,7 @@ pub mod sources {
     /// Buffer configuration for holding pushed records until they are ingested.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/IngressBuffer
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum IngressBuffer {
         Memory(sources::IngressBufferMemory),
     }
@@ -3744,7 +3744,7 @@ pub mod sources {
     /// already exists in the dataset.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/MergeStrategy
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum MergeStrategy {
         Append(sources::MergeStrategyAppend),
         Ledger(sources::MergeStrategyLedger),
@@ -3851,7 +3851,7 @@ pub mod sources {
     /// MQTT quality of service class.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/MqttQos
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum MqttQos {
         AtMostOnce,
         AtLeastOnce,
@@ -3891,7 +3891,7 @@ pub mod sources {
     /// Defines the steps to prepare raw data for ingestion.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/PrepStep
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum PrepStep {
         Decompress(sources::PrepStepDecompress),
         Pipe(sources::PrepStepPipe),
@@ -3924,7 +3924,7 @@ pub mod sources {
     /// Defines how raw data should be read into the structured form.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/ReadStep
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum ReadStep {
         Csv(sources::ReadStepCsv),
         GeoJson(sources::ReadStepGeoJson),
@@ -4388,7 +4388,7 @@ pub mod sources {
     /// Defines how external data should be cached.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/SourceCaching
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum SourceCaching {
         Forever(sources::SourceCachingForever),
     }
@@ -4405,7 +4405,7 @@ pub mod sources {
     /// Specifies how input files should be ordered before ingestion.
     ///
     /// Schema: https://opendatafabric.org/schemas/sources/v1alpha1/SourceOrdering
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum SourceOrdering {
         ByEventTime,
         ByName,
@@ -4531,7 +4531,7 @@ pub mod storage {
     /// Defines a storage volume where data can be stored and its access credentials.
     ///
     /// Schema: https://opendatafabric.org/schemas/storage/v1alpha1/PersistentVolumeSpec
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum PersistentVolumeSpec {
         S3(storage::PersistentVolumeSpecS3),
     }
@@ -4542,7 +4542,7 @@ pub mod storage {
     /// Defines a storage volume where data can be stored and its access credentials.
     ///
     /// Schema: https://opendatafabric.org/schemas/storage/v1alpha1/PersistentVolumeSpecInput
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum PersistentVolumeSpecInput {
         S3(storage::PersistentVolumeSpecInputS3),
     }
@@ -4610,7 +4610,7 @@ pub mod tasks {
     /// Determines how a flow run proceeds when a task finishes with a `Failed` outcome.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/FailureBehavior
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum FailureBehavior {
         Fail,
         Continue,
@@ -4619,7 +4619,7 @@ pub mod tasks {
     /// Determines how a flow run proceeds when a task finishes with a `NoOp` outcome.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/NoOpBehavior
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum NoOpBehavior {
         Continue,
         Break,
@@ -4628,7 +4628,7 @@ pub mod tasks {
     /// Credentials used to access a remote location during a sync.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/SyncAuth
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum SyncAuth {
         Bearer(tasks::SyncAuthBearer),
         Aws(tasks::SyncAuthAws),
@@ -4698,7 +4698,7 @@ pub mod tasks {
     /// Credentials used to access a remote location during a sync.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/SyncAuthInput
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum SyncAuthInput {
         Bearer(tasks::SyncAuthInputBearer),
         Aws(tasks::SyncAuthInputAws),
@@ -4793,7 +4793,7 @@ pub mod tasks {
     /// Result of the execution of a task.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/TaskOutcome
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum TaskOutcome {
         Success(tasks::TaskOutcomeSuccess),
         Failed(tasks::TaskOutcomeFailed),
@@ -4852,7 +4852,7 @@ pub mod tasks {
     /// An individual work item to be executed as part of a flow.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpec
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum TaskSpec {
         Ingest(tasks::TaskSpecIngest),
         Transform(tasks::TaskSpecTransform),
@@ -5054,7 +5054,7 @@ pub mod tasks {
     /// An individual work item to be executed as part of a flow.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/TaskSpecInput
-    #[derive(Clone, PartialEq, Eq, Debug)]
+    #[derive(Clone, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum TaskSpecInput {
         Ingest(tasks::TaskSpecInputIngest),
         Transform(tasks::TaskSpecInputTransform),
@@ -6048,7 +6048,7 @@ pub mod tasks {
     /// Execution phase of a task.
     ///
     /// Schema: https://opendatafabric.org/schemas/tasks/v1alpha1/TaskStatus
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr)]
     pub enum TaskStatus {
         Pending,
         Queued,

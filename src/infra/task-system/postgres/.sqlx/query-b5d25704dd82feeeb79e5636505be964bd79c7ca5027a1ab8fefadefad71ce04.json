@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM task_queue WHERE task_id = $1 AND claim_token IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5d25704dd82feeeb79e5636505be964bd79c7ca5027a1ab8fefadefad71ce04"
+}

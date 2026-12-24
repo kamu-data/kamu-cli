@@ -39,6 +39,7 @@ use kamu_resources::{
     ResourceRef,
     ResourceSchemaProvider,
     ResourceScope,
+    ResourceSearchFilter,
     ResourceSnapshot,
     ResourceSummaryRow,
     ResourceVisibility,
@@ -613,7 +614,7 @@ impl GenericResourceQueryService for TouchRecordingQueryService {
 
     async fn find_resource_handles_by_ids(
         &self,
-        account_id: &odf::AccountID,
+        account_id: Option<&odf::AccountID>,
         ids: &[ResourceID],
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         self.inner
@@ -647,11 +648,11 @@ impl GenericResourceQueryService for TouchRecordingQueryService {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceHandleRow>, InternalError> {
         self.inner
-            .search_resource_handles(account_id, scope, visibility, owner_id, pagination)
+            .search_resource_handles(account_id, scope, visibility, filter, pagination)
             .await
     }
 
@@ -660,10 +661,10 @@ impl GenericResourceQueryService for TouchRecordingQueryService {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
     ) -> Result<usize, InternalError> {
         self.inner
-            .count_search_resource_handles(account_id, scope, visibility, owner_id)
+            .count_search_resource_handles(account_id, scope, visibility, filter)
             .await
     }
 
@@ -707,11 +708,11 @@ impl GenericResourceQueryService for TouchRecordingQueryService {
         account_id: &odf::AccountID,
         scope: &ResourceScope,
         visibility: ResourceVisibility,
-        owner_id: Option<ResourceID>,
+        filter: &ResourceSearchFilter,
         pagination: PaginationOpts,
     ) -> Result<Vec<ResourceSnapshot>, InternalError> {
         self.inner
-            .list_snapshots(account_id, scope, visibility, owner_id, pagination)
+            .list_snapshots(account_id, scope, visibility, filter, pagination)
             .await
     }
 

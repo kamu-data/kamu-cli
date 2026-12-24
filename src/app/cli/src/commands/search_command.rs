@@ -17,7 +17,7 @@ use kamu_accounts::{Principal, make_search_security_context};
 use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_datasets::DatasetSearchService;
 
-use super::{CLIError, Command, common};
+use super::{CLIError, Command};
 use crate::output::*;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -142,13 +142,13 @@ impl SearchCommand {
                 ColumnFormat::new().with_style_spec("l"), // Description
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity), // Blocks
+                    .with_value_fmt_t(Humanize::quantity), // Blocks
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_quantity), // Records
+                    .with_value_fmt_t(Humanize::quantity), // Records
                 ColumnFormat::new()
                     .with_style_spec("r")
-                    .with_value_fmt_t(common::humanize_data_size), // Size
+                    .with_value_fmt_t(Humanize::data_size), // Size
             ]);
 
         let mut alias = Vec::new();
@@ -160,7 +160,7 @@ impl SearchCommand {
 
         for ds in result.datasets {
             alias.push(ds.alias.to_string());
-            kind.push(ds.kind.map(|k| format!("{k:?}")));
+            kind.push(ds.kind.map(<&str>::from));
             description.push(Option::<String>::None);
             blocks.push(ds.num_blocks);
             records.push(ds.num_records);

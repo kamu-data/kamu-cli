@@ -120,3 +120,40 @@ fn test_resource_owner_ref_matches() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn test_dataset_ref_parses_the_short_form() {
+    use std::str::FromStr;
+
+    use opendatafabric_metadata::auth::AccountName;
+    use opendatafabric_metadata::datasets::DatasetRef;
+    use opendatafabric_metadata::resources::ResourceName;
+
+    let cases = [
+        (
+            "Dataset:alice/foo",
+            Some(DatasetRef {
+                account: Some(AccountName::new_unchecked("alice").into()),
+                name: Some(ResourceName::new_unchecked("foo")),
+                ..Default::default()
+            }),
+        ),
+        (
+            "dataset:foo",
+            Some(DatasetRef {
+                name: Some(ResourceName::new_unchecked("foo")),
+                ..Default::default()
+            }),
+        ),
+        ("Storage:alice/foo", None),
+        ("alice/foo", None),
+        ("Dataset:", None),
+        ("", None),
+    ];
+
+    for (input, expected) in cases {
+        assert_eq!(DatasetRef::from_str(input).ok(), expected, "{input}");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::io::stdout;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,6 +17,8 @@ use internal_error::{InternalError, ResultIntoInternal};
 
 use super::records_writers::*;
 pub use super::records_writers::{ColumnFormat, RecordsFormat};
+use super::{LinesFormat, StreamingLinesWriter, StreamingTableWriter};
+use crate::CLIError;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -72,6 +75,30 @@ impl OutputConfig {
                 unimplemented!("Parquet format is applicable for data export only")
             }
         }
+    }
+
+    /// A writer for output that has no end: each batch is printed at once. Fails
+    /// for the formats that are complete only with their last record
+    pub fn get_streaming_records_writer(
+        &self,
+        fmt: RecordsFormat,
+    ) -> Result<Box<dyn RecordsWriter + Send>, CLIError> {
+        // A reader that stops early (`| head`) ends the command, as in `kamu log`
+        let out = pipecheck::wrap(stdout());
+        Ok(match self.format {
+            OutputFormat::Csv => Box::new(StreamingLinesWriter::new(LinesFormat::Csv, out)),
+            OutputFormat::NdJson => Box::new(StreamingLinesWriter::new(LinesFormat::NdJson, out)),
+            OutputFormat::Table => Box::new(StreamingTableWriter::new(fmt, out)),
+            format @ (OutputFormat::Json
+            | OutputFormat::JsonSoA
+            | OutputFormat::JsonAoA
+            | OutputFormat::Parquet) => {
+                return Err(CLIError::usage_error(format!(
+                    "Output format `{format}` cannot be used with --watch, use `table`, `ndjson` \
+                     or `csv`"
+                )));
+            }
+        })
     }
 }
 

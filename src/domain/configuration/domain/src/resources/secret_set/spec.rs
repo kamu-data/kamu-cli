@@ -45,10 +45,10 @@ kamu_resources::declare_rfc_spec_newtype!(
 );
 
 impl kamu_resources::ResourceSpecFromInput<SecretSetSpecInput> for SecretSetSpec {
-    fn from_input(input: SecretSetSpecInput) -> Self {
-        Self(odf::metadata::config::SecretSetSpec {
+    fn try_from_input(input: SecretSetSpecInput) -> Result<Self, InternalError> {
+        Ok(Self(odf::metadata::config::SecretSetSpec {
             secrets: input.0.secrets,
-        })
+        }))
     }
 
     fn into_input(self) -> SecretSetSpecInput {

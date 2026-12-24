@@ -59,7 +59,6 @@ testing = [
     "dep:kamu-datasets-services",
     # Deps: 3-rd party
     "dep:bon",
-    "dep:mockall",
     "dep:oop",
     # Features
     "kamu-accounts/testing",
@@ -99,7 +98,6 @@ time-source = { workspace = true }
 async-recursion = "1"
 async-stream = "0.3"
 async-trait = "0.1"
-aws-credential-types = { version = "1" }
 bytes = "1"
 cfg-if = "1" # Conditional compilation
 cheap-clone = { version = "1", default-features = false, features = [
@@ -189,7 +187,6 @@ kamu-accounts-inmem = { optional = true, workspace = true, default-features = fa
 kamu-accounts-services = { optional = true, workspace = true, default-features = false }
 kamu-auth-rebac-services = { optional = true, workspace = true }
 kamu-datasets-services = { optional = true, workspace = true, default-features = false }
-mockall = { optional = true, version = "0.15", default-features = false }
 oop = { optional = true, version = "0.0.2" }
 rumqttc = { optional = true, version = "0.25", default-features = false, features = [
 ] }
@@ -230,7 +227,6 @@ indoc = "2"
 libunftp = { version = "0.25", default-features = false, features = [
     "aws_lc_rs",
 ] }
-mockall = { version = "0.15", default-features = false }
 nanoid = "0.5"
 pretty_assertions = { version = "1", default-features = false, features = [
     "std",

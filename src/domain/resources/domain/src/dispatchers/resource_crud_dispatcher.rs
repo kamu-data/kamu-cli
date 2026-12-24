@@ -27,7 +27,7 @@ use crate::{
     ResourceHeadersValidationError,
     ResourceID,
     ResourceIDNotFoundError,
-    ResourceListScope,
+    ResourceListTargets,
     ResourceOperationError,
     ResourceTypeMismatchError,
     ResourceTypeSelectorRaw,
@@ -39,6 +39,10 @@ use crate::{
 #[async_trait::async_trait]
 pub trait ResourceCrudDispatcher: Send + Sync {
     fn schema(&self) -> &'static TypeUri;
+
+    /// Whether resources of the type may work on a dataset, by
+    /// [`DeclarativeResource::TARGET_DATASET_ID`](crate::DeclarativeResource::TARGET_DATASET_ID)
+    fn has_target_datasets(&self) -> bool;
 
     async fn plan_apply(
         &self,
@@ -89,7 +93,7 @@ pub trait ResourceCrudDispatcher: Send + Sync {
         &self,
         principal: &odf::metadata::auth::PrincipalHandle,
         account: &odf::ResourceOwnerHandle,
-        scope: &ResourceListScope,
+        targets: Option<&ResourceListTargets>,
     ) -> Result<(), ResourceOperationError>;
 }
 

@@ -11,6 +11,7 @@ use std::marker::PhantomData;
 
 use dill::CatalogBuilder;
 use kamu_resources::{
+    RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE,
     RESOURCE_ANNOTATION_DESCRIPTION_SCHEMA_URI,
     RESOURCE_CONDITION_RECONCILIATION_ERROR_SCHEMA_URI,
     RESOURCE_LABEL_ENVIRONMENT_SCHEMA_URI,
@@ -232,7 +233,10 @@ fn test_built_in_condition_types_resolve_under_their_type_uri() {
 #[test]
 fn test_condition_meta_by_registration_and_by_uri() {
     let harness = ExtensionRegistryHarness::built_ins();
-    let reconciliation_error_meta = ResourceConditionSchemaMeta { carried: true };
+    let reconciliation_error_meta = ResourceConditionSchemaMeta {
+        carried: true,
+        max_serialized_size: Some(RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE),
+    };
 
     let reconciliation_error = harness.resolve_uri(
         ResourceExtensionKind::Condition,
@@ -280,6 +284,16 @@ fn test_condition_without_condition_meta_fails_registry_construction() {
 fn test_label_with_condition_meta_fails_registry_construction() {
     ExtensionRegistryHarness::with_test_dispatchers(|b| {
         b.add::<ResourceExtensionSchemaDispatcherImpl<LabelWithConditionMetaSchema>>();
+    });
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test]
+#[should_panic(expected = "declares a maximum size of 0")]
+fn test_condition_with_zero_size_limit_fails_registry_construction() {
+    ExtensionRegistryHarness::with_test_dispatchers(|b| {
+        b.add::<ResourceExtensionSchemaDispatcherImpl<ConditionWithZeroSizeSchema>>();
     });
 }
 
@@ -652,7 +666,21 @@ declare_test_schema!(
     ANY_TIER_SCHEMA_ID,
     Label,
     ANY_TIER_APPLICATIONS,
-    Some(ResourceConditionSchemaMeta { carried: true })
+    Some(ResourceConditionSchemaMeta {
+        carried: true,
+        max_serialized_size: None,
+    })
+);
+
+declare_test_schema!(
+    ConditionWithZeroSizeSchema,
+    TEST_CONDITION_SCHEMA_ID,
+    Condition,
+    ANY_TIER_APPLICATIONS,
+    Some(ResourceConditionSchemaMeta {
+        carried: false,
+        max_serialized_size: Some(0),
+    })
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

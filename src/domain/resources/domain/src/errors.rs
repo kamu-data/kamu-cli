@@ -11,6 +11,7 @@ use event_sourcing::{LoadError, Projection};
 
 use crate::{
     ParseResourceSchemaError,
+    ResourceConditionTooLargeError,
     ResourceExtensionKind,
     ResourceExtensionValueError,
     ResourceID,
@@ -156,6 +157,9 @@ pub enum ResourceDurableStateValidationError {
         key: TypeRef,
         error: ResourceExtensionValueError,
     },
+
+    #[error(transparent)]
+    ConditionTooLarge(#[from] ResourceConditionTooLargeError),
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

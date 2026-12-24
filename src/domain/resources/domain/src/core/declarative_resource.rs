@@ -21,6 +21,11 @@ use crate::{
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// Takes the dataset a resource works on from its spec, if it has one
+pub type TargetDatasetIdFn<TSpec> = fn(&TSpec) -> Option<odf::DatasetID>;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 pub trait DeclarativeResource:
     Sized + Send + Sync + std::fmt::Debug + AsRef<Self::ResourceState>
 {
@@ -44,6 +49,12 @@ pub trait DeclarativeResource:
     /// The type's retention policy, which the node's configuration may
     /// override; `None` takes the node's default
     const RETENTION_POLICY: Option<ResourceRetentionPolicy> = None;
+
+    /// Takes the dataset a resource works on from its spec; `None` for a type
+    /// whose resources work on no dataset. Searches filter by it, and may list
+    /// such resources to whoever can read the dataset, if the type's
+    /// [`ResourceOperationGuard`](crate::ResourceOperationGuard) allows it
+    const TARGET_DATASET_ID: Option<TargetDatasetIdFn<Self::Spec>> = None;
 
     /// Decides whether an apply may change the spec of an existing resource
     /// from `current` to `new`, which always differ. `new` is prepared but not
@@ -114,10 +125,13 @@ pub trait DeclarativeResourceState: Send + Sync + std::fmt::Debug {
 /// [`ResourceSpecPreApply`](crate::ResourceSpecPreApply). Mirrors
 /// `ResourceHeadersExt::from_input`. For resource types where `Spec` and
 /// `SpecInput` are the same type, this is the identity conversion.
-pub trait ResourceSpecFromInput<TInput> {
-    fn from_input(input: TInput) -> Self;
+pub trait ResourceSpecFromInput<TInput>: Sized {
+    /// Fails when the input is not in the form the type stores, e.g. a
+    /// reference its pre-apply hook should have resolved. A stored spec that
+    /// fails here does not load.
+    fn try_from_input(input: TInput) -> Result<Self, InternalError>;
 
-    /// Inverse of `from_input`, used to re-derive a `SpecInput` from
+    /// Inverse of `try_from_input`, used to re-derive a `SpecInput` from
     /// already-resolved server state. Not guaranteed lossless for types where
     /// `Spec` carries server-owned fields with no `SpecInput` counterpart.
     fn into_input(self) -> TInput;
@@ -133,8 +147,8 @@ pub trait ResourceSpecFromInput<TInput> {
 macro_rules! declare_identity_resource_spec_from_input {
     ($ty:ty) => {
         impl $crate::ResourceSpecFromInput<$ty> for $ty {
-            fn from_input(input: Self) -> Self {
-                input
+            fn try_from_input(input: Self) -> Result<Self, ::internal_error::InternalError> {
+                Ok(input)
             }
 
             fn into_input(self) -> Self {

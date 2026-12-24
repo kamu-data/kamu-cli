@@ -13,11 +13,12 @@ Kubernetes-inspired subsystem for *declarative* management of arbitrary "resourc
 authors a **manifest** (`$schema` + `headers` + `spec`); the framework stores it as an event-sourced
 aggregate, fills in server-owned headers (id, timestamps, `generation`) and an **initial**
 server-owned `status`, then **asynchronously reconciles** it toward the desired state (the status
-progresses `Pending → Reconciling → Ready`, or `Failed`/`Degraded`). Every type (today: `VariableSet`, `SecretSet`, `Storage`)
-implements a small set of traits and registers a **dispatcher** keyed by its canonical schema URL.
+progresses `Pending → Reconciling → Ready`, or `Failed`/`Degraded`). Every type (today: `VariableSet`,
+`SecretSet`, `Storage`, `Task`) implements a small set of traits and registers a **dispatcher** keyed
+by its canonical schema URL.
 All callers — the CLI and the GraphQL API — go through a single seam, the **`ResourceFacade`** trait,
-which has an in-process (`Local`) implementation and a `RemoteGraphql` implementation that talks to
-a remote server.
+which has an in-process implementation (`LocalResourceFacadeImpl`) and one that talks to a remote
+server (`RemoteGraphqlResourceFacadeImpl`).
 
 **Where to start reading, by intent:**
 
@@ -30,6 +31,8 @@ a remote server.
 | Understand account scoping & permissions | [§7 Account resolution & authorization](#7-account-resolution--authorization) |
 | Trace an `apply` / reconcile end-to-end | [§13 Data flow](#13-data-flow-walkthroughs) |
 | Understand how a resource is deleted and purged | [(c) Deletion](#c-deletion), [Purge](#purge) |
+| Know how `--wait` and `--watch` follow resources | [(d) Waiting and watching](#d-waiting-and-watching) |
+| Work on the `Task` type | [Task resources](task-resources.md) |
 | Add a new resource type | [§14 Concrete types + recipe](#14-concrete-resource-types-kamu-configuration) |
 | Find the file for X | [§16 Reference map](#16-filecrate-reference-map) |
 | Filter by label (`-l`, wire, storage) | [Resource label filtering](resources-label-filtering.md) |
@@ -88,6 +91,7 @@ make clippy
     - [Canonical manifest documents](#canonical-manifest-documents)
     - [(b) Reconciliation](#b-reconciliation)
     - [(c) Deletion](#c-deletion)
+    - [(d) Waiting and watching](#d-waiting-and-watching)
     - [Outbox connections](#outbox-connections)
     - [How reconciliation is scheduled](#how-reconciliation-is-scheduled)
     - [Lifecycle state machine](#lifecycle-state-machine)
@@ -170,7 +174,9 @@ long-term goal. This page documents what exists now.
   `Pending`, with the conditions its `Created` event carries ([Events](#events)). Only the persisted
   `ResourceSnapshot` row holds an `Option` (`None` before the first write completes).
 - The built-in ODF `ReconciliationError` condition (`code`, `message`) is present while the latest
-  reconciliation or cleanup has failed; only the framework writes it.
+  reconciliation or cleanup has failed; only the framework writes it. Its message is cut, with a
+  trailing `…`, to fit the condition's size limit (`new_reconciliation_error`), so a failure can
+  always be recorded.
 - The Kamu `CreationProvenance` condition records who created the resource and through which
   boundary ([§5, Creation provenance](#creation-provenance)).
 
@@ -275,9 +281,12 @@ behavior (verified by the same contract tests — see [§15](#15-tests)).
 | --- | --- | --- |
 | `kamu-resources` | `src/domain/resources/domain` | Base domain model: traits, values, manifests, events, repo & dispatcher interfaces, use-case traits, messages. |
 | `kamu-resources-services` | `src/domain/resources/services` | Implementations: the generic per-type components (event store bridge, persistence, query services, use cases, dispatchers, the simple controller) and their registration, the dispatcher registry, message handlers. |
-| `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait + `Local` and `RemoteGraphql` implementations. |
+| `kamu-resources-facade` | `src/domain/resources/facade` | The `ResourceFacade` trait and its local implementation. |
+| `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql` | The remote implementation of `ResourceFacade`, over GraphQL. |
 | `kamu-resources-facade-tests` | `src/domain/resources/facade-tests` | Cross-implementation contract tests enforcing local/remote symmetry for covered behavior. |
 | `kamu-configuration` / `kamu-configuration-services` | `src/domain/configuration/{domain,services}` | Concrete types: `VariableSet`, `SecretSet`. |
+| `kamu-storage` / `kamu-storage-services` | `src/domain/storage/{domain,services}` | Concrete type `Storage`, incomplete ([§14](#14-concrete-resource-types-kamu-configuration)). |
+| `kamu-task-system` / `kamu-task-system-services` | `src/domain/task-system/{domain,services}` | Concrete type `Task`, next to the flow system's tasks ([task-resources.md](task-resources.md#2-task-resource)). |
 
 ---
 
@@ -300,12 +309,17 @@ per-kind variation to parameterize over. `status()` returns the concrete `Resour
 request; it is validated and linted (`ResourceValidateSpec`/`ResourceLinterSpec` run against
 `SpecInput`, not `Spec`), carried unconverted through `ApplyResourceParams` and into the
 `Created`/`SpecUpdated` events, and converted to `Spec` exactly once — lazily, at projection/replay
-time (`ResourceSpecFromInput::from_input`, called from `project_resource_state` in
+time (`ResourceSpecFromInput::try_from_input`, called from `project_resource_state` in
 `core/resource_state_projector.rs`) — mirroring how `ResourceHeadersInput` is threaded through
 events and converted to `ResourceHeaders` via `ResourceHeaders::from_input` at the same projection
 step (see below). `VariableSet` and `SecretSet` declare `SpecInput` as a separate newtype,
 field-identical to `Spec`, so validation and linting attach to the write-path type. `Storage` uses
 one type for both, with the identity conversion from `declare_identity_resource_spec_from_input!`.
+The conversion may fail: `Task`'s `SpecInput` holds a manifest or the canonical form, and only its
+pre-apply produces the canonical one, so a stored manifest fails to project as an invariant
+violation and the resource does not load. The conversion checks nothing that a later version may
+tighten: such rules belong in `ResourceValidateSpec::validate`, which runs when a spec is written, or
+resources already stored would stop loading.
 
 **Validating an update.** A create runs `ResourceValidateSpec::validate`; an update that
 [changes the spec](#spec-changes) runs `validate_update(current)`, where `current` is the stored spec in input form. Its default is
@@ -373,8 +387,11 @@ A type may have one `ResourceSpecPreApply`
 ([`use_cases/resource_spec_pre_apply.rs`](/src/domain/resources/domain/src/use_cases/resource_spec_pre_apply.rs)),
 a DI component that the apply planner runs first in both plan and apply, before validation. It may use
 other services, so it fills defaults, resolves references to identities, and encrypts secrets. It
-gets the account and the current spec, and it may reject.
+gets the applying principal, the account and the current spec, and it may reject.
 
+- **It runs before the [operation guard](#per-type-guard-and-placement).** What its answers reveal
+  about the objects a spec refers to, they reveal to a principal the guard may still refuse. A
+  reference to an object the principal cannot read is answered as missing (`TaskSpecPreApply`).
 - **What is equivalent comes back in its stored form.** Otherwise applying the same manifest again
   would change the resource, or, for an immutable spec, be rejected. A reference by ID or DID that
   matches the stored one is kept without being resolved, so it is a no-op even after its object was
@@ -384,7 +401,7 @@ gets the account and the current spec, and it may reject.
 - **Preparing a prepared spec again changes nothing.**
 - **It has no side effects.** It runs for plans too, again when [placement](#per-type-guard-and-placement)
   moves the resource to another account, and again in an apply that loses a race for its name.
-- **Defaults are filled here, never in `ResourceSpecFromInput::from_input`.** That runs on every
+- **Defaults are filled here, never in `ResourceSpecFromInput::try_from_input`.** That runs on every
   replay, so changing a default there would change specs already stored.
 - **A default of a field the type does not allow to [change](#spec-changes) never changes.** Applying
   again a manifest that omits the field would be rejected.
@@ -454,6 +471,14 @@ neither deletes nor blocks anything by it. Accounts are a different kind of owne
 [searches by owner](#10-facade-kamu-resources-facade). `ResourcePersistenceService` writes it
 when the owners change. The owned resource must exist; the owner may be gone.
 
+### Target dataset
+
+A type whose resources work on a dataset takes it from the spec in
+`DeclarativeResource::TARGET_DATASET_ID`, by default none. `resource_target_datasets_projection`
+indexes it for [searches by target](#10-facade-kamu-resources-facade), and
+`ResourcePersistenceService` writes it when the target changes. The dataset belongs to another
+context and may be gone. Only `Task` has a target.
+
 ### Events
 
 `ResourceEvent<TSpec>` is the event-sourcing alphabet:
@@ -478,8 +503,8 @@ when the owners change. The owned resource must exist; the owner may be gone.
 `Created.spec` and `SpecUpdated.new_spec` are instantiated with `R::SpecInput`, not `R::Spec` — the
 event log stores what was submitted, as [prepared](#preparing-a-spec), same as
 `Created.headers`/`HeadersUpdated.new_headers` store `ResourceHeadersInput`. The `ResourceState`
-projection folds these into current state, converting `SpecInput` -> `Spec` (and `HeadersInput` ->
-`Headers`) at fold time — see `Spec` vs `SpecInput` above.
+projection folds these into current state, converting `SpecInput` -> `Spec` (and `ResourceHeadersInput`
+-> `ResourceHeaders`) at fold time — see `Spec` vs `SpecInput` above.
 
 ### Creation provenance
 
@@ -548,7 +573,8 @@ their counts take a `ResourceVisibility`:
 
 **Label filters apply only to scoped searches**, never to direct identity reads: the scoped calls
 carry their pairs per row inside `ResourceScope`, while the by-id/by-name reads take none at all.
-The same calls take an optional owner ID, which narrows every row.
+The same calls take a `ResourceSearchFilter`, an optional owner ID and target dataset IDs that apply
+to every row.
 
 `ResourceRepository::find_unsettled_resource_ids` finds the resources a controller must act on at
 startup; see [Unsettled resources](#unsettled-resources).
@@ -653,8 +679,9 @@ it ([§8](#8-rename--conflict-rules)).
   carries it.
 - Completing the deletion sets `deleted_at`. The deleted resource keeps its name, so several
   deleted resources and a live one may carry the same name.
-- A deleted resource keeps its rows in `resource_labels_projection` and
-  `resource_owners_projection`, so label selectors and searches by owner find it.
+- A deleted resource keeps its rows in `resource_labels_projection`, `resource_owners_projection`
+  and `resource_target_datasets_projection`, so label selectors and searches by owner or target
+  find it.
 - Names, searches and listings hide resources whose deletion was requested unless asked; see
   [Repository](#repository). The summary counts them as `deleting` and `deleted`, and the total
   includes both.
@@ -733,9 +760,8 @@ time. It never runs controller logic. Each batch is one transaction:
    found the same resources, the second waits for the first's rows and claims none of them, so
    each resource is purged once. The in-memory repository fails the second commit instead.
 3. Delete the claimed resources' events (`delete_events_of_resources`).
-4. Delete their rows (`purge_resources`). The repository first calls every registered
-   `ResourceRemovalListener` with the IDs, then deletes the rows, which take their labels, owners
-   and configuration projections with them by cascade.
+4. Delete their rows (`purge_resources`), which take their labels, owners and configuration
+   projections with them by cascade.
 5. Post one `Purged` lifecycle message per type of the batch, and report the removed counts by
    type and whether more is due. No consumer acts on `Purged` yet: it is the only way for a later
    one, such as a cascade to owned resources or a cache outside the node, to learn that a resource
@@ -761,16 +787,16 @@ owns, and the row goes with the owned resource.
 | By the purge itself | `resource_events` |
 | They outlive the resource, with the reason | `accounts`, `dataset_entries`: the permanent resource IDs of accounts and datasets, which are not stored as resources |
 
-The contract test reads the migrated schema of each database (`test_*_resource_purge_contract.rs`)
+Both lists and the contract test are in the storage tests
+([`resource_keyed_table.rs`](/src/infra/resources/repo-tests/src/resource_keyed_table.rs)). The
+test reads the migrated schema of each database (`test_*_resource_purge_contract.rs`)
 and fails for a resource-keyed table that is neither, and for a declaration that matches no such
 table or column.
 
-**Removal listeners** follow `DatasetEntryRemovalListener` of the datasets context: the repository
-takes every `dyn ResourceRemovalListener` registered in its catalog. A database-backed repository
-registers as one only for a table without a cascade; the first such table adds a
-`ResourceKeyedTablePurge` variant to be declared with. The in-memory repositories of what cascades
-in SQL (the labels and owners projections, the configuration projections) register as listeners in
-every in-memory catalog, so that tests on the in-memory stack see purged resources gone everywhere.
+**In memory** there is no cascade. The in-memory repositories of what cascades in SQL (the labels and
+owners projections, the configuration projections) register as `ResourceRemovalListener`, a trait of
+`kamu-resources-inmem`, and the in-memory resource repository calls them on a purge. Tests on the
+in-memory stack therefore see purged resources gone everywhere.
 
 ### Unsettled resources
 
@@ -822,12 +848,15 @@ resolves account selectors; who may act on a resolved account is decided per typ
   (`CurrentAccountSubject`) and checks access for the `Principal` the CLI catalog registers beside
   it ([identity](identity.md#who-registers-it)); the same rules apply for cross-account targeting.
   Background work runs as `Principal::Node`, which the default rule lets target any account.
-- **UID belonging to a different account.** A lookup by UID finds the resource in any account,
-  then the operation guard decides whether the principal may read it there
-  ([below](#per-type-guard-and-placement)). A UID the principal may not read is reported as
-  **not-found** (`ResourceIDNotFoundError`), not "forbidden" — so existence is not leaked across
-  accounts. A UID of the wrong schema yields `ResourceTypeMismatchError` in the domain and
-  `ResourceLookupProblem::SchemaMismatch` at the facade boundary.
+- **UID belonging to a different account.** A ref with a UID and no account finds the resource in
+  any account, for get, render, handles and delete. Then the operation guard decides whether the
+  principal may read it there ([below](#per-type-guard-and-placement)), before its type or name is
+  compared with the ref. A UID the principal may not read is reported as **not-found**
+  (`ResourceIDNotFoundError`) for that ref alone, not "forbidden" — so existence is not leaked
+  across accounts. A ref that names an account finds the resource only there, and a search by UID
+  covers only the accounts of its selectors. A UID of the wrong schema yields
+  `ResourceTypeMismatchError` in the domain and `ResourceLookupProblem::SchemaMismatch` at the
+  facade boundary.
 - **Account-deletion cascade.** When an account is deleted, `RequestAccountResourcesDeletionUseCase`
   requests deletion of that account's resources (see [§13](#13-data-flow-walkthroughs)). Resources
   already being deleted are included again, which posts their message again; deleted ones are skipped,
@@ -852,16 +881,22 @@ Where each operation is decided:
 | --- | --- | --- |
 | Apply (plan alike) | In the apply use case, after placement: `Create`, or `Update` with the current resource | `AccountAccess`, the whole call |
 | Get, render, handles, delete | First `check_account` before the query: allowed, denied, or per resource. Per resource, each loaded resource after | On the account, the whole call. Per resource, an unreadable one is not found and a readable one is an `Access` problem of its item |
-| Search | One `List` per selector naming an account, on what it filters by (`ResourceListScope`) | The whole call |
+| Search | Once per account the selectors name and type they ask for: `List`, with the target datasets of the search, if any (`ResourceListTargets`) | The whole call |
 
 - **Placement runs after preparation.** The use case prepares the spec in the account the manifest
   names, or the caller's own, then places it. A manifest naming another account than the placement
   is rejected. One naming none moves there, so the current spec is looked up in the placed account
   and the spec is prepared again. Placing it again must give the same account.
 - **The default rule decides what has no type to ask:** a type-less ref or selector in another
-  account, the search's own-account default, and the summary.
+  account, the search's own-account default, and the summary. A search by target has types to ask:
+  there a type-less selector stands for every type with a [target dataset](#target-dataset).
 - **A guard never widens a query across accounts.** It decides which account may be used and
-  whether the caller may see a resource there; repository queries stay scoped to one account.
+  whether the caller may see a resource there. Searches and lookups by name stay scoped to the
+  accounts asked for; only a [lookup by UID](#7-account-resolution--authorization) finds the
+  account from the resource.
+- **An allowed `List` must not include a resource `Read` would hide.** A guard may allow more when
+  the search is filtered: `ResourceListTargets.all_readable` says that the principal may read every
+  target dataset, so `Task` lets them list the tasks of those datasets in any account.
 - **The principal of an apply** is the one in its `CreationProvenance`, so internal producers are
   checked as the node.
 - **An apply its caller has authorized** skips the check (`ApplyResourceAccessCheck::CheckedByCaller`).
@@ -1052,9 +1087,9 @@ would be the wrong one there. It calls the static
 `*_in` methods of
 [`ResourceDispatcherFactory`](/src/domain/resources/services/src/crud_dispatchers/resource_dispatcher_factory.rs).
 
-**Outbox consumers** (see [§13](#13-data-flow-walkthroughs)): `AccountLifecycleMessageConsumer`, and
-the [resource controller](#resource-controllers) of each type, which consumes that type's lifecycle
-messages.
+**Message handler** (an outbox consumer — see [§13](#13-data-flow-walkthroughs)):
+`AccountLifecycleMessageConsumer`. The resource lifecycle messages go to each type's
+[controller](#resource-controllers).
 
 **DI registration** — [`dependencies.rs`](/src/domain/resources/services/src/dependencies.rs) is the
 single place where this crate's `dill` catalog components (base query services, the cross-type use
@@ -1064,37 +1099,37 @@ registered separately by the type's own crate (see [§14](#14-concrete-resource-
 **Extension-schema registry.** Each label/annotation/condition schema is a marker type implementing
 `ResourceExtensionSchemaSpec` (its value type, schema ID, kind, document, applications and condition
 metadata), registered as `ResourceExtensionSchemaDispatcherImpl<S>`, a `ResourceExtensionSchemaDispatcher`
-found through the same dill metadata pattern as CRUD dispatchers. `ResourceExtensionSchemaRegistry` is
-a singleton component that collects every registered dispatcher from the catalog when it is first
-resolved. The registry parses const-friendly metadata
-into runtime records, checks duplicate schema IDs and short-name conflicts, requires condition
-metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
-exactly the condition schemas, and precomputes lookup
-indexes by URI plus short-name precedence tiers (exact resource type → versioned context → context →
-any resource). `ResourceExtensionSchemaResolver` sits on top of the registry: exact URI keys are
-strict (unknown / wrong-kind / inapplicable URIs reject), while unresolved short names are preserved
-as free-form extension keys with warnings. For registered labels and annotations the resolver also
-validates the JSON value through the schema dispatcher and rewrites the key to the canonical schema
-URI before headers are converted into maps. `ResourcePersistenceServiceImpl<R>` delegates to
-`ResourceDurableStateValidator` before create/save repository/event-store writes. It checks only
-the entries the write adds or changes, compared with the aggregate's stored state, so a schema
-change never blocks a write that leaves an entry alone, the deletion that removes it included.
-Registered label/annotation URIs and all condition URIs must resolve, apply to the resource
-schema, and validate through their dispatcher; registered short aliases are rejected as
-noncanonical durable state; unknown short label/annotation names remain free-form. The validator
-reports `ResourceDurableStateValidationError`, composed from existing domain errors such as
-`ParseResourceSchemaError`, `ResourceExtensionResolutionError`, and `ResourceExtensionValueError`.
-Persistence carries it as `ResourcePersistenceError::InvalidDurableState`; public use-case
-boundaries translate that into an internal error because user-authored paths should have been
-rejected earlier. Label indexing and filtering are implemented — see
-[§10](#10-facade-kamu-resources-facade) for the resolved-filter tree and the AND-only evaluation
-boundary.
+found through the same dill metadata pattern as CRUD dispatchers. `ResourceExtensionSchemaRegistry`
+is a singleton that collects every registered dispatcher when it is first resolved. It parses
+const-friendly metadata into runtime records, checks duplicate schema IDs and short-name conflicts,
+requires condition metadata (`ResourceConditionSchemaMeta`: whether messages carry the value) on
+exactly the condition schemas, and precomputes lookup indexes by URI plus short-name precedence
+tiers (exact resource type → versioned context → context → any resource).
+`ResourceExtensionSchemaResolver` sits on top of the registry: exact URI keys are strict (unknown /
+wrong-kind / inapplicable URIs reject), while unresolved short names are preserved as free-form
+extension keys with warnings. For registered labels and annotations the resolver also validates the
+JSON value through the schema dispatcher and rewrites the key to the canonical schema URI before
+headers are converted into maps. `ResourcePersistenceServiceImpl<R>` delegates to
+`ResourceDurableStateValidator` before create/save repository/event-store writes. It checks only the
+entries the write adds or changes, compared with the aggregate's stored state, so a schema change
+never blocks a write that leaves an entry alone, the deletion that removes it included. Registered
+label/annotation URIs and all condition URIs must resolve, apply to the resource schema, and
+validate through their dispatcher; registered short aliases are rejected as noncanonical durable
+state; unknown short label/annotation names remain free-form. Each added or changed condition must
+also fit its registration's size limit ([Condition size limits](#condition-size-limits)); loading
+never checks it. The validator reports `ResourceDurableStateValidationError`, composed from existing
+domain errors such as `ParseResourceSchemaError`, `ResourceExtensionResolutionError`, and
+`ResourceExtensionValueError`. Persistence carries it as
+`ResourcePersistenceError::InvalidDurableState`; public use-case boundaries translate that into an
+internal error because user-authored paths should have been rejected earlier. Label indexing and
+filtering are implemented — see [§10](#10-facade-kamu-resources-facade) for the resolved-filter tree
+and the AND-only evaluation boundary.
 
 ### Lifecycle service
 
 Reconciliation and deletion transitions go through
 [`ResourceLifecycleService<R>`](/src/domain/resources/domain/src/services/resource_lifecycle_service.rs).
-Each transition loads the resources, checks the caller's expectations, applies the aggregate
+Each transition loads the resource, checks the caller's expectations, applies the aggregate
 transition, persists its event and posts the matching lifecycle message. It returns the state the
 transition left (`R::ResourceState`), so a caller cannot change the aggregate past it:
 
@@ -1104,8 +1139,8 @@ transition left (`R::ResourceState`), so a caller cannot change the aggregate pa
 | `complete_reconciliation(id, expected)` | `Ready`, reconciled generation recorded | `StatusUpdated` |
 | `fail_reconciliation(id, expected, error)` | `Failed` or `Degraded`, `ReconciliationError` | `StatusUpdated` |
 | `request_deletion(ids)` | `Deleting` | one `DeletionRequested` for the batch |
-| `complete_deletion(completions)` | `Deleted`, purge deadline set ([Retention](#retention)) | one `Deleted` for the completed ones |
-| `record_cleanup_failure(failures)` | stays `Deleting`, `ReconciliationError{code: cleanup-failed}` | one `StatusUpdated` per resource |
+| `complete_deletion(id, expected_status_generation?)` | `Deleted`, purge deadline set ([Retention](#retention)); nothing when no cleanup is awaited | `Deleted` |
+| `record_cleanup_failure(id, expected_status_generation, error)` | stays `Deleting`, `ReconciliationError{code: cleanup-failed}`; nothing when no cleanup is awaited | `StatusUpdated` |
 | `update_conditions(id, expected_status_generation, patch)` | the named conditions set or removed ([below](#condition-patches)) | `StatusUpdated` |
 
 - **Every status write is announced.** A transition that records a `StatusUpdated` event posts a
@@ -1128,10 +1163,9 @@ transition left (`R::ResourceState`), so a caller cannot change the aggregate pa
   `ResourceLifecycleTransitionError::ConcurrentModification`, the same error as a save that lost a
   race to another writer, and logs which of them it was. Every caller handles the cases alike:
   it reads the resource again and decides from its current state.
-- **Batch transitions skip instead of failing.** `complete_deletion` and `record_cleanup_failure`
-  return a `ResourceBatchTransition`: the resources they transitioned, and the skipped ones with a reason
-  (`NotAwaitingCleanup`, `StatusConflict`).
-- **Completing a deletion may ignore the status.** `ResourceDeletionCompletion` takes an optional
+- **Only a deletion request takes a batch,** as a command deletes many resources with one message.
+  Controllers process one resource at a time, so every other transition takes one.
+- **Completing a deletion may ignore the status.** `complete_deletion` takes an optional
   expected status generation. `SimpleResourceController` passes none, so a status written during
   the cleanup does not hold the completion back.
 - **One generic component**, `ResourceLifecycleServiceImpl<R>`, registered with the rest of the
@@ -1150,15 +1184,17 @@ write through `update_conditions`, which sets or removes the conditions a
    never parsed from JSON here. A set condition must be registered for the resource type.
    `ReconciliationError` and `CreationProvenance` belong to the framework and cannot be patched
    (`FrameworkOwned`). A removed condition needs no registration, so one whose schema is gone can
-   still be removed. A failure is `InvalidPatch`.
+   still be removed. A set condition must fit its size limit
+   ([below](#condition-size-limits)), or the patch fails with `TooLarge`. A failure is
+   `InvalidPatch`.
 3. **Nothing changed.** A patch that only repeats the current values records and posts nothing.
 4. **The type's rules.** `ResourceStatusRules::validate_status_change` sees the old and new status
    and may reject the change (`Rejected`): schemas check values, this checks transitions and
    combinations of conditions.
 5. **The write.** One `StatusUpdated` event, announced by a `StatusUpdated` message as every status
-   write is. Every status event stores the whole status, so condition types keep their values
-   small, and the event store refuses a status event over `RESOURCE_STATUS_EVENT_MAX_SIZE` (256 KiB
-   of JSON) as an internal error. A patch is accepted while the deletion is in progress, so a
+   write is. Every status event stores the whole status, so each condition has a size limit, and
+   the event store also refuses a whole status event over `RESOURCE_STATUS_EVENT_MAX_SIZE`
+   (256 KiB of JSON) as an internal error. A patch is accepted while the deletion is in progress, so a
    writer can still record an outcome, and rejected once the resource is deleted.
 
 A type can also start every new resource with conditions of its own
@@ -1166,9 +1202,29 @@ A type can also start every new resource with conditions of its own
 against their schemas as any persisted condition, but not against the type's status rules, which
 apply to patches.
 
+### Condition size limits
+
+A condition's value is copied into every later status event of its resource, so each registered
+condition schema bounds it: `ResourceConditionSchemaMeta::max_serialized_size`, in bytes of compact
+JSON, or `RESOURCE_CONDITION_DEFAULT_MAX_SERIALIZED_SIZE` (16 KiB) when the schema declares none.
+`ResourceConditionSchemaMeta::check_serialized_size` measures a value and fails with
+`ResourceConditionTooLargeError`, naming the condition, its size and the limit.
+
+| Write | Checked by | Failure |
+|---|---|---|
+| A condition patch | `update_conditions`, before anything is written | `InvalidPatch(TooLarge)` |
+| Every save, initial conditions and framework writes included | `ResourceDurableStateValidator`, for added or changed conditions | `InvalidDurableState(ConditionTooLarge)`, an internal error at the use-case boundary |
+
+- **Never on load.** A stored value over a later, lower limit still loads, and the resource still
+  takes patches of its other conditions: only changed entries are checked.
+- **Built-in limits.** `ReconciliationError` 8 KiB (`RECONCILIATION_ERROR_MAX_SERIALIZED_SIZE`),
+  with its message truncated to fit; `CreationProvenance` 4 KiB. A registered limit of 0 fails the
+  registry's construction.
+
 **Condition ownership.** Each type documents which writer owns which of its conditions. For
 `VariableSet`, `SecretSet` and `Storage` the framework writes their only conditions,
-`ReconciliationError` and `CreationProvenance`, and nothing patches conditions.
+`ReconciliationError` and `CreationProvenance`, and nothing patches conditions. `Task` has several
+of its own, with different writers ([task-resources.md](task-resources.md#2-task-resource)).
 
 ### Resource controllers
 
@@ -1183,7 +1239,8 @@ Every resource type has one controller: `VariableSet`, `SecretSet` and `Storage`
 `SimpleResourceController<S>` that their service layer registers
 ([How reconciliation is scheduled](#how-reconciliation-is-scheduled)). A type that brings its own
 controller registers its service layer with
-`register_resource_service_layer_without_controller::<R>` instead.
+`register_resource_service_layer_without_controller::<R>` instead, as `Task` does with its
+`TaskController` ([task-resources.md](task-resources.md#3-task-controller)).
 
 **Two ways in.** The simple controller is one component bound three ways
 ([`controllers/`](/src/domain/resources/services/src/controllers/)):
@@ -1210,7 +1267,8 @@ controller that acts on status must tell its own status writes from other writer
 (a new generation, a deletion request, a status write, any concurrent modification), the step's
 outcome is not recorded, and `process` reads the resource again and does its next step. A status
 write therefore cannot leave a resource `Reconciling`, although its message is ignored. After
-`MAX_ATTEMPTS` (10) interrupted steps in a row, `process` returns an error.
+10 interrupted steps in a row, `process` returns an error. The loop is
+`ConflictRetry::run`, which a controller of its own, such as the `Task` controller, uses too.
 
 **The startup scan** pages through `find_unsettled_resource_ids`
 ([Unsettled resources](#unsettled-resources)), one transaction per page, and processes each
@@ -1226,7 +1284,7 @@ logged and does not stop the startup.
 | Purged since its message was posted, such as by a consumer that fell behind | `Ok` | — |
 | A non-transient reconcile failure | `Ok`, with the failure in the status | a new spec |
 | Interrupted by another writer | what the step redone on the current state returns | — |
-| A transient reconcile failure, a failed cleanup, a storage error, `MAX_ATTEMPTS` interruptions | `Err` | the next startup scan |
+| A transient reconcile failure, a failed cleanup, a storage error, 10 interruptions in a row | `Err` | the next startup scan |
 
 An error fails the outbox consumer: the agent stops delivering to it until the process restarts
 ([outbox.md](outbox.md#54-failures)), so the messages of its type wait. Other consumers, other
@@ -1280,7 +1338,8 @@ pub trait ResourceFacade: Send + Sync {
         -> Result<BatchResourceResponse<RenderResourceManifestResult, ResourceLookupProblem>, ...>;
 
     // Listing is two methods sharing ONE request type (`selectors`, `visibility`,
-    // `pagination`); only the response differs. Both return `{ items, total_count }`.
+    // `pagination`); only the response differs. Both return `{ items, total_count }`,
+    // the count only if `with_total_count` asks for it.
     async fn search(&self, request: SearchResourcesRequest) -> Result<SearchResourcesResponse, ...>;
     async fn search_handles(&self, request: SearchResourcesRequest) -> Result<SearchResourceHandlesResponse, ...>;
 
@@ -1457,20 +1516,40 @@ on demand by the CLI for remote contexts — see [§12](#12-cli).)
 
 **Label filtering** rides on the selectors themselves: each `ResourceSelector` carries an optional
 `labels`, and there is **no** call-level label filter — search requests carry only `selectors`,
-`owner`, `visibility` and `pagination`, while the batch ref calls take a bare `Vec<ResourceRef>`,
-which has no `labels` field at all. A uniform filter is just the case where every selector carries
-the same labels; what per-selector labels add is two selectors filtering *differently* in one call.
+`owner`, `targets`, `visibility` and `pagination`, while the batch ref calls take a bare
+`Vec<ResourceRef>`, which has no `labels` field at all. A uniform filter is just the case where every
+selector carries the same labels; what per-selector labels add is two selectors filtering
+*differently* in one call.
 
 **→ [Resource label filtering](resources-label-filtering.md)** — the full path: resolution through
 `ResourceExtensionSchemaResolver`, the AND-only evaluation boundary in `flatten_conjunction`,
 per-row scope pairs, the `resource_labels_projection` table, and the known rebuild gap.
 
-**Searching by owner** is the one call-level filter: `SearchResourcesRequest.owner` narrows every
-selector to the resources that one resource [owns](#owner-references), since the ODF
-`ResourceSelector` has no such field. An owner given by ID may be in any state or gone; the rest of
+**Searching by owner and by target** are the call-level filters, since the ODF `ResourceSelector` has
+no such fields. `SearchResourcesRequest.owner` narrows every selector to the resources that one
+resource [owns](#owner-references). An owner given by ID may be in any state or gone; the rest of
 the reference is checked only against a live resource with that ID. One given by name must be live,
 whatever the visibility. The lookup covers the reference's account, by default the caller's,
 whatever accounts the selectors name. A failed one is `ListResourcesError::OwnerLookup`.
+
+`SearchResourcesRequest.targets` filters every selector: only the resources that
+[work on one of the given datasets](#target-dataset) match. The framework does not look datasets up: a
+facade takes the ones its caller has resolved (`ResourceSearchTargets`), the readable ones apart from
+the IDs the principal may not read.
+
+- The GraphQL resolver and `kamu list` resolve them with `ReadableDatasetsLookup`
+  ([`readable_datasets_lookup.rs`](/src/infra/core/src/services/readable_datasets_lookup.rs)), from aliases,
+  DIDs and patterns such as `alice/%`. For a remote context the CLI asks the node
+  (`RemoteGraphqlResourceFacadeImpl::find_search_targets`). The remote facade then sends only IDs, and
+  the node checks again which ones the caller may read.
+- A pattern covers one account, the caller's own unless it names another, as a bare name does. One
+  that matches nothing finds nothing.
+- A selector naming no account then searches the accounts of the datasets' owners, where
+  [placement](#per-type-guard-and-placement) puts the resources that work on the datasets.
+- A dataset the principal may not read is the same as a missing one. By alias it is
+  `ListResourcesError::TargetLookup`. By DID the search covers the caller's own account, so the
+  owner of a deleted dataset still finds what worked on it. Such a DID together with datasets of
+  other accounts fails the whole search, so it takes a search of its own.
 
 ---
 
@@ -1603,9 +1682,9 @@ implementation files carry `_resource(s)_` names:
 | Subcommand | Implementation file | Purpose |
 | --- | --- | --- |
 | `kamu apply` | `apply_command.rs` | Discover manifests (files/dir/stdin) and apply/plan them as a single all-or-nothing batch by default; `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error`. |
-| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. |
+| `kamu list` | `list_resources_command.rs` | List resources by type or `%` for all; renders Table/CSV/JSON/Parquet. `--include-deleted` adds deleted resources; a list of ids alone finds resources in any state. `--target` lists the resources working on the given datasets. `--watch` then prints what changes. |
 | `kamu get` | `get_resource_command.rs` | Get resource(s) by selector(s); names or full manifest; `--spec`, `--revealed`, `--include-deleted`. |
-| `kamu delete` | `delete_resources_command.rs` | Request deletion by selector(s), printing `Deleting` or `Deleted` per resource; `--force`, `--ignore-not-found`, `--dry-run`. |
+| `kamu delete` | `delete_resources_command.rs` | Request deletion by selector(s), printing `Deleting` or `Deleted` per resource; `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`. |
 
 **Context commands** (manage which server/workspace resources target): `kamu context add` / `list` /
 `check` / `use` / `delete`, and `kamu context api-resources` (list supported resource types for a
@@ -1652,12 +1731,14 @@ themselves are agnostic. Selector grammar is specified below, after the semantic
 | May return / act on multiple | yes (per manifest) | **yes, but bounded** — selector-driven, capped by `max_results`, `--unbounded` to lift | yes (bounded by `--max-results`/`--unbounded`) | yes |
 | Output modes | summary + canonical diff (dry-run *and* live apply)/warnings; verbose | `-o name` \| `-o json` \| `-o yaml`; `--spec` for apply-compatible spec | Table/CSV/JSON/Parquet (via `OutputConfig`), `-w` for wider detail | summary / dry-run preview |
 | Default secret visibility | n/a | **`Encrypted`** (ciphertext); `--revealed` to decrypt | secrets not expanded in list columns | n/a |
-| Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner` | `--force`, `--ignore-not-found`, `--dry-run`, `--label`/`-l` |
+| Relevant flags | `--dry-run`, `--recursive`, `--stdin`, `--continue-on-error` | `--ignore-not-found`, `--spec`, `--revealed`, `--max-results`/`--unbounded`, `--label`/`-l`, `--owner`, `--watch` | `--max-results`/`--unbounded`, `-w`, `-o`, `--label`/`-l`, `--owner`, `--target`, `--watch` | `--force`, `--ignore-not-found`, `--dry-run`, `--wait`, `--timeout`, `--label`/`-l` |
 | Label filtering | n/a | `-l` narrows the selector expansion | `-l` narrows the listing (incl. `list %`) | `-l` narrows what `--all`/patterns resolve to |
 | Filtering by owner | n/a | `--owner` narrows the selector expansion, exact names and ids included | `--owner` narrows the listing; refused for `datasets` | n/a |
+| Filtering by target dataset | n/a | n/a | `--target <alias, DID or pattern>`, repeatable, filters the listing; refused for `datasets` | n/a |
+| IDs of resources in other accounts | `headers.id` finds a resource only in the manifest's account | found where the type's guard allows reading; not with `--label` or `--owner`, which search | not found, as a search covers one account | as `get`; the confirmation names the account of a resource given by ID |
 | Resources being deleted | a manifest taking the name of one creates a new resource and warns | shown; a name finds them only when no live resource holds it | listed | names select live resources only; an id selects a resource being deleted again |
 | Deleted resources | a manifest taking the name of one creates a new resource | hidden; `--include-deleted` shows them, and a name may then match several; an id finds them; `--revealed` is refused | as `get`; `--include-deleted` lists the live ones by name, then the others newest deletion first | never selected |
-| Flag semantics | default: whole batch is one transaction, a rejection/failure rolls back every manifest including earlier successes; `--continue-on-error`: apply each manifest independently so earlier successes survive a later failure; `--dry-run`: plan only, no writes | `--ignore-not-found`: skip missing selectors instead of erroring | — | `--force`: skip confirmation prompt; `--ignore-not-found`: exit OK if absent; `--dry-run`: preview resolved deletions |
+| Flag semantics | default: whole batch is one transaction, a rejection/failure rolls back every manifest including earlier successes; `--continue-on-error`: apply each manifest independently so earlier successes survive a later failure; `--dry-run`: plan only, no writes | `--ignore-not-found`: skip missing selectors instead of erroring | — | `--force`: skip confirmation prompt; `--ignore-not-found`: exit OK if absent; `--dry-run`: preview resolved deletions; `--wait`: end only when the resources are deleted, or fail after `--timeout` |
 | Local vs remote | identical behavior; chosen by context (`--context` to override) | identical | identical | identical |
 
 > The `get` vs `list` boundary is *bounded selection* vs *paginated enumeration* — not the presence
@@ -1867,7 +1948,7 @@ mutates it. A live apply cannot simply re-read the snapshot afterwards — by th
 state.
 
 **Diffing is a front-end concern.** The backend never decides granularity; the CLI does, in
-[`commands/resource_manifest_diff.rs`](/src/app/cli/src/commands/resource_manifest_diff.rs): it walks
+[`output/resource_manifest_diff.rs`](/src/app/cli/src/output/resource_manifest_diff.rs): it walks
 both documents to find the narrowest changed paths, then renders just those subtrees as colored YAML
 text diffs (via `similar`). A one-label change in a large manifest therefore renders as a couple of
 lines rather than two whole-object dumps — the property that motivated this design, pinned by
@@ -1985,6 +2066,70 @@ Deletion runs in two steps, as the ODF resource framework defines them
   `PostCommandActions` step, which reads the phase again.
   A resource still `Deleting` there gets a hint to retry by id. The command runs in one
   transaction, so when any deletion fails the others are reported as rolled back.
+
+### (d) Waiting and watching
+
+The API has no push channel, so the CLI polls. `kamu delete --wait`, `kamu list --watch` and
+`kamu get --watch` share one loop, `PollingWatch`
+([`services/polling_watch.rs`](/src/app/cli/src/services/polling_watch.rs)). A `Watched` says what to
+read, what to report of each reading and when to stop; the loop owns the rest:
+
+- **Interval and deadline.** Readings start at least a second apart. A reading that takes more than
+  30 seconds has failed.
+- **Failed readings are skipped,** since a server may be back by the next one. The loop reports when
+  they start and stop failing. Access refused right after another failed reading ends the watch with
+  that error, such as after the token expired.
+- **No open transaction.** The loop runs as a `PostCommandActions` step after the command's
+  transaction, and asks for none itself (`PostCommandAction::needs_transaction`). Each reading opens
+  one of its own, so a local workspace sees what other processes commit.
+
+**`kamu delete --wait`** reports the end of the cleanup.
+
+- A resource the server no longer finds was purged, if it is in the caller's own account. One named by
+  ID may be in another account, where the caller may have lost access to it, so its deletion is not
+  confirmed and the command fails.
+- After `--timeout` the command fails and names those still `Deleting`; their deletion goes on.
+- A local workspace has nothing to wait for, since no controller runs once the command ends, so there
+  the command fails at once when a resource is still `Deleting`.
+
+**`kamu get --watch`** reads the resources found at the start by ID, and ends once all are deleted. It
+fails if one is no longer found, as `--wait` does.
+
+**`kamu list --watch`** prints what `ResourceChanges`
+([`services/resources/resource_changes.rs`](/src/app/cli/src/services/resources/resource_changes.rs))
+finds, until interrupted. Deletions are shown whatever the visibility, since a finished task is
+deleted at once. A streamed table keeps its header and column widths; a longer value continues on
+the next lines of its cell.
+
+How a reading stays small:
+
+- A search returns live resources by their last update and deleted ones by their deletion, newest
+  first. A reading takes the first page of both, and more only until it reaches what it has seen. It
+  asks for no total count, which would read every match.
+- A write is committed after the time it carries, so a reading also looks ten seconds further back
+  than the newest update known before the last reading (`ResourceUpdateTimes`). The last reading's own
+  newest would not do: it makes several searches, and the last one may find something newer than what
+  the first one missed.
+- Once ten readings found nothing newer, the next ones stop at the newest update. Otherwise a change of
+  thousands of resources at once would be read again each time.
+
+How `--target` is followed:
+
+- Names and patterns are matched once, at the start. The watch then keeps to those datasets, also after a
+  rename. A dataset that starts matching later does not join, and a target that matches nothing is an
+  error.
+- Each reading looks the datasets up again by ID (`ResourceTargetLookupService`), as who may read them
+  may change. One the user may no longer read stops showing its tasks, and the watch goes on with the
+  others. Once it can be read again its changes are shown, but not all of those made in between.
+- A dataset that cannot be read may be a deleted one of the user's own, so it stays in the watch, in a
+  search of its own (`SearchResourcesRequest::split_by_target_access`): a search with an unreadable
+  target is allowed in the user's own account only.
+- A listing without `--watch` is split into searches the same way (`ResourceListing` merges the
+  results), but fails if a dataset given by name is not found.
+
+**Limits.** A state that lasts less than the interval may be missed. A resource that stops matching,
+such as by losing a label, is not reported. A resource that is `Deleting` while more than a page of
+others were deleted after it shows its next change only once its deletion completes.
 
 ### Outbox connections
 
@@ -2133,7 +2278,8 @@ stateDiagram-v2
 Two types are functional today, both under the config `v1alpha1` schema namespace. (A third, `Storage`
 (canonical selector `Storage`, aliases `storages`/`st`), lives under `src/domain/storage/`
 and is wired through the same machinery but is **work in progress / not yet complete** — treat it as
-an in-flight example, not a supported type.)
+an in-flight example, not a supported type. `Task` lives in the task system's crates and is described
+in [task-resources.md](task-resources.md#2-task-resource).)
 
 The canonical selector name is the schema's `TypeName` (its last path segment, e.g. `VariableSet`).
 Matching against it is already case-insensitive, so `VariableSet`, `variableset`, and `VARIABLESET`
@@ -2535,8 +2681,10 @@ Otherwise the behavior is already guaranteed for both implementations by the con
 | Remote facade | `kamu-adapter-resources-facade-graphql` | `src/adapter/resources-facade-graphql/src` | `remote_graphql_resource_facade_impl.rs`, `cynic_api/`, `outcome_mapper/` |
 | GraphQL | (adapter) | `src/adapter/graphql/src` | `queries/resources/`, `mutations/resources_mut/` |
 | CLI commands | (app/cli) | `src/app/cli/src/commands` | `apply_command.rs`, `list_resources_command.rs`, `get_resource_command.rs`, `delete_resources_command.rs`, `context_*_command.rs` |
-| CLI services | (app/cli) | `src/app/cli/src/services/resources` | `resource_facade_factory.rs`, `resource_manifest_{discovery,execution}_service.rs`, `resource_type_lookup_service.rs`, `resource_selection_*_service.rs`, `resource_summary_service.rs`, `impl/` |
+| CLI services | (app/cli) | `src/app/cli/src/services/resources` | `resource_facade_factory.rs`, `resource_manifest_{discovery,execution}_service.rs`, `resource_type_lookup_service.rs`, `resource_selection_*_service.rs`, `resource_summary_service.rs`, `resource_target_lookup_service.rs`, `resource_listing.rs`, `resource_changes.rs`, `deletion/`, `impl/` |
+| CLI output | (app/cli) | `src/app/cli/src/output` | `resource_manifest_{diff,rendering}.rs`, `delete_resources_printer.rs`, `streaming_{table,lines}_writer.rs` |
 | Concrete types | `kamu-configuration` / `-services` | `src/domain/configuration/{domain,services}/src` | `resources/{variable_set,secret_set}/`, `reconcilers/`, `resource_crud_dispatchers/`, `dependencies.rs` |
+| Concrete type `Task` | `kamu-task-system` / `-services` | `src/domain/task-system/{domain,services}/src/resources/task` | See [its own map](task-resources.md#7-filecrate-reference-map) |
 | Concrete type (WIP) | `kamu-storage` / `-services` | `src/domain/storage/{domain,services}/src` | `Storage` type (`st`/`storage`) — registered in the CLI catalog but incomplete; same machinery as above |
 | Tests | several | see [§15](#15-tests) | `resources/services/tests`, `resources/facade-tests`, `e2e/app/cli/repo-tests/src/commands/resources` |
 

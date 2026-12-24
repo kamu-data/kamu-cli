@@ -9,6 +9,7 @@
 
 use bon::bon;
 use database_common::{DatabaseTransactionRunner, NoOpDatabasePlugin};
+use kamu::ReadableDatasetsLookup;
 use kamu_accounts::{AccountHandle, CurrentAccountSubject};
 use kamu_accounts_inmem::{InMemoryAccountQuotaEventStore, InMemoryDidSecretKeyRepository};
 use kamu_accounts_services::{
@@ -86,6 +87,7 @@ impl BaseGQLDatasetHarness {
                 .add::<DependencyGraphImmediateListener>()
                 .add::<DatasetEntryServiceImpl>()
                 .add::<RebacDatasetRegistryFacadeImpl>()
+                .add::<ReadableDatasetsLookup>()
                 .add::<InMemoryDidSecretKeyRepository>()
                 .add::<DatasetBlockUpdateHandler>()
                 .add::<InMemoryAccountQuotaEventStore>()

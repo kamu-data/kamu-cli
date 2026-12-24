@@ -128,7 +128,7 @@ where
         if let Some(id) = params.id {
             let in_account = self
                 .generic_resource_query_service
-                .find_resource_handles_by_ids(params.headers.resolved_account_id(), &[id])
+                .find_resource_handles_by_ids(Some(params.headers.resolved_account_id()), &[id])
                 .await?
                 .into_iter()
                 .any(|row| row.deleted_at.is_none());
@@ -169,11 +169,13 @@ where
             return Ok(None);
         };
 
+        let account = params.headers.resolved_account_handle();
         let outcome = pre_apply
             .pre_apply(
                 params.spec.clone(),
                 ResourceSpecPreApplyContext {
-                    account_id: params.headers.resolved_account_id(),
+                    principal: &params.provenance.principal,
+                    account: &account,
                     maybe_current_spec: maybe_existing.map(R::spec),
                 },
             )

@@ -1,6 +1,6 @@
 ---
 name: kamu-reviewing-a-large-changeset
-description: Step-by-step cleanup review of a large changeset in Kamu CLI — an epic or stage branch, or any branch too big for one audit pass. Each step asks one question across the whole diff (dead code, duplication, Rust rules, comments and docs, changelog, integration bugs, coverage gaps, redundant tests, design docs), and each ends with a user review and its own commit. Use at an intermediate review point of a long branch, before finalizing a stage or epic PR, or when the user asks for a branch-wide cleanup or a systematic audit.
+description: Step-by-step cleanup review of a large changeset in Kamu CLI — an epic or stage branch, or any branch too big for one audit pass. Each step asks one question across the whole diff (unneeded code, dead code, component roles and placement, duplication, Rust rules, comments and docs, changelog, integration bugs, coverage gaps, redundant tests, design docs), and each ends with a user review and its own commit. Use at an intermediate review point of a long branch, before finalizing a stage or epic PR, or when the user asks for a branch-wide cleanup or a systematic audit.
 ---
 
 # Reviewing A Large Changeset
@@ -33,24 +33,42 @@ changesets whose diff does not fit in one careful read.
 
 | # | Step | The one question | Owner of the rules | Mode |
 |---|---|---|---|---|
-| 1 | Dead code | What did the branch leave unused? Functions, types, variants, errors, mock and harness helpers, config fields, leftovers of renames and of refactors (a type that existed only for a removed macro or boundary) | `kamu-rust-style` | Report, then fix |
-| 2 | Duplication | Which code is duplicated or nearly so, and could be generalized, parameterized or decomposed? Which indirection should fold back into its owner (a struct wrapping a few calls for one caller)? Production code, test harnesses and e2e scenarios alike, never at the cost of a method's visible transaction blocks | `kamu-rust-style`, `kamu-test-harness`, [database-transactions.md §3.2](../../../docs/internal/database-transactions.md#32-inside-a-level) | Report, then fix |
-| 3 | Rust rules | Does the branch's Rust follow the written rules? Exhaustive matches, imports, conversions, module layout, visibility, DI grouping, error mapping, test structure | `kamu-rust-style`, `kamu-dill-di`, `kamu-domain-design`, `kamu-test-harness` | Fix, then report |
-| 4 | Integration audit | Where do pieces reviewed one at a time break together? Functional regressions, new bugs, authorization and input bounds, performance (transactions held during long work, repeated queries, typed values turned into JSON and parsed back), parallel paths that drifted apart (CLI and task, telemetry) | AGENTS.md, the area's design doc | Report, then fix |
-| 5 | Coverage gaps | Which behavior the branch changed has no test that fails when the change is reverted? At every level, unit to e2e | `kamu-test-harness`, `kamu-cli-e2e-tests`, `kamu-repository-tests` | Report, then fix |
-| 6 | Redundant tests | Which tests add no coverage, which look-alikes should be merged or table-driven, which e2e tests repeat a lower level, which Postgres wirings the repository cannot affect? | `kamu-test-harness`, `kamu-cli-e2e-tests` | Report, then fix |
-| 7 | Dependencies | Does each crate the branch touched depend on what it uses, at the narrowest level? [Checklist](#the-dependency-step) | `kamu-release-dependency-workflows`, `kamu-test-harness` | Report, then fix |
-| 8 | Comments and docs | Does every comment and doc line the branch added or invalidated meet the prose rules? Include text made stale by merges from the base | `kamu-prose-and-comments` | Fix, then report |
-| 9 | Changelog | Is there one consolidated entry per user-visible change, written for users, with "breaking" checked against release tags? | `kamu-release-dependency-workflows` | Fix, then report |
-| 10 | Design docs | Do the `docs/internal/` sections the branch touched or invalidated match the code, read well, and stay routed in AGENTS.md? | `kamu-prose-and-comments`, AGENTS.md "Documentation classes" | Fix, then report |
-| 11 | Wrap-up | Is the whole branch verified and described? | `kamu-github-operations` | See below |
+| 1 | Necessity | What would nobody miss? Code that is used, yet earns nothing: [checklist](#the-necessity-step) | `kamu-rust-style`, `kamu-domain-design` | Report, then fix |
+| 2 | Dead code | What did the branch leave unused? Functions, types, variants, errors, mock and harness helpers, config fields, leftovers of renames and of refactors (a type that existed only for a removed macro or boundary) | `kamu-rust-style` | Report, then fix |
+| 3 | Roles and placement | Which component has neither exactly one role of the role table nor an extension point it implements, or lives in another folder than its role's? Which responsibility sits in two components? Which names say how or when instead of what, or say the same fact in two words? | [`kamu-domain-design`](../kamu-domain-design/SKILL.md#component-roles) | Report, then fix |
+| 4 | Duplication | Which code is duplicated or nearly so, and could be generalized, parameterized or decomposed? Which indirection should fold back into its owner (a struct wrapping a few calls for one caller)? Production code, test harnesses and e2e scenarios alike, never at the cost of a method's visible transaction blocks | `kamu-rust-style`, `kamu-test-harness`, [database-transactions.md §3.2](../../../docs/internal/database-transactions.md#32-inside-a-level) | Report, then fix |
+| 5 | Rust rules | Does the branch's Rust follow the written rules? Exhaustive matches, imports, conversions, module layout, visibility, DI grouping, error mapping, test structure | `kamu-rust-style`, `kamu-dill-di`, `kamu-domain-design`, `kamu-test-harness` | Fix, then report |
+| 6 | Integration audit | Where do pieces reviewed one at a time break together? Functional regressions, new bugs, authorization and input bounds, performance (transactions held during long work, repeated queries, typed values turned into JSON and parsed back), parallel paths that drifted apart (CLI and task, telemetry) | AGENTS.md, the area's design doc | Report, then fix |
+| 7 | Coverage gaps | Which behavior the branch changed has no test that fails when the change is reverted? At every level, unit to e2e | `kamu-test-harness`, `kamu-cli-e2e-tests`, `kamu-repository-tests` | Report, then fix |
+| 8 | Redundant tests | Which tests add no coverage, which look-alikes should be merged or table-driven, which e2e tests repeat a lower level, which Postgres wirings the repository cannot affect? | `kamu-test-harness`, `kamu-cli-e2e-tests` | Report, then fix |
+| 9 | Dependencies | Does each crate the branch touched depend on what it uses, at the narrowest level? [Checklist](#the-dependency-step) | `kamu-release-dependency-workflows`, `kamu-test-harness` | Report, then fix |
+| 10 | Comments and docs | Does every comment and doc line the branch added or invalidated meet the prose rules? Include text made stale by merges from the base | `kamu-prose-and-comments` | Fix, then report |
+| 11 | Changelog | Is there one consolidated entry per user-visible change, written for users, with "breaking" checked against release tags? | `kamu-release-dependency-workflows` | Fix, then report |
+| 12 | Design docs | Do the `docs/internal/` sections the branch touched or invalidated match the code, read well, and stay routed in AGENTS.md? | `kamu-prose-and-comments`, AGENTS.md "Documentation classes" | Fix, then report |
+| 13 | Wrap-up | Is the whole branch verified and described? | `kamu-github-operations` | See below |
 
-**Why this order.** Removing code first shrinks what every later pass reads. Duplication and the
-Rust rules reshape the code before the integration audit reads it, so the audit sees settled code.
-Coverage gaps come before the trim, so trimming knows which coverage must stay. Every step up to
-the trim can add or drop a dependency, so the dependency step follows it. The text steps come
-last, once code and tests stop moving: comments, then the changelog written from them, then the
-design docs, which every earlier step can invalidate.
+**Why this order.** Removing code first shrinks what every later pass reads, and what is not needed
+at all goes before what is merely unused: it takes its callers and tests with it. Roles come before
+duplication, as moving a responsibility to its owner removes copies and shows others. Roles,
+duplication and the Rust rules reshape the code before the integration audit reads it, so the audit
+sees settled code. Coverage gaps come before the trim, so trimming knows which coverage must stay.
+Every step up to the trim can add or drop a dependency, so the dependency step follows it. The text
+steps come last, once code and tests stop moving: comments, then the changelog written from them,
+then the design docs, which every earlier step can invalidate.
+
+### The necessity step
+
+A review of one piece checks it against its plan, so a needless part of the plan itself passes every
+such review. This step questions the plan. List what the changeset adds of each kind, and ask:
+
+| Added | Ask | If not |
+|---|---|---|
+| A field, column, option or parameter | Does anything set it to another value than the default, today or in known planned work? | Remove it |
+| A trait, or a generic parameter | Is there a second implementation outside the tests, or a boundary it keeps? | Use the concrete type |
+| A layer or split made so that pieces could be built apart | Does it still have a reason now that all of them exist? | Fold it into its owner |
+| An error variant, or an error type | Does some caller act on it differently? | Merge it |
+| A check | Can the value still be wrong here? On loading stored data, could a later version tighten it? | Check once, where the data enters |
+| A mechanism much larger than the rest of its feature | Which requirement asks for it, and is that requirement worth it? | Report the requirement and its cost: dropping it is the user's decision |
 
 ### The dependency step
 
@@ -116,6 +134,8 @@ statement is always fixed. It decides how much to do beyond that.
 
 | Step | Value is higher when | Effort is higher when | What the rating decides |
 |---|---|---|---|
+| Necessity | Readers must understand it to change the code around it; callers or later work would copy its shape | Removing it changes stored data already released, or a public API | What goes; a requirement is the user's to drop |
+| Roles and placement | Two components write the same thing, or later work would copy the shape | Many callers across crates, or the name is persisted or public | Which existing components move or get renamed; new ones follow the table |
 | Duplication | The copies changed more than once already, are large, or would drift into a bug | The fix spans many crates, changes a public API, or needs regeneration or wide test runs | Which copies get one home |
 | Rust rules | Readers and editors hit the code often | Restructuring: splitting a module, regrouping DI, moving a type across crates | The judgment calls only; the written rules apply as they are |
 | Integration audit | The failure is severe and likely: data loss and authorization before a slow path nobody runs | The fix is large, or changes behaviour that needs a changelog or a migration | Whether a fix lands in the branch or in a ticket; performance findings entirely |

@@ -479,7 +479,7 @@ impl ResourceSpecPreApply<TestResource> for RecordingPreApply {
         context: ResourceSpecPreApplyContext<'_, TestResource>,
     ) -> Result<ResourceSpecPreApplyOutcome<TestResource>, InternalError> {
         self.calls.lock().unwrap().push((
-            context.account_id.clone(),
+            context.account.did.clone(),
             context.maybe_current_spec.cloned(),
         ));
         Ok(ResourceSpecPreApplyOutcome::Prepared(new_spec))

@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use clap::{ArgAction, Parser};
 use kamu::domain::ExportFormat;
 use kamu_resources::ResourceVisibility;
+use setty::types::DurationString;
 
 use crate::cli_value_parser::{self as parsers};
 use crate::config::{ConfigObjectFormat, ConfigScope};
@@ -300,13 +301,24 @@ impl ResourceVisibilityArgs {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Cli {
-    pub fn tabular_output_format(&self) -> Option<OutputFormat> {
-        match &self.command {
-            Command::List(c) => c.output_format,
+    pub fn tabular_output(&self) -> TabularOutput {
+        let format = match &self.command {
+            Command::List(c) => {
+                return TabularOutput {
+                    format: c.output_format,
+                    is_growing: c.watch,
+                };
+            }
             Command::Context(c) => match &c.subcommand {
                 Some(ContextSubCommand::List(sc)) => sc.output_format,
                 Some(ContextSubCommand::ApiResources(sc)) => sc.output_format,
-                _ => None,
+                Some(
+                    ContextSubCommand::Add(_)
+                    | ContextSubCommand::Delete(_)
+                    | ContextSubCommand::Check(_)
+                    | ContextSubCommand::Use(_),
+                )
+                | None => None,
             },
             Command::Repo(c) => match &c.subcommand {
                 RepoSubCommand::Alias(sc) => match &sc.subcommand {
@@ -344,8 +356,23 @@ impl Cli {
             | Command::Ui(_)
             | Command::Verify(_)
             | Command::Version(_) => None,
+        };
+        TabularOutput {
+            format,
+            is_growing: false,
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/// How a command prints its table, if it prints one
+#[derive(Debug, Clone, Copy)]
+pub struct TabularOutput {
+    /// The format asked for
+    pub format: Option<OutputFormat>,
+    /// Rows keep coming until the command is stopped
+    pub is_growing: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -986,6 +1013,10 @@ Preview deletion:
 Narrow a deletion to resources carrying a label:
 
     kamu delete variablesets --all -l environment=stale --dry-run
+
+Cancel a task and wait until it has stopped:
+
+    kamu delete tasks/my-task --wait --timeout 30s
 "#)]
 pub struct Delete {
     /// Target to delete: `datasets`, `%` (all resource types), or a resource
@@ -1019,6 +1050,22 @@ pub struct Delete {
     /// Preview the resolved resource deletions without deleting anything
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Wait until the resources are deleted. Datasets are always deleted by the
+    /// time the command ends
+    #[arg(long, conflicts_with = "dry_run")]
+    pub wait: bool,
+
+    /// How long to wait before failing, e.g. `30s` or `10m`. The deletion goes
+    /// on after that
+    #[arg(
+        long,
+        value_name = "DURATION",
+        default_value = "5m",
+        value_parser = parsers::watch_timeout,
+        requires = "wait"
+    )]
+    pub timeout: DurationString,
 
     /// Narrow the selection to resources carrying all of the given labels,
     /// as `key=value` pairs (repeatable, or comma-separated)
@@ -1128,6 +1175,10 @@ Ignore missing resources:
 Narrow matched resources to those carrying a label:
 
     kamu get 'variablesets/%' -l environment=production
+
+Follow a task until it has finished:
+
+    kamu get tasks/my-task --watch
 "#)]
 pub struct Get {
     /// Resource selector(s): `type name...` or `type/name...`
@@ -1181,6 +1232,11 @@ pub struct Get {
 
     #[command(flatten)]
     pub visibility: ResourceVisibilityArgs,
+
+    /// After printing the resources, print each one again when it changes, until
+    /// all of them are deleted. Resources that match later are not added
+    #[arg(long, conflicts_with_all = ["spec", "revealed"])]
+    pub watch: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1425,6 +1481,18 @@ To list the resources of any type that a resource owns:
 
     kamu list '%' --owner variablesets/app-config
 
+To list the tasks of a dataset, with their recent history:
+
+    kamu list tasks --target my.dataset --include-deleted
+
+To list the tasks of all datasets of another account that you can read:
+
+    kamu list tasks --target 'alice/%'
+
+To follow the tasks of a dataset as they run:
+
+    kamu list tasks --target my.dataset --watch
+
 To get a machine-readable list of all resources:
 
     kamu list '%' -o csv
@@ -1481,8 +1549,26 @@ pub struct List {
     #[arg(long, value_name = "OWNER")]
     pub owner: Option<String>,
 
+    /// List only the resources that work on the given datasets, such as their
+    /// tasks (repeatable). Takes an ID, a name, or a pattern such as
+    /// `my.%` or `account/%`. Datasets of another account list them in that
+    /// account, for anyone who can read the datasets
+    #[arg(
+        long = "target",
+        value_name = "DATASET",
+        value_parser = parsers::dataset_ref_pattern
+    )]
+    pub target_datasets: Vec<odf::DatasetRefPattern>,
+
     #[command(flatten)]
     pub visibility: ResourceVisibilityArgs,
+
+    /// After listing the resources, print those that appear, change or get
+    /// deleted, until interrupted. Deletions are shown whatever the visibility.
+    /// With `--target`, follows the datasets that match at the start. Prints a
+    /// table, `ndjson` or `csv`
+    #[arg(long)]
+    pub watch: bool,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

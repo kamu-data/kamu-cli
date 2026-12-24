@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use crate::resources::{ResourceCtx, assert_output_contains_all, fixtures};
+use crate::resources::{CliOutput, ResourceCtx, fixtures};
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -181,7 +181,7 @@ pub async fn test_resources_label_filter_delete(ctx: ResourceCtx) {
             "--dry-run",
         ])
         .await;
-    assert_output_contains_all(
+    CliOutput::assert_contains_all(
         &dry_run,
         &[
             "Deleted (dry-run): VariableSet/stage-vars",

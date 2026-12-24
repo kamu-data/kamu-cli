@@ -13,17 +13,24 @@ use std::future::Future;
 use database_common::{PaginationOpts, sql_like_escape_literal};
 use internal_error::InternalError;
 use kamu_resources::{
+    Resource,
     ResourceHandle,
+    ResourceID,
     ResourceRef,
     ResourceSelector,
+    ResourceSelectorName,
     ResourceTypeDescriptor,
+    ResourceTypeSelectorRaw,
     ResourceVisibility,
+    TypeUri,
 };
 use kamu_resources_facade::{
+    BatchResourceResponse,
     GetResourceError,
     ResourceFacade,
     ResourceLookupProblem,
     SearchResourcesRequest,
+    SpecViewOpts,
 };
 
 use crate::resources::{
@@ -220,7 +227,7 @@ impl ResourceSelectionResolutionServiceImpl {
     }
 
     fn target_key(target: &ResourceTarget) -> ResourceTargetKey {
-        (target.schema.clone(), target.id)
+        (target.handle.r#type.clone(), target.handle.id)
     }
 
     fn append_new_targets(
@@ -295,10 +302,7 @@ impl ResourceSelectionResolutionServiceImpl {
         let mut exact_results = (0..exact_request_count)
             .map(|_| None)
             .collect::<Vec<Option<Result<Vec<ResourceHandle>, GetResourceError>>>>();
-        let mut groups: BTreeMap<
-            kamu_resources::ResourceTypeSelectorRaw,
-            (kamu_resources::TypeUri, Vec<_>),
-        > = BTreeMap::new();
+        let mut groups: BTreeMap<ResourceTypeSelectorRaw, (TypeUri, Vec<_>)> = BTreeMap::new();
 
         for (exact_index, (_, resource_type, schema, resource_ref)) in
             exact_selectors.into_iter().enumerate()
@@ -311,7 +315,7 @@ impl ResourceSelectionResolutionServiceImpl {
         }
 
         for (_resource_type, (schema, entries)) in groups {
-            // `search_handles` carries one query mode at a time.
+            // IDs and names take different lookups
             let mut by_id = Vec::new();
             let mut by_name = Vec::new();
             for (exact_index, resource_ref) in &entries {
@@ -327,21 +331,8 @@ impl ResourceSelectionResolutionServiceImpl {
 
             if !by_id.is_empty() {
                 let ids = by_id.iter().map(|(_, id)| *id).collect::<Vec<_>>();
-                let found = resource_facade
-                    .search_handles(Self::search_request(
-                        options,
-                        ResourceSelector::ids_of_type(&schema.clone().into(), ids),
-                        options.id_visibility,
-                        PaginationOpts {
-                            limit: by_id.len(),
-                            offset: 0,
-                        },
-                    ))
-                    .await?
-                    .items
-                    .into_iter()
-                    .map(|handle| (handle.id, handle))
-                    .collect::<HashMap<_, _>>();
+                let found =
+                    Self::find_handles_by_ids(resource_facade, Some(&schema), ids, options).await?;
 
                 for (exact_index, id) in by_id {
                     exact_results[exact_index] = Some(match found.get(&id) {
@@ -434,7 +425,111 @@ impl ResourceSelectionResolutionServiceImpl {
         Ok(exact_results.into_iter().flatten().collect())
     }
 
-    /// Batches `ExactAnyType` selectors (bare IDs) into one search spanning
+    /// Finds resources by ID, of `schema` or of any type. Without a label or
+    /// owner filter, which the ref API does not carry, a resource in another
+    /// account is found too; a search covers the caller's own account.
+    async fn find_handles_by_ids(
+        resource_facade: &dyn ResourceFacade,
+        schema: Option<&TypeUri>,
+        ids: Vec<ResourceID>,
+        options: &ResourceSelectionResolutionOptions,
+    ) -> Result<HashMap<ResourceID, ResourceHandle>, CLIError> {
+        let handles = if options.label_filter.is_some() || options.owner.is_some() {
+            let pagination = PaginationOpts {
+                limit: ids.len(),
+                offset: 0,
+            };
+            let selectors = match schema {
+                Some(schema) => ResourceSelector::ids_of_type(&schema.clone().into(), ids),
+                None => ResourceSelector::any_type_ids(ids),
+            };
+            resource_facade
+                .search_handles(Self::search_request(
+                    options,
+                    selectors,
+                    options.id_visibility,
+                    pagination,
+                ))
+                .await?
+                .items
+        } else {
+            let refs = ids
+                .into_iter()
+                .map(|id| ResourceRef {
+                    account: None,
+                    r#type: schema.cloned().map(Into::into),
+                    id: Some(id),
+                    did: None,
+                    name: None,
+                })
+                .collect();
+            if options.id_visibility.includes_deleted() {
+                let response = resource_facade
+                    .get_handles(refs, options.id_visibility)
+                    .await?;
+                Self::found_items(response)?
+            } else {
+                // The ref API finds an ID in any state, which a handle does not
+                // tell
+                let response = resource_facade
+                    .get(refs, SpecViewOpts::ENCRYPTED, options.id_visibility)
+                    .await?;
+                Self::found_items(response)?
+                    .into_iter()
+                    .filter(|Resource { headers, .. }| {
+                        options
+                            .id_visibility
+                            .includes(headers.deletion_requested_at, headers.deleted_at)
+                    })
+                    .map(
+                        |Resource {
+                             schema, headers, ..
+                         }| ResourceHandle {
+                            account: headers.account,
+                            r#type: schema,
+                            id: headers.id,
+                            did: None,
+                            name: headers.name,
+                        },
+                    )
+                    .collect()
+            }
+        };
+
+        Ok(handles
+            .into_iter()
+            .map(|handle| (handle.id, handle))
+            .collect())
+    }
+
+    /// The items of a lookup by ID. An ID of another type is not found either,
+    /// as in a search; only a denied access is an error.
+    fn found_items<T>(
+        response: BatchResourceResponse<T, ResourceLookupProblem>,
+    ) -> Result<Vec<T>, CLIError> {
+        for problem in response.problems {
+            match problem.error {
+                error @ ResourceLookupProblem::Access(_) => {
+                    return Err(GetResourceError::LookupProblem(error).into());
+                }
+                ResourceLookupProblem::IDNotFound(_)
+                | ResourceLookupProblem::NameNotFound(_)
+                | ResourceLookupProblem::SchemaMismatch(_)
+                | ResourceLookupProblem::NameMismatch(_)
+                | ResourceLookupProblem::EmptyRef
+                | ResourceLookupProblem::UntypedName
+                | ResourceLookupProblem::DeletedNotRevealed(_) => {}
+            }
+        }
+
+        Ok(response
+            .successes
+            .into_iter()
+            .map(|success| success.item)
+            .collect())
+    }
+
+    /// Batches `ExactAnyType` selectors (bare IDs) into one lookup spanning
     /// every resource type, with no schema filter needed.
     async fn fetch_exact_any_type_identities(
         selection: &ResourceSelectionSyntax,
@@ -462,21 +557,7 @@ impl ResourceSelectionResolutionServiceImpl {
             return Ok(Vec::new());
         }
 
-        let found = resource_facade
-            .search_handles(Self::search_request(
-                options,
-                ResourceSelector::any_type_ids(ids.clone()),
-                options.id_visibility,
-                PaginationOpts {
-                    limit: ids.len(),
-                    offset: 0,
-                },
-            ))
-            .await?
-            .items
-            .into_iter()
-            .map(|handle| (handle.id, handle))
-            .collect::<HashMap<_, _>>();
+        let found = Self::find_handles_by_ids(resource_facade, None, ids.clone(), options).await?;
 
         Ok(ids
             .into_iter()
@@ -592,8 +673,8 @@ impl ResourceSelectionResolutionServiceImpl {
     /// Resolves the canonical selector for a handle's schema.
     fn canonical_selector_for_schema<'a>(
         canonical_selectors_by_schema: &'a CanonicalSelectorsBySchema<'a>,
-        schema: &kamu_resources::TypeUri,
-    ) -> Result<&'a kamu_resources::ResourceSelectorName, CLIError> {
+        schema: &TypeUri,
+    ) -> Result<&'a ResourceSelectorName, CLIError> {
         canonical_selectors_by_schema
             .get(schema)
             .copied()
@@ -720,35 +801,40 @@ impl ResourceSelectionResolutionServiceImpl {
         ignored_selectors: &mut Vec<ResourceIgnoredSelector>,
         options: &ResourceSelectionResolutionOptions,
     ) -> Result<Vec<ResourceTarget>, CLIError> {
-        // One exact ref spanning every type. A single selector, so the
-        // escape-to-pattern cost that rules selectors out for name *batches*
-        // does not apply here.
-        let (selector, visibility) = match &resource_ref {
-            ExactResourceRef::ById(id) => {
-                (ResourceSelector::any_type_id(*id), options.id_visibility)
-            }
-            ExactResourceRef::ByName(name) => (
-                ResourceSelector::any_type_name_pattern(sql_like_escape_literal(name.as_str())),
-                options.visibility,
-            ),
-        };
-
         // Neither bounded nor deduplicated before the lookup has dropped what
         // the name does not select
         let mut identities =
             Self::collect_unique_bounded_identities(None, None, &HashSet::new(), |pagination| {
-                let request_selector = selector.clone();
+                let resource_ref = &resource_ref;
                 async move {
-                    resource_facade
-                        .search_handles(Self::search_request(
-                            options,
-                            vec![request_selector],
-                            visibility,
-                            pagination,
-                        ))
-                        .await
-                        .map(|response| response.items)
-                        .map_err(Into::into)
+                    match resource_ref {
+                        // At most one resource, so the first page has it all
+                        ExactResourceRef::ById(_) if pagination.offset > 0 => Ok(Vec::new()),
+                        ExactResourceRef::ById(id) => {
+                            let found = Self::find_handles_by_ids(
+                                resource_facade,
+                                None,
+                                vec![*id],
+                                options,
+                            )
+                            .await?;
+                            Ok(found.into_values().collect())
+                        }
+                        // A single selector, so the escape-to-pattern cost that
+                        // rules selectors out for name *batches* does not apply
+                        ExactResourceRef::ByName(name) => resource_facade
+                            .search_handles(Self::search_request(
+                                options,
+                                vec![ResourceSelector::any_type_name_pattern(
+                                    sql_like_escape_literal(name.as_str()),
+                                )],
+                                options.visibility,
+                                pagination,
+                            ))
+                            .await
+                            .map(|response| response.items)
+                            .map_err(Into::into),
+                    }
                 }
             })
             .await?
@@ -757,7 +843,8 @@ impl ResourceSelectionResolutionServiceImpl {
         match &resource_ref {
             ExactResourceRef::ById(_) => {}
             ExactResourceRef::ByName(_) => {
-                Self::select_as_name_lookup(resource_facade, visibility, &mut identities).await?;
+                Self::select_as_name_lookup(resource_facade, options.visibility, &mut identities)
+                    .await?;
             }
         }
 
@@ -944,16 +1031,20 @@ impl ResourceSelectionResolutionServiceImpl {
     ) -> Result<Vec<ResourceHandle>, CLIError> {
         let search = |limit| {
             resource_facade.search_handles(SearchResourcesRequest {
-                selectors: selectors.clone(),
                 owner: owner.cloned(),
                 visibility,
-                pagination: PaginationOpts { limit, offset: 0 },
+                ..SearchResourcesRequest::new(
+                    selectors.clone(),
+                    PaginationOpts { limit, offset: 0 },
+                )
             })
         };
 
         let mut response = search(expected_count).await?;
-        if response.total_count > response.items.len() {
-            response = search(response.total_count).await?;
+        if let Some(total_count) = response.total_count
+            && total_count > response.items.len()
+        {
+            response = search(total_count).await?;
         }
         let mut handles = response.items;
 
@@ -1093,10 +1184,12 @@ impl ResourceSelectionResolutionServiceImpl {
         pagination: PaginationOpts,
     ) -> SearchResourcesRequest {
         SearchResourcesRequest {
-            selectors: with_labels(selectors, options.label_filter.as_ref()),
             owner: options.owner.clone(),
             visibility,
-            pagination,
+            ..SearchResourcesRequest::new(
+                with_labels(selectors, options.label_filter.as_ref()),
+                pagination,
+            )
         }
     }
 
@@ -1172,14 +1265,12 @@ impl ResourceSelectionResolutionServiceImpl {
 
     fn target_from_handle(
         handle: ResourceHandle,
-        canonical_selector: kamu_resources::ResourceSelectorName,
+        canonical_selector: ResourceSelectorName,
         selector_input: String,
     ) -> ResourceTarget {
         ResourceTarget {
             canonical_selector,
-            schema: handle.r#type,
-            id: handle.id,
-            name: handle.name,
+            handle,
             selector_input,
         }
     }
@@ -1187,12 +1278,11 @@ impl ResourceSelectionResolutionServiceImpl {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-type ResourceTargetKey = (kamu_resources::TypeUri, kamu_resources::ResourceID);
+type ResourceTargetKey = (TypeUri, ResourceID);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-type CanonicalSelectorsBySchema<'a> =
-    HashMap<&'a kamu_resources::TypeUri, &'a kamu_resources::ResourceSelectorName>;
+type CanonicalSelectorsBySchema<'a> = HashMap<&'a TypeUri, &'a ResourceSelectorName>;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
