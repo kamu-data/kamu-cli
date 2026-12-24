@@ -400,8 +400,8 @@ pub async fn test_find_resource_handles_by_ids(catalog: &Catalog) {
 
 pub async fn test_touch_live_resources(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
-    let other_account_handle = odf::ResourceOwnerHandle::new_test("other-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-account");
 
     let touched = repo
         .touch_live_resources(&account_handle.did, &[])
@@ -450,7 +450,7 @@ pub async fn test_touch_live_resources(catalog: &Catalog) {
 /// The touch waits for the deletion request, then finds the owner not live;
 /// the in-memory manager fails its commit instead
 pub async fn test_touch_after_concurrent_deletion_request(catalog: &Catalog) {
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let owner = make_test_snapshot(&account_handle, &TEST_KIND, "owner");
     let owner_id = owner.id;
     in_committed_transaction(catalog, {
@@ -493,7 +493,7 @@ pub async fn test_touch_after_concurrent_deletion_request(catalog: &Catalog) {
 
 /// The deletion request waits for the touch, then requests the deletion
 pub async fn test_deletion_request_after_concurrent_touch(catalog: &Catalog) {
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let owner = make_test_snapshot(&account_handle, &TEST_KIND, "owner");
     let owner_id = owner.id;
     in_committed_transaction(catalog, {
@@ -2008,7 +2008,7 @@ pub async fn test_create_resource_duplicate_fails(catalog: &Catalog) {
 pub async fn test_create_resource_with_taken_id_fails(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
 
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
 
     let first = make_test_snapshot(&account_handle, &TEST_KIND, "first-resource");
     repo.create_resource(&first).await.unwrap();
@@ -2897,7 +2897,7 @@ pub async fn test_resource_in_deletion_round_trips(catalog: &Catalog) {
             ResourcePhase::Deleted,
         ),
     ] {
-        let account_handle = odf::ResourceOwnerHandle::new_test(account_name);
+        let account_handle = odf::ResourceOwnerHandle::new_user_seeded(account_name);
         let snapshot = create_test_resource(repo.as_ref(), &account_handle, "doomed").await;
         let snapshot = match deleted_at {
             Some(deleted_at) => {
@@ -3071,7 +3071,7 @@ pub async fn test_visibility_by_deletion_state(catalog: &Catalog) {
 
 pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let name: ResourceName = "shared".parse().unwrap();
 
     // Deletions complete, and are requested, opposite to creation, so the order
@@ -3171,7 +3171,7 @@ pub async fn test_deleted_resources_share_name_with_live_one(catalog: &Catalog) 
 
 pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
 
     let t0 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     let minutes = |minutes| t0 + TimeDelta::minutes(minutes);
@@ -3234,8 +3234,8 @@ pub async fn test_listings_with_deleted_resources_run_newest_deletion_first(cata
 
 pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let alice = odf::ResourceOwnerHandle::new_test("alice");
-    let bob = odf::ResourceOwnerHandle::new_test("bob");
+    let alice = odf::ResourceOwnerHandle::new_user_seeded("alice");
+    let bob = odf::ResourceOwnerHandle::new_user_seeded("bob");
     // Whole seconds: storages keep timestamps at different precisions
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
@@ -3321,7 +3321,7 @@ pub async fn test_find_resources_due_for_purge(catalog: &Catalog) {
 
 pub async fn test_purge_deadline_is_kept_apart_from_snapshot(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
     let snapshot = create_test_resource(repo.as_ref(), &account_handle, "deleted").await;
@@ -3376,7 +3376,7 @@ pub async fn test_purge_resources(catalog: &Catalog) {
     let owners = catalog
         .get_one::<dyn ResourceOwnerProjectionRepository>()
         .unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
     let live = create_test_resource(repo.as_ref(), &account_handle, "live").await;
@@ -3486,7 +3486,7 @@ pub async fn test_purging_an_owner_keeps_owner_rows_of_owned_resources(catalog: 
     let owners = catalog
         .get_one::<dyn ResourceOwnerProjectionRepository>()
         .unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
     let owner = create_test_resource(repo.as_ref(), &account_handle, "owner").await;
@@ -4414,7 +4414,7 @@ pub async fn test_rolled_back_create_leaves_no_resource(catalog: &Catalog) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 pub async fn test_update_resource_in_concurrent_transactions(catalog: &Catalog) {
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let snapshot = make_test_snapshot(&account_handle, &TEST_KIND, "racing-resource");
     in_committed_transaction(catalog, {
         let snapshot = snapshot.clone();
@@ -4627,7 +4627,7 @@ pub async fn test_create_name_twice_while_concurrent_deletion_request_frees_it(c
 /// Wired for Postgres only: the in-memory manager fails the second commit
 /// instead.
 pub async fn test_second_of_concurrent_purgers_claims_nothing(catalog: &Catalog) {
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     let now = Utc::now();
     let snapshots =
         ["first", "second"].map(|name| make_test_snapshot(&account_handle, &TEST_KIND, name));
@@ -4693,7 +4693,7 @@ fn make_owner_handle(account_handle: &odf::ResourceOwnerHandle, name: &str) -> R
 
 pub async fn test_owner_references_round_trip(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-account");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-account");
     catalog
         .get_one::<dyn AccountRepository>()
         .unwrap()
@@ -4746,8 +4746,8 @@ async fn assert_owner_references(repo: &dyn ResourceRepository, expected: &Resou
 
 pub async fn test_search_by_owner(catalog: &Catalog) {
     let repo = catalog.get_one::<dyn ResourceRepository>().unwrap();
-    let account = odf::ResourceOwnerHandle::new_test("test-account");
-    let other_account = odf::ResourceOwnerHandle::new_test("other-account");
+    let account = odf::ResourceOwnerHandle::new_user_seeded("test-account");
+    let other_account = odf::ResourceOwnerHandle::new_user_seeded("other-account");
     let at = |hour| Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap();
 
     let first = make_owner_handle(&account, "first");

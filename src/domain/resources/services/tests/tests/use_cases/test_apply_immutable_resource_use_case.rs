@@ -164,7 +164,7 @@ impl ImmutableResourceHarness {
         spec: ImmutableTestResourceSpec,
     ) -> ApplyResourceParams<ImmutableTestResource> {
         BaseResourceServiceHarness::make_apply_params(
-            odf::ResourceOwnerHandle::new_test("test"),
+            odf::ResourceOwnerHandle::new_user_seeded("test"),
             Some("res-a"),
             spec,
         )

@@ -278,7 +278,6 @@ impl DatasetEnvVarMutationAdapterImpl {
                     key,
                     plaintext,
                     &dataset_entry.handle.account.did,
-                    &dataset_entry.handle.account.name,
                     mode,
                 )
                 .await
@@ -289,7 +288,6 @@ impl DatasetEnvVarMutationAdapterImpl {
                     key,
                     secret.expose_secret(),
                     &dataset_entry.handle.account.did,
-                    &dataset_entry.handle.account.name,
                     mode,
                 )
                 .await
@@ -303,7 +301,6 @@ impl DatasetEnvVarMutationAdapterImpl {
         key: &str,
         plaintext: &str,
         account_did: &odf::AccountID,
-        account_name: &odf::AccountName,
         mode: EnvVarWriteMode,
     ) -> Result<DatasetEnvVarUpsertResult, CreateDatasetEnvVarError> {
         let resource_name = Self::legacy_variable_set_resource_name(dataset_id);
@@ -355,13 +352,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             variables: odf::metadata::config::Variables { entries: variables },
         });
         let headers = self
-            .make_headers(
-                account_did.clone(),
-                account_name.clone(),
-                resource_name,
-                dataset_id,
-                owner_references,
-            )
+            .make_headers(account_did, resource_name, dataset_id, owner_references)
             .await?;
 
         self.apply_set(
@@ -397,7 +388,6 @@ impl DatasetEnvVarMutationAdapterImpl {
         key: &str,
         plaintext: &str,
         account_did: &odf::AccountID,
-        account_name: &odf::AccountName,
         mode: EnvVarWriteMode,
     ) -> Result<DatasetEnvVarUpsertResult, CreateDatasetEnvVarError> {
         let resource_name = Self::legacy_secret_set_resource_name(dataset_id);
@@ -451,13 +441,7 @@ impl DatasetEnvVarMutationAdapterImpl {
             secrets: odf::metadata::config::Secrets { entries: secrets },
         });
         let headers = self
-            .make_headers(
-                account_did.clone(),
-                account_name.clone(),
-                resource_name,
-                dataset_id,
-                owner_references,
-            )
+            .make_headers(account_did, resource_name, dataset_id, owner_references)
             .await?;
 
         self.apply_set(
@@ -816,26 +800,22 @@ impl DatasetEnvVarMutationAdapterImpl {
     /// exists but never resolves.
     async fn make_headers(
         &self,
-        account_did: odf::AccountID,
-        account_name: odf::AccountName,
+        account_did: &odf::AccountID,
         resource_name: ResourceName,
         dataset_id: &odf::DatasetID,
         owner_references: Option<Vec<ResourceRef>>,
     ) -> Result<ResourceHeadersInput, InternalError> {
-        let account = self.account_service.get_account_by_id(&account_did).await;
-        let account_resource_id = match account {
-            Ok(account) => account.resource_id,
-            Err(e) => return Err(e.int_err()),
-        };
+        // A dataset can outlive its owner, and the entry's own handle does not tell
+        let account: odf::ResourceOwnerHandle = self
+            .account_service
+            .get_account_by_id(account_did)
+            .await
+            .int_err()?
+            .into();
 
         Ok(ResourceHeadersInput {
             id: None,
-            account: Some(odf::metadata::auth::ResourceOwnerRef {
-                r#type: Some(odf::metadata::auth::User::type_uri().cheap_clone().into()),
-                id: Some(account_resource_id),
-                did: Some(account_did),
-                name: Some(account_name),
-            }),
+            account: Some(account.into()),
             name: Some(resource_name),
             labels: Some({
                 let mut labels = kamu_resources::ResourceLabels {

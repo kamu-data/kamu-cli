@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use internal_error::InternalError;
-use kamu_accounts::{AccountHandle, AccountService, GetAccountByNameError};
+use kamu_accounts::{AccountService, GetAccountByNameError};
 use kamu_resources::{
     ApplyResourceRejection,
     ApplyResourceRejectionCategory,
@@ -67,9 +67,7 @@ impl ResourcePlacement<TestResource> for TestResourcePlacement {
             .get_account_by_name(&odf::AccountName::new_unchecked(name))
             .await
         {
-            Ok(account) => Ok(ResourcePlacementOutcome::Account(
-                AccountHandle::from(&account).into(),
-            )),
+            Ok(account) => Ok(ResourcePlacementOutcome::Account(account.into())),
             Err(GetAccountByNameError::NotFound(err)) => {
                 Ok(ResourcePlacementOutcome::Rejected(ApplyResourceRejection {
                     category: ApplyResourceRejectionCategory::ReferencedObjectMissing,

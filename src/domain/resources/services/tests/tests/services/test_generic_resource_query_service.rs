@@ -192,8 +192,8 @@ async fn test_find_owned_snapshots_all_found() {
 #[test_log::test(tokio::test)]
 async fn test_find_owned_snapshots_deleted_are_not_found() {
     let harness = GenericResourceQueryServiceHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
-    let other_account_handle = odf::ResourceOwnerHandle::new_test("other-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
+    let other_account_handle = odf::ResourceOwnerHandle::new_user_seeded("other-owner");
 
     let id = harness.allocate_id().await;
     let other_id = harness.allocate_id().await;

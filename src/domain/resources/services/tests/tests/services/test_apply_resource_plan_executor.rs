@@ -242,7 +242,7 @@ impl ApplyResourcePlanExecutorHarness {
     }
 
     fn account_handle() -> odf::ResourceOwnerHandle {
-        odf::ResourceOwnerHandle::new_test("test")
+        odf::ResourceOwnerHandle::new_user_seeded("test")
     }
 
     /// Stores a resource as another writer would, without a message

@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn guard_hiding_a_resource_denies_the_account() {
-        let account = odf::ResourceOwnerHandle::new_test("bob");
+        let account = odf::ResourceOwnerHandle::new_user_seeded("bob");
 
         let err = ResolveManifestAccountError::from_operation_error(
             &account,

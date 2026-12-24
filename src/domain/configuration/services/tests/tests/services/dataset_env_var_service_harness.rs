@@ -51,7 +51,6 @@ use kamu_resources::{
     ResourceSchemaProvider,
 };
 use kamu_resources_services::testing::{BaseResourceServiceHarness, ResourcePersistenceService};
-use odf::{DatasetHandle, ResourceID, ResourceOwnerHandle};
 use secrecy::SecretString;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -132,8 +131,8 @@ impl DatasetEnvVarServiceHarness {
             .unwrap();
 
         repo.save_dataset_entry(&DatasetEntry::new(
-            DatasetHandle::new(
-                ResourceOwnerHandle::new(
+            odf::DatasetHandle::new(
+                odf::ResourceOwnerHandle::new(
                     odf::meta::auth::User::type_uri().clone(),
                     ResourceID::new(uuid::Uuid::new_v4()),
                     account_id.clone(),

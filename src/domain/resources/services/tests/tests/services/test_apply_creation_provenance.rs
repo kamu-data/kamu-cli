@@ -125,7 +125,7 @@ impl CreationProvenanceHarness {
         let Principal::User(alice) = Principal::new_test_with(&"alice") else {
             unreachable!()
         };
-        (&alice).into()
+        alice
     }
 
     async fn create(

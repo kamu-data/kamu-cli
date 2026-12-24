@@ -20,7 +20,6 @@ use database_common::{
 };
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
 use kamu_accounts::{
-    AccountHandle,
     AccountNotFoundByNameError,
     AccountService,
     GetAccountByIdError,
@@ -310,15 +309,19 @@ impl DatasetEntryServiceImpl {
         &self,
         entry: DatasetEntry,
     ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, InternalError> {
-        let owner = match self.account_svc.get_account_by_id(&entry.owner_id).await {
+        // The repository fills in a placeholder owner for a missing account, so the
+        // entry's own handle cannot tell
+        let owner = match self
+            .account_svc
+            .get_account_by_id(&entry.handle.account.did)
+            .await
+        {
             Ok(owner) => owner,
             Err(GetAccountByIdError::NotFound(_)) => return Ok(None),
             Err(GetAccountByIdError::Internal(e)) => return Err(e),
         };
 
-        Ok(Some(
-            entry.to_odf_handle(AccountHandle::from(&owner).into()),
-        ))
+        Ok(Some(entry.to_odf_handle(owner.into())))
     }
 
     async fn list_all_entries(

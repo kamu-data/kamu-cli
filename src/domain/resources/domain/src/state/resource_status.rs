@@ -282,7 +282,7 @@ mod tests {
         let mut headers = ResourceHeaders::simple(
             now(),
             ResourceID::new(uuid::Uuid::nil()),
-            odf::ResourceOwnerHandle::new_test("owner"),
+            odf::ResourceOwnerHandle::new_user_seeded("owner"),
             "res",
         );
         headers.generation = GENERATION;

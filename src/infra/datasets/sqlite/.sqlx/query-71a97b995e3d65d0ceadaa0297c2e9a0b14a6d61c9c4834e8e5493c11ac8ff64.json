@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT dataset_id   as \"id: _\",\n                   resource_id  as \"resource_id!: _\",\n                   owner_id     as \"owner_id: _\",\n                   owner_name,\n                   dataset_name as name,\n                   created_at   as \"created_at: _\",\n                   kind         as \"kind: _\"\n            FROM dataset_entries\n            WHERE owner_id = $1\n              AND lower(dataset_name) = lower($2)\n            ",
+  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id!: _\",\n                COALESCE(a.resource_id, X'00000000000000000000000000000000') as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE d.owner_id = $1\n              AND lower(d.dataset_name) = lower($2)\n            ",
   "describe": {
     "columns": [
       {
-        "name": "id: _",
+        "name": "did: _",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
@@ -26,8 +26,14 @@
         }
       },
       {
-        "name": "owner_id: _",
+        "name": "owner_id!: _",
         "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "owner_did: _",
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -37,19 +43,14 @@
         }
       },
       {
-        "name": "owner_name",
-        "ordinal": 3,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "dataset_entries",
-            "name": "owner_name"
-          }
-        }
+        "name": "owner_name!: _",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
       },
       {
-        "name": "name",
-        "ordinal": 4,
+        "name": "name: _",
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +61,7 @@
       },
       {
         "name": "created_at: _",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Null",
         "origin": {
           "Table": {
@@ -71,7 +72,7 @@
       },
       {
         "name": "kind: _",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -87,12 +88,13 @@
     "nullable": [
       false,
       true,
+      null,
       false,
-      false,
+      null,
       false,
       false,
       false
     ]
   },
-  "hash": "815b0d550135b1f94843d21e30d99a3bcb23d80436f50596f29125c2fb50a2b9"
+  "hash": "71a97b995e3d65d0ceadaa0297c2e9a0b14a6d61c9c4834e8e5493c11ac8ff64"
 }

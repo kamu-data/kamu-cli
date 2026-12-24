@@ -113,18 +113,16 @@ pub async fn test_find_dataset_entry_by_resource_id(catalog: &dill::Catalog) {
 
     dataset_entry_repo
         .update_dataset_entry_name(
-            &dataset_entry.id,
+            &dataset_entry.handle,
             &odf::DatasetName::new_unchecked("renamed"),
         )
         .await
         .unwrap();
-    dataset_entry_repo
-        .update_owner_entries_after_rename(
-            &account.id,
-            &odf::AccountName::new_unchecked("renamed-owner"),
-        )
-        .await
-        .unwrap();
+    let renamed_account = Account {
+        account_name: odf::AccountName::new_unchecked("renamed-owner"),
+        ..account
+    };
+    account_repo.update_account(&renamed_account).await.unwrap();
 
     let found = dataset_entry_repo
         .find_dataset_entry_by_resource_id(&dataset_entry.resource_id)
@@ -132,8 +130,15 @@ pub async fn test_find_dataset_entry_by_resource_id(catalog: &dill::Catalog) {
         .unwrap()
         .unwrap();
     assert_eq!(
-        (found.id, found.resource_id, found.name.as_str()),
-        (dataset_entry.id, dataset_entry.resource_id, "renamed")
+        found,
+        DatasetEntry {
+            handle: odf::DatasetHandle {
+                account: renamed_account.into(),
+                name: odf::DatasetName::new_unchecked("renamed"),
+                ..dataset_entry.handle
+            },
+            ..dataset_entry
+        }
     );
 }
 

@@ -14,7 +14,6 @@ use chrono::{DateTime, TimeZone, Utc};
 use init_on_startup::InitOnStartup;
 use kamu_accounts::{
     Account,
-    AccountHandle,
     AccountRepository,
     CurrentAccountSubject,
     DidSecretEncryptionConfig,
@@ -945,7 +944,6 @@ struct DatasetEntryServiceHarness {
     dataset_storage_unit_writer: Arc<dyn odf::DatasetStorageUnitWriter>,
     dataset_entry_writer: Arc<dyn kamu_datasets_services::DatasetEntryWriter>,
     dataset_entry_svc: Arc<dyn DatasetEntryService>,
-    tenancy_config: TenancyConfig,
 }
 
 impl DatasetEntryServiceHarness {
@@ -1027,7 +1025,6 @@ impl DatasetEntryServiceHarness {
             dataset_storage_unit_writer: catalog.get_one().unwrap(),
             dataset_entry_writer: catalog.get_one().unwrap(),
             dataset_entry_svc: catalog.get_one().unwrap(),
-            tenancy_config,
         }
     }
 
@@ -1064,14 +1061,18 @@ impl DatasetEntryServiceHarness {
         dataset_name: &str,
     ) -> odf::metadata::datasets::DatasetHandle {
         let dataset = self.create_dataset(account_name, dataset_name).await;
-        let entry = self.dataset_entry_svc.get_entry(&dataset.id).await.unwrap();
+        let entry = self
+            .dataset_entry_svc
+            .get_entry(&dataset.did)
+            .await
+            .unwrap();
         let owner = self
             .account_repo
-            .get_account_by_id(&entry.owner_id)
+            .get_account_by_id(&entry.handle.account.did)
             .await
             .unwrap();
 
-        entry.to_odf_handle(AccountHandle::from(&owner).into())
+        entry.to_odf_handle(owner.into())
     }
 
     async fn create_dataset(&self, account_name: &str, dataset_name: &str) -> odf::DatasetHandle {

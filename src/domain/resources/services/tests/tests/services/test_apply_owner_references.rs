@@ -104,7 +104,7 @@ async fn test_reference_that_is_not_an_owner_is_rejected() {
     let deleted = harness.create("deleted").await;
     harness.delete(deleted.id).await;
     let other_account: ResourceOwnerRef =
-        odf::ResourceOwnerHandle::new_test("other-account").into();
+        odf::ResourceOwnerHandle::new_user_seeded("other-account").into();
 
     use ApplyResourceRejectionCategory as C;
     for (owner_references, category) in [
@@ -326,7 +326,7 @@ async fn test_current_owner_of_another_account_or_type_is_rejected() {
 
     for mismatching in [
         ResourceRef {
-            account: Some(odf::ResourceOwnerHandle::new_test("other-account").into()),
+            account: Some(odf::ResourceOwnerHandle::new_user_seeded("other-account").into()),
             ..by_id(owner.id)
         },
         ResourceRef {
@@ -418,7 +418,7 @@ impl OwnerReferencesHarness {
         Self {
             apply_svc: base.apply_test_uc(),
             base,
-            account_handle: odf::ResourceOwnerHandle::new_test("test"),
+            account_handle: odf::ResourceOwnerHandle::new_user_seeded("test"),
         }
     }
 
@@ -437,7 +437,7 @@ impl OwnerReferencesHarness {
     }
 
     async fn create_in(&self, account_name: &str, name: &str) -> ResourceHeaders {
-        let account = odf::ResourceOwnerHandle::new_test(account_name);
+        let account = odf::ResourceOwnerHandle::new_user_seeded(account_name);
         let decision = self.apply_svc.apply(make_resource_params(account, name));
         decision
             .await

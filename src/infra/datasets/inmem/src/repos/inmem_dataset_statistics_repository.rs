@@ -68,7 +68,7 @@ impl DatasetStatisticsRepository for InMemoryDatasetStatisticsRepository {
     ) -> Result<TotalStatistic, InternalError> {
         let owned_dataset_ids = self.entries.rows.read(self.transaction_id, |rows| {
             rows.iter()
-                .filter(|(_, entry)| entry.owner_id == *account_id)
+                .filter(|(_, entry)| entry.handle.account.did == *account_id)
                 .map(|(id, _)| id.clone())
                 .collect::<HashSet<_>>()
         });

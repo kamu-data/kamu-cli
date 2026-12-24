@@ -189,8 +189,8 @@ The behaviorally-significant consequences of adopting these shapes:
   already be a fully-resolved `ResourceOwnerRef` (all four fields `Some`); building
   `ResourceHeaders` from it panics otherwise. Resolution is the caller's job — via the facade's `ResourceAccountResolver` (which also
   authorizes), or by resolving the account directly when only a DID/name is in hand (e.g.
-  `DatasetEnvVarMutationAdapterImpl` looks up the resource id via `AccountService` from
-  `DatasetEntry.owner_id`/`owner_name` before building headers). The use case enforces this
+  `DatasetEnvVarMutationAdapterImpl` looks up the account of the dataset's owner via
+  `AccountService` before building headers). The use case enforces this
   defensively because the downstream event-sourced projector is pure/sync and cannot resolve
   accounts.
 - **Two built-in conditions.** Kamu's `CreationProvenance` records the creator of every new

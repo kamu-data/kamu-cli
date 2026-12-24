@@ -281,7 +281,7 @@ impl SecretSetPreApplyHarness {
     fn new() -> Self {
         Self {
             base: BaseConfigurationServiceHarness::new(),
-            account: odf::ResourceOwnerHandle::new_test("test-owner"),
+            account: odf::ResourceOwnerHandle::new_user_seeded("test-owner"),
         }
     }
 

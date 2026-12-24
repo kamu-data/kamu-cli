@@ -183,12 +183,16 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         &self,
         resource_id: &odf::ResourceID,
     ) -> Result<Option<DatasetEntry>, InternalError> {
-        Ok(self.state.rows.read(self.transaction_id, |rows| {
+        let maybe_entry = self.state.rows.read(self.transaction_id, |rows| {
             rows.iter()
                 .map(|(_, entry)| entry)
                 .find(|entry| &entry.resource_id == resource_id)
                 .cloned()
-        }))
+        });
+        match maybe_entry {
+            Some(entry) => Ok(Some(self.with_current_owner(entry).await?)),
+            None => Ok(None),
+        }
     }
 
     async fn get_multiple_dataset_entries<'a>(

@@ -111,7 +111,7 @@ impl ResourceAccountAccessHarness {
     fn service_account_of(account_name: &str) -> odf::metadata::auth::PrincipalHandle {
         odf::metadata::auth::PrincipalHandle {
             r#type: odf::metadata::auth::ServiceAccount::type_uri().clone(),
-            account: Some(Self::account_handle(account_name).into()),
+            account: Some(Self::account_handle(account_name)),
             ..Self::user(account_name)
         }
     }
@@ -134,7 +134,7 @@ impl ResourceAccountAccessHarness {
         self.catalog
             .get_one::<dyn ResourceAccountAccessPort>()
             .unwrap()
-            .check_can_use_account(principal, &Self::account_handle(account_name).into())
+            .check_can_use_account(principal, &Self::account_handle(account_name))
             .await
     }
 }

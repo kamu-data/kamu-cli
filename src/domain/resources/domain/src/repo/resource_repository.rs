@@ -554,22 +554,6 @@ pub struct ResourceDuplicateError {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-fn user_account_handle(
-    did: odf::AccountID,
-    resource_id: uuid::Uuid,
-    name: &str,
-) -> odf::ResourceOwnerHandle {
-    odf::ResourceOwnerHandle {
-        // TODO: Support Org accounts
-        r#type: odf::metadata::auth::User::type_uri().cheap_clone(),
-        id: ResourceID::new(resource_id),
-        did,
-        name: odf::AccountName::new_unchecked(name),
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
 pub struct ResourceHandleRow {
@@ -585,10 +569,11 @@ pub struct ResourceHandleRow {
 
 impl ResourceHandleRow {
     pub fn account_handle(&self) -> odf::ResourceOwnerHandle {
-        user_account_handle(
+        // TODO: Support Org accounts
+        odf::ResourceOwnerHandle::new_user(
+            ResourceID::new(self.account_resource_id),
             self.account_id.clone(),
-            self.account_resource_id,
-            &self.account_name,
+            odf::AccountName::new_unchecked(&self.account_name),
         )
     }
 
@@ -649,10 +634,11 @@ pub struct ResourceSnapshotRow {
 impl ResourceSnapshotRow {
     pub fn into_snapshot(self) -> ResourceSnapshot {
         let id = ResourceID::new(self.id);
-        let account = user_account_handle(
+        // TODO: Support Org accounts
+        let account = odf::ResourceOwnerHandle::new_user(
+            ResourceID::new(self.account_resource_id),
             self.account_id,
-            self.account_resource_id,
-            &self.account_name,
+            odf::AccountName::new_unchecked(&self.account_name),
         );
 
         ResourceSnapshot {

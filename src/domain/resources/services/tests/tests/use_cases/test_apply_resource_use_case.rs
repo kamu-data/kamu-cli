@@ -364,7 +364,7 @@ async fn test_apply_without_name_creates_a_resource_each_time() {
             spec_pre_apply: SpecPreApplyKind::Appending,
             ..Default::default()
         });
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
 
     let mut applied = Vec::new();
     for _ in 0..2 {

@@ -160,7 +160,7 @@ impl SpecChangeHarness {
 
     fn headers() -> ResourceHeadersInput {
         BaseResourceServiceHarness::make_headers_input(
-            odf::ResourceOwnerHandle::new_test("test"),
+            odf::ResourceOwnerHandle::new_user_seeded("test"),
             "res-a",
         )
     }

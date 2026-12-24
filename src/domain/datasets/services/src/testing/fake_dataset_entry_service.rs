@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use database_common::{BatchLookup, BatchLookupCreateOptions};
 use dill::{Singleton, component, interface, scope};
 use internal_error::InternalError;
-use kamu_accounts::{Account, AccountHandle};
 use kamu_datasets::{
     DatasetEntriesResolution,
     DatasetEntry,
@@ -63,14 +62,7 @@ impl FakeDatasetEntryService {
     }
 
     fn dataset_handle(entry: &DatasetEntry) -> odf::metadata::datasets::DatasetHandle {
-        entry.to_odf_handle(
-            AccountHandle {
-                id: Account::seed_resource_id_from_name(entry.owner_name.as_str()),
-                did: entry.owner_id.clone(),
-                name: entry.owner_name.clone(),
-            }
-            .into(),
-        )
+        entry.to_odf_handle(entry.handle.account.clone())
     }
 }
 
@@ -190,9 +182,8 @@ impl DatasetEntryService for FakeDatasetEntryService {
         ))
     }
 
-    /// Owners are built from the entries, with the resource ID that
-    /// `Account::test` accounts get. An account given by resource ID alone is
-    /// accepted here, unlike in the real service.
+    /// Owners are taken from the entries as they are. An account given by
+    /// resource ID alone is accepted here, unlike in the real service.
     async fn resolve_dataset_handle(
         &self,
         dataset_ref: &odf::metadata::datasets::DatasetRef,
@@ -214,7 +205,7 @@ impl DatasetEntryService for FakeDatasetEntryService {
         Ok(guard
             .all_entries_by_id
             .values()
-            .filter(|entry| bare_name_owner.is_none_or(|owner| *owner == entry.owner_name))
+            .filter(|entry| bare_name_owner.is_none_or(|owner| *owner == entry.handle.account.name))
             .map(Self::dataset_handle)
             .find(|handle| dataset_ref.matches(handle)))
     }

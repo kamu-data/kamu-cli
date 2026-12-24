@@ -209,7 +209,7 @@ async fn test_ensure_id_matches_type_mismatch() {
 #[test_log::test(tokio::test)]
 async fn test_ensure_id_matches_type_does_not_find_deleted_resource() {
     let harness = TypedResourceQueryServiceHarness::new();
-    let account_handle = odf::ResourceOwnerHandle::new_test("test-owner");
+    let account_handle = odf::ResourceOwnerHandle::new_user_seeded("test-owner");
     let id = harness.apply_and_get_id(&account_handle, "res-a").await;
     harness.mark_deleted(&id).await;
 
