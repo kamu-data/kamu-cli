@@ -19,6 +19,10 @@ pub struct DatasetEntry {
 }
 
 impl DatasetEntry {
+    // TODO: This limit currently exists only on database layer and needs to be
+    // mentioned in ODF spec and enforced on input
+    pub const MAX_NAME_LEN: usize = 100;
+
     pub fn new(handle: odf::DatasetHandle, created_at: DateTime<Utc>) -> Self {
         Self { handle, created_at }
     }
@@ -26,20 +30,6 @@ impl DatasetEntry {
     /// A fresh resource ID for a new entry; an existing entry keeps its own
     pub fn generate_resource_id() -> odf::ResourceID {
         odf::ResourceID::new(uuid::Uuid::new_v4())
-    }
-
-    /// The ODF handle of this entry, owned by `account`
-    pub fn to_odf_handle(
-        &self,
-        account: odf::ResourceOwnerHandle,
-    ) -> odf::metadata::datasets::DatasetHandle {
-        odf::metadata::datasets::DatasetHandle {
-            account,
-            id: self.handle.id,
-            did: self.handle.did.clone(),
-            name: odf::metadata::resources::ResourceName::new_unchecked(self.handle.name.as_str()),
-            kind: self.handle.kind,
-        }
     }
 }
 

@@ -60,10 +60,6 @@ impl FakeDatasetEntryService {
             .and_modify(|entries| entries.push(entry.clone()))
             .or_insert_with(|| vec![entry]);
     }
-
-    fn dataset_handle(entry: &DatasetEntry) -> odf::metadata::datasets::DatasetHandle {
-        entry.to_odf_handle(entry.handle.account.clone())
-    }
 }
 
 #[async_trait::async_trait]
@@ -188,7 +184,7 @@ impl DatasetEntryService for FakeDatasetEntryService {
         &self,
         dataset_ref: &odf::metadata::datasets::DatasetRef,
         bare_name_account: Option<&odf::AccountName>,
-    ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, ResolveDatasetHandleError> {
+    ) -> Result<Option<odf::DatasetHandle>, ResolveDatasetHandleError> {
         if dataset_ref.id.is_none() && dataset_ref.did.is_none() && dataset_ref.name.is_none() {
             return Err(InvalidDatasetRefError::no_id_did_or_name().into());
         }
@@ -206,8 +202,9 @@ impl DatasetEntryService for FakeDatasetEntryService {
             .all_entries_by_id
             .values()
             .filter(|entry| bare_name_owner.is_none_or(|owner| *owner == entry.handle.account.name))
-            .map(Self::dataset_handle)
-            .find(|handle| dataset_ref.matches(handle)))
+            .map(|entry| &entry.handle)
+            .find(|handle| dataset_ref.matches(handle))
+            .cloned())
     }
 }
 

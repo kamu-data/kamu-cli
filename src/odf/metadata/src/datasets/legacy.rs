@@ -19,132 +19,18 @@ use url::Url;
 use super::*;
 use crate::auth::AccountName;
 use crate::formats::*;
-use crate::resources::ResourceID;
+use crate::resources::ResourceName;
 use crate::storage::RepoName;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // NOTE: Some types in this file will likely be replaced by `DatasetRef`,
-// `DatasetHandle`, `DatasetSelector` that are code-generated from ODF spec,
+// `DatasetSelector` that are code-generated from ODF spec,
 // while some like those that allow referring to datasets by URL will be moved
 // to the application level.
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Handles
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-/// A resolved handle to the local dataset
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct DatasetHandle {
-    pub account: crate::auth::ResourceOwnerHandle,
-    /// ID of the dataset resource, permanent once assigned and local to the
-    /// node, unlike `did`
-    pub id: ResourceID,
-    pub did: DatasetDid,
-    pub name: DatasetName,
-    pub kind: DatasetKind,
-}
-
-impl DatasetHandle {
-    pub fn new(
-        account: crate::auth::ResourceOwnerHandle,
-        id: ResourceID,
-        did: DatasetDid,
-        name: DatasetName,
-        kind: DatasetKind,
-    ) -> Self {
-        Self {
-            account,
-            id,
-            did,
-            name,
-            kind,
-        }
-    }
-
-    /// Handle for tests, with a resource ID derived from the DID, so handles
-    /// built separately for one dataset compare equal
-    #[cfg(feature = "testing")]
-    pub fn new_with_seeded_id(
-        account: crate::auth::ResourceOwnerHandle,
-        did: DatasetDid,
-        name: DatasetName,
-        kind: DatasetKind,
-    ) -> Self {
-        let id = ResourceID::new_seeded(did.as_did_str().to_string().as_bytes());
-        Self::new(account, id, did, name, kind)
-    }
-
-    #[cfg(feature = "testing")]
-    pub fn new_seeded(
-        account: crate::auth::ResourceOwnerHandle,
-        name: impl AsRef<str>,
-        kind: DatasetKind,
-    ) -> Self {
-        let did = {
-            let mut seed = Vec::new();
-            seed.extend(account.name.as_bytes());
-            seed.extend(name.as_ref().as_bytes());
-            DatasetDid::new_seeded_ed25519(&seed)
-        };
-
-        Self::new_with_seeded_id(
-            account,
-            did,
-            DatasetName::new_unchecked(&name.as_ref()),
-            kind,
-        )
-    }
-
-    pub fn alias(&self) -> DatasetAliasResolved {
-        DatasetAliasResolved {
-            account_name: self.account.name.cheap_clone(),
-            dataset_name: self.name.cheap_clone(),
-        }
-    }
-
-    pub fn as_local_ref(&self) -> DatasetRef {
-        DatasetRef::from(self)
-    }
-
-    pub fn into_local_ref(self) -> DatasetRef {
-        DatasetRef::from(self)
-    }
-
-    pub fn as_any_ref(&self) -> DatasetRefAny {
-        DatasetRefAny::from(self)
-    }
-
-    pub fn into_any_ref(self) -> DatasetRefAny {
-        DatasetRefAny::from(self)
-    }
-
-    // TODO: Create a by-ref version of alias
-    pub fn cmp_by_alias(&self, other: &Self) -> std::cmp::Ordering {
-        let ord = self.account.name.cmp(&other.account.name);
-        if !ord.is_eq() {
-            ord
-        } else {
-            self.name.cmp(&other.name)
-        }
-    }
-}
-
-impl fmt::Display for DatasetHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.account.name, self.name)
-    }
-}
-
-impl fmt::Debug for DatasetHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("DatasetHandle")
-            .field(&self.did)
-            .field(&self.alias())
-            .finish()
-    }
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// A resolved handle to the remote dataset
@@ -1223,13 +1109,10 @@ impl_parse_error!(DatasetPushTarget);
 // Names, Aliases, Patterns
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-cheap_clone_str!(DatasetName, Grammar::match_dataset_name, "case-insensitive");
+/// A dataset is a resource, and its name follows the rules of any resource name
+pub type DatasetName = ResourceName;
 
 impl DatasetName {
-    // TODO: This limit currently exists only on database layer and needs to be
-    // mentioned in ODF spec and enforced on input
-    pub const MAX_LEN: usize = 100;
-
     pub fn as_local_ref(&self) -> legacy::DatasetRef {
         legacy::DatasetRef::Alias(self.as_unqualified_alias())
     }
@@ -1563,25 +1446,5 @@ impl_try_from_str!(DatasetAliasRemote);
 impl_parse_error!(DatasetAliasRemote);
 impl_parse_error!(DatasetAliasPattern);
 impl_serde!(DatasetAliasRemote);
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[cfg(feature = "utoipa")]
-impl utoipa::ToSchema for DatasetName {}
-
-#[cfg(feature = "utoipa")]
-impl utoipa::PartialSchema for DatasetName {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::schema::*;
-
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(SchemaType::Type(Type::String))
-                .examples([serde_json::json!("my-dataset")])
-                .build(),
-        )
-        .into()
-    }
-}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

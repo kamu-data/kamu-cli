@@ -693,8 +693,8 @@ async fn test_resolve_dataset_handle() {
         TestDatasetEntryRepository::InMemory,
         TenancyConfig::MultiTenant,
     );
-    let foo = harness.create_dataset_handle("alice", "foo").await;
-    let bobs_foo = harness.create_dataset_handle("bob", "foo").await;
+    let foo = harness.create_dataset("alice", "foo").await;
+    let bobs_foo = harness.create_dataset("bob", "foo").await;
     let alice = odf::AccountName::new_unchecked("alice");
 
     let cases = [
@@ -815,8 +815,8 @@ async fn test_resolve_dataset_handle_not_found() {
         TestDatasetEntryRepository::InMemory,
         TenancyConfig::MultiTenant,
     );
-    let foo = harness.create_dataset_handle("alice", "foo").await;
-    let bar = harness.create_dataset_handle("bob", "bar").await;
+    let foo = harness.create_dataset("alice", "foo").await;
+    let bar = harness.create_dataset("bob", "bar").await;
     let alice = foo.account.name.clone();
 
     let named = |account: &str, name: &str| DatasetRef {
@@ -892,7 +892,7 @@ async fn test_resolve_dataset_handle_not_found() {
     }
 
     // An entry can outlive its owner until the account's datasets are cleaned up
-    let orphan = harness.create_dataset_handle("carol", "baz").await;
+    let orphan = harness.create_dataset("carol", "baz").await;
     harness.delete_account(&orphan.account.did).await;
     assert_eq!(
         harness
@@ -915,7 +915,7 @@ async fn test_resolve_dataset_handle_invalid_ref() {
         TestDatasetEntryRepository::InMemory,
         TenancyConfig::MultiTenant,
     );
-    let foo = harness.create_dataset_handle("alice", "foo").await;
+    let foo = harness.create_dataset("alice", "foo").await;
 
     let cases = [
         ("empty", DatasetRef::default(), Some(&foo.account.name)),
@@ -1072,7 +1072,7 @@ impl DatasetEntryServiceHarness {
         &self,
         dataset_ref: &odf::metadata::datasets::DatasetRef,
         bare_name_account: Option<&odf::AccountName>,
-    ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, ResolveDatasetHandleError> {
+    ) -> Result<Option<odf::DatasetHandle>, ResolveDatasetHandleError> {
         self.dataset_entry_svc
             .resolve_dataset_handle(dataset_ref, bare_name_account)
             .await
@@ -1085,37 +1085,12 @@ impl DatasetEntryServiceHarness {
             .unwrap();
     }
 
-    /// Creates a dataset and returns the ODF handle it resolves to
-    async fn create_dataset_handle(
-        &self,
-        account_name: &str,
-        dataset_name: &str,
-    ) -> odf::metadata::datasets::DatasetHandle {
-        let dataset = self.create_dataset(account_name, dataset_name).await;
-        let entry = self
-            .dataset_entry_svc
-            .get_entry(&dataset.did)
-            .await
-            .unwrap();
-        let owner = self
-            .account_repo
-            .get_account_by_id(&entry.handle.account.did)
-            .await
-            .unwrap();
-
-        entry.to_odf_handle(owner.into())
-    }
-
     async fn create_dataset(&self, account_name: &str, dataset_name: &str) -> odf::DatasetHandle {
         let account = Account::test(odf::AccountID::new_generated_ed25519().1, account_name);
         self.account_repo.save_account(&account).await.unwrap();
 
-        let dataset_handle = odf::DatasetHandle::new_with_seeded_id(
-            account.into(),
-            odf::DatasetID::new_seeded_ed25519(dataset_name.as_bytes()),
-            odf::DatasetName::new_unchecked(dataset_name),
-            odf::DatasetKind::Root,
-        );
+        let dataset_handle =
+            odf::DatasetHandle::new_seeded(account.into(), dataset_name, odf::DatasetKind::Root);
         self.dataset_entry_writer
             .create_entry(&dataset_handle)
             .await

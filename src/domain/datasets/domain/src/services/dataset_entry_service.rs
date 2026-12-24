@@ -63,7 +63,7 @@ pub trait DatasetEntryService: Sync + Send {
         &self,
         dataset_ref: &odf::metadata::datasets::DatasetRef,
         bare_name_account: Option<&odf::AccountName>,
-    ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, ResolveDatasetHandleError>;
+    ) -> Result<Option<odf::DatasetHandle>, ResolveDatasetHandleError>;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

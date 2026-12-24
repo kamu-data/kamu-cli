@@ -7,8 +7,10 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::hash::{Hash, Hasher};
 
 use crate::*;
 
@@ -251,8 +253,8 @@ impl auth::ResourceOwnerRef {
 // ResourceOwnerHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-impl std::hash::Hash for auth::ResourceOwnerHandle {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+impl Hash for auth::ResourceOwnerHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
         // self.r#type.hash(state);
         self.id.hash(state);
         // self.did.hash(state);
@@ -512,6 +514,95 @@ impl datasets::DatasetRef {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // DatasetHandle
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+impl datasets::DatasetHandle {
+    pub fn new(
+        account: auth::ResourceOwnerHandle,
+        id: resources::ResourceID,
+        did: datasets::DatasetDid,
+        name: DatasetName,
+        kind: datasets::DatasetKind,
+    ) -> Self {
+        Self {
+            account,
+            id,
+            did,
+            name,
+            kind,
+        }
+    }
+
+    /// Handle for tests, with a resource ID derived from the DID, so handles
+    /// built separately for one dataset compare equal
+    #[cfg(feature = "testing")]
+    pub fn new_with_seeded_id(
+        account: auth::ResourceOwnerHandle,
+        did: datasets::DatasetDid,
+        name: DatasetName,
+        kind: datasets::DatasetKind,
+    ) -> Self {
+        let id = resources::ResourceID::new_seeded(did.as_did_str().to_string().as_bytes());
+        Self::new(account, id, did, name, kind)
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn new_seeded(
+        account: auth::ResourceOwnerHandle,
+        name: impl AsRef<str>,
+        kind: datasets::DatasetKind,
+    ) -> Self {
+        let did = {
+            let mut seed = Vec::new();
+            seed.extend(account.name.as_bytes());
+            seed.extend(name.as_ref().as_bytes());
+            datasets::DatasetDid::new_seeded_ed25519(&seed)
+        };
+
+        Self::new_with_seeded_id(
+            account,
+            did,
+            DatasetName::new_unchecked(&name.as_ref()),
+            kind,
+        )
+    }
+
+    pub fn alias(&self) -> DatasetAliasResolved {
+        DatasetAliasResolved {
+            account_name: self.account.name.cheap_clone(),
+            dataset_name: self.name.cheap_clone(),
+        }
+    }
+
+    pub fn as_local_ref(&self) -> DatasetRef {
+        DatasetRef::from(self)
+    }
+
+    pub fn as_any_ref(&self) -> DatasetRefAny {
+        DatasetRefAny::from(self)
+    }
+
+    // TODO: Create a by-ref version of alias
+    pub fn cmp_by_alias(&self, other: &Self) -> Ordering {
+        let ord = self.account.name.cmp(&other.account.name);
+        if !ord.is_eq() {
+            ord
+        } else {
+            self.name.cmp(&other.name)
+        }
+    }
+}
+
+impl Display for datasets::DatasetHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.account.name, self.name)
+    }
+}
+
+impl Hash for datasets::DatasetHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
 
 impl From<datasets::DatasetHandle> for resources::ResourceRef {
     fn from(value: datasets::DatasetHandle) -> Self {

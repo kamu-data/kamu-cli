@@ -99,7 +99,7 @@
       "DatasetInfoResponse": {
         "properties": {
           "datasetName": {
-            "$ref": "#/components/schemas/DatasetName"
+            "$ref": "#/components/schemas/ResourceName"
           },
           "id": {
             "$ref": "#/components/schemas/DatasetDid"
@@ -126,12 +126,6 @@
           "output"
         ],
         "type": "object"
-      },
-      "DatasetName": {
-        "examples": [
-          "my-dataset"
-        ],
-        "type": "string"
       },
       "DatasetNotFound": {
         "properties": {
@@ -807,6 +801,12 @@
           "output"
         ],
         "type": "object"
+      },
+      "ResourceName": {
+        "examples": [
+          "my-resource"
+        ],
+        "type": "string"
       },
       "Schema": {
         "type": "object"

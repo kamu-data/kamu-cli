@@ -248,10 +248,6 @@ impl DatasetEntryServiceImpl {
         let Some(name) = &dataset_ref.name else {
             return Err(InvalidDatasetRefError::no_id_did_or_name().into());
         };
-        // A name that is not a valid dataset name names no dataset
-        let Ok(dataset_name) = odf::DatasetName::try_from(name.as_str()) else {
-            return Ok(None);
-        };
         let Some(owner_id) = self
             .find_owner_id(dataset_ref.account.as_ref(), bare_name_account)
             .await?
@@ -261,7 +257,7 @@ impl DatasetEntryServiceImpl {
 
         match self
             .dataset_entry_repo
-            .get_dataset_entry_by_owner_and_name(&owner_id, &dataset_name)
+            .get_dataset_entry_by_owner_and_name(&owner_id, name)
             .await
         {
             Ok(entry) => Ok(Some(entry)),
@@ -308,7 +304,7 @@ impl DatasetEntryServiceImpl {
     async fn dataset_handle(
         &self,
         entry: DatasetEntry,
-    ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, InternalError> {
+    ) -> Result<Option<odf::DatasetHandle>, InternalError> {
         // The repository fills in a placeholder owner for a missing account, so the
         // entry's own handle cannot tell
         let owner = match self
@@ -321,7 +317,10 @@ impl DatasetEntryServiceImpl {
             Err(GetAccountByIdError::Internal(e)) => return Err(e),
         };
 
-        Ok(Some(entry.to_odf_handle(owner.into())))
+        Ok(Some(odf::DatasetHandle {
+            account: owner.into(),
+            ..entry.handle
+        }))
     }
 
     async fn list_all_entries(
@@ -716,7 +715,7 @@ impl DatasetEntryService for DatasetEntryServiceImpl {
         &self,
         dataset_ref: &odf::metadata::datasets::DatasetRef,
         bare_name_account: Option<&odf::AccountName>,
-    ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, ResolveDatasetHandleError> {
+    ) -> Result<Option<odf::DatasetHandle>, ResolveDatasetHandleError> {
         let Some(entry) = self
             .find_entry_by_ref(dataset_ref, bare_name_account)
             .await?
