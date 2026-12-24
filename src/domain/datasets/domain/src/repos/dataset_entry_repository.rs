@@ -49,15 +49,23 @@ pub trait DatasetEntryRepository: Send + Sync {
         dataset_ids: &[Cow<'a, odf::DatasetID>],
     ) -> Result<DatasetEntriesResolution, GetMultipleDatasetEntriesError>;
 
-    async fn get_dataset_entry_by_owner_and_name(
+    /// Entry the alias names, matched as in
+    /// [`Self::get_dataset_entries_by_aliases`]
+    async fn get_dataset_entry_by_alias(
         &self,
-        owner_id: &odf::AccountID,
-        name: &odf::DatasetName,
-    ) -> Result<DatasetEntry, GetDatasetEntryByNameError>;
+        dataset_alias: &odf::DatasetAliasResolved,
+    ) -> Result<DatasetEntry, GetDatasetEntryByNameError> {
+        self.get_dataset_entries_by_aliases(&[dataset_alias])
+            .await?
+            .pop()
+            .ok_or_else(|| DatasetEntryByNameNotFoundError::new(dataset_alias.clone()).into())
+    }
 
-    async fn get_dataset_entries_by_owner_and_name<'a>(
+    /// Entries found by the aliases, each returned once. Account and dataset
+    /// names match case-insensitively; aliases that match no entry are skipped
+    async fn get_dataset_entries_by_aliases<'a>(
         &self,
-        owner_id_dataset_name_pairs: &'a [&'a (odf::AccountID, odf::DatasetName)],
+        dataset_aliases: &'a [&'a odf::DatasetAliasResolved],
     ) -> Result<Vec<DatasetEntry>, GetDatasetEntriesByNameError>;
 
     async fn save_dataset_entry(
@@ -217,19 +225,23 @@ pub enum GetDatasetEntryByNameError {
     Internal(#[from] InternalError),
 }
 
+impl From<GetDatasetEntriesByNameError> for GetDatasetEntryByNameError {
+    fn from(e: GetDatasetEntriesByNameError) -> Self {
+        match e {
+            GetDatasetEntriesByNameError::Internal(e) => Self::Internal(e),
+        }
+    }
+}
+
 #[derive(Error, Debug)]
-#[error("Dataset entry with owner_id '{owner_id}' and name '{dataset_name}' not found")]
+#[error("Dataset entry '{alias}' not found")]
 pub struct DatasetEntryByNameNotFoundError {
-    pub owner_id: odf::AccountID,
-    pub dataset_name: odf::DatasetName,
+    pub alias: odf::DatasetAliasResolved,
 }
 
 impl DatasetEntryByNameNotFoundError {
-    pub fn new(owner_id: odf::AccountID, dataset_name: odf::DatasetName) -> Self {
-        Self {
-            owner_id,
-            dataset_name,
-        }
+    pub fn new(alias: odf::DatasetAliasResolved) -> Self {
+        Self { alias }
     }
 }
 

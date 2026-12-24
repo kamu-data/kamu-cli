@@ -206,54 +206,11 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         })
     }
 
-    async fn get_dataset_entry_by_owner_and_name(
+    async fn get_dataset_entries_by_aliases<'a>(
         &self,
-        owner_id: &odf::AccountID,
-        name: &odf::DatasetName,
-    ) -> Result<DatasetEntry, GetDatasetEntryByNameError> {
-        let mut tr = self.transaction.lock().await;
-
-        let connection_mut = tr.connection_mut().await?;
-
-        use odf::metadata::AsStackString;
-
-        let stack_owner_id = owner_id.as_stack_string();
-
-        let maybe_dataset_entry_row = sqlx::query_as!(
-            DatasetEntryRowModel,
-            r#"
-            SELECT
-                d.dataset_id   as "did: _",
-                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
-                d.owner_id     as "owner_did: _",
-                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
-                d.created_at   as "created_at: _",
-                d.kind         as "kind: _"
-            FROM dataset_entries d
-            LEFT JOIN accounts a ON d.owner_id = a.id
-            WHERE d.owner_id = $1
-                AND lower(d.dataset_name) = lower($2)
-            "#,
-            stack_owner_id.as_str(),
-            name.as_str()
-        )
-        .fetch_optional(connection_mut)
-        .await
-        .int_err()?;
-
-        if let Some(dataset_entry_row) = maybe_dataset_entry_row {
-            Ok(dataset_entry_row.into())
-        } else {
-            Err(DatasetEntryByNameNotFoundError::new(owner_id.clone(), name.clone()).into())
-        }
-    }
-
-    async fn get_dataset_entries_by_owner_and_name<'a>(
-        &self,
-        owner_id_dataset_name_pairs: &'a [&'a (odf::AccountID, odf::DatasetName)],
+        dataset_aliases: &'a [&'a odf::DatasetAliasResolved],
     ) -> Result<Vec<DatasetEntry>, GetDatasetEntriesByNameError> {
-        if owner_id_dataset_name_pairs.is_empty() {
+        if dataset_aliases.is_empty() {
             return Ok(Vec::new());
         }
 
@@ -261,33 +218,46 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         let connection_mut = tr.connection_mut().await?;
 
-        let mut owner_ids = Vec::with_capacity(owner_id_dataset_name_pairs.len());
-        let mut dataset_names = Vec::with_capacity(owner_id_dataset_name_pairs.len());
+        let mut account_names = Vec::with_capacity(dataset_aliases.len());
+        let mut dataset_names = Vec::with_capacity(dataset_aliases.len());
 
-        for (owner_id, dataset_name) in owner_id_dataset_name_pairs {
-            owner_ids.push(owner_id.to_string());
-            dataset_names.push(dataset_name.as_str());
+        for dataset_alias in dataset_aliases {
+            account_names.push(dataset_alias.account_name.as_str());
+            dataset_names.push(dataset_alias.dataset_name.as_str());
         }
 
+        // Accounts are resolved first, so entries are then found by both keys of
+        // the (owner_id, lower(dataset_name)) index. Matching both names in one
+        // join makes the planner look entries up by owner alone and filter names
+        // row by row, reading every dataset of the account. MATERIALIZED keeps the
+        // steps from being merged back; DISTINCT returns an entry requested twice
+        // once
         let row_models = sqlx::query_as!(
             DatasetEntryRowModel,
             r#"
+            WITH requested AS MATERIALIZED (
+                SELECT DISTINCT
+                    a.id AS owner_id,
+                    a.resource_id,
+                    a.account_name,
+                    lower(t.input_dataset_name) AS dataset_name
+                FROM unnest($1::TEXT[], $2::TEXT[]) AS t(input_account_name, input_dataset_name)
+                INNER JOIN accounts a ON lower(a.account_name) = lower(t.input_account_name)
+            )
             SELECT
                 d.dataset_id   as "did: _",
-                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
+                r.resource_id  as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
-                COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
+                r.account_name as "owner_name!: _",
                 d.dataset_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
-            FROM dataset_entries d
-            LEFT JOIN accounts a ON d.owner_id = a.id
-            WHERE (d.owner_id, lower(d.dataset_name)) IN (
-                SELECT input_owner_id, lower(input_dataset_name)
-                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))
-            ORDER BY a.account_name, d.dataset_name
+            FROM requested r
+            INNER JOIN dataset_entries d
+                ON d.owner_id = r.owner_id AND lower(d.dataset_name) = r.dataset_name
+            ORDER BY r.account_name, d.dataset_name
             "#,
-            &owner_ids,
+            &account_names as &[&str],
             &dataset_names as &[&str],
         )
         .fetch_all(connection_mut)

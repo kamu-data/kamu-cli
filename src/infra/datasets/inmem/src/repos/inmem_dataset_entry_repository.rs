@@ -8,7 +8,7 @@
 // by the Apache License, Version 2.0.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use database_common::{InMemoryMapView, PaginationOpts, TransactionId, TransactionRef};
@@ -103,17 +103,6 @@ impl InMemoryDatasetEntryRepository {
         entries
     }
 
-    /// The owner's entry named `name`, compared case-insensitively
-    fn entry_by_owner_and_name<'a>(
-        rows: &Rows<'a>,
-        owner_id: &odf::AccountID,
-        name: &odf::DatasetName,
-    ) -> Option<&'a DatasetEntry> {
-        rows.iter()
-            .map(|(_, entry)| entry)
-            .find(|entry| &entry.handle.account.did == owner_id && &entry.handle.name == name)
-    }
-
     /// The dataset holding a name claim, unless the claim is stale: its
     /// dataset is gone or has another name now
     fn name_holder<'a>(
@@ -202,21 +191,6 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         Ok(resolution)
     }
 
-    async fn get_dataset_entry_by_owner_and_name(
-        &self,
-        owner_id: &odf::AccountID,
-        name: &odf::DatasetName,
-    ) -> Result<DatasetEntry, GetDatasetEntryByNameError> {
-        let entry = self
-            .state
-            .rows
-            .read(self.transaction_id, |rows| {
-                Self::entry_by_owner_and_name(rows, owner_id, name).cloned()
-            })
-            .ok_or_else(|| DatasetEntryByNameNotFoundError::new(owner_id.clone(), name.clone()))?;
-        Ok(self.with_current_owner(entry).await?)
-    }
-
     async fn get_dataset_entries_by_owner_id<'a>(
         &'a self,
         owner_id: &odf::AccountID,
@@ -234,16 +208,39 @@ impl DatasetEntryRepository for InMemoryDatasetEntryRepository {
         Self::stream_entries(self.with_current_owners(dataset_entries_page).await)
     }
 
-    async fn get_dataset_entries_by_owner_and_name<'a>(
+    async fn get_dataset_entries_by_aliases<'a>(
         &self,
-        owner_id_dataset_name_pairs: &'a [&'a (odf::AccountID, odf::DatasetName)],
+        dataset_aliases: &'a [&'a odf::DatasetAliasResolved],
     ) -> Result<Vec<DatasetEntry>, GetDatasetEntriesByNameError> {
+        let account_names: Vec<_> = dataset_aliases
+            .iter()
+            .map(|dataset_alias| &dataset_alias.account_name)
+            .collect();
+        let owner_ids: HashMap<odf::AccountName, odf::AccountID> = self
+            .account_repo
+            .get_accounts_by_names(&account_names)
+            .await
+            .int_err()?
+            .into_iter()
+            .map(|account| (account.account_name, account.id))
+            .collect();
+
+        let requested_keys: HashSet<(&odf::AccountID, &odf::DatasetName)> = dataset_aliases
+            .iter()
+            .filter_map(|dataset_alias| {
+                owner_ids
+                    .get(&dataset_alias.account_name)
+                    .map(|owner_id| (owner_id, &dataset_alias.dataset_name))
+            })
+            .collect();
+
         let found_entries = self.state.rows.read(self.transaction_id, |rows| {
-            owner_id_dataset_name_pairs
-                .iter()
-                .filter_map(|(owner_id, dataset_name)| {
-                    Self::entry_by_owner_and_name(rows, owner_id, dataset_name).cloned()
+            rows.iter()
+                .map(|(_, entry)| entry)
+                .filter(|entry| {
+                    requested_keys.contains(&(&entry.handle.account.did, &entry.handle.name))
                 })
+                .cloned()
                 .collect::<Vec<_>>()
         });
         let mut found_entries = self.with_current_owners(found_entries).await?;

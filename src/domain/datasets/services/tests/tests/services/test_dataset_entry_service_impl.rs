@@ -417,7 +417,7 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
                     indoc::indoc!(
                         r#"
                         resolved_handles:
-                        - kamu/dataset-4: kamu/dataset-4
+                        - dataset-4: kamu/dataset-4
 
                         unresolved_refs:
                         - dataset-1: Dataset not found: dataset-1
@@ -542,11 +542,11 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
                         - did:odf:fed01961b8b13a41f25e7a81e8b0ca41f25e782184617369728d7648e6f26b6cdd525: account-1/dataset-2
                         - did:odf:fed01961b8b13a41f25e7b91e0b0da41f25e7a218461736b726d7648e4de2b5ccd125: account-2/dataset-3
                         - did:odf:fed01961b8b13a41f25e7c21e8b09a41f25e74218461736d734d7648e23beb7c7dd25: kamu/dataset-4
+                        - dataset-4: kamu/dataset-4
                         - account-1/dataset-1: account-1/dataset-1
                         - account-1/dataset-2: account-1/dataset-2
                         - account-2/dataset-3: account-2/dataset-3
                         - account-4/dataset-6-not-created: account-4/dataset-6-not-created
-                        - kamu/dataset-4: kamu/dataset-4
                         - kamu/dataset-4: kamu/dataset-4
                         - kamu/dataset-5-not-created: kamu/dataset-5-not-created
 
@@ -629,14 +629,14 @@ async fn test_resolve_dataset_handles_by_refs(tenancy_config: TenancyConfig) {
                 indoc::indoc!(
                     r#"
                     resolved_handles:
+                    - dataset-4: kamu/dataset-4
                     - account-1/dataset-1: account-1/dataset-1
                     - account-1/dataset-2: account-1/dataset-2
                     - account-2/dataset-3: account-2/dataset-3
-                    - kamu/dataset-4: kamu/dataset-4
 
                     unresolved_refs:
-                    - kamu/dataset-5-not-created: Dataset not found: kamu/dataset-5-not-created
-                    - kamu/dataset-6-not-created: Dataset not found: kamu/dataset-6-not-created
+                    - dataset-5-not-created: Dataset not found: dataset-5-not-created
+                    - dataset-6-not-created: Dataset not found: dataset-6-not-created
                     "#
                 ),
                 resolution_report(resolution)

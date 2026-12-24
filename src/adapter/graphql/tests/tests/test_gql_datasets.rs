@@ -296,6 +296,94 @@ async fn test_dataset_by_account_and_name_case_insensitive() {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[test_log::test(tokio::test)]
+async fn test_dataset_by_account_and_name_single_tenant() {
+    let harness = GraphQLDatasetsHarness::builder()
+        .tenancy_config(TenancyConfig::SingleTenant)
+        .build()
+        .await;
+
+    harness
+        .create_root_dataset(
+            None,
+            odf::DatasetName::new_unchecked("foo"),
+            odf::DatasetVisibility::Public,
+        )
+        .await;
+
+    let res = harness
+        .execute_anonymous_query(indoc!(
+            r#"
+            {
+                datasets {
+                    byOwnerAndName(accountName: "kamu", datasetName: "foo") {
+                        name,
+                        alias,
+                    }
+                }
+            }
+            "#
+        ))
+        .await;
+
+    assert!(res.is_ok(), "{res:?}");
+    assert_eq!(
+        async_graphql::value!({
+            "datasets": {
+                "byOwnerAndName": {
+                    "name": "foo",
+                    "alias": "kamu/foo",
+                }
+            }
+        }),
+        res.data,
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
+async fn test_dataset_by_unknown_account_and_name_single_tenant() {
+    let harness = GraphQLDatasetsHarness::builder()
+        .tenancy_config(TenancyConfig::SingleTenant)
+        .build()
+        .await;
+
+    harness
+        .create_root_dataset(
+            None,
+            odf::DatasetName::new_unchecked("foo"),
+            odf::DatasetVisibility::Public,
+        )
+        .await;
+
+    let res = harness
+        .execute_anonymous_query(indoc!(
+            r#"
+            {
+                datasets {
+                    byOwnerAndName(accountName: "bob", datasetName: "foo") {
+                        name
+                    }
+                }
+            }
+            "#
+        ))
+        .await;
+
+    assert!(res.is_ok(), "{res:?}");
+    assert_eq!(
+        async_graphql::value!({
+            "datasets": {
+                "byOwnerAndName": null,
+            }
+        }),
+        res.data,
+    );
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#[test_log::test(tokio::test)]
 async fn test_dataset_by_account_id() {
     let harness = GraphQLDatasetsHarness::builder()
         .tenancy_config(TenancyConfig::SingleTenant)

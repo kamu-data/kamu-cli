@@ -59,7 +59,7 @@ database_transactional_test!(
 
 database_transactional_test!(
     storage = sqlite,
-    fixture = dataset_entry_repo::test_get_dataset_entries_by_owner_and_name,
+    fixture = dataset_entry_repo::test_get_dataset_entries_by_aliases,
     harness = SqliteDatasetEntryRepositoryHarness
 );
 

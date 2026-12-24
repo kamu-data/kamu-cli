@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE (d.owner_id, lower(d.dataset_name)) IN (\n                SELECT input_owner_id, lower(input_dataset_name)\n                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))\n            ORDER BY a.account_name, d.dataset_name\n            ",
+  "query": "\n            WITH requested AS MATERIALIZED (\n                SELECT DISTINCT\n                    a.id AS owner_id,\n                    a.resource_id,\n                    a.account_name,\n                    lower(t.input_dataset_name) AS dataset_name\n                FROM unnest($1::TEXT[], $2::TEXT[]) AS t(input_account_name, input_dataset_name)\n                INNER JOIN accounts a ON lower(a.account_name) = lower(t.input_account_name)\n            )\n            SELECT\n                d.dataset_id   as \"did: _\",\n                r.resource_id  as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                r.account_name as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM requested r\n            INNER JOIN dataset_entries d\n                ON d.owner_id = r.owner_id AND lower(d.dataset_name) = r.dataset_name\n            ORDER BY r.account_name, d.dataset_name\n            ",
   "describe": {
     "columns": [
       {
@@ -18,7 +18,12 @@
         "ordinal": 1,
         "name": "owner_id!: _",
         "type_info": "Uuid",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "resource_id"
+          }
+        }
       },
       {
         "ordinal": 2,
@@ -35,7 +40,12 @@
         "ordinal": 3,
         "name": "owner_name!: _",
         "type_info": "Varchar",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "account_name"
+          }
+        }
       },
       {
         "ordinal": 4,
@@ -89,13 +99,13 @@
     },
     "nullable": [
       false,
-      null,
       false,
-      null,
+      false,
+      false,
       false,
       false,
       false
     ]
   },
-  "hash": "7ed0b71bc5d2208eb1a1d3660df56d2c74ce85c64fe1bb0bd8a506c174073499"
+  "hash": "2899cd8c830acfc296a2797f74c33eba5d71022db727fc5ff8c637426f1a4626"
 }

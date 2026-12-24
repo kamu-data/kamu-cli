@@ -8,21 +8,14 @@
 // by the Apache License, Version 2.0.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use database_common::{
-    BatchLookup,
-    BatchLookupCreateOptions,
-    EntityPageListing,
-    EntityPageStreamer,
-    PaginationOpts,
-};
+use database_common::{EntityPageListing, EntityPageStreamer, PaginationOpts};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::{AccountNotFoundByNameError, AccountService, GetAccountByNameError, Principal};
+use kamu_accounts::{AccountService, Principal};
 use kamu_core::TenancyConfig;
 use kamu_datasets::*;
-use thiserror::Error;
 use time_source::SystemTimeSource;
 
 use super::{CreateDatasetEntryError, DatasetEntryWriter, RenameDatasetEntryError};
@@ -41,17 +34,16 @@ pub struct DatasetEntryServiceImpl {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+// TODO: This cache is highly sub-optimal. It lives in a transient scope and
+// with `DatasetEntryServiceImpl` being registered under three interfaces
+// each instance gets its own cache. It also does not react to account renames
+// and deletions which may cause issues. It also highly complicates this service.
+// In future we should replace this cache with repo-level caching of accounts and dataset entries
+// using a transaction-wide scope and handling invalidation on writes. This will
+// extend the benefits of caching far beyond this service.
 #[derive(Default)]
 struct Cache {
-    accounts: AccountsCache,
     datasets: DatasetsCache,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Default)]
-struct AccountsCache {
-    names2ids: HashMap<odf::AccountName, odf::AccountID>,
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -111,110 +103,6 @@ impl DatasetEntryServiceImpl {
             .account_name
             .as_ref()
             .or_else(|| self.tenancy_config.bare_alias_account_name(&self.principal))
-    }
-
-    async fn resolve_account_id_by_name(
-        &self,
-        account_name: &odf::AccountName,
-    ) -> Result<odf::AccountID, ResolveAccountIdByNameError> {
-        let maybe_cached_id = {
-            let readable_cache = self.cache.read().unwrap();
-            readable_cache.accounts.names2ids.get(account_name).cloned()
-        };
-
-        if let Some(id) = maybe_cached_id {
-            Ok(id)
-        } else {
-            let maybe_account = self.account_svc.account_by_name(account_name).await?;
-
-            if let Some(account) = maybe_account {
-                let mut writable_cache = self.cache.write().unwrap();
-                writable_cache
-                    .accounts
-                    .names2ids
-                    .insert(account_name.clone(), account.id.clone());
-
-                Ok(account.id)
-            } else {
-                Err(ResolveAccountIdByNameError::NotFound(
-                    AccountNotFoundByNameError {
-                        account_name: account_name.clone(),
-                    },
-                ))
-            }
-        }
-    }
-
-    async fn resolve_account_ids_by_names(
-        &self,
-        account_names: &[&odf::AccountName],
-    ) -> Result<ResolveAccountIdsByNamesResponse, InternalError> {
-        // 1. Read all available data from the cache
-        let cached_name_id_pairs = {
-            let readable_cache = self.cache.read().unwrap();
-            account_names.iter().fold(
-                HashMap::with_capacity(account_names.len()),
-                |mut acc, account_name| {
-                    if let Some(id) = readable_cache.accounts.names2ids.get(account_name) {
-                        acc.insert(*account_name, id.clone());
-                    }
-                    acc
-                },
-            )
-        };
-
-        let mut resolved_account_ids = Vec::with_capacity(cached_name_id_pairs.len());
-        for (name, resolved_id) in &cached_name_id_pairs {
-            resolved_account_ids.push(((*name).clone(), resolved_id.clone()));
-        }
-
-        let mut unresolved_account_names = Vec::new();
-
-        // 2. Request unresolved account names from the service
-        if account_names.len() != resolved_account_ids.len() {
-            let mut account_names_to_request =
-                Vec::with_capacity(account_names.len() - resolved_account_ids.len());
-            for &account_name in account_names {
-                if !cached_name_id_pairs.contains_key(account_name) {
-                    account_names_to_request.push(account_name);
-                }
-            }
-
-            let lookup = self
-                .account_svc
-                .get_accounts_by_names(&account_names_to_request)
-                .await?;
-            let resolved_account_ids_from_service = lookup
-                .found
-                .into_iter()
-                .map(|a| (a.account_name, a.id))
-                .collect::<Vec<_>>();
-
-            // Cache the resolved results
-            {
-                let mut writable_cache = self.cache.write().unwrap();
-                for (account_name, account_id) in &resolved_account_ids_from_service {
-                    writable_cache
-                        .accounts
-                        .names2ids
-                        .insert(account_name.clone(), account_id.clone());
-                }
-            }
-
-            // Add service-{un,}resolved ones to response
-            resolved_account_ids.extend(resolved_account_ids_from_service);
-
-            unresolved_account_names = lookup
-                .not_found
-                .into_iter()
-                .map(|(id, e)| (id, e.into()))
-                .collect::<Vec<_>>();
-        }
-
-        Ok(ResolveAccountIdsByNamesResponse {
-            resolved_account_ids,
-            unresolved_account_names,
-        })
     }
 
     async fn list_all_entries(
@@ -338,95 +226,52 @@ impl DatasetEntryServiceImpl {
         &self,
         dataset_aliases: &[&odf::DatasetAlias],
     ) -> Result<odf::dataset::ResolveDatasetHandlesByRefsResponse, InternalError> {
-        let mut resolved_handles = Vec::with_capacity(dataset_aliases.len());
-        let mut unresolved_refs = Vec::with_capacity(dataset_aliases.len());
-
-        // First, we attempt to resolve accounts; a bare alias without an account to
-        // scope it names no dataset
-        let mut owner_name_dataset_aliases_mapping: HashMap<_, Vec<_>> =
+        // Requested aliases by the dataset they name: a bare alias and a qualified one
+        // may name the same dataset, and results are reported under the aliases as
+        // requested. A bare alias without an account to scope it names no dataset
+        let mut requested_aliases: HashMap<odf::DatasetAliasResolved, Vec<&odf::DatasetAlias>> =
             HashMap::with_capacity(dataset_aliases.len());
-        for dataset_alias in dataset_aliases {
+        let mut unscoped_aliases = Vec::new();
+
+        for &dataset_alias in dataset_aliases {
             if let Some(owner_name) = self.alias_owner_name(dataset_alias) {
-                owner_name_dataset_aliases_mapping
-                    .entry(owner_name)
+                requested_aliases
+                    .entry(dataset_alias.as_resolved(owner_name))
                     .or_default()
-                    .push(*dataset_alias);
+                    .push(dataset_alias);
             } else {
+                unscoped_aliases.push(dataset_alias);
+            }
+        }
+
+        let lookup_keys: Vec<_> = requested_aliases.keys().collect();
+        let entries = self
+            .dataset_entry_repo
+            .get_dataset_entries_by_aliases(&lookup_keys)
+            .await
+            .int_err()?;
+        self.update_entries_cache(&entries);
+
+        let mut resolved_handles = Vec::with_capacity(dataset_aliases.len());
+        for entry in entries {
+            let Some(aliases) = requested_aliases.remove(&entry.handle.alias()) else {
+                continue;
+            };
+            for dataset_alias in aliases {
+                resolved_handles.push((dataset_alias.as_local_ref(), entry.handle.clone()));
+            }
+        }
+
+        let unresolved_refs = requested_aliases
+            .into_values()
+            .flatten()
+            .chain(unscoped_aliases)
+            .map(|dataset_alias| {
                 let dataset_ref = dataset_alias.as_local_ref();
                 let e = odf::DatasetNotFoundError::new(dataset_ref.clone());
-                unresolved_refs.push((dataset_ref, e.into()));
-            }
-        }
-        let owner_names = owner_name_dataset_aliases_mapping
-            .keys()
-            .copied()
-            .collect::<Vec<_>>();
-
-        let owner_ids_resolution_by_names = self.resolve_account_ids_by_names(&owner_names).await?;
-
-        for (unresolved_owner_name, _) in owner_ids_resolution_by_names.unresolved_account_names {
-            // If a dataset owner account not found, then no datasets
-            let dataset_aliases_without_owner = owner_name_dataset_aliases_mapping
-                .get(&unresolved_owner_name)
-                .unwrap_or_else(|| {
-                    unreachable!(
-                        "{unresolved_owner_name} not found in \
-                         {owner_name_dataset_aliases_mapping:?}"
-                    );
-                });
-            for dataset_alias_without_owner in dataset_aliases_without_owner {
-                let dataset_ref = dataset_alias_without_owner.as_local_ref();
-                let e = odf::DatasetNotFoundError::new(dataset_ref.clone());
-                unresolved_refs.push((dataset_ref, e.into()));
-            }
-        }
-
-        // After that, try to resolve dataset entries
-        let owner_id_name_mapping = owner_ids_resolution_by_names
-            .resolved_account_ids
-            .into_iter()
-            .map(|(name, id)| (id, name))
-            .collect::<HashMap<_, _>>();
-        let mut owner_id_dataset_name_pairs =
-            Vec::with_capacity(dataset_aliases.len() - unresolved_refs.len());
-
-        for (owner_id, owner_name) in &owner_id_name_mapping {
-            let dataset_aliases = owner_name_dataset_aliases_mapping
-                .get(&owner_name)
-                .unwrap_or_else(|| {
-                    unreachable!(
-                        "{owner_name} not found in {owner_name_dataset_aliases_mapping:?}"
-                    );
-                });
-            for dataset_alias in dataset_aliases {
-                owner_id_dataset_name_pairs
-                    .push((owner_id.clone(), dataset_alias.dataset_name.clone()));
-            }
-        }
-
-        let owner_id_dataset_name_pairs_refs =
-            owner_id_dataset_name_pairs.iter().collect::<Vec<_>>();
-
-        let entries_lookup = self
-            .get_dataset_entries_by_owner_and_name(&owner_id_dataset_name_pairs_refs)
-            .await?;
-
-        for ((owner_id, dataset_name), _e) in entries_lookup.not_found {
-            let owner_name = owner_id_name_mapping.get(&owner_id).unwrap_or_else(|| {
-                unreachable!("{owner_id} not found in {owner_id_dataset_name_pairs:?}");
-            });
-            let alias = self
-                .tenancy_config
-                .make_alias(owner_name.clone(), dataset_name);
-            let dataset_ref = alias.as_local_ref();
-            let e = odf::DatasetNotFoundError::new(dataset_ref.clone());
-            unresolved_refs.push((dataset_ref, e.into()));
-        }
-
-        for entry in entries_lookup.found {
-            let dataset_handle = entry.handle;
-            resolved_handles.push((dataset_handle.alias().as_local_ref(), dataset_handle));
-        }
+                (dataset_ref, e.into())
+            })
+            .collect();
 
         Ok(odf::dataset::ResolveDatasetHandlesByRefsResponse {
             resolved_handles,
@@ -528,82 +373,6 @@ impl DatasetEntryService for DatasetEntryServiceImpl {
             }
         })
     }
-
-    async fn get_dataset_entries_by_owner_and_name(
-        &self,
-        owner_id_dataset_name_pairs: &[&(odf::AccountID, odf::DatasetName)],
-    ) -> Result<
-        BatchLookup<DatasetEntry, (odf::AccountID, odf::DatasetName), GetDatasetEntryByNameError>,
-        InternalError,
-    > {
-        let pairs_index = owner_id_dataset_name_pairs.iter().fold(
-            HashSet::new(),
-            |mut acc, (owner_id, dataset_name)| {
-                acc.insert((owner_id, dataset_name));
-                acc
-            },
-        );
-
-        // Try reading from the cache
-        let mut found_in_cache = Vec::with_capacity(owner_id_dataset_name_pairs.len());
-        {
-            let readable_cache = self.cache.read().unwrap();
-            for cached_entry in readable_cache.datasets.entries_by_id.values() {
-                if pairs_index
-                    .contains(&(&cached_entry.handle.account.did, &cached_entry.handle.name))
-                {
-                    found_in_cache.push(cached_entry.clone());
-                }
-            }
-        }
-
-        let entries_count_to_query = owner_id_dataset_name_pairs.len() - found_in_cache.len();
-
-        if entries_count_to_query == 0 {
-            return Ok(BatchLookup {
-                found: found_in_cache,
-                not_found: vec![],
-            });
-        }
-
-        let mut owner_id_dataset_name_pairs_without_cache =
-            Vec::with_capacity(entries_count_to_query);
-        for pair @ (owner_id, dataset_name) in owner_id_dataset_name_pairs {
-            if !pairs_index.contains(&(owner_id, dataset_name)) {
-                owner_id_dataset_name_pairs_without_cache.push(*pair);
-            }
-        }
-
-        let entries = self
-            .dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(owner_id_dataset_name_pairs)
-            .await
-            .int_err()?;
-
-        self.update_entries_cache(entries.iter());
-
-        Ok(BatchLookup::from_found_items(
-            entries,
-            owner_id_dataset_name_pairs,
-            BatchLookupCreateOptions {
-                found_ids_fn: |entries| {
-                    entries
-                        .iter()
-                        .map(|entry| (entry.handle.account.did.clone(), entry.handle.name.clone()))
-                        .collect()
-                },
-                not_found_err_fn: |(owner_id, dataset_name)| {
-                    DatasetEntryByNameNotFoundError::new(
-                        (*owner_id).clone(),
-                        (*dataset_name).clone(),
-                    )
-                    .into()
-                },
-                maybe_found_items_comparator: None::<fn(&_, &_) -> _>,
-                _phantom: Default::default(),
-            },
-        ))
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -618,30 +387,16 @@ impl odf::dataset::DatasetHandleResolver for DatasetEntryServiceImpl {
         match dataset_ref {
             odf::DatasetRef::Handle(h) => Ok(h.clone()),
             odf::DatasetRef::Alias(alias) => {
-                let Some(owner_name) = self.alias_owner_name(alias) else {
-                    return Err(odf::DatasetRefUnresolvedError::NotFound(
-                        odf::DatasetNotFoundError {
-                            dataset_ref: dataset_ref.clone(),
-                        },
-                    ));
+                let not_found = || {
+                    odf::DatasetRefUnresolvedError::NotFound(odf::DatasetNotFoundError::new(
+                        dataset_ref.clone(),
+                    ))
                 };
-                let owner_id = self
-                    .resolve_account_id_by_name(owner_name)
-                    .await
-                    .map_err(|e| match e {
-                        ResolveAccountIdByNameError::NotFound(_) => {
-                            odf::DatasetRefUnresolvedError::NotFound(odf::DatasetNotFoundError {
-                                dataset_ref: dataset_ref.clone(),
-                            })
-                        }
-                        ResolveAccountIdByNameError::Internal(e) => {
-                            odf::DatasetRefUnresolvedError::Internal(e)
-                        }
-                    })?;
+                let owner_name = self.alias_owner_name(alias).ok_or_else(not_found)?;
 
                 match self
                     .dataset_entry_repo
-                    .get_dataset_entry_by_owner_and_name(&owner_id, &alias.dataset_name)
+                    .get_dataset_entry_by_alias(&alias.as_resolved(owner_name))
                     .await
                 {
                     Ok(entry) => {
@@ -649,11 +404,7 @@ impl odf::dataset::DatasetHandleResolver for DatasetEntryServiceImpl {
 
                         Ok(entry.handle)
                     }
-                    Err(GetDatasetEntryByNameError::NotFound(_)) => Err(
-                        odf::DatasetRefUnresolvedError::NotFound(odf::DatasetNotFoundError {
-                            dataset_ref: dataset_ref.clone(),
-                        }),
-                    ),
+                    Err(GetDatasetEntryByNameError::NotFound(_)) => Err(not_found()),
                     Err(GetDatasetEntryByNameError::Internal(e)) => {
                         Err(odf::DatasetRefUnresolvedError::Internal(e))
                     }
@@ -759,11 +510,11 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
 
         EntityPageStreamer::default().into_stream(
             move || async move {
-                let owner_id = match self.resolve_account_id_by_name(&owner_name).await {
-                    Ok(owner_id) => Some(owner_id),
-                    Err(ResolveAccountIdByNameError::NotFound(_)) => None,
-                    Err(e) => return Err(e.int_err()),
-                };
+                let owner_id = self
+                    .account_svc
+                    .account_by_name(&owner_name)
+                    .await?
+                    .map(|owner| owner.id);
                 Ok(Arc::new(owner_id))
             },
             move |owner_id_maybe, pagination| async move {
@@ -787,14 +538,12 @@ impl DatasetRegistry for DatasetEntryServiceImpl {
         owner_name: &odf::AccountName,
         pagination: PaginationOpts,
     ) -> Result<Vec<odf::DatasetHandle>, InternalError> {
-        let owner_id = match self.resolve_account_id_by_name(owner_name).await {
-            Ok(id) => id,
-            Err(ResolveAccountIdByNameError::NotFound(_)) => return Ok(Vec::new()),
-            Err(e) => return Err(e.int_err()),
+        let Some(owner) = self.account_svc.account_by_name(owner_name).await? else {
+            return Ok(Vec::new());
         };
 
         let listing = self
-            .list_all_dataset_handles_by_owner_id(&owner_id, pagination)
+            .list_all_dataset_handles_by_owner_id(&owner.id, pagination)
             .await?;
         Ok(listing.list)
     }
@@ -997,33 +746,6 @@ impl DatasetEntryWriter for DatasetEntryServiceImpl {
         }
 
         Ok(())
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-struct ResolveAccountIdsByNamesResponse {
-    resolved_account_ids: Vec<(odf::AccountName, odf::AccountID)>,
-    unresolved_account_names: Vec<(odf::AccountName, ResolveAccountIdByNameError)>,
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-#[derive(Error, Debug)]
-pub enum ResolveAccountIdByNameError {
-    #[error(transparent)]
-    Internal(#[from] InternalError),
-
-    #[error(transparent)]
-    NotFound(AccountNotFoundByNameError),
-}
-
-impl From<GetAccountByNameError> for ResolveAccountIdByNameError {
-    fn from(e: GetAccountByNameError) -> Self {
-        match e {
-            GetAccountByNameError::NotFound(e) => ResolveAccountIdByNameError::NotFound(e),
-            GetAccountByNameError::Internal(e) => ResolveAccountIdByNameError::Internal(e),
-        }
     }
 }
 

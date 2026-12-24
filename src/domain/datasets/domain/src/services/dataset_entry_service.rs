@@ -9,7 +9,6 @@
 
 use std::borrow::Cow;
 
-use database_common::BatchLookup;
 use internal_error::{ErrorIntoInternal, InternalError};
 use thiserror::Error;
 
@@ -17,7 +16,6 @@ use crate::{
     DatasetEntriesResolution,
     DatasetEntry,
     DatasetEntryStream,
-    GetDatasetEntryByNameError,
     GetDatasetEntryError,
     GetMultipleDatasetEntriesError,
 };
@@ -39,14 +37,6 @@ pub trait DatasetEntryService: Sync + Send {
         &self,
         dataset_ids: &[Cow<odf::DatasetID>],
     ) -> Result<DatasetEntriesResolution, GetMultipleDatasetEntriesError>;
-
-    async fn get_dataset_entries_by_owner_and_name(
-        &self,
-        owner_id_dataset_name_pairs: &[&(odf::AccountID, odf::DatasetName)],
-    ) -> Result<
-        BatchLookup<DatasetEntry, (odf::AccountID, odf::DatasetName), GetDatasetEntryByNameError>,
-        InternalError,
-    >;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -13,6 +13,14 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
+## [Unreleased]
+### Changed
+- Looking up datasets by account and dataset name is faster for accounts with many datasets
+### Fixed
+- GraphQL: `Datasets.byOwnerAndName` returned no dataset in single-tenant workspaces
+- GraphQL: in single-tenant workspaces, `Datasets.byOwnerAndName` with an account other than the
+  default one failed instead of returning no dataset
+
 ## [0.275.0] - 2026-12-24
 ### Changed
 - The core now always follows the multi-tenant design: every dataset belongs to an account.

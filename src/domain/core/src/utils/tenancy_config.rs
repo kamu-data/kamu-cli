@@ -9,7 +9,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-use kamu_accounts::{DEFAULT_ACCOUNT_NAME, DEFAULT_ACCOUNT_NAME_STR, Principal};
+use kamu_accounts::{DEFAULT_ACCOUNT_NAME, Principal};
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 pub enum TenancyConfig {
@@ -19,21 +19,15 @@ pub enum TenancyConfig {
 }
 
 impl TenancyConfig {
-    pub fn make_alias(
-        &self,
-        owner_name: odf::AccountName,
-        dataset_name: odf::DatasetName,
-    ) -> odf::DatasetAlias {
-        match *self {
-            TenancyConfig::MultiTenant => odf::DatasetAlias::new(Some(owner_name), dataset_name),
-            TenancyConfig::SingleTenant => dataset_name.into_unqualified_alias(),
-        }
-    }
-
     /// Alias of a dataset as shown to users: single-tenant aliases omit the
     /// account
     pub fn display_alias(&self, handle: &odf::DatasetHandle) -> odf::DatasetAlias {
-        self.make_alias(handle.account.name.clone(), handle.name.clone())
+        match *self {
+            TenancyConfig::MultiTenant => {
+                odf::DatasetAlias::new(Some(handle.account.name.clone()), handle.name.clone())
+            }
+            TenancyConfig::SingleTenant => handle.name.as_unqualified_alias(),
+        }
     }
 
     /// Dataset reference as shown to users: a handle is shown as its
@@ -42,36 +36,6 @@ impl TenancyConfig {
         match dataset_ref {
             odf::DatasetRef::Handle(handle) => odf::DatasetRef::Alias(self.display_alias(handle)),
             odf::DatasetRef::ID(_) | odf::DatasetRef::Alias(_) => dataset_ref.clone(),
-        }
-    }
-
-    pub fn canonical_alias(&self, alias: &odf::DatasetAlias) -> odf::DatasetAlias {
-        match *self {
-            TenancyConfig::MultiTenant => {
-                assert!(
-                    alias.account_name.is_some(),
-                    "Multi-tenant tenancy requires dataset alias to have an account name"
-                );
-                alias.clone()
-            }
-            TenancyConfig::SingleTenant => {
-                match alias.account_name.as_ref() {
-                    None => {}
-                    Some(name) if name.as_str() == DEFAULT_ACCOUNT_NAME_STR => {}
-                    Some(_) => panic!(
-                        "Single-tenant tenancy requires dataset alias to not have an account name"
-                    ),
-                }
-                alias.dataset_name.as_unqualified_alias()
-            }
-        }
-    }
-
-    pub fn canonical_ref(&self, dataset_ref: &odf::DatasetRef) -> odf::DatasetRef {
-        match dataset_ref {
-            odf::DatasetRef::ID(id) => id.as_local_ref(),
-            odf::DatasetRef::Alias(alias) => self.canonical_alias(alias).into_local_ref(),
-            odf::DatasetRef::Handle(hdl) => hdl.as_local_ref(),
         }
     }
 

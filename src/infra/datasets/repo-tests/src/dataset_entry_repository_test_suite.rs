@@ -283,14 +283,10 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
     // Not saved.
     assert_matches!(
         dataset_entry_repo
-            .get_dataset_entry_by_owner_and_name(&not_saved_dataset_entry.handle.account.did, &not_saved_dataset_entry.handle.name)
+            .get_dataset_entry_by_alias(&not_saved_dataset_entry.handle.alias())
             .await,
-        Err(GetDatasetEntryByNameError::NotFound(DatasetEntryByNameNotFoundError {
-            owner_id: actual_owner_id,
-            dataset_name: actual_dataset_name
-        }))
-            if actual_owner_id == not_saved_dataset_entry.handle.account.did
-                && actual_dataset_name == not_saved_dataset_entry.handle.name
+        Err(GetDatasetEntryByNameError::NotFound(DatasetEntryByNameNotFoundError { alias }))
+            if alias == not_saved_dataset_entry.handle.alias()
     );
 
     let dataset_entry = not_saved_dataset_entry;
@@ -303,7 +299,7 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
     // Regular case.
     assert_matches!(
         dataset_entry_repo
-            .get_dataset_entry_by_owner_and_name(&dataset_entry.handle.account.did, &dataset_entry.handle.name)
+            .get_dataset_entry_by_alias(&dataset_entry.handle.alias())
             .await,
         Ok(actual_dataset_entry)
             if actual_dataset_entry == dataset_entry
@@ -311,10 +307,10 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
     // Mixed case.
     assert_matches!(
         dataset_entry_repo
-            .get_dataset_entry_by_owner_and_name(
-                &dataset_entry.handle.account.did,
-                &odf::DatasetName::new_unchecked("dAtAsEt"),
-            )
+            .get_dataset_entry_by_alias(&odf::DatasetAliasResolved::new(
+                dataset_entry.handle.account.name.clone(),
+                odf::DatasetName::new_unchecked("dAtAsEt"),
+            ))
             .await,
         Ok(actual_dataset_entry)
             if actual_dataset_entry == dataset_entry
@@ -323,197 +319,94 @@ pub async fn test_get_dataset_entry_by_name(catalog: &dill::Catalog) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub async fn test_get_dataset_entries_by_owner_and_name(catalog: &dill::Catalog) {
+pub async fn test_get_dataset_entries_by_aliases(catalog: &dill::Catalog) {
     let account_repo = catalog.get_one::<dyn AccountRepository>().unwrap();
     let dataset_entry_repo = catalog.get_one::<dyn DatasetEntryRepository>().unwrap();
-
-    {
-        let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[])
-            .await
-            .unwrap();
-
-        assert_eq!([] as [DatasetEntry; _], *found_entries);
-    }
 
     let account_1 = new_account_with_name(&account_repo, "account_1").await;
     let account_2 = new_account_with_name(&account_repo, "account_2").await;
 
-    let account_1_dataset_1 =
-        new_dataset_entry_with(&account_1, "dataset1", odf::DatasetKind::Root);
-    let account_1_dataset_2 =
-        new_dataset_entry_with(&account_1, "dataset2", odf::DatasetKind::Root);
-    let account_2_dataset_3 =
-        new_dataset_entry_with(&account_2, "dataset3", odf::DatasetKind::Root);
-
-    assert_matches!(
+    for dataset_entry in [
+        new_dataset_entry_with(&account_1, "dataset1", odf::DatasetKind::Root),
+        new_dataset_entry_with(&account_1, "dataset2", odf::DatasetKind::Root),
+        new_dataset_entry_with(&account_2, "dataset3", odf::DatasetKind::Root),
+    ] {
         dataset_entry_repo
-            .save_dataset_entry(&account_1_dataset_1)
-            .await,
-        Ok(_)
-    );
-    assert_matches!(
-        dataset_entry_repo
-            .save_dataset_entry(&account_1_dataset_2)
-            .await,
-        Ok(_)
-    );
-    assert_matches!(
-        dataset_entry_repo
-            .save_dataset_entry(&account_2_dataset_3)
-            .await,
-        Ok(_)
-    );
-
-    {
-        // Regular case.
-        let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[
-                &(
-                    account_1.id.clone(),
-                    account_1_dataset_1.handle.name.clone(),
-                ),
-                &(
-                    account_1.id.clone(),
-                    account_1_dataset_2.handle.name.clone(),
-                ),
-                &(
-                    account_2.id.clone(),
-                    account_2_dataset_3.handle.name.clone(),
-                ),
-            ])
+            .save_dataset_entry(&dataset_entry)
             .await
             .unwrap();
-        let found_entries_for_eq = found_entries
-            .iter()
-            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            [
-                ("account_1", "dataset1"),
-                ("account_1", "dataset2"),
-                ("account_2", "dataset3")
-            ],
-            *found_entries_for_eq
-        );
-        // Mixed case.
-        let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[
-                &(
-                    account_1.id.clone(),
-                    odf::DatasetName::new_unchecked("dAtAsEt1"),
-                ),
-                &(
-                    account_1.id.clone(),
-                    odf::DatasetName::new_unchecked("dAtAsEt2"),
-                ),
-                &(
-                    account_2.id.clone(),
-                    odf::DatasetName::new_unchecked("dAtAsEt3"),
-                ),
-            ])
-            .await
-            .unwrap();
-        let found_entries_for_eq = found_entries
-            .iter()
-            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            [
-                ("account_1", "dataset1"),
-                ("account_1", "dataset2"),
-                ("account_2", "dataset3")
-            ],
-            *found_entries_for_eq
-        );
     }
 
-    {
-        let not_found_account_id = odf::AccountID::new_seeded_ed25519(b"not-found-account-id");
+    // (account name, dataset name)
+    type Names = (&'static str, &'static str);
 
-        // Regular case.
+    let cases: [(&str, &[Names], &[Names]); _] = [
+        ("no aliases", &[], &[]),
+        (
+            "all found",
+            &[
+                ("account_1", "dataset1"),
+                ("account_1", "dataset2"),
+                ("account_2", "dataset3"),
+            ],
+            &[
+                ("account_1", "dataset1"),
+                ("account_1", "dataset2"),
+                ("account_2", "dataset3"),
+            ],
+        ),
+        (
+            "names in another case",
+            &[("AcCoUnT_1", "dAtAsEt1"), ("ACCOUNT_2", "DATASET3")],
+            &[("account_1", "dataset1"), ("account_2", "dataset3")],
+        ),
+        (
+            "unknown account",
+            &[("not-found-account", "dataset1"), ("account_1", "dataset2")],
+            &[("account_1", "dataset2")],
+        ),
+        (
+            "dataset of another account",
+            &[("account_2", "dataset1")],
+            &[],
+        ),
+        (
+            "unknown dataset",
+            &[
+                ("account_1", "dataset1"),
+                ("account_1", "not-found-dataset"),
+            ],
+            &[("account_1", "dataset1")],
+        ),
+        (
+            "same alias twice",
+            &[("account_1", "dataset1"), ("ACCOUNT_1", "DATASET1")],
+            &[("account_1", "dataset1")],
+        ),
+    ];
+
+    for (case, requested_aliases, expected_entries) in cases {
+        let dataset_aliases: Vec<_> = requested_aliases
+            .iter()
+            .map(|(account_name, dataset_name)| {
+                odf::DatasetAliasResolved::new(
+                    odf::AccountName::new_unchecked(account_name),
+                    odf::DatasetName::new_unchecked(dataset_name),
+                )
+            })
+            .collect();
+        let dataset_alias_refs: Vec<_> = dataset_aliases.iter().collect();
+
         let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[
-                &(
-                    not_found_account_id.clone(),
-                    account_1_dataset_1.handle.name.clone(),
-                ),
-                &(
-                    account_1.id.clone(),
-                    account_1_dataset_2.handle.name.clone(),
-                ),
-            ])
+            .get_dataset_entries_by_aliases(&dataset_alias_refs)
             .await
             .unwrap();
-        let found_entries_for_eq = found_entries
+        let found_entries: Vec<_> = found_entries
             .iter()
             .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
-            .collect::<Vec<_>>();
+            .collect();
 
-        assert_eq!([("account_1", "dataset2")], *found_entries_for_eq);
-
-        // Mixed case.
-        let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[
-                &(
-                    not_found_account_id,
-                    odf::DatasetName::new_unchecked("dAtAsEt1"),
-                ),
-                &(
-                    account_1.id.clone(),
-                    odf::DatasetName::new_unchecked("dAtAsEt2"),
-                ),
-            ])
-            .await
-            .unwrap();
-        let found_entries_for_eq = found_entries
-            .iter()
-            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
-            .collect::<Vec<_>>();
-
-        assert_eq!([("account_1", "dataset2")], *found_entries_for_eq);
-    }
-
-    {
-        let not_found_dataset_name = odf::DatasetName::new_unchecked("not-found-dataset-name");
-
-        // Regular case.
-        let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[
-                &(
-                    account_1.id.clone(),
-                    account_1_dataset_1.handle.name.clone(),
-                ),
-                &(account_1.id.clone(), not_found_dataset_name.clone()),
-            ])
-            .await
-            .unwrap();
-        let found_entries_for_eq = found_entries
-            .iter()
-            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
-            .collect::<Vec<_>>();
-
-        assert_eq!([("account_1", "dataset1")], *found_entries_for_eq);
-
-        // Mixed case.
-        let found_entries = dataset_entry_repo
-            .get_dataset_entries_by_owner_and_name(&[
-                &(
-                    account_1.id.clone(),
-                    odf::DatasetName::new_unchecked("dAtAsEt1"),
-                ),
-                &(account_1.id.clone(), not_found_dataset_name),
-            ])
-            .await
-            .unwrap();
-        let found_entries_for_eq = found_entries
-            .iter()
-            .map(|e| (e.handle.account.name.as_str(), e.handle.name.as_str()))
-            .collect::<Vec<_>>();
-
-        assert_eq!([("account_1", "dataset1")], *found_entries_for_eq);
+        assert_eq!(expected_entries, found_entries.as_slice(), "{case}");
     }
 }
 
@@ -1056,14 +949,11 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
         );
         assert_matches!(
             dataset_entry_repo
-                .get_dataset_entry_by_owner_and_name(&account.id, &dataset_entry_2.handle.name)
+                .get_dataset_entry_by_alias(&dataset_entry_2.handle.alias())
                 .await,
             Err(GetDatasetEntryByNameError::NotFound(
-                DatasetEntryByNameNotFoundError {
-                    owner_id,
-                    dataset_name,
-                }
-            )) if owner_id == account.id && dataset_name == dataset_entry_2.handle.name
+                DatasetEntryByNameNotFoundError { alias }
+            )) if alias == dataset_entry_2.handle.alias()
         );
         assert_matches!(
             dataset_entry_repo
@@ -1073,7 +963,7 @@ pub async fn test_delete_multiple_dataset_entries(catalog: &dill::Catalog) {
         );
         assert_matches!(
             dataset_entry_repo
-                .get_dataset_entry_by_owner_and_name(&account.id, &dataset_entry_3.handle.name)
+                .get_dataset_entry_by_alias(&dataset_entry_3.handle.alias())
                 .await,
             Ok(actual_dataset_entry) if actual_dataset_entry == dataset_entry_3
         );
@@ -1127,7 +1017,10 @@ pub async fn test_save_same_name_in_concurrent_transactions(catalog: &dill::Cata
         catalog
             .get_one::<dyn DatasetEntryRepository>()
             .unwrap()
-            .get_dataset_entry_by_owner_and_name(&owner.id, &odf::DatasetName::new_unchecked("foo"))
+            .get_dataset_entry_by_alias(&odf::DatasetAliasResolved::new(
+                owner.account_name.clone(),
+                odf::DatasetName::new_unchecked("foo"),
+            ))
             .await
             .unwrap()
             .handle
@@ -1186,7 +1079,10 @@ pub async fn test_rename_to_same_name_in_concurrent_transactions(catalog: &dill:
         catalog
             .get_one::<dyn DatasetEntryRepository>()
             .unwrap()
-            .get_dataset_entry_by_owner_and_name(&owner.id, &odf::DatasetName::new_unchecked("baz"))
+            .get_dataset_entry_by_alias(&odf::DatasetAliasResolved::new(
+                owner.account_name.clone(),
+                odf::DatasetName::new_unchecked("baz"),
+            ))
             .await
             .unwrap()
             .handle
