@@ -1729,7 +1729,7 @@ Dataset with the requested name already exists
 """
 type CreateDatasetResultNameCollision implements CreateDatasetResult & CreateDatasetFromSnapshotResult {
 	"""
-	Owner account of the existing dataset, null in single-tenant mode
+	Owner account of the existing dataset
 	"""
 	accountName: AccountName!
 	"""

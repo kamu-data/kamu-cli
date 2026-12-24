@@ -486,7 +486,7 @@ impl CreateDatasetResultSuccess {
 #[derive(SimpleObject, Debug)]
 #[graphql(complex)]
 pub struct CreateDatasetResultNameCollision<'a> {
-    /// Owner account of the existing dataset, null in single-tenant mode
+    /// Owner account of the existing dataset
     pub account_name: AccountName<'a>,
     /// Name that is already taken
     pub dataset_name: DatasetName<'a>,
