@@ -514,7 +514,7 @@ CREATE TABLE public.dataset_dependencies (
 CREATE TABLE public.dataset_entries (
     dataset_id character varying(100) NOT NULL,
     owner_id character varying(100) NOT NULL,
-    dataset_name character varying(100) NOT NULL,
+    resource_name character varying(128) CONSTRAINT dataset_entries_dataset_name_not_null NOT NULL,
     created_at timestamp with time zone NOT NULL,
     kind public.dataset_kind NOT NULL,
     resource_id uuid NOT NULL
@@ -896,7 +896,7 @@ CREATE TABLE public.resources (
     resource_id uuid NOT NULL,
     account_id character varying(100) NOT NULL,
     resource_schema text NOT NULL,
-    resource_name character varying(200) NOT NULL,
+    resource_name character varying(128) NOT NULL,
     labels jsonb NOT NULL,
     annotations jsonb NOT NULL,
     spec jsonb NOT NULL,
@@ -1494,10 +1494,10 @@ CREATE INDEX idx_dataset_entries_owner_id ON public.dataset_entries USING btree 
 
 
 --
--- Name: idx_dataset_entries_owner_id_dataset_name; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_dataset_entries_owner_id_resource_name; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX idx_dataset_entries_owner_id_dataset_name ON public.dataset_entries USING btree (owner_id, lower((dataset_name)::text));
+CREATE UNIQUE INDEX idx_dataset_entries_owner_id_resource_name ON public.dataset_entries USING btree (owner_id, lower((resource_name)::text));
 
 
 --

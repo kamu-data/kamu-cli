@@ -94,12 +94,12 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                     COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                     d.owner_id     as "owner_did: _",
                     COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                    d.dataset_name as "name: _",
+                    d.resource_name as "name: _",
                     d.created_at   as "created_at: _",
                     d.kind         as "kind: _"
                 FROM dataset_entries d
                 LEFT JOIN accounts a ON d.owner_id = a.id
-                ORDER BY a.account_name, d.dataset_name
+                ORDER BY a.account_name, d.resource_name
                 LIMIT $1 OFFSET $2
                 "#,
                 limit,
@@ -134,7 +134,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
@@ -171,7 +171,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
@@ -209,13 +209,13 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
             LEFT JOIN accounts a ON d.owner_id = a.id
             WHERE d.dataset_id = ANY($1)
-            ORDER BY a.account_name, d.dataset_name
+            ORDER BY a.account_name, d.resource_name
             "#,
             &dataset_ids_search,
         )
@@ -264,13 +264,13 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
             LEFT JOIN accounts a ON d.owner_id = a.id
             WHERE d.owner_id = $1
-                AND lower(d.dataset_name) = lower($2)
+                AND lower(d.resource_name) = lower($2)
             "#,
             stack_owner_id.as_str(),
             name.as_str()
@@ -315,15 +315,15 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
             LEFT JOIN accounts a ON d.owner_id = a.id
-            WHERE (d.owner_id, lower(d.dataset_name)) IN (
+            WHERE (d.owner_id, lower(d.resource_name)) IN (
                 SELECT input_owner_id, lower(input_dataset_name)
                 FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))
-            ORDER BY a.account_name, d.dataset_name
+            ORDER BY a.account_name, d.resource_name
             "#,
             &owner_ids,
             &dataset_names as &[&str],
@@ -360,13 +360,13 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                     COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as "owner_id!: _",
                     d.owner_id     as "owner_did: _",
                     COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                    d.dataset_name as "name: _",
+                    d.resource_name as "name: _",
                     d.created_at   as "created_at: _",
                     d.kind         as "kind: _"
                 FROM dataset_entries d
                 LEFT JOIN accounts a ON d.owner_id = a.id
                 WHERE d.owner_id = $1
-                ORDER BY d.dataset_name
+                ORDER BY d.resource_name
                 LIMIT $2 OFFSET $3
                 "#,
                 stack_owner_id.as_str(),
@@ -404,7 +404,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 SELECT 1 as res
                 FROM dataset_entries
                 WHERE owner_id = $1
-                  AND lower(dataset_name) = lower($2)
+                  AND lower(resource_name) = lower($2)
                 LIMIT 1
                 "#,
                 stack_owner_id.as_str(),
@@ -427,7 +427,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
 
         sqlx::query!(
             r#"
-            INSERT INTO dataset_entries(dataset_id, resource_id, owner_id, dataset_name, created_at, kind)
+            INSERT INTO dataset_entries(dataset_id, resource_id, owner_id, resource_name, created_at, kind)
                 VALUES ($1, $2, $3, $4, $5, ($6::text)::dataset_kind)
             "#,
             stack_dataset_id.as_str(),
@@ -448,7 +448,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
                 let postgres_error_message = db_err.message();
                 tracing::error!(postgres_error_message);
 
-                if postgres_error_message.contains("idx_dataset_entries_owner_id_dataset_name") {
+                if postgres_error_message.contains("idx_dataset_entries_owner_id_resource_name") {
                     DatasetEntryNameCollisionError::new(
                         dataset_entry.handle.account.clone(),
                         dataset_entry.handle.name.clone(),
@@ -479,7 +479,7 @@ impl DatasetEntryRepository for PostgresDatasetEntryRepository {
         let update_result = sqlx::query!(
             r#"
             UPDATE dataset_entries
-            SET dataset_name = $1
+            SET resource_name = $1
             WHERE dataset_id = $2
             "#,
             new_name.as_str(),

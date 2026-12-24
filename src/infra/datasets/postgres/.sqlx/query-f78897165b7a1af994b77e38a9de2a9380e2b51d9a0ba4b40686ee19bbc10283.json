@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE d.dataset_id = $1\n            ",
+  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id: _\",\n                COALESCE(a.resource_id, '00000000-0000-0000-0000-000000000000'::uuid) as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.resource_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE (d.owner_id, lower(d.resource_name)) IN (\n                SELECT input_owner_id, lower(input_dataset_name)\n                FROM unnest($1::TEXT[], $2::TEXT[]) as t(input_owner_id, input_dataset_name))\n            ORDER BY a.account_name, d.resource_name\n            ",
   "describe": {
     "columns": [
       {
@@ -55,7 +55,7 @@
         "origin": {
           "Table": {
             "table": "dataset_entries",
-            "name": "dataset_name"
+            "name": "resource_name"
           }
         }
       },
@@ -94,7 +94,8 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "TextArray",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -108,5 +109,5 @@
       false
     ]
   },
-  "hash": "005cff06cbf4ca331509e74a2dbcf519b511d2d1f67e7bdcf7863d5dbbd4ad9d"
+  "hash": "f78897165b7a1af994b77e38a9de2a9380e2b51d9a0ba4b40686ee19bbc10283"
 }

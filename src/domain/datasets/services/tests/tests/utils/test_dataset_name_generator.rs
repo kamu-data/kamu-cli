@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_datasets::{CollectionPathV2, DatasetEntry};
+use kamu_datasets::CollectionPathV2;
 use kamu_datasets_services::utils::DatasetNameGenerator;
 use pretty_assertions::assert_eq;
 
@@ -45,11 +45,11 @@ use pretty_assertions::assert_eq;
      path/to/a/file.txt",
     "00000000-1111-2222-3333-444444444444-file-txt"
 )]
-// Should be truncated to `DatasetEntry::MAX_NAME_LEN` characters
+// Should be truncated to `DatasetName::MAX_LEN` characters
 #[case(
     "/a-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-long-\
      file-name.txt",
-    "00000000-1111-2222-3333-444444444444-a-very-very-very-very-very-very-very-very-very-very-very-very-v"
+    "00000000-1111-2222-3333-444444444444-a-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-very-long"
 )]
 // "/юникод.txt"
 #[case(
@@ -65,7 +65,7 @@ fn test_dataset_name_generator(#[case] input: &str, #[case] expected: &str) {
     assert_eq!(expected, name.as_str());
 
     // TODO: This likely needs to be ensured by `DatasetName` type itself
-    assert!(name.len() <= DatasetEntry::MAX_NAME_LEN);
+    assert!(name.len() <= odf::DatasetName::MAX_LEN);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

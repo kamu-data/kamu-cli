@@ -19,10 +19,6 @@ pub struct DatasetEntry {
 }
 
 impl DatasetEntry {
-    // TODO: This limit currently exists only on database layer and needs to be
-    // mentioned in ODF spec and enforced on input
-    pub const MAX_NAME_LEN: usize = 100;
-
     pub fn new(handle: odf::DatasetHandle, created_at: DateTime<Utc>) -> Self {
         Self { handle, created_at }
     }

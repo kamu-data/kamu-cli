@@ -87,8 +87,8 @@ CREATE INDEX idx_dataset_dependencies_upstream_dataset_id
 CREATE INDEX idx_dataset_entries_owner_id
     ON dataset_entries (owner_id);
 
-CREATE UNIQUE INDEX idx_dataset_entries_owner_id_dataset_name
-    ON dataset_entries (owner_id, LOWER(dataset_name));
+CREATE UNIQUE INDEX idx_dataset_entries_owner_id_resource_name
+    ON dataset_entries (owner_id, LOWER(resource_name));
 
 CREATE UNIQUE INDEX idx_dataset_entries_resource_id ON dataset_entries (resource_id);
 
@@ -384,7 +384,7 @@ CREATE TABLE "dataset_entries"
 (
     dataset_id   VARCHAR(100) NOT NULL PRIMARY KEY,
     owner_id     VARCHAR(100) NOT NULL, /* Diff: without FK to accounts */
-    dataset_name VARCHAR(100) NOT NULL,
+    resource_name VARCHAR(128) NOT NULL,
     created_at   timestamptz  NOT NULL,
     kind         VARCHAR(15)  NOT NULL CHECK (kind IN ('root', 'derivative')), resource_id CHAR(36));
 
@@ -602,7 +602,7 @@ CREATE TABLE resources (
     resource_id            CHAR(36) PRIMARY KEY NOT NULL,
     account_id             VARCHAR(100) NOT NULL,
     resource_schema        TEXT NOT NULL,
-    resource_name          VARCHAR(200) NOT NULL COLLATE NOCASE,
+    resource_name          VARCHAR(128) NOT NULL COLLATE NOCASE,
     labels                 JSONB NOT NULL,
     annotations            JSONB NOT NULL,
 

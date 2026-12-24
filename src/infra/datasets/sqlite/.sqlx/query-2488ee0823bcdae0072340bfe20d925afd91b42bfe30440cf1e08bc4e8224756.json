@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id!: _\",\n                COALESCE(a.resource_id, X'00000000000000000000000000000000') as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.dataset_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE d.resource_id = $1\n            ",
+  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id!: _\",\n                COALESCE(a.resource_id, X'00000000000000000000000000000000') as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.resource_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE d.resource_id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -55,7 +55,7 @@
         "origin": {
           "Table": {
             "table": "dataset_entries",
-            "name": "dataset_name"
+            "name": "resource_name"
           }
         }
       },
@@ -96,5 +96,5 @@
       false
     ]
   },
-  "hash": "b019788fdb2820df02e34e228b89d465b3f6cf99b975b5e02810a28533a03dfd"
+  "hash": "2488ee0823bcdae0072340bfe20d925afd91b42bfe30440cf1e08bc4e8224756"
 }

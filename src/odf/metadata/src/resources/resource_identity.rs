@@ -101,6 +101,12 @@ cheap_clone_str!(
     "case-insensitive"
 );
 
+impl ResourceName {
+    // TODO: The ODF spec sets no limit, and parsing a name does not check it
+    /// The longest name that can be stored
+    pub const MAX_LEN: usize = 128;
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #[cfg(feature = "utoipa")]

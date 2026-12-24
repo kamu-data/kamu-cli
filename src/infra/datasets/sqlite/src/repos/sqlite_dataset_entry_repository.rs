@@ -97,12 +97,12 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                     COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                     d.owner_id     as "owner_did: _",
                     COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                    d.dataset_name as "name: _",
+                    d.resource_name as "name: _",
                     d.created_at   as "created_at: _",
                     d.kind         as "kind: _"
                 FROM dataset_entries d
                 LEFT JOIN accounts a ON d.owner_id = a.id
-                ORDER BY a.account_name, d.dataset_name
+                ORDER BY a.account_name, d.resource_name
                 LIMIT $1 OFFSET $2
                 "#,
                 limit,
@@ -138,7 +138,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
@@ -177,7 +177,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
@@ -209,13 +209,13 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as owner_id,
                 d.owner_id     as owner_did,
                 COALESCE(a.account_name, 'deleted-account') as owner_name,
-                d.dataset_name as name,
+                d.resource_name as name,
                 d.created_at   as created_at,
                 d.kind         as kind
             FROM dataset_entries d
             LEFT JOIN accounts a ON d.owner_id = a.id
             WHERE d.dataset_id IN ({})
-            ORDER BY a.account_name, d.dataset_name
+            ORDER BY a.account_name, d.resource_name
             "#,
             sqlite_generate_placeholders_list(dataset_ids.len(), NonZeroUsize::new(1).unwrap())
         );
@@ -273,13 +273,13 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                 d.owner_id     as "owner_did: _",
                 COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                d.dataset_name as "name: _",
+                d.resource_name as "name: _",
                 d.created_at   as "created_at: _",
                 d.kind         as "kind: _"
             FROM dataset_entries d
             LEFT JOIN accounts a ON d.owner_id = a.id
             WHERE d.owner_id = $1
-              AND lower(d.dataset_name) = lower($2)
+              AND lower(d.resource_name) = lower($2)
             "#,
             owner_id_as_str,
             dataset_name_as_str
@@ -328,15 +328,15 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 COALESCE(a.resource_id, X'00000000000000000000000000000000') as owner_id,
                 d.owner_id     as owner_did,
                 COALESCE(a.account_name, 'deleted-account') as owner_name,
-                d.dataset_name as name,
+                d.resource_name as name,
                 d.created_at   as created_at,
                 d.kind         as kind
             FROM dataset_entries d
             LEFT JOIN accounts a ON d.owner_id = a.id
-            WHERE (d.owner_id, lower(d.dataset_name)) IN (
+            WHERE (d.owner_id, lower(d.resource_name)) IN (
                 SELECT input_owner_id, lower(input_dataset_name)
                 FROM input_arguments)
-            ORDER BY a.account_name, d.dataset_name
+            ORDER BY a.account_name, d.resource_name
             "#,
         );
 
@@ -379,13 +379,13 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                     COALESCE(a.resource_id, X'00000000000000000000000000000000') as "owner_id!: _",
                     d.owner_id     as "owner_did: _",
                     COALESCE(a.account_name, 'deleted-account') as "owner_name!: _",
-                    d.dataset_name as "name: _",
+                    d.resource_name as "name: _",
                     d.created_at   as "created_at: _",
                     d.kind         as "kind: _"
                 FROM dataset_entries d
                 LEFT JOIN accounts a ON d.owner_id = a.id
                 WHERE d.owner_id = $1
-                ORDER BY d.dataset_name
+                ORDER BY d.resource_name
                 LIMIT $2 OFFSET $3
                 "#,
                 owner_id_as_str,
@@ -420,7 +420,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
 
         sqlx::query!(
             r#"
-            INSERT INTO dataset_entries(dataset_id, resource_id, owner_id, dataset_name, created_at, kind)
+            INSERT INTO dataset_entries(dataset_id, resource_id, owner_id, resource_name, created_at, kind)
                 VALUES ($1, $2, $3, $4, $5, $6)
             "#,
             dataset_id_as_str,
@@ -439,7 +439,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
                 let sqlite_error_message = db_err.message();
                 tracing::error!(sqlite_error_message);
 
-                if sqlite_error_message.contains("idx_dataset_entries_owner_id_dataset_name") {
+                if sqlite_error_message.contains("idx_dataset_entries_owner_id_resource_name") {
                     DatasetEntryNameCollisionError::new(
                         dataset_entry.handle.account.clone(),
                         dataset_entry.handle.name.clone(),
@@ -472,7 +472,7 @@ impl DatasetEntryRepository for SqliteDatasetEntryRepository {
         let update_result = sqlx::query!(
             r#"
             UPDATE dataset_entries
-            SET dataset_name = $1
+            SET resource_name = $1
             WHERE dataset_id = $2
             "#,
             new_dataset_name_as_str,

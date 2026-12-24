@@ -187,7 +187,6 @@ enum ResourceHeaderField {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-pub const MAX_NAME_LEN: usize = 128;
 pub const MAX_LABELS: usize = 64;
 pub const MAX_ANNOTATIONS: usize = 128;
 
@@ -213,10 +212,10 @@ pub(crate) fn validate_name(name: &ResourceName) -> Result<(), ResourceHeadersVa
         return Err(ResourceHeadersValidationError::EmptyName);
     }
 
-    if name.len() > MAX_NAME_LEN {
+    if name.len() > ResourceName::MAX_LEN {
         return Err(ResourceHeadersValidationError::NameTooLong {
             actual: name.len(),
-            max: MAX_NAME_LEN,
+            max: ResourceName::MAX_LEN,
         });
     }
 
@@ -365,7 +364,7 @@ mod tests {
 
     #[test]
     fn parse_name_rejects_invalid_and_over_long_names() {
-        let over_long = "a".repeat(MAX_NAME_LEN + 1);
+        let over_long = "a".repeat(ResourceName::MAX_LEN + 1);
         let cases = [
             ("my_name", "invalid resource name 'my_name'".to_string()),
             ("my name", "invalid resource name 'my name'".to_string()),
@@ -377,8 +376,9 @@ mod tests {
             (
                 over_long.as_str(),
                 format!(
-                    "resource name is too long: got {}, max is {MAX_NAME_LEN}",
-                    MAX_NAME_LEN + 1
+                    "resource name is too long: got {}, max is {}",
+                    ResourceName::MAX_LEN + 1,
+                    ResourceName::MAX_LEN
                 ),
             ),
         ];
@@ -398,7 +398,7 @@ mod tests {
         );
         assert_matches!(
             ResourceHeadersInput::parse_name(&over_long[1..]),
-            Ok(name) if name.len() == MAX_NAME_LEN
+            Ok(name) if name.len() == ResourceName::MAX_LEN
         );
     }
 

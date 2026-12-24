@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n                SELECT\n                    d.dataset_id   as \"did: _\",\n                    d.resource_id  as \"resource_id!: _\",\n                    COALESCE(a.resource_id, X'00000000000000000000000000000000') as \"owner_id!: _\",\n                    d.owner_id     as \"owner_did: _\",\n                    COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                    d.dataset_name as \"name: _\",\n                    d.created_at   as \"created_at: _\",\n                    d.kind         as \"kind: _\"\n                FROM dataset_entries d\n                LEFT JOIN accounts a ON d.owner_id = a.id\n                WHERE d.owner_id = $1\n                ORDER BY d.dataset_name\n                LIMIT $2 OFFSET $3\n                ",
+  "query": "\n            SELECT\n                d.dataset_id   as \"did: _\",\n                d.resource_id  as \"resource_id!: _\",\n                COALESCE(a.resource_id, X'00000000000000000000000000000000') as \"owner_id!: _\",\n                d.owner_id     as \"owner_did: _\",\n                COALESCE(a.account_name, 'deleted-account') as \"owner_name!: _\",\n                d.resource_name as \"name: _\",\n                d.created_at   as \"created_at: _\",\n                d.kind         as \"kind: _\"\n            FROM dataset_entries d\n            LEFT JOIN accounts a ON d.owner_id = a.id\n            WHERE d.dataset_id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -28,7 +28,7 @@
       {
         "name": "owner_id!: _",
         "ordinal": 2,
-        "type_info": "Blob",
+        "type_info": "Text",
         "origin": "Expression"
       },
       {
@@ -55,7 +55,7 @@
         "origin": {
           "Table": {
             "table": "dataset_entries",
-            "name": "dataset_name"
+            "name": "resource_name"
           }
         }
       },
@@ -83,7 +83,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false,
@@ -96,5 +96,5 @@
       false
     ]
   },
-  "hash": "08999bf2e85b72284d6bddb47b8f6a97ba5c6736f8bbecc0726b25c9cb8f5bd8"
+  "hash": "b3efd6933cf0ee4c93adf70e9508adc770bf762cc5305ac7381f87bec91c11ef"
 }

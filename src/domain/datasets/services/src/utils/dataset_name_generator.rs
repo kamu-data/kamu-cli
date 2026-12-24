@@ -7,7 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
-use kamu_datasets::{CollectionPathV2, DatasetEntry};
+use kamu_datasets::CollectionPathV2;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -28,7 +28,7 @@ impl DatasetNameGenerator {
 
         // Dataset name PEG grammar: [a-zA-Z0-9]+ ("-" [a-zA-Z0-9]+)*
         // Based on: <https://github.com/open-data-fabric/open-data-fabric/blob/master/specs/datasets/identity.md#grammar>
-        let mut s = String::with_capacity(DatasetEntry::MAX_NAME_LEN);
+        let mut s = String::with_capacity(odf::DatasetName::MAX_LEN);
 
         write!(&mut s, "{uuid}-").unwrap();
 
@@ -54,7 +54,7 @@ impl DatasetNameGenerator {
             s.pop();
         }
 
-        s.truncate(DatasetEntry::MAX_NAME_LEN);
+        s.truncate(odf::DatasetName::MAX_LEN);
 
         odf::DatasetName::new_unchecked(&s)
     }
