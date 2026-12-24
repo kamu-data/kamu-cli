@@ -167,6 +167,48 @@ pub async fn test_resources_task_targets_in_local_workspace(kamu: KamuCliPuppet)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/// A single-tenant server finds targets named with and without the account
+pub async fn test_resources_task_targets_in_single_tenant(mut client: KamuApiServerClient) {
+    let ctx = ResourceCtx::login_as_admin(&client).await;
+    client.auth().login_with_password("kamu", "kamu.dev").await;
+
+    let longest_name = "n".repeat(128);
+    for dataset in ["scores", &longest_name] {
+        client
+            .dataset()
+            .create_dataset_from_snapshot_with_visibility(
+                MetadataFactory::dataset_snapshot().name(dataset).build(),
+                odf::DatasetVisibility::Private,
+            )
+            .await;
+        ctx.apply_compaction(dataset).await;
+    }
+
+    let longest_target = format!("kamu/{longest_name}");
+    for (target, expected) in [
+        ("scores", vec!["kamu/scores"]),
+        ("kamu/scores", vec!["kamu/scores"]),
+        ("sc%", vec!["kamu/scores"]),
+        (&longest_name, vec![longest_target.as_str()]),
+        ("%", vec![longest_target.as_str(), "kamu/scores"]),
+        ("missing%", vec![]),
+    ] {
+        let tasks = ctx
+            .list_json(&["tasks", "--target", target, "--include-deleted"])
+            .await;
+        let mut targets = tasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["Target"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        assert_eq!(targets, expected, "{target}");
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 /// The reader watches one dataset by ID and others by a pattern, and loses and
 /// regains access to the first
 async fn check_watch_follows_access(

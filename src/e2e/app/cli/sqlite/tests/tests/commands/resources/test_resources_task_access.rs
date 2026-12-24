@@ -31,3 +31,12 @@ kamu_cli_execute_command_e2e_test!(
 );
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+kamu_cli_run_api_server_e2e_test!(
+    storage = sqlite,
+    fixture = kamu_cli_e2e_repo_tests::commands::test_resources_task_targets_in_single_tenant,
+    sqlite_only = "checks how a single-tenant server resolves names; the multi-tenant scenario \
+                   covers the queries"
+);
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
