@@ -14,6 +14,7 @@ use std::sync::Arc;
 use job_hooks::{JobHookError, MAX_INTERRUPTED_TRIES};
 use kamu::testing::{BaseRepoHarness, BaseUseCaseHarness, BaseUseCaseHarnessOptions};
 use kamu::*;
+use kamu_accounts::DEFAULT_ACCOUNT_NAME;
 use kamu_core::testing::ReportedHeads;
 use kamu_core::*;
 use kamu_datasets::{CreateDatasetResult, MockDatasetPermissionChecker};
@@ -35,7 +36,7 @@ async fn test_polling_ingest_calls_hooks_and_commits() {
     assert_eq!(
         hooks.planned(),
         vec![PollingIngestPlanPayload {
-            dataset_id: harness.foo.dataset_handle.id.clone(),
+            dataset_id: harness.foo.handle.did.clone(),
             old_block_hash: old_head.clone(),
             prev_offset: None,
             prev_source_state: None,
@@ -49,9 +50,9 @@ async fn test_polling_ingest_calls_hooks_and_commits() {
 
 #[tokio::test]
 async fn test_polling_ingest_up_to_date_commits_nothing() {
-    let harness = PollingIngestJobHarness::new(
-        MockPollingIngestService::new().make_expect_ingest(PollingIngestJobHarness::alias_foo()),
-    )
+    let harness = PollingIngestJobHarness::new(MockPollingIngestService::new().make_expect_ingest(
+        PollingIngestJobHarness::alias_foo().as_resolved(&DEFAULT_ACCOUNT_NAME),
+    ))
     .await;
 
     let hooks = RecordingHooks::default();
@@ -167,8 +168,10 @@ impl PollingIngestJobHarness {
     /// The ingest reports the heads of [`Self::prepare_new_head`]
     async fn updating() -> Self {
         let reported_heads = ReportedHeads::default();
-        let ingest_service = MockPollingIngestService::new()
-            .make_expect_ingest_updated(Self::alias_foo(), reported_heads.clone());
+        let ingest_service = MockPollingIngestService::new().make_expect_ingest_updated(
+            Self::alias_foo().as_resolved(&DEFAULT_ACCOUNT_NAME),
+            reported_heads.clone(),
+        );
         Self {
             reported_heads,
             ..Self::new(ingest_service).await
@@ -238,7 +241,7 @@ impl PollingIngestJobHarness {
         };
         self.job
             .run(
-                &self.foo.dataset_handle,
+                &self.foo.handle,
                 PollingIngestOptions::default(),
                 None,
                 None,

@@ -134,15 +134,15 @@ impl DatasetUpdateFlowControllerHarness {
 
     pub fn add_dataset(&self, owner: &str, name: &str, kind: odf::DatasetKind) -> odf::DatasetID {
         let dataset_id = odf::DatasetID::new_seeded_ed25519(name.as_bytes());
-        let owner = odf::ResourceOwnerHandle::new_test(owner);
+        let owner = odf::ResourceOwnerHandle::new_user_seeded(owner);
         self.dataset_entry_service.add_entry(DatasetEntry::new(
-            dataset_id.clone(),
-            DatasetEntry::generate_resource_id(),
-            owner.did,
-            owner.name,
-            odf::DatasetName::new_unchecked(name),
+            odf::DatasetHandle::new_with_seeded_id(
+                owner,
+                dataset_id.clone(),
+                odf::DatasetName::new_unchecked(name),
+                kind,
+            ),
             Utc::now(),
-            kind,
         ));
         dataset_id
     }
@@ -288,7 +288,10 @@ impl DatasetUpdateFlowControllerHarness {
     /// Checks the task of a flow of `dataset_id`, a dataset that
     /// [`Self::synced_from_url`] describes
     pub fn assert_sync_from_task(task: &FlowTaskRequest, dataset_id: &odf::DatasetID) {
-        pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+        pretty_assertions::assert_eq!(
+            task.account,
+            odf::ResourceOwnerHandle::new_user_seeded("alice")
+        );
         let spec = Self::read_spec::<SyncFromTaskKind>(&task.spec);
         let target = spec.target.as_ref().unwrap();
         assert_eq!(target.did, *dataset_id);

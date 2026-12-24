@@ -251,7 +251,7 @@ async fn test_verify_task_failures() {
             odf::DatasetNotFoundError::new(input.as_local_ref()).into(),
             access_message,
             false,
-            Some(denied(&input.id)),
+            Some(denied(&input.did)),
         ),
         (
             "access refused",
@@ -305,7 +305,7 @@ async fn test_verify_task_failures() {
         (
             "input history rewritten",
             VerifyTransformPlanError::from(InvalidInputIntervalError {
-                input_dataset: input.clone(),
+                input_dataset: Box::new(input.clone()),
                 head: hash(),
                 tail: hash(),
             })
@@ -314,7 +314,7 @@ async fn test_verify_task_failures() {
              it cannot be replayed",
             false,
             Some(
-                json!({"kind": "InputDatasetCompacted", "inputDataset": {"did": input.id.to_string()}}),
+                json!({"kind": "InputDatasetCompacted", "inputDataset": {"did": input.did.to_string()}}),
             ),
         ),
         (

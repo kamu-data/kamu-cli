@@ -105,7 +105,7 @@ async fn test_verify_replay_with_missing_input_is_not_found() {
 
     let foo = harness.create_root_dataset(&alias_foo).await;
     let bar = harness
-        .create_derived_dataset(&alias_bar, vec![foo.dataset_handle.as_local_ref()])
+        .create_derived_dataset(&alias_bar, vec![foo.handle.as_local_ref()])
         .await;
     harness.append_execute_transform(&bar, &foo).await;
     harness.delete_dataset(&foo).await;
@@ -117,7 +117,7 @@ async fn test_verify_replay_with_missing_input_is_not_found() {
         VerificationResult {
             dataset_handle: Some(dataset_handle),
             outcome: Err(VerificationError::DatasetNotFound(e)),
-        } if dataset_handle == bar.dataset_handle
+        } if dataset_handle == bar.handle
             && e.dataset_ref == dataset_id_foo.as_local_ref()
     );
 }

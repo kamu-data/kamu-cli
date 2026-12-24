@@ -167,7 +167,7 @@ impl VerifyTaskWorker {
                     "The history of an input dataset does not have the blocks that a transform \
                      read, so it cannot be replayed",
                     false,
-                    &InputDatasetCompacted::new(e.input_dataset.id.clone()),
+                    &InputDatasetCompacted::new(e.input_dataset.did.clone()),
                 );
             }
             E::VerifyTransform(Transform::Plan(PlanError::InputNotPulled(e))) => {

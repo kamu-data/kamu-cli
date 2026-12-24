@@ -156,7 +156,7 @@ async fn test_compact_dataset_calls_hooks() {
         assert_eq!(
             hooks.planned(),
             vec![CompactionPlanPayload {
-                dataset_id: foo.dataset_handle.id.clone(),
+                dataset_id: foo.handle.did.clone(),
                 old_block_hash: foo.head.clone(),
                 old_num_blocks: 2,
                 new_num_blocks: 2,
@@ -305,8 +305,10 @@ impl CompactionJobHarness {
         let (harness, created) = Self::new_with_root(
             alias,
             Some(
-                MockCompactionExecutor::new()
-                    .make_expect_compaction_success(alias.clone(), reported_heads.clone()),
+                MockCompactionExecutor::new().make_expect_compaction_success(
+                    alias.as_resolved(&DEFAULT_ACCOUNT_NAME),
+                    reported_heads.clone(),
+                ),
             ),
         )
         .await;
@@ -389,9 +391,7 @@ impl CompactionJobHarness {
             maybe_stored_plan: None,
             hooks,
         };
-        self.job
-            .run(&target.dataset_handle, options, None, attempt)
-            .await
+        self.job.run(&target.handle, options, None, attempt).await
     }
 
     async fn compact_dataset_recording(

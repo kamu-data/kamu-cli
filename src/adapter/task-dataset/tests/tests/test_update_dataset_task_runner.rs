@@ -817,14 +817,14 @@ impl UpdateDatasetTaskRunnerHarness {
     fn new_syncing_recording_access(alias: &odf::DatasetAlias) -> Self {
         let sync_accesses: Arc<Mutex<Vec<odf::dataset::RemoteAccess>>> = Arc::default();
         let recorded = sync_accesses.clone();
-        let alias = alias.clone();
+        let alias = alias.as_resolved(&DEFAULT_ACCOUNT_NAME);
         let mut mock_sync_service = MockSyncService::new();
         mock_sync_service
             .expect_sync_from()
             .withf(move |request, _, _| {
                 matches!(
                     &request.dst,
-                    SyncFromTarget::Existing { dataset, .. } if dataset.get_alias() == &alias
+                    SyncFromTarget::Existing { dataset, .. } if dataset.get_alias() == alias
                 )
             })
             .times(1)

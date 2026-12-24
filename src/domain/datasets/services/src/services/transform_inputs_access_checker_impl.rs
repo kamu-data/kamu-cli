@@ -376,7 +376,7 @@ impl TransformInputsAccessChecker for TransformInputsAccessCheckerImpl {
             .iter()
             .zip(verdicts)
             .map(|(input, verdict)| {
-                let input = InaccessibleTransformInput::from_ref(input.id.as_local_ref());
+                let input = InaccessibleTransformInput::from_ref(input.did.as_local_ref());
                 (input, verdict)
             })
             .collect();

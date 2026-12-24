@@ -98,7 +98,7 @@ impl<'a> FlowScopeDataset<'a> {
     pub(crate) async fn resolve_handle(
         &self,
         dataset_entry_service: &dyn DatasetEntryService,
-    ) -> Result<Option<odf::metadata::datasets::DatasetHandle>, InternalError> {
+    ) -> Result<Option<odf::DatasetHandle>, InternalError> {
         dataset_entry_service
             .resolve_dataset_handle(&self.dataset_id().into(), None)
             .await

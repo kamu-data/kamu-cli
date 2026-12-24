@@ -13,7 +13,7 @@ use database_common::transaction;
 use event_sourcing::{EventStore, LoadError};
 use init_on_startup::{InitOnStartup, InitOnStartupMeta};
 use internal_error::{ErrorIntoInternal, InternalError, ResultIntoInternal};
-use kamu_accounts::{AccountHandle, Principal};
+use kamu_accounts::Principal;
 use kamu_resources::{
     CreationProvenance,
     DeclarativeResourceState,
@@ -305,11 +305,7 @@ impl TaskController {
         if owner.did == NODE_RESOURCE_OWNER.did {
             Principal::Node
         } else {
-            Principal::User(AccountHandle {
-                id: owner.id,
-                did: owner.did.clone(),
-                name: owner.name.clone(),
-            })
+            Principal::User(owner.clone())
         }
     }
 }

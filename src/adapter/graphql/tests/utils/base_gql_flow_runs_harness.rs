@@ -725,7 +725,7 @@ impl ConfigValueResolver for OwnersSecretSets {
             }
             .into());
         }
-        let owner = odf::ResourceOwnerHandle::new_test(DEFAULT_ACCOUNT_NAME_STR);
+        let owner = odf::ResourceOwnerHandle::new_user_seeded(DEFAULT_ACCOUNT_NAME_STR);
         Ok(odf::metadata::config::ValueHandle {
             r#type: SecretSetResource::type_uri().clone(),
             id: owner.id,

@@ -159,7 +159,7 @@ impl DatasetOperationGuardHarness {
                         permission,
                     )
                 };
-                match (handle.alias.dataset_name.as_str(), permission) {
+                match (handle.name.as_str(), permission) {
                     _ if *principal == Principal::Node => None,
                     ("missing", _) => {
                         Some(odf::DatasetNotFoundError::new(handle.as_local_ref()).into())
@@ -254,7 +254,7 @@ impl DatasetOperationAuditor for RecordingAuditor {
 
     fn on_denied(&self, _request: &DatasetOperationRequest, denial: &DatasetOperationDenial) {
         self.denials.lock().unwrap().push((
-            denial.dataset.alias.dataset_name.to_string(),
+            denial.dataset.name.to_string(),
             denial.permission,
             denial.reason,
         ));

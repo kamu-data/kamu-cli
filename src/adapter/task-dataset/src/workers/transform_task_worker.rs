@@ -98,7 +98,7 @@ impl JobTaskWorker for TransformTaskWorker {
                     "An input dataset was compacted or reset, so the transform cannot continue \
                      from the data it processed last",
                     false,
-                    &InputDatasetCompacted::new(e.input_dataset.id.clone()),
+                    &InputDatasetCompacted::new(e.input_dataset.did.clone()),
                 )?,
                 TransformElaborateError::TransformNotDefined(_) => JobTaskOutcome::failed(
                     e,

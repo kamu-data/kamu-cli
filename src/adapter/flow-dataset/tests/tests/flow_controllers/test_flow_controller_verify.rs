@@ -56,7 +56,10 @@ async fn test_verify_tasks_replay_the_transform_only_when_the_rule_asks() {
         );
 
         let task = harness.build_task_request(&flow).await.unwrap();
-        assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+        assert_eq!(
+            task.account,
+            odf::ResourceOwnerHandle::new_user_seeded("alice")
+        );
         let spec = DatasetUpdateFlowControllerHarness::read_spec::<VerifyTaskKind>(&task.spec);
         assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
         assert_eq!(spec.replay_transform, Some(replay_transform));

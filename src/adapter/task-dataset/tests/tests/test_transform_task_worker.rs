@@ -314,7 +314,7 @@ async fn test_transform_task_failures() {
             odf::DatasetNotFoundError::new(input.as_local_ref()).into(),
             access_message,
             false,
-            Some(denied(&input.id)),
+            Some(denied(&input.did)),
         ),
         (
             "access refused",
@@ -329,12 +329,12 @@ async fn test_transform_task_failures() {
                 .into(),
             access_message,
             false,
-            Some(denied(&input.id)),
+            Some(denied(&input.did)),
         ),
         (
             "input compacted",
             TransformElaborateError::from(InvalidInputIntervalError {
-                input_dataset: input.clone(),
+                input_dataset: Box::new(input.clone()),
                 head: hash(),
                 tail: hash(),
             })
@@ -343,7 +343,7 @@ async fn test_transform_task_failures() {
              data it processed last",
             false,
             Some(
-                json!({"kind": "InputDatasetCompacted", "inputDataset": {"did": input.id.to_string()}}),
+                json!({"kind": "InputDatasetCompacted", "inputDataset": {"did": input.did.to_string()}}),
             ),
         ),
         (

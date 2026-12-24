@@ -180,7 +180,7 @@ pub async fn test_resources_push_flow_uses_a_secret_of_the_owner_in_legacy_task_
 pub async fn test_resources_sync_tasks_of_maintainer_send_no_stored_token(kamu: KamuCliPuppet) {
     let remote = RemoteNode::start("player-scores").await;
     remote.store_token_in(&kamu).await;
-    let node = KamuApiServerProcess::start(&kamu).await;
+    let node = KamuApiServerProcess::start(&kamu, true).await;
     let harness = SyncTasksHarness::with_remote(node.client(), remote).await;
     let CreateDatasetResponse {
         dataset_id,
@@ -438,7 +438,7 @@ impl RemoteNode {
                 .build(),
         )
         .await;
-        let process = KamuApiServerProcess::start(&workspace).await;
+        let process = KamuApiServerProcess::start(&workspace, true).await;
         let mut client = process.client().clone();
         let token = client.auth().login_as_e2e_user().await;
         let alias = odf::DatasetAlias::new(

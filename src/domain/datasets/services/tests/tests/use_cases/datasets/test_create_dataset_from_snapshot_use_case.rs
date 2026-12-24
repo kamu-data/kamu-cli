@@ -357,7 +357,9 @@ async fn test_unreadable_inputs_of_a_snapshot_are_reported_as_missing() {
             if e.dataset_ref == alias_bar.as_local_ref() && e.missing_inputs == input_refs
     );
     assert_matches!(
-        harness.check_dataset_exists(&alias_bar).await,
+        harness
+            .check_dataset_exists(&alias_bar.as_resolved(&DEFAULT_ACCOUNT_NAME))
+            .await,
         Err(odf::DatasetRefUnresolvedError::NotFound(_))
     );
     assert_eq!(harness.collected_outbox_messages(), "");

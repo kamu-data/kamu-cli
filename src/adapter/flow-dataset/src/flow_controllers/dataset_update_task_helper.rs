@@ -57,8 +57,7 @@ impl DatasetUpdateTaskHelper {
     pub(crate) async fn resolve_target(
         &self,
         flow: &fs::FlowState,
-    ) -> Result<Option<(odf::metadata::datasets::DatasetHandle, DatasetUpdateKind)>, InternalError>
-    {
+    ) -> Result<Option<(odf::DatasetHandle, DatasetUpdateKind)>, InternalError> {
         let Some(target) = FlowScopeDataset::new(&flow.flow_binding.scope)
             .resolve_handle(self.dataset_entry_service.as_ref())
             .await?
@@ -68,7 +67,7 @@ impl DatasetUpdateTaskHelper {
 
         match self
             .dataset_update_kind_resolver
-            .resolve_update_kind(&target.clone().into())
+            .resolve_update_kind(&target)
             .await
         {
             Ok(kind) => Ok(Some((target, kind))),
@@ -84,7 +83,7 @@ impl DatasetUpdateTaskHelper {
     /// dataset, or fails with the reason
     pub(crate) fn sync_from_task(
         &self,
-        target: odf::metadata::datasets::DatasetHandle,
+        target: odf::DatasetHandle,
         remote_ref: odf::DatasetRefRemote,
     ) -> Result<Option<fs::FlowTaskRequest>, InternalError> {
         let url = match self

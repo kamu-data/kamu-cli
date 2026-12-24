@@ -41,7 +41,10 @@ async fn test_push_tasks_take_the_destination_and_options_of_the_rule() {
     );
 
     let task = harness.build_task_request(&flow).await.unwrap();
-    assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+    assert_eq!(
+        task.account,
+        odf::ResourceOwnerHandle::new_user_seeded("alice")
+    );
     let spec = DatasetUpdateFlowControllerHarness::read_spec::<SyncToTaskKind>(&task.spec);
     assert_eq!(spec.target.as_ref().unwrap().did, dataset_id);
     assert_eq!(spec.destination, FlowControllerPushHarness::destination());

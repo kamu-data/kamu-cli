@@ -302,11 +302,10 @@ async fn test_listing_tasks_of_a_dataset_is_for_its_maintainers() {
     let dataset = &harness.dataset;
     let other = harness.add_dataset("alice", "bar").await;
     harness.grant("maintainer", &other, DatasetPermission::Read);
-    let targets =
-        |datasets: &[&odf::metadata::datasets::DatasetHandle], all_readable| ResourceListTargets {
-            dataset_ids: datasets.iter().map(|d| d.did.clone()).collect(),
-            all_readable,
-        };
+    let targets = |datasets: &[&odf::DatasetHandle], all_readable| ResourceListTargets {
+        dataset_ids: datasets.iter().map(|d| d.did.clone()).collect(),
+        all_readable,
+    };
     // Whoever calls the facade has checked that the principal reads the datasets
     let readable = targets(&[dataset], true);
     let unreadable = targets(&[dataset], false);
@@ -364,7 +363,7 @@ async fn test_task_without_a_target_is_hidden_from_other_accounts() {
 #[oop::extend(BaseTaskServiceHarness, base)]
 struct TaskAccessHarness {
     base: BaseTaskServiceHarness,
-    dataset: odf::metadata::datasets::DatasetHandle,
+    dataset: odf::DatasetHandle,
 }
 
 impl TaskAccessHarness {

@@ -218,7 +218,7 @@ impl ResetJobHarness {
             ..ResetJobAttempt::untracked()
         };
         self.job
-            .run(&target.dataset_handle, Some(new_head), None, attempt)
+            .run(&target.handle, Some(new_head), None, attempt)
             .await
     }
 }

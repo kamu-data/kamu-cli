@@ -122,7 +122,7 @@ async fn test_verification_targets_the_dataset_with_its_replay_option() {
         let task_verify = task_definition
             .downcast::<TaskDefinitionDatasetVerify>()
             .unwrap();
-        assert_eq!(foo.dataset_handle, task_verify.target);
+        assert_eq!(foo.handle, task_verify.target);
         assert_eq!(replay_transform, task_verify.replay_transform);
     }
 }
@@ -140,7 +140,7 @@ async fn test_push_targets_the_dataset_with_its_destination() {
     let task_push = task_definition
         .downcast::<TaskDefinitionDatasetPush>()
         .unwrap();
-    assert_eq!(foo.dataset_handle, task_push.target);
+    assert_eq!(foo.handle, task_push.target);
     assert_eq!(
         DatasetTaskPlannersHarness::push_destination(),
         task_push.destination
@@ -210,7 +210,7 @@ impl DatasetTaskPlannersHarness {
     /// dataset, so that every option differs from its default
     async fn plan_push(&self, created: &CreateDatasetResult) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetPush {
-            dataset_id: created.dataset_handle.id.clone(),
+            dataset_id: created.handle.did.clone(),
             destination: Self::push_destination(),
             force: true,
             create_if_not_exists: false,
@@ -271,7 +271,7 @@ impl DatasetTaskPlannersHarness {
         replay_transform: bool,
     ) -> Result<TaskDefinition, TaskError> {
         let logical_plan = LogicalPlanDatasetVerify {
-            dataset_id: created.dataset_handle.id.clone(),
+            dataset_id: created.handle.did.clone(),
             replay_transform,
         }
         .into_logical_plan();

@@ -262,7 +262,7 @@ async fn test_compaction_task_failures() {
             "not a root dataset",
             || {
                 CompactionPlanningError::from(InvalidDatasetKindError {
-                    dataset_alias: CompactionTaskWorkersHarness::foo().alias,
+                    dataset_alias: CompactionTaskWorkersHarness::foo().alias(),
                 })
                 .into()
             },
@@ -374,11 +374,7 @@ impl CompactionTaskWorkersHarness {
     }
 
     fn foo() -> odf::DatasetHandle {
-        odf::DatasetHandle::new(
-            JobTaskWorkerHarness::dataset_id("foo"),
-            odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo")),
-            odf::DatasetKind::Root,
-        )
+        JobTaskWorkerHarness::root_handle("foo")
     }
 
     fn compaction_worker(&self) -> Arc<CompactionTaskWorker> {

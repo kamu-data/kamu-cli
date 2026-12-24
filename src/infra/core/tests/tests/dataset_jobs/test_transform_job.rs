@@ -204,7 +204,7 @@ async fn test_transform_deleted_input() {
         assert_matches!(
             harness.run(maybe_stored_plan, &hooks).await,
             Err(TransformJobError::Elaborate(TransformElaborateError::InputNotFound(e)))
-                if e.dataset_ref.id() == Some(&harness.foo.dataset_handle.id)
+                if e.dataset_ref.id() == Some(&harness.foo.handle.did)
         );
         harness.assert_nothing_done(&hooks);
     }
@@ -371,7 +371,7 @@ impl TransformJobHarness {
             maybe_stored_plan,
             hooks,
         };
-        self.job.run(&self.bar.dataset_handle, None, attempt).await
+        self.job.run(&self.bar.handle, None, attempt).await
     }
 
     /// Plans the engine ran
@@ -422,7 +422,7 @@ impl TransformJobHarness {
     /// Transforms everything in `foo` the way a concurrent writer would
     async fn transform_concurrently(&self) {
         let query_input = odf::metadata::ExecuteTransformInput {
-            dataset_id: self.foo.dataset_handle.id.clone(),
+            dataset_id: self.foo.handle.did.clone(),
             prev_block_hash: None,
             new_block_hash: Some(self.get_head(&self.foo).await),
             prev_offset: None,

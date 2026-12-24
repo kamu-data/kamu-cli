@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use dill::CatalogBuilder;
-use kamu_accounts::{AccountHandle, Principal};
+use kamu_accounts::Principal;
 use kamu_accounts_services::{AccountServiceImpl, ResourceAccountAccessAdapter};
 use kamu_auth_rebac::{AccountPropertyName, RebacService};
 use kamu_auth_rebac_inmem::InMemoryRebacRepository;
@@ -209,8 +209,9 @@ async fn test_references_that_name_no_set() {
         .seed_resource(&harness.alice, TestResource::type_uri(), "other")
         .await;
     let valid = ConfigValueResolverHarness::named("VariableSet", "vars", "REGION");
-    let unknown_account =
-        odf::metadata::auth::ResourceOwnerRef::from(odf::ResourceOwnerHandle::new_test("nobody"));
+    let unknown_account = odf::metadata::auth::ResourceOwnerRef::from(
+        odf::ResourceOwnerHandle::new_user_seeded("nobody"),
+    );
 
     for invalid in [
         odf::metadata::config::ValueRef {
@@ -353,14 +354,9 @@ impl ConfigValueResolverHarness {
     }
 
     fn principal(account_name: &str) -> odf::metadata::auth::PrincipalHandle {
-        let account = odf::ResourceOwnerHandle::new_test(account_name);
-        Principal::User(AccountHandle {
-            id: account.id,
-            did: account.did,
-            name: account.name,
-        })
-        .handle()
-        .unwrap()
+        Principal::User(odf::ResourceOwnerHandle::new_user_seeded(account_name))
+            .handle()
+            .unwrap()
     }
 
     async fn resolve(

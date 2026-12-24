@@ -59,13 +59,12 @@ pub trait JobTaskWorker: Sync {
         execution: &mut TaskExecution,
         shutdown: CancellationToken,
     ) -> Result<TaskExecutionEnd, TaskExecutionError> {
-        let target: odf::DatasetHandle = execution
+        let target = execution
             .state()
             .spec()
             .target()
             .ok_or_else(|| InternalError::new("The task has no target"))?
-            .clone()
-            .into();
+            .clone();
         tracing::Span::current().record("target", tracing::field::display(&target));
 
         let mut run = 1;

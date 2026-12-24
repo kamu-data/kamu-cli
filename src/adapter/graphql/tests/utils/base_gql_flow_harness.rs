@@ -88,8 +88,8 @@ impl BaseGQLFlowHarness {
         self.create_root_dataset(alias("foo")).await;
         self.create_derived_dataset(alias("bar"), &[alias("foo")])
             .await
-            .dataset_handle
-            .id
+            .handle
+            .did
     }
 
     /// Catalog of another account, a maintainer of the given dataset only

@@ -157,15 +157,15 @@ impl TaskResourceOperationGuard {
     /// The target whose maintainers may apply the task. Only administrators
     /// apply one without a target
     fn target_to_maintain(
-        maybe_target: Option<&odf::metadata::datasets::DatasetHandle>,
-    ) -> Result<&odf::metadata::datasets::DatasetHandle, ResourceOperationError> {
+        maybe_target: Option<&odf::DatasetHandle>,
+    ) -> Result<&odf::DatasetHandle, ResourceOperationError> {
         maybe_target.ok_or_else(|| {
             Self::unauthorized("Only administrators can apply tasks without a target dataset")
         })
     }
 
     fn permission_missing(
-        target: &odf::metadata::datasets::DatasetHandle,
+        target: &odf::DatasetHandle,
         permission: DatasetPermission,
     ) -> ResourceOperationError {
         Self::unauthorized(format!(

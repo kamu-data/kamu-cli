@@ -20,7 +20,6 @@ use kamu_auth_rebac::{RebacService, RebacServiceExt};
 use kamu_core::{MetadataQueryService, TransformPlanner, VerifyTransformPlanError};
 use kamu_datasets::{
     CheckTransformInputsError,
-    DatasetEntryService,
     InaccessibleTransformInputsError,
     ResolvedDataset,
     TransformInputsAccessChecker,
@@ -334,29 +333,19 @@ pub(crate) async fn resolve_push_rule(
         return Ok(Err(FlowPreconditionsNotMet::new(e.to_string())));
     }
 
-    let (sync_endpoint_resolver, dataset_entry_service, rebac_service, principal) = from_catalog_n!(
-        ctx,
-        dyn SyncEndpointResolver,
-        dyn DatasetEntryService,
-        dyn RebacService,
-        Principal
-    );
+    let (sync_endpoint_resolver, rebac_service, principal) =
+        from_catalog_n!(ctx, dyn SyncEndpointResolver, dyn RebacService, Principal);
     let started_by_administrator = rebac_service
         .is_principal_admin(&principal)
         .await
         .int_err()?;
     let principal = principal.handle().int_err()?;
-    let owner_id = dataset_entry_service
-        .get_entry(dataset_request_state.dataset_id())
-        .await
-        .int_err()?
-        .owner_id;
 
     match sync_endpoint_resolver
         .resolve(
             &principal,
             destination,
-            &owner_id,
+            &dataset_request_state.dataset_handle().account.did,
             SyncEndpointRights::of_push_flow(started_by_administrator),
             SyncDirection::Push,
         )

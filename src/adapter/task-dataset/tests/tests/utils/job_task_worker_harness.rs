@@ -16,6 +16,7 @@ use std::time::Duration;
 use background_agent_host::CancellationToken;
 use dill::CatalogBuilder;
 use kamu::*;
+use kamu_accounts::DEFAULT_ACCOUNT_NAME_STR;
 use kamu_adapter_task_dataset::{
     HeadMoved,
     SyncAddressConfig,
@@ -77,6 +78,8 @@ impl JobTaskWorkerHarness {
             ..BaseTaskServiceHarnessOpts::default()
         })
         .await;
+        // The single-tenant registry gives every dataset to the default account
+        base.ensure_test_account(DEFAULT_ACCOUNT_NAME_STR).await;
         for name in datasets {
             base.add_dataset(Self::OWNER, name).await;
         }
@@ -153,6 +156,16 @@ impl JobTaskWorkerHarness {
     /// The ID `BaseTaskServiceHarness::add_dataset` gives the dataset
     pub fn dataset_id(name: &str) -> odf::DatasetID {
         odf::DatasetID::new_seeded_ed25519(format!("{}/{name}", Self::OWNER).as_bytes())
+    }
+
+    /// Handle of a root dataset, as the harness names datasets
+    pub fn root_handle(name: &str) -> odf::DatasetHandle {
+        odf::DatasetHandle::new_with_seeded_id(
+            odf::ResourceOwnerHandle::new_user_seeded(Self::OWNER),
+            Self::dataset_id(name),
+            odf::DatasetName::new_unchecked(name),
+            odf::DatasetKind::Root,
+        )
     }
 
     pub async fn create_dataset(&self, snapshot: odf::DatasetSnapshot) {

@@ -227,7 +227,7 @@ async fn test_downstream_flows_follow_caller_access() {
 
     // A reader of the upstream: the private downstream dataset stays hidden, and
     // so does the webhook delivery, which needs Maintain
-    let reader_catalog = harness.reader_catalog(&foo.id).await;
+    let reader_catalog = harness.reader_catalog(&foo.did).await;
     harness
         .assert_downstream_flows(
             &reader_catalog,
@@ -273,7 +273,7 @@ async fn test_activation_cause_hides_unreadable_upstream_dataset() {
         )
         .await;
 
-    let reader_catalog = harness.reader_catalog(&bar.id).await;
+    let reader_catalog = harness.reader_catalog(&bar.did).await;
     harness
         .assert_primary_activation_cause(
             &reader_catalog,

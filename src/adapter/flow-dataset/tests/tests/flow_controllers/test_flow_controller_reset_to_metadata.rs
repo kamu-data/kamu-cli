@@ -174,7 +174,10 @@ async fn test_reset_to_metadata_task_resource_belongs_to_the_owner_of_the_datase
 
     let task = harness.build_task_request(&flow).await.unwrap();
 
-    pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+    pretty_assertions::assert_eq!(
+        task.account,
+        odf::ResourceOwnerHandle::new_user_seeded("alice")
+    );
     let TaskResourceSpecInput::Canonical(spec) = task.spec else {
         panic!("The spec is not canonical: {:?}", task.spec);
     };

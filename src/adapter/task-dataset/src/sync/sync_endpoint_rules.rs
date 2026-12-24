@@ -289,7 +289,7 @@ mod tests {
 
     fn value() -> odf::metadata::config::ValueHandle {
         odf::metadata::config::ValueHandle {
-            account: odf::ResourceOwnerHandle::new_test("alice"),
+            account: odf::ResourceOwnerHandle::new_user_seeded("alice"),
             r#type: odf::metadata::resources::TypeUri::new_unchecked(
                 "https://opendatafabric.org/schemas/config/v1alpha1/SecretSet",
             ),

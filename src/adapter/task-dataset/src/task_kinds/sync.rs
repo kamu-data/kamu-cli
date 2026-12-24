@@ -215,7 +215,7 @@ impl<K: SyncTaskKind> SyncTaskKindSpec<K> {
             .resolve(
                 context.principal,
                 endpoint,
-                context.account_id,
+                &context.account.did,
                 rights,
                 K::DIRECTION,
             )

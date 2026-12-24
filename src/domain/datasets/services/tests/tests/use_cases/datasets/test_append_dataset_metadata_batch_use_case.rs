@@ -461,9 +461,18 @@ async fn test_append_dataset_metadata_batch_replaces_diverged_history_at_expecte
 
 #[tokio::test]
 async fn test_append_dataset_metadata_batch_with_unreadable_input_leaves_head() {
-    let alias_foo = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-    let alias_bar = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar"));
-    let alias_baz = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("baz"));
+    let alias_foo = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("foo"),
+    );
+    let alias_bar = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("bar"),
+    );
+    let alias_baz = odf::DatasetAliasResolved::new(
+        DEFAULT_ACCOUNT_NAME.clone(),
+        odf::DatasetName::new_unchecked("baz"),
+    );
 
     let permission_checker = MockDatasetPermissionChecker::new()
         .expect_check_read_a_dataset(1, true)
@@ -489,7 +498,7 @@ async fn test_append_dataset_metadata_batch_with_unreadable_input_leaves_head() 
         .create_derived_dataset(
             &harness.catalog,
             &alias_bar,
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
     let baz = harness
@@ -499,10 +508,7 @@ async fn test_append_dataset_metadata_batch_with_unreadable_input_leaves_head() 
 
     let block = MetadataFactory::metadata_block(
         MetadataFactory::set_transform()
-            .inputs_from_refs_and_aliases(vec![(
-                baz.dataset_handle.id.clone(),
-                alias_baz.to_string(),
-            )])
+            .inputs_from_refs_and_aliases(vec![(baz.handle.did.clone(), alias_baz.to_string())])
             .build(),
     )
     .prev(&bar.head, 1)

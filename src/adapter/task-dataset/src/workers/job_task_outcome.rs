@@ -42,7 +42,7 @@ impl JobTaskOutcome {
         error: &odf::DatasetNotFoundError,
         target: &odf::DatasetHandle,
     ) -> Result<odf::metadata::tasks::TaskOutcome, InternalError> {
-        Self::denied(error, error.dataset_ref.id().unwrap_or(&target.id))
+        Self::denied(error, error.dataset_ref.id().unwrap_or(&target.did))
     }
 
     /// Fails the task because it may not use a dataset it needs: the one that
@@ -61,7 +61,7 @@ impl JobTaskOutcome {
             });
         let dataset_id = maybe_dataset_ref
             .and_then(odf::DatasetRef::id)
-            .unwrap_or(&target.id);
+            .unwrap_or(&target.did);
         Self::denied(error, dataset_id)
     }
 
@@ -173,7 +173,7 @@ mod tests {
 
         for (outcome, dataset) in [
             (missing(input.as_local_ref()), &input),
-            (missing(target.alias.as_local_ref()), &target.id),
+            (missing(target.alias().as_local_ref()), &target.did),
             (
                 refused(
                     DatasetPermissionMissingError {
@@ -196,7 +196,7 @@ mod tests {
                 ),
                 &input,
             ),
-            (refused("secret reason".into()), &target.id),
+            (refused("secret reason".into()), &target.did),
         ] {
             let odf::metadata::tasks::TaskOutcome::Failed(failed) = outcome.unwrap() else {
                 panic!("The task did not fail");

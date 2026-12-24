@@ -78,7 +78,7 @@ impl TransformPlannerImpl {
             return Ok(());
         }
         Err(InvalidInputIntervalError {
-            input_dataset: input.get_handle().clone(),
+            input_dataset: Box::new(input.get_handle().clone()),
             head: consumed_head.clone(),
             tail: query_input
                 .prev_block_hash

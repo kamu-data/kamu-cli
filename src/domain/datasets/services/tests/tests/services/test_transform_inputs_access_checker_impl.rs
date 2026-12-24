@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use kamu::testing::BaseRepoHarness;
-use kamu_accounts::Principal;
+use kamu_accounts::{DEFAULT_ACCOUNT_NAME, Principal};
 use kamu_datasets::{
     CheckTransformInputsError,
     ClassifyByAllowanceDatasetPermissionError,
@@ -158,7 +158,7 @@ async fn test_transform_activated_again_by_leaving_newer_blocks_is_checked() {
         assert_matches!(
             harness.check_activated("baz", Some(&old_head), new_head).await,
             Err(CheckTransformInputsError::InaccessibleInputs(e))
-                if TransformInputsHarness::names(&e) == [harness.find("foo").unwrap().id.to_string()]
+                if TransformInputsHarness::names(&e) == [harness.find("foo").unwrap().did.to_string()]
         );
     }
 }
@@ -242,7 +242,7 @@ impl TransformInputsHarness {
                     handles,
                     |handle| {
                         denied
-                            .contains(&(permission, handle.alias.dataset_name.to_string()))
+                            .contains(&(permission, handle.name.to_string()))
                             .then(|| {
                                 ClassifyByAllowanceDatasetPermissionError::not_enough_permissions(
                                     handle.as_local_ref(),
@@ -264,7 +264,7 @@ impl TransformInputsHarness {
         for name in ["foo", "bar"] {
             datasets.push(base.create_root_dataset(catalog, &Self::alias(name)).await);
         }
-        let foo_ref = datasets[0].dataset_handle.id.as_local_ref();
+        let foo_ref = datasets[0].handle.did.as_local_ref();
         datasets.push(
             base.create_derived_dataset(catalog, &Self::alias("baz"), vec![foo_ref])
                 .await,
@@ -285,8 +285,11 @@ impl TransformInputsHarness {
             .collect()
     }
 
-    fn alias(name: &str) -> odf::DatasetAlias {
-        odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked(name))
+    fn alias(name: &str) -> odf::DatasetAliasResolved {
+        odf::DatasetAliasResolved::new(
+            DEFAULT_ACCOUNT_NAME.clone(),
+            odf::DatasetName::new_unchecked(name),
+        )
     }
 
     /// Checks a transform of `baz` with the given inputs, by name and alias. A
@@ -406,18 +409,18 @@ impl TransformInputsHarness {
     fn input_ref(&self, name: &str) -> odf::DatasetRef {
         self.find(name).map_or_else(
             || odf::DatasetID::new_seeded_ed25519(name.as_bytes()).into_local_ref(),
-            |handle| handle.id.as_local_ref(),
+            |handle| handle.did.as_local_ref(),
         )
     }
 
     fn find(&self, name: &str) -> Option<&odf::DatasetHandle> {
-        self.created(name).map(|created| &created.dataset_handle)
+        self.created(name).map(|created| &created.handle)
     }
 
     fn created(&self, name: &str) -> Option<&CreateDatasetResult> {
         self.datasets
             .iter()
-            .find(|created| created.dataset_handle.alias.dataset_name.as_str() == name)
+            .find(|created| created.handle.name.as_str() == name)
     }
 }
 

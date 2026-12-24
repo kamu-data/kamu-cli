@@ -4888,7 +4888,7 @@ async fn test_history_shows_what_a_verify_flow_was_asked_for_and_found() {
 #[test_log::test(tokio::test)]
 async fn test_verify_flow_of_inconsistent_dataset_shows_the_problem() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let block_hash = odf::Multihash::from_digest_sha3_256(b"block");
 
     let flow_id = harness
@@ -4954,7 +4954,7 @@ async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
         .append_event(
             &bar_id,
             MetadataFactory::execute_transform()
-                .empty_query_inputs_from_particular_ids([foo.id.clone()])
+                .empty_query_inputs_from_particular_ids([foo.did.clone()])
                 .build(),
         )
         .await;
@@ -4979,7 +4979,7 @@ async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
         "__typename": "FlowPreconditionsNotMet",
         "message": format!(
             "Flow didn't meet preconditions: 'Some input dataset(s) are inaccessible: '{}''",
-            foo.id
+            foo.did
         ),
     });
     assert_eq!(response, unreadable);
@@ -5010,7 +5010,7 @@ async fn test_verify_flow_needs_readable_inputs_of_the_replayed_transforms() {
 #[test_log::test(tokio::test)]
 async fn test_verify_flow_of_a_root_accepts_a_replay() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
 
     let response = harness
         .execute_flow_trigger(
@@ -5028,7 +5028,7 @@ async fn test_verify_flow_of_a_root_accepts_a_replay() {
 #[test_log::test(tokio::test)]
 async fn test_history_shows_where_a_push_flow_pushed_and_what() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let new_head = odf::Multihash::from_digest_sha3_256(b"head");
     let input = value!({
         "destination": { "url": FlowRunsHarness::PUSH_URL },
@@ -5091,7 +5091,7 @@ async fn test_history_shows_where_a_push_flow_pushed_and_what() {
 #[test_log::test(tokio::test)]
 async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let too_long_url = format!("odf+https://example.com/{}/", "a".repeat(1024));
 
     for (url, expected_message) in [
@@ -5137,7 +5137,7 @@ async fn test_push_flow_to_a_destination_its_task_may_not_have_is_refused() {
 #[test_log::test(tokio::test)]
 async fn test_push_flow_started_by_administrator_may_reach_a_private_address() {
     let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let admin_catalog = harness.admin_catalog().await;
 
     let response = harness
@@ -5164,7 +5164,7 @@ async fn test_push_flow_started_by_administrator_may_reach_a_private_address() {
 #[test_log::test(tokio::test)]
 async fn test_push_flow_is_refused_while_another_push_is_pending() {
     let harness = FlowRunsHarness::with_overrides(FlowRunsHarnessOverrides::default()).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let input = value!({ "destination": { "url": FlowRunsHarness::PUSH_URL } });
 
     let first = harness
@@ -5198,7 +5198,7 @@ async fn test_push_flow_is_refused_while_another_push_is_pending() {
 #[test_log::test(tokio::test)]
 async fn test_push_flows_are_hidden_from_readers() {
     let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let flow_id = harness
         .run_triggered_flow(
             harness.trigger_push_flow_mutation(
@@ -5234,7 +5234,7 @@ async fn test_push_flows_are_hidden_from_readers() {
 #[test_log::test(tokio::test)]
 async fn test_webhook_flows_are_hidden_from_readers() {
     let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let subscription_id = harness
         .create_webhook_for_dataset_updates(&foo_id, "alpha")
         .await;
@@ -5321,7 +5321,7 @@ async fn test_input_dataset_compacted_names_a_missing_input_by_id() {
 #[test_log::test(tokio::test)]
 async fn test_push_flow_names_a_set_of_the_owner_that_the_caller_may_use() {
     let harness = FlowRunsHarness::with_tenancy(TenancyConfig::MultiTenant).await;
-    let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+    let foo_id = harness.create_foo_dataset().await.handle.did;
     let maintainer_catalog = harness.maintainer_catalog(&foo_id).await;
     let input = value!({
         "destination": {
@@ -5541,19 +5541,15 @@ impl FlowRunsHarness {
     /// Creates root `foo` and `bar` derived from it, and returns their IDs
     async fn create_foo_and_derived_bar(&self) -> (odf::DatasetID, odf::DatasetID) {
         let foo_alias = odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo"));
-        let foo_id = self
-            .create_root_dataset(foo_alias.clone())
-            .await
-            .dataset_handle
-            .id;
+        let foo_id = self.create_root_dataset(foo_alias.clone()).await.handle.did;
         let bar_id = self
             .create_derived_dataset(
                 odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("bar")),
                 &[foo_alias],
             )
             .await
-            .dataset_handle
-            .id;
+            .handle
+            .did;
         (foo_id, bar_id)
     }
 
@@ -6101,7 +6097,7 @@ impl FlowRunsHarness {
     /// With an ingest flow of dataset `foo` waiting to run
     async fn with_ingest_flow() -> (Self, odf::DatasetID, FlowID) {
         let harness = Self::with_overrides(FlowRunsHarnessOverrides::default()).await;
-        let foo_id = harness.create_foo_dataset().await.dataset_handle.id;
+        let foo_id = harness.create_foo_dataset().await.handle.did;
         let flow_id = harness.trigger_ingest_flow(&foo_id).await;
         (harness, foo_id, flow_id)
     }

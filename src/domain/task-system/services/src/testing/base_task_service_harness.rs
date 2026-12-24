@@ -240,7 +240,7 @@ impl BaseTaskServiceHarness {
                 Ok(MockDatasetPermissionChecker::classify_handles(
                     handles,
                     |handle| {
-                        (!Self::is_allowed(&grants, principal, &handle.id, permission)).then(|| {
+                        (!Self::is_allowed(&grants, principal, &handle.did, permission)).then(|| {
                             ClassifyByAllowanceDatasetPermissionError::not_enough_permissions(
                                 handle.as_local_ref(),
                                 permission,

@@ -228,7 +228,10 @@ async fn test_ingest_task_resource_takes_its_options_from_the_configuration() {
 
         let task = harness.build_task_request(&flow).await.unwrap();
 
-        pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+        pretty_assertions::assert_eq!(
+            task.account,
+            odf::ResourceOwnerHandle::new_user_seeded("alice")
+        );
         let spec =
             DatasetUpdateFlowControllerHarness::read_spec::<PollingIngestTaskKind>(&task.spec);
         let target = spec.params.target.unwrap();

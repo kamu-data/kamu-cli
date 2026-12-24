@@ -633,20 +633,6 @@ impl From<datasets::DatasetHandle> for resources::ResourceRef {
     }
 }
 
-/// Drops the resource IDs, which the target type lacks
-impl From<datasets::DatasetHandle> for DatasetHandle {
-    fn from(value: datasets::DatasetHandle) -> Self {
-        Self::new(
-            value.did,
-            DatasetAlias::new(
-                Some(AccountName::new_unchecked(value.account.name.as_str())),
-                DatasetName::new_unchecked(value.name.as_str()),
-            ),
-            value.kind,
-        )
-    }
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Secret
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

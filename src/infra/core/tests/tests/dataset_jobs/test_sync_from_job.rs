@@ -65,7 +65,7 @@ async fn test_a_pull_that_activates_a_transform_needs_its_inputs_readable() {
     let (harness, SwitchedTransform { foo, baz }) =
         SyncFromJobHarness::with_switched_transform().await;
     let head = harness.get_head(&baz).await;
-    let target = PullLocalTarget::existing(baz.dataset_handle.clone());
+    let target = PullLocalTarget::existing(baz.handle.clone());
 
     assert_matches!(
         harness.pull_into(target.clone()).await,
@@ -107,10 +107,7 @@ async fn test_sync_reports_the_expected_head_and_the_commit() {
 
     let hooks = RecordingHooks::default();
     let result = harness
-        .pull_with(
-            PullLocalTarget::existing(baz.dataset_handle.clone()),
-            &hooks,
-        )
+        .pull_with(PullLocalTarget::existing(baz.handle.clone()), &hooks)
         .await;
 
     assert_matches!(result, Ok(SyncResult::Updated { .. }));
@@ -132,7 +129,7 @@ async fn test_sync_redoes_interrupted_commit_without_another_transfer() {
     harness.delete_dataset(&foo).await;
 
     for target in [
-        PullLocalTarget::existing(baz.dataset_handle.clone()),
+        PullLocalTarget::existing(baz.handle.clone()),
         PullLocalTarget::to_create(BaseRepoHarness::alias("pulled")),
     ] {
         let hooks = RecordingHooks::interrupting_commits(2);
@@ -156,7 +153,7 @@ async fn test_sync_stopped_or_interrupted_too_often_commits_nothing() {
         SyncFromJobHarness::with_switched_transform().await;
     harness.delete_dataset(&foo).await;
     let old_head = harness.get_head(&baz).await;
-    let target = PullLocalTarget::existing(baz.dataset_handle.clone());
+    let target = PullLocalTarget::existing(baz.handle.clone());
 
     let hooks = RecordingHooks::stopping_when_planned();
     assert_matches!(
@@ -242,7 +239,7 @@ impl SyncFromJobHarness {
         b.add_value(mock_sync_service)
             .bind::<dyn SyncService, MockSyncService>()
             .add_value(StubCreateDatasetUseCase {
-                handle: switched.baz.dataset_handle.clone(),
+                handle: switched.baz.handle.clone(),
                 dataset: switched.baz.dataset.clone(),
             })
             .bind::<dyn CreateDatasetUseCase, StubCreateDatasetUseCase>();

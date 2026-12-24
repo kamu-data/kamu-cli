@@ -476,7 +476,7 @@ type SubscriptionChange = fn(&mut WebhookSubscription);
 #[oop::extend(BaseTaskServiceHarness, base)]
 struct WebhookDeliveryHarness {
     base: BaseTaskServiceHarness,
-    dataset: odf::metadata::datasets::DatasetHandle,
+    dataset: odf::DatasetHandle,
     subscription_id: WebhookSubscriptionID,
 }
 
@@ -593,7 +593,7 @@ impl WebhookDeliveryHarness {
     /// [`Self::queue`] with a target that need not be the subscription's dataset
     async fn queue_for(
         &self,
-        dataset: &odf::metadata::datasets::DatasetHandle,
+        dataset: &odf::DatasetHandle,
         retry_policy: serde_json::Value,
     ) -> ResourceID {
         let spec = self.spec(dataset, retry_policy);
@@ -606,7 +606,7 @@ impl WebhookDeliveryHarness {
     /// watermark it reaches
     fn spec(
         &self,
-        dataset: &odf::metadata::datasets::DatasetHandle,
+        dataset: &odf::DatasetHandle,
         retry_policy: serde_json::Value,
     ) -> serde_json::Value {
         let mut spec = json!({

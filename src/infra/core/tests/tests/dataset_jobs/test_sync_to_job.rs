@@ -404,7 +404,7 @@ impl SyncToJobHarness {
             .get_one::<dyn SyncToJob>()
             .unwrap()
             .run(
-                &self.foo.dataset_handle,
+                &self.foo.handle,
                 (&self.remote_url).into(),
                 dst_access,
                 options,
@@ -434,7 +434,7 @@ impl SyncToJobHarness {
             .get_one::<SyncRequestBuilder>()
             .unwrap()
             .build_sync_request(
-                self.foo.dataset_handle.as_local_ref(),
+                self.foo.handle.as_local_ref(),
                 (&self.remote_url).into(),
                 true,
             )
@@ -465,7 +465,7 @@ impl SyncToJobHarness {
             .get_one::<SyncRequestBuilder>()
             .unwrap()
             .build_sync_request(
-                self.foo.dataset_handle.as_local_ref(),
+                self.foo.handle.as_local_ref(),
                 (&self.remote_url).into(),
                 true,
             )

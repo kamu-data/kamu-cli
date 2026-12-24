@@ -875,10 +875,7 @@ impl FlowControllerWebhookDeliverHarness {
             .set_head(dataset_id, head);
     }
 
-    async fn dataset_handle(
-        &self,
-        dataset_id: &odf::DatasetID,
-    ) -> odf::metadata::datasets::DatasetHandle {
+    async fn dataset_handle(&self, dataset_id: &odf::DatasetID) -> odf::DatasetHandle {
         self.fake_dataset_entry_service
             .resolve_dataset_handle(&dataset_id.clone().into(), None)
             .await

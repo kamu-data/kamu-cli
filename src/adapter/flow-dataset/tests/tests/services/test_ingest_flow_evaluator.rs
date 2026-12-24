@@ -59,8 +59,8 @@ async fn test_missing_source_is_not_uncacheable() {
     let without_source = harness
         .create_root_dataset_without_source(&BaseRepoHarness::alias("foo"))
         .await
-        .dataset_handle
-        .id;
+        .handle
+        .did;
     let deleted = odf::DatasetID::new_seeded_ed25519(b"deleted");
 
     for dataset_id in [without_source, deleted] {
@@ -108,7 +108,7 @@ impl IngestFlowEvaluatorHarness {
         if let Some(add_data) = maybe_ingested {
             self.append_event(&created, add_data.clone().into()).await;
         }
-        created.dataset_handle.id
+        created.handle.did
     }
 
     async fn is_source_uncacheable(&self, dataset_id: &odf::DatasetID) -> bool {

@@ -329,7 +329,7 @@ pub async fn test_resources_task_targets_in_single_tenant(mut client: KamuApiSer
                 odf::DatasetVisibility::Private,
             )
             .await;
-        ctx.apply_compaction(dataset).await;
+        ctx.apply_garbage_collection(dataset).await;
     }
 
     let longest_target = format!("kamu/{longest_name}");

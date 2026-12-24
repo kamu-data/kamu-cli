@@ -145,7 +145,7 @@ async fn test_commit_event_with_same_dependencies() {
         .make_expect_classify_datasets_by_allowance(
             DatasetPermission::Read,
             1,
-            HashSet::from([alias_foo.as_resolved(&DEFAULT_ACCOUNT_NAME)]),
+            HashSet::from([alias_foo.clone()]),
         )
         .make_expect_classify_datasets_by_allowance(
             DatasetPermission::Write,

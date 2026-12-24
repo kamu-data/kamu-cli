@@ -76,7 +76,7 @@ impl PollingIngestJobImpl {
                     .map_err(PollingIngestPlanError::Internal)?;
                 target.detach_from_transaction();
 
-                let payload = PollingIngestPlanPayload::from_plan(target_handle.id.clone(), &plan);
+                let payload = PollingIngestPlanPayload::from_plan(target_handle.did.clone(), &plan);
                 attempt
                     .hooks
                     .on_planned(&transaction_catalog, &payload)

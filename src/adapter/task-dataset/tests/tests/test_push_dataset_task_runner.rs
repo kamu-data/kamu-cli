@@ -299,7 +299,7 @@ impl PushDatasetTaskRunnerHarness {
             name: None,
             path: Some(path.to_string()),
         };
-        let owner_id = odf::ResourceOwnerHandle::new_test(JobTaskWorkerHarness::OWNER).did;
+        let owner_id = odf::ResourceOwnerHandle::new_user_seeded(JobTaskWorkerHarness::OWNER).did;
         transaction!(
             #[catalog(self.catalog())]
             |config_value_resolver: Arc<dyn ConfigValueResolver>| -> Result<_, InternalError> {
@@ -343,11 +343,7 @@ impl PushDatasetTaskRunnerHarness {
     ) -> TaskOutcome {
         let runner: Arc<PushDatasetTaskRunner> = self.catalog().get_one().unwrap();
         let task_definition = TaskDefinition::new(TaskDefinitionDatasetPush {
-            target: odf::DatasetHandle::new(
-                JobTaskWorkerHarness::dataset_id("foo"),
-                odf::DatasetAlias::new(None, odf::DatasetName::new_unchecked("foo")),
-                odf::DatasetKind::Root,
-            ),
+            target: JobTaskWorkerHarness::root_handle("foo"),
             destination: odf::metadata::tasks::SyncEndpoint {
                 url: url.to_string(),
                 auth,

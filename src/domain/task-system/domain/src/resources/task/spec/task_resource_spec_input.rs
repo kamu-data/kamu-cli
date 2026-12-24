@@ -38,7 +38,7 @@ impl TaskResourceSpecInput {
     }
 
     /// The target of a prepared spec, which is in the stored form
-    pub fn resolved_target(&self) -> Option<&odf::metadata::datasets::DatasetHandle> {
+    pub fn resolved_target(&self) -> Option<&odf::DatasetHandle> {
         match self {
             Self::Manifest(_) => None,
             Self::Canonical(spec) => spec.target(),

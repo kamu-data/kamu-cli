@@ -78,7 +78,7 @@ async fn test_plan_ingest_of_derivative() {
     let bar = harness
         .create_derived_dataset(
             &BaseRepoHarness::alias("bar"),
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
 

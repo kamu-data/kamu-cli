@@ -39,7 +39,7 @@ async fn test_verification_records_what_it_verified() {
     let bar = harness
         .create_derived_dataset(
             &BaseRepoHarness::alias("bar"),
-            vec![foo.dataset_handle.as_local_ref()],
+            vec![foo.handle.as_local_ref()],
         )
         .await;
     harness
@@ -141,7 +141,7 @@ impl VerifyDatasetTaskRunnerHarness {
             created,
             MetadataFactory::execute_transform()
                 .push_query_input(odf::metadata::ExecuteTransformInput {
-                    dataset_id: input.dataset_handle.id.clone(),
+                    dataset_id: input.handle.did.clone(),
                     prev_block_hash: None,
                     new_block_hash: Some(self.get_head(input).await),
                     prev_offset: None,
@@ -175,7 +175,7 @@ impl VerifyDatasetTaskRunnerHarness {
     ) -> TaskOutcome {
         self.runner
             .run_task(TaskDefinition::new(TaskDefinitionDatasetVerify {
-                target: created.dataset_handle.clone(),
+                target: created.handle.clone(),
                 replay_transform,
             }))
             .await

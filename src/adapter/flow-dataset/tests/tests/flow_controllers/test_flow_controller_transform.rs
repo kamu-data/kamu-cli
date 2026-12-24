@@ -171,7 +171,10 @@ async fn test_transform_task_resource_belongs_to_the_owner_of_the_dataset() {
 
     let task = harness.build_task_request(&flow).await.unwrap();
 
-    pretty_assertions::assert_eq!(task.account, odf::ResourceOwnerHandle::new_test("alice"));
+    pretty_assertions::assert_eq!(
+        task.account,
+        odf::ResourceOwnerHandle::new_user_seeded("alice")
+    );
     let spec = DatasetUpdateFlowControllerHarness::read_spec::<TransformTaskKind>(&task.spec);
     let target = spec.target.as_ref().unwrap();
     assert_eq!(target.did, dataset_id);

@@ -25,7 +25,7 @@ pub struct TypedTaskKindApply;
 
 impl TypedTaskKindApply {
     /// The dataset every applied manifest of a kind with a target works on
-    pub fn target() -> odf::metadata::datasets::DatasetHandle {
+    pub fn target() -> odf::DatasetHandle {
         use odf::metadata::auth::{AccountDid, AccountName, ResourceOwnerHandle, User};
         use odf::metadata::datasets::{DatasetDid, DatasetHandle, DatasetKind};
         use odf::metadata::resources::{ResourceID, ResourceName};

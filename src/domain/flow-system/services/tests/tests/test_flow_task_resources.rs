@@ -1240,7 +1240,7 @@ impl FlowTaskResourcesHarness {
                 .run_flow_manually(
                     time,
                     &flow_binding,
-                    odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT).did,
+                    odf::ResourceOwnerHandle::new_user_seeded(TEST_ACCOUNT).did,
                     Some(rule),
                 )
                 .await
@@ -1586,7 +1586,7 @@ impl FlowTaskResourcesHarness {
     async fn count_task_resources(&self) -> usize {
         self.resource_repo()
             .count_search_resource_handles(
-                &odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT).did,
+                &odf::ResourceOwnerHandle::new_user_seeded(TEST_ACCOUNT).did,
                 &ResourceScope::any_type(),
                 ResourceVisibility::IncludeDeleted,
                 &ResourceSearchFilter::default(),
@@ -1625,7 +1625,7 @@ impl TestFlowController {
             serde_json::json!({ "concurrencyKey": concurrency_key }),
         );
         FlowTaskRequest {
-            account: odf::ResourceOwnerHandle::new_test(TEST_ACCOUNT),
+            account: odf::ResourceOwnerHandle::new_user_seeded(TEST_ACCOUNT),
             spec: serde_json::from_value(spec).unwrap(),
         }
     }
