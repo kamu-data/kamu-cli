@@ -13,7 +13,7 @@ Recommendation: for ease of reading, use the following format:
 ### Fixed
 -->
 
-## [Unreleased]
+## [0.275.1] - 2026-12-25
 ### Changed
 - Looking up datasets by account and dataset name is faster for accounts with many datasets
 ### Fixed
